@@ -46,3 +46,5 @@ Each wave follows a closed scientific and engineering loop—**Design $\to$ Buil
    - Track p50/p95 wall-clock latency, exact `cost_microusd`, and `cached_input_tokens` ratio on every benchmark run. System prompts (`role`, `task`, `pinned_rules`, `rules`, `examples`) must stay prefix-stable per invocation so multi-sample runs hit provider KV caches heavily.
 5. **Zero Secrets & Anti-Gaming Integrity:**
    - Zero tokens, keys, or credentials ever touch disk, logs, or cassettes. Zero benchmark entity names, doc IDs, or gold answers ever enter workflow prompts or code.
+6. **Strict Disk & Compute Resource Hygiene:**
+   - Never rebuild dependencies, virtualenvs, Rust toolchains, Docker images, or `node_modules` unnecessarily. Prefer `uv run --no-sync` once `.venv` is synced (and keep `pyproject.toml` lean — dropping `strands-agents`/`boto3` shrinks `.venv` by ~85 MB per worktree). Keep cassettes and traces compact, and delete temporary scratch files promptly.
