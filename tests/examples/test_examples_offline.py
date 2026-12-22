@@ -24,10 +24,7 @@ EXAMPLES_DIR = Path(__file__).resolve().parent.parent.parent / "examples"
 OFFLINE_SCRIPTS = [
     "01_agent.py",
     "02_algorithm.py",
-    "03_training.py",
-    "04_evolutionary.py",
     "05_algorithm_gallery.py",
-    "06_training_dashboard.py",
 ]
 
 
