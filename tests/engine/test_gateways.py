@@ -1,0 +1,166 @@
+"""GatewaysAI wire mapping, parsing, retries and secret hygiene (respx; no network)."""
+
+from __future__ import annotations
+
+import json
+
+import httpx
+import pytest
+import respx
+from pydantic import BaseModel
+
+from operad.core.llm import LLMRequest
+from operad.platform import gateways
+from operad.platform.gateways import GatewaysAI, strict_schema
+from operad.runtime import run_context
+from operad.utils.cassette import cassette_context
+
+URL = "http://gw.test"
+
+
+class Inner(BaseModel):
+    name: str
+    score: float = 0.5
+
+
+class Out(BaseModel):
+    answer: str
+    inner: Inner
+    maybe: Inner | None = None
+    tags: list[str] = []
+
+
+def responses_payload(output: list[dict], *, cost: int = 7, cache_read: int = 1024) -> dict:
+    return {
+        "output": output,
+        "usage": {"input_tokens": 1500, "input_tokens_details": {"cached_tokens": 0}, "output_tokens": 12},
+        "uth": {"cost_microusd": {"total": cost}, "usage": {"cache_read": cache_read}},
+    }
+
+
+def message(text: str) -> dict:
+    return {"type": "message", "content": [{"type": "output_text", "text": text}]}
+
+
+def body_of(route: respx.Route, i: int = -1) -> dict:
+    return json.loads(route.calls[i].request.content)
+
+
+def test_strict_schema_closes_objects_and_requires_all():
+    s = strict_schema(Out.model_json_schema())
+    assert s["additionalProperties"] is False and s["required"] == ["answer", "inner", "maybe", "tags"]
+    assert s["$defs"]["Inner"]["required"] == ["name", "score"]
+    assert s["$defs"]["Inner"]["additionalProperties"] is False
+    assert {"type": "null"} in s["properties"]["maybe"]["anyOf"]
+    assert s["properties"]["inner"] == {"$ref": "#/$defs/Inner"}
+
+
+@respx.mock(base_url=URL)
+async def test_responses_body_and_usage(respx_mock):
+    route = respx_mock.post("/v1/responses").respond(200, json=responses_payload([message('{"answer":"x"}')]))
+    req = LLMRequest(
+        model="luna",
+        messages=[{"role": "system", "content": "S"}, {"role": "user", "content": "U"}],
+        json_schema=Out.model_json_schema(),
+        schema_name="Out",
+        prompt_cache_key="operad:Leaf:abc",
+        temperature=0.0,
+        reasoning_effort="low",
+        operation="unit",
+    )
+    out = await GatewaysAI(URL, tenant="t1").generate(req)
+    body, headers = body_of(route), route.calls[-1].request.headers
+    assert "temperature" not in body and body["model"] == "gpt-6-luna"
+    assert body["prompt_cache_key"] == "operad:Leaf:abc" and body["reasoning"] == {"effort": "low"}
+    fmt = body["text"]["format"]
+    assert fmt["type"] == "json_schema" and fmt["strict"] is True and fmt["schema"]["additionalProperties"] is False
+    assert headers["x-uth-attribution"] == "tenant=t1;operation=unit"
+    assert (out.text, out.cost_microusd, out.cached_input_tokens, out.input_tokens) == ('{"answer":"x"}', 7, 1024, 1500)
+
+
+@respx.mock(base_url=URL)
+async def test_tool_calls_round_trip_responses(respx_mock):
+    call = {"type": "function_call", "call_id": "call_1", "name": "get_weather", "arguments": '{"city":"Paris"}'}
+    route = respx_mock.post("/v1/responses").respond(200, json=responses_payload([call]))
+    tool = {"name": "get_weather", "description": "w", "parameters": {"type": "object", "properties": {"city": {}}}}
+    msgs = [
+        {"role": "user", "content": "weather?"},
+        {"role": "assistant", "content": "", "tool_calls": [{"id": "call_0", "name": "get_weather", "arguments": {}}]},
+        {"role": "tool", "tool_call_id": "call_0", "content": "sunny"},
+    ]
+    out = await GatewaysAI(URL).generate(LLMRequest(model="gpt-6-luna", messages=msgs, tools=[tool]))
+    assert [(c.id, c.name, c.arguments) for c in out.tool_calls] == [("call_1", "get_weather", {"city": "Paris"})]
+    body = body_of(route)
+    assert body["tools"][0] | {"parameters": None} == {
+        "type": "function",
+        "name": "get_weather",
+        "description": "w",
+        "parameters": None,
+        "strict": True,
+    }
+    assert body["input"][1:] == [
+        {"type": "function_call", "call_id": "call_0", "name": "get_weather", "arguments": "{}"},
+        {"type": "function_call_output", "call_id": "call_0", "output": "sunny"},
+    ]
+
+
+@respx.mock(base_url=URL)
+async def test_chat_api_tool_call_and_temperature(respx_mock):
+    tc = {"id": "c1", "type": "function", "function": {"name": "f", "arguments": '{"a":1}'}}
+    route = respx_mock.post("/v1/chat/completions").respond(
+        200,
+        json={"choices": [{"message": {"content": None, "tool_calls": [tc]}}], "usage": {"prompt_tokens": 9}},
+        headers={"x-uth-cost-microusd": "3"},
+    )
+    req = LLMRequest(model="nano", messages=[{"role": "user", "content": "u"}], temperature=0.2, max_output_tokens=50)
+    out = await GatewaysAI(URL, api="chat").generate(req)
+    body = body_of(route)
+    assert body["temperature"] == 0.2 and body["max_completion_tokens"] == 50 and body["model"] == "gpt-5.4-nano"
+    assert out.tool_calls[0].arguments == {"a": 1} and out.cost_microusd == 3 and out.input_tokens == 9
+
+
+@respx.mock(base_url=URL)
+async def test_decisions_parse_and_limit(respx_mock):
+    answers = {"q1": {"type": "choice", "choice": "yes", "confidence": 0.9}, "q2": {"type": "noul", "noul": 0.99}}
+    payload = {
+        "model": "decision-1-1",
+        "answers": answers,
+        "usage": {"input_tokens": 79},
+        "uth": {"cost_microusd": {"total": 4}},
+    }
+    route = respx_mock.post("/v1/decisions").respond(200, json=payload)
+    out = await GatewaysAI(URL).decide(
+        {"doc": "d"}, {"q1": {"type": "choice"}, "q2": {"type": "noul"}}, model="decision"
+    )
+    assert out.answers == answers and out.cost_microusd == 4 and out.input_tokens == 79
+    assert body_of(route)["model"] == "s1-decision"
+    with pytest.raises(ValueError):
+        await GatewaysAI(URL).decide({}, {f"q{i}": {} for i in range(65)})
+
+
+@respx.mock(base_url=URL)
+async def test_retry_503_then_200(respx_mock, monkeypatch):
+    monkeypatch.setattr(gateways, "_RETRY_DELAYS", (0.0, 0.0))
+    route = respx_mock.post("/v1/responses")
+    route.side_effect = [
+        httpx.Response(503, text="warming"),
+        httpx.Response(200, json=responses_payload([message("ok")])),
+    ]
+    out = await GatewaysAI(URL).generate(LLMRequest(model="gpt-6-luna", messages=[{"role": "user", "content": "u"}]))
+    assert out.text == "ok" and route.call_count == 2
+
+
+@respx.mock(base_url=URL)
+async def test_token_never_reaches_cassette(respx_mock, tmp_path):
+    respx_mock.post("/v1/responses").respond(200, json=responses_payload([message("ok")]))
+    path = tmp_path / "c.jsonl"
+    client = GatewaysAI(URL, token="sekret-token-123")
+    req = LLMRequest(model="gpt-6-luna", messages=[{"role": "user", "content": "u"}])
+    with cassette_context(path, "record_missing"):
+        async with run_context():
+            first = await client.generate(req)
+        async with run_context():  # per-run occurrence counter: a fresh run replays the first call
+            second = await client.generate(req)
+    assert respx_mock.calls.call_count == 1 and first == second
+    assert "sekret-token-123" not in path.read_text() and "Bearer" not in path.read_text()
+    assert "sekret" not in repr(vars(client)) and str(client._token) == "***"  # tracebacks with locals stay clean

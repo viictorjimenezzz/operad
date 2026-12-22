@@ -1,0 +1,356 @@
+"""Kernel invariants (offline, sub-second): parameters, tracing, operators, zero-pickle spec IR."""
+
+from __future__ import annotations
+
+import re
+import time
+from collections.abc import Sequence
+from pathlib import Path
+from typing import Literal
+
+import pytest
+from pydantic import BaseModel
+
+import operad
+from operad.core import Configuration, Fn, Guard, Loop, Map, Parallel, Router, Select, Sequential, Workflow
+from operad.core.build import compatible, field_type
+from operad.core.module import Module
+from operad.core.operators import MapIn
+from operad.core.render import static_prefix
+from operad.ir.spec import from_spec, type_spec
+from operad.runtime import run_context
+from operad.runtime.fanout import gather
+from operad.utils.errors import BuildError
+from tests.engine.conftest import FakeLeaf
+
+
+class Q(BaseModel):
+    text: str
+
+
+class A(BaseModel):
+    text: str
+    score: float = 0.0
+
+
+class Pair(BaseModel):
+    left: str
+    right: str
+
+
+class Both(BaseModel):
+    up: A
+    low: A
+
+
+class Label(BaseModel):
+    label: Literal["a", "b"]
+
+
+class Upper(FakeLeaf):
+    input, output = Q, A
+    task = "Upper-case the text."
+    fn = staticmethod(lambda x: {"text": x.text.upper()})
+
+
+class Lower(FakeLeaf):
+    input, output = Q, A
+    fn = staticmethod(lambda x: {"text": x.text.lower()})
+
+
+class Joiner(FakeLeaf):
+    input, output = Pair, A
+    fn = staticmethod(lambda x: {"text": f"{x.left}|{x.right}"})
+
+
+class Boom(FakeLeaf):
+    input, output = Q, A
+    fn = staticmethod(lambda x: 1 / 0)
+
+
+class Pick(FakeLeaf):
+    input, output = Q, Label
+    fn = staticmethod(lambda x: {"label": "a" if x.text.startswith("a") else "b"})
+
+
+def inc(a: A) -> A:
+    return A(text=a.text, score=a.score + 1)
+
+
+def ident(a: A) -> A:
+    return a
+
+
+def pick_up(b: Both) -> A:
+    return b.up
+
+
+class Diamond(Workflow[Q, A]):
+    def __init__(self) -> None:
+        super().__init__()
+        self.up, self.low, self.join = Upper(), Lower(), Joiner()
+
+    def forward(self, x):
+        u, lo = self.up(x), self.low(x)
+        return self.join(left=u.text, right=lo.text)
+
+
+class Big(Workflow[Q, A]):
+    def __init__(self) -> None:
+        super().__init__()
+        self.diamond = Diamond()
+        self.par = Parallel(merge=Fn(pick_up, input=Both, output=A), up=Upper(), low=Lower())
+        self.loop = Loop(Fn(inc, input=A, output=A), until=lambda s: s.score >= 3, max_iter=10)
+        self.many = Map(Upper())
+        self.guard = Guard(lambda a: a.score > 100, then=Fn(inc, input=A, output=A), otherwise=Fn(ident, input=A, output=A))
+        self.sel = Select(A, Q, text="text")
+
+    def forward(self, x):
+        d = self.diamond(x)
+        g = self.guard(self.loop(self.par(text=d.text)))
+        m = self.many(items=[{"text": "z"}, {"text": "q"}])
+        return {"text": m.items[1].text, "score": g.score}
+
+
+# -- parameters -------------------------------------------------------------------------------
+def test_pinned_rules_immutable_and_not_a_parameter():
+    a = Upper(pinned_rules=["never fabricate"])
+    assert a.pinned_rules == ("never fabricate",)
+    with pytest.raises(AttributeError):
+        a.pinned_rules = ()
+    assert {n for n, _ in a.named_parameters()} == {"task", "rules", "examples", "config"}
+    assert "never fabricate" in static_prefix(a)[0]
+
+
+async def test_parameter_identity_persists_across_calls_and_writes():
+    a = Upper()
+    assert Upper.task == a.task == "Upper-case the text."  # plain subclass value re-wrapped as ParamField
+    p = dict(a.named_parameters())["task"]
+    p.grad, before = "be terser", static_prefix(a)
+    await a(Q(text="x"))
+    a.task = "Shout."
+    assert dict(a.named_parameters())["task"] is p and p.value == "Shout." and p.grad == "be terser"
+    a.rules = ["one"]
+    with pytest.raises(AttributeError):  # tuples: in-place edits cannot silently bypass `set`
+        a.rules.append("two")
+    assert a.to_spec().nodes[0].params["rules"]["value"] == ["one"]
+    assert static_prefix(a) != before and "Shout." in static_prefix(a)[0]
+
+
+def test_requires_grad_default_false_and_patterns():
+    wf = Diamond()
+    assert not any(p.requires_grad for p in wf.parameters())
+    digest = wf.spec_digest
+    wf.mark_trainable("*.task", "join.rules")
+    assert wf.spec_digest == digest  # training flags are not workflow identity
+    on = {n for n, p in wf.named_parameters() if p.requires_grad}
+    assert on == {"up.task", "low.task", "join.task", "join.rules"}
+    wf.freeze_parameters("up.*")
+    assert {n for n, p in wf.named_parameters() if p.requires_grad} == on - {"up.task"}
+    wf.freeze_parameters()
+    assert not any(p.requires_grad for p in wf.parameters())
+
+
+def test_zero_phantom_params_on_transform_and_composite_nodes():
+    big = Big().build()
+    for path, m in big.named_modules():
+        if m.node_kind != "cognitive":
+            assert m._params == {}, path
+    assert all(n.rsplit(".", 1)[-1] in {"task", "rules", "examples", "config"} for n, _ in big.named_parameters())
+
+
+def test_config_write_rebinds_client():
+    a = Upper()
+    assert a.config == Configuration()
+    a._client = object()
+    a.config = Configuration(model="fast")
+    assert a._client is None
+    a._client = object()
+    dict(a.named_parameters())["config"].set({"model": "nano"})
+    assert a._client is None and a.config.model == "nano"
+
+
+# -- tracing ----------------------------------------------------------------------------------
+async def test_fieldmap_multi_ancestor_wiring_runs_in_parallel():
+    wf = Diamond().build()
+    (edge,) = [e for e in wf.to_spec().edges if e.step == "join"]
+    assert edge.depends_on == ["up", "low"]
+    wf.up.delay = wf.low.delay = 0.2
+    t0 = time.perf_counter()
+    out = await wf(Q(text="Ab"))
+    assert time.perf_counter() - t0 < 0.35  # serial would be >= 0.4
+    assert out.response.text == "AB|ab" and out.output is out.response
+    assert out.trace.frames[0].node_path == "" and len(out.trace.by_path("join")) == 1
+
+
+def _if(self, x):
+    if x.text:
+        return self.up(x)
+
+
+def _for(self, x):
+    for _ in x.text:
+        pass
+
+
+def _while(self, x):
+    while x.text == "a":
+        pass
+
+
+def _missing(self, x):
+    return self.join(left=x.text)
+
+
+def _bad_field(self, x):
+    return self.join(left=x.text, right=x.nope)
+
+
+def _bad_port(self, x):
+    return self.join(x)
+
+
+@pytest.mark.parametrize(
+    ("fwd", "reason"),
+    [(_if, "payload_branch"), (_for, "payload_branch"), (_while, "payload_branch"),
+     (_missing, "port_mismatch"), (_bad_field, "port_mismatch"), (_bad_port, "port_mismatch")],
+)  # fmt: skip
+def test_build_rejects_payload_branches_and_port_mismatches(fwd, reason):
+    W = type("W", (Diamond,), {"forward": fwd})
+    with pytest.raises(BuildError) as e:
+        W().build()
+    assert e.value.reason == reason
+
+
+async def test_router_exhaustive_and_records_branches():
+    r = Router(Pick(), {"a": Upper(), "b": Lower()})
+    out = await r(Q(text="aB"))
+    (frame,) = out.trace.by_path("")
+    assert out.response.text == "AB" and frame.fired_branches == ["a"] and frame.unfired_branches == ["b"]
+    with pytest.raises(BuildError) as e:
+        Router(Pick(), {"a": Upper()}).build()
+    assert e.value.reason == "router_miss"
+
+
+async def test_concurrent_invokes_in_one_run_get_their_own_traces():
+    up, low = Upper(), Lower()
+    async with run_context() as ctx:
+        a, b = await gather([up(Q(text="a")), low(Q(text="B"))])
+    assert [f.node_class for f in a.trace.frames] == ["Upper"] and [f.node_class for f in b.trace.frames] == ["Lower"]
+    assert a.trace is not ctx.trace and len(ctx.trace.frames) == 2
+
+
+def test_compatible_and_field_types():
+    assert compatible(int, float) and compatible(list[int], Sequence[float]) and compatible(int | str, str | int | None)
+    assert not compatible(float, int) and not compatible(int | None, int) and not compatible(list[str], Sequence[int])
+    assert field_type(tuple[int, str], 1) is str and field_type(tuple[int, ...], 5) is int
+    W = type("W", (Diamond,), {"forward": lambda self, x: self.join(left=x.text, right=3)})
+    with pytest.raises(BuildError) as e:  # constants are type-checked against the target field
+        W().build()
+    assert e.value.reason == "port_mismatch"
+
+
+# -- spec IR ----------------------------------------------------------------------------------
+async def test_spec_json_round_trip_without_rerunning_forward(monkeypatch):
+    wf = Big()
+    wf.diamond.up.task = "Custom."
+    wf.mark_trainable("diamond.*.task")
+    spec = wf.to_spec()
+    assert spec.spec_digest == spec.compute_digest() and "flowchart" in wf.to_mermaid()
+    monkeypatch.setattr(Big, "forward", lambda self, x: pytest.fail("forward re-run"))
+    wf2 = Workflow.from_spec(spec.model_dump_json())
+    assert type(wf2) is Big and wf2.to_spec().spec_digest == spec.spec_digest
+    assert wf2.diamond.up.task == "Custom." and wf2.diamond.up._params["task"].requires_grad
+    o1, o2 = await wf(Q(text="Ab")), await wf2(Q(text="Ab"))
+    assert o1.response == o2.response == A(text="Q", score=3) and o1.hash_content == o2.hash_content
+    assert o1.spec_digest == spec.spec_digest
+
+
+def test_zero_pickle_and_lambdas_not_serializable():
+    root = Path(operad.__file__).parent
+    for pkg in ("core", "ir", "runtime", "platform", "utils"):
+        for f in (root / pkg).rglob("*.py"):
+            assert not re.search(r"\bimport pickle|\bfrom pickle\b|\bpickle\.", f.read_text()), f
+    with pytest.raises(BuildError) as e:
+        Fn(lambda a: a, input=A, output=A).to_spec()
+    assert e.value.reason == "not_serializable"
+
+
+class NeedsArg(Module):
+    input = output = Q
+
+    def __init__(self, k: int) -> None:
+        super().__init__()
+
+    async def forward(self, x):
+        return x
+
+
+async def test_spec_safety_and_isolation():
+    with pytest.raises(BuildError) as e:  # required __init__ args but no _spec_attrs/_from_spec overrides
+        NeedsArg(1).to_spec()
+    assert e.value.reason == "not_serializable" and (await NeedsArg(1)(Q(text="x"))).spec_digest == ""
+    spec = Diamond().to_spec().model_dump()
+    spec["nodes"][0]["class_path"], spec["spec_digest"] = "pathlib:Path", ""
+    with pytest.raises(BuildError) as e:
+        from_spec(spec)
+    assert e.value.reason == "invalid_spec"
+    spec = Diamond().to_spec()
+    spec.types[next(iter(spec.types))].json_schema["title"] = "corrupted"
+    assert "corrupted" not in str(type_spec(Q).json_schema)  # the process-wide schema cache is not shared
+
+
+async def test_lambda_fn_still_runs_with_empty_digest():
+    out = await Sequential(Upper(), Fn(lambda a: inc(a), input=A, output=A))(Q(text="x"))
+    assert out.response == A(text="X", score=1) and out.spec_digest == ""
+
+
+# -- operators --------------------------------------------------------------------------------
+async def test_map_runs_body_without_clone():
+    m = Map(Upper())
+    params = m.parameters()
+    out = await m(m.input(items=[{"text": t} for t in "abc"]))
+    assert [a.text for a in out.response.items] == ["A", "B", "C"]
+    assert m.body._calls == 3 and all(p is q for p, q in zip(params, m.parameters()))
+    assert sorted(f.iteration_or_item_index for f in out.trace.by_path("body")) == [0, 1, 2]
+
+
+async def test_map_descendant_frames_inherit_item_index():
+    out = await Map(Sequential(Upper(), Fn(inc, input=A, output=A)))(MapIn[Q](items=[{"text": t} for t in "abc"]))
+    for path in ("body.0", "body.1"):
+        assert sorted(f.iteration_or_item_index for f in out.trace.by_path(path)) == [0, 1, 2]
+    assert [f.node_path for f in out.trace.frames[:2]] == ["", "body"]  # parents start (and are listed) first
+
+
+@pytest.mark.parametrize(("bound", "max_iter", "score", "iters"), [(3, 10, 3, 3), (100, 4, 4, 4)])
+async def test_loop_stops_by_predicate_or_max_iter(bound, max_iter, score, iters):
+    loop = Loop(Fn(inc, input=A, output=A), until=lambda s: s.score >= bound, max_iter=max_iter)
+    out = await loop(A(text="t"))
+    assert out.response.score == score and len(out.trace.by_path("body")) == iters
+    assert next(n for n in loop.to_spec().nodes if n.path == "body").is_back_edge
+
+
+async def test_parallel_runs_branches_concurrently():
+    par = Parallel(a=Upper(delay=0.2), b=Lower(delay=0.2), c=Upper(delay=0.2))
+    t0 = time.perf_counter()
+    out = await par(Q(text="Hi"))
+    assert time.perf_counter() - t0 < 0.4  # serial would be >= 0.6
+    assert (out.response.a.text, out.response.b.text) == ("HI", "hi")
+    assert Parallel(a=Upper(), b=Lower()).output is Parallel(a=Upper(), b=Lower()).output
+
+
+async def test_parallel_failure_cancels_siblings_and_propagates_unwrapped():
+    par = Parallel(a=Boom(), b=Lower(delay=0.3))
+    t0 = time.perf_counter()
+    async with run_context() as ctx:
+        with pytest.raises(ZeroDivisionError):
+            await par(Q(text="x"))
+    (b,) = ctx.trace.by_path("b")
+    assert time.perf_counter() - t0 < 0.25 and b.status == "error" and "CancelledError" in b.error
+
+
+@pytest.mark.parametrize("name", ["input", "selector", "build", "_x"])
+def test_reserved_branch_names(name):
+    for make in (lambda: Parallel(**{name: Upper(), "ok": Upper()}), lambda: Router(Pick(), {name: Upper(), "b": Lower()})):
+        with pytest.raises(BuildError, match="reserved"):
+            make()

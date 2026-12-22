@@ -1,0 +1,200 @@
+"""Task-scoped `ExecutionContext` (C3): run identity, trace, budget, observers, cassette, slots.
+
+Isolation comes from ContextVars only: concurrent runs never share frames or budgets, while child
+asyncio tasks inherit (copy) the context and append frames to the same trace. `trace_sink()` collects
+the frames of one `invoke` (and its descendants), so concurrent invokes in one run get separate traces.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import time
+import uuid
+from collections.abc import AsyncIterator, Callable, Iterable, Iterator
+from contextlib import asynccontextmanager, contextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, Any
+
+from pydantic import BaseModel
+
+from operad.runtime.slots import SLOTS, SlotRegistry
+from operad.runtime.trace import TraceFrame, WorkflowTrace
+from operad.utils.cassette import CassetteSession, current_cassette
+from operad.utils.errors import BudgetExceeded
+
+if TYPE_CHECKING:
+    from operad.platform.sidecar import ArtifactSidecar
+
+Observer = Callable[[dict[str, Any]], Any]
+
+
+BudgetToken = tuple[str, int, "asyncio.Event | None"]
+
+
+@dataclass
+class BudgetMeter:
+    """Fail-closed spend cap. Paid effects `reserve` before calling and `settle` after.
+
+    A reservation holds the largest cost seen so far for its kind, so concurrent calls cannot all pass at
+    `spent=0`. Until a kind has settled once, its first call runs alone (the probe) and same-kind calls wait.
+    """
+
+    max_cost_microusd: int | None = None
+    spent_microusd: int = 0
+    reserved_microusd: int = 0
+    _estimate: dict[str, int] = field(default_factory=dict, repr=False)
+    _probe: dict[str, asyncio.Event] = field(default_factory=dict, repr=False)
+
+    def check(self) -> None:
+        """Raise BudgetExceeded if max is set and spent >= max."""
+        if self.max_cost_microusd is not None and self.spent_microusd >= self.max_cost_microusd:
+            raise BudgetExceeded(f"spent {self.spent_microusd} >= max {self.max_cost_microusd} micro-USD")
+
+    async def reserve(self, kind: str) -> BudgetToken:
+        mx = self.max_cost_microusd
+        if mx is None:
+            return kind, 0, None
+        while kind not in self._estimate and (pending := self._probe.get(kind)) is not None:
+            await pending.wait()
+        self.check()
+        est = self._estimate.get(kind, 0)
+        if self.spent_microusd + self.reserved_microusd + est > mx:
+            raise BudgetExceeded(f"spent {self.spent_microusd} + reserved {self.reserved_microusd} + {est} > max {mx}")
+        probe = None
+        if kind not in self._estimate:
+            probe = self._probe[kind] = asyncio.Event()
+        self.reserved_microusd += est
+        return kind, est, probe
+
+    def settle(self, token: BudgetToken, actual: int | None) -> None:
+        """Release a reservation; `actual=None` means the call failed (no estimate learned)."""
+        kind, est, probe = token
+        self.reserved_microusd -= est
+        if actual is not None:
+            self.spent_microusd += actual
+            self._estimate[kind] = max(self._estimate.get(kind, 0), actual)
+        if probe is not None:
+            del self._probe[kind]
+            probe.set()
+
+
+@dataclass
+class ObserverBus:
+    observers: list[Observer] = field(default_factory=list)
+
+    @property
+    def active(self) -> bool:
+        return bool(self.observers)
+
+    def emit(self, event: dict[str, Any]) -> None:
+        for observer in self.observers:
+            observer(event)
+
+
+@dataclass
+class ExecutionContext:
+    run_id: str = field(default_factory=lambda: uuid.uuid4().hex)
+    budget: BudgetMeter = field(default_factory=BudgetMeter)
+    bus: ObserverBus = field(default_factory=ObserverBus)
+    slots: SlotRegistry = SLOTS
+    cassette: CassetteSession | None = None
+    trace: WorkflowTrace = field(init=False)
+    _occurrences: dict[str, int] = field(default_factory=dict, init=False, repr=False)
+    _sidecar: ArtifactSidecar | None = field(default=None, init=False, repr=False)
+
+    def __post_init__(self) -> None:
+        self.trace = WorkflowTrace(run_id=self.run_id)
+
+    @property
+    def sidecar(self) -> ArtifactSidecar:
+        if self._sidecar is None:
+            from operad.platform.sidecar import ArtifactSidecar
+
+            self._sidecar = ArtifactSidecar()
+        return self._sidecar
+
+
+_CONTEXT: ContextVar[ExecutionContext | None] = ContextVar("operad_context", default=None)
+_FRAME: ContextVar[TraceFrame | None] = ContextVar("operad_frame", default=None)
+_SINKS: ContextVar[tuple[list[TraceFrame], ...]] = ContextVar("operad_sinks", default=())
+
+
+def current_context() -> ExecutionContext | None:
+    return _CONTEXT.get()
+
+
+def current_frame() -> TraceFrame | None:
+    return _FRAME.get()
+
+
+@asynccontextmanager
+async def run_context(
+    *,
+    run_id: str | None = None,
+    max_cost_microusd: int | None = None,
+    observers: Iterable[Observer] = (),
+    cassette: CassetteSession | None = None,
+) -> AsyncIterator[ExecutionContext]:
+    """Open a fresh run; `cassette` defaults to the active `cassette_context()` session."""
+    ctx = ExecutionContext(
+        run_id=run_id or uuid.uuid4().hex,
+        budget=BudgetMeter(max_cost_microusd),
+        bus=ObserverBus(list(observers)),
+        cassette=cassette if cassette is not None else current_cassette(),
+    )
+    ctx_token, frame_token = _CONTEXT.set(ctx), _FRAME.set(None)
+    try:
+        yield ctx
+    finally:
+        _FRAME.reset(frame_token)
+        _CONTEXT.reset(ctx_token)
+
+
+@contextmanager
+def trace_sink() -> Iterator[list[TraceFrame]]:
+    """Collect every frame started inside this block (nested sinks also feed their enclosing ones)."""
+    sink: list[TraceFrame] = []
+    token = _SINKS.set((*_SINKS.get(), sink))
+    try:
+        yield sink
+    finally:
+        _SINKS.reset(token)
+
+
+@contextmanager
+def node_frame(path: str, module: Any, x: BaseModel | None, *, index: int | None = None) -> Iterator[TraceFrame]:
+    """Record one node execution; appended at start (parents before children). Events only when observed.
+
+    `index` defaults to the enclosing frame's, so Map/Loop descendants stay attributable to their item.
+    """
+    ctx = _CONTEXT.get()
+    bus = ctx.bus if ctx is not None and ctx.bus.active else None
+    parent = _FRAME.get()
+    frame = TraceFrame(
+        node_path=path,
+        node_kind=module.node_kind,
+        composite_kind=getattr(module, "composite_kind", None),
+        node_class=type(module).__qualname__,
+        iteration_or_item_index=index if index is not None or parent is None else parent.iteration_or_item_index,
+        input_dump=None if x is None else x.model_dump(mode="json"),
+        started_at=time.time(),
+    )
+    if ctx is not None:
+        ctx.trace.frames.append(frame)
+    for sink in _SINKS.get():
+        sink.append(frame)
+    token = _FRAME.set(frame)
+    if bus is not None:
+        bus.emit({"type": "node_start", "run_id": ctx.run_id, "frame": frame})
+    t0 = time.perf_counter()
+    try:
+        yield frame
+    except BaseException as exc:
+        frame.status, frame.error = "error", f"{type(exc).__name__}: {exc}"
+        raise
+    finally:
+        frame.latency_ms = (time.perf_counter() - t0) * 1000
+        _FRAME.reset(token)
+        if bus is not None:
+            bus.emit({"type": "node_end", "run_id": ctx.run_id, "frame": frame})

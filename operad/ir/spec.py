@@ -1,0 +1,233 @@
+"""Zero-pickle JSON IR: `WorkflowSpec` <-> `Module` trees, addressed by SHA-256 `spec_digest`.
+
+Specs are trusted code references, not data: `from_spec` imports every `class_path` (and `Fn`/tool
+import paths), which executes those modules' import-time code. Only load specs you would `import`.
+"""
+
+from __future__ import annotations
+
+import functools
+import importlib
+import inspect
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, Literal
+
+from pydantic import BaseModel, Field
+
+from operad.ir.expr import FieldMap, PredicateExpr, RefExpr
+from operad.runtime.trace import CompositeKind, NodeKind
+from operad.utils.errors import BuildError
+from operad.utils.hashing import sha256_hex
+
+if TYPE_CHECKING:
+    from operad.core.module import Module
+
+VERSION = "operad.workflow.v1"
+OUTPUT_STEP = "__output__"
+
+
+class TypeSpec(BaseModel):
+    name: str
+    import_path: str | None
+    json_schema: dict[str, Any]
+
+
+class NodeSpec(BaseModel):
+    path: str
+    parent: str | None
+    name: str
+    class_path: str
+    node_kind: NodeKind
+    composite_kind: CompositeKind | None = None
+    input_type: str
+    output_type: str
+    attrs: dict[str, Any] = Field(default_factory=dict)
+    params: dict[str, dict[str, Any]] = Field(default_factory=dict)
+    pinned_rules: list[str] = Field(default_factory=list)
+    predicate: PredicateExpr | None = None
+    is_back_edge: bool = False
+
+
+class EdgeSpec(BaseModel):
+    parent: str
+    step: str
+    binding: RefExpr | FieldMap
+    depends_on: list[str] = Field(default_factory=list)
+
+
+class WorkflowSpec(BaseModel):
+    version: Literal["operad.workflow.v1"] = VERSION
+    root: str
+    types: dict[str, TypeSpec]
+    nodes: list[NodeSpec]
+    edges: list[EdgeSpec] = Field(default_factory=list)
+    spec_digest: str = ""
+
+    def compute_digest(self) -> str:
+        """Workflow identity: excludes training-only state (`requires_grad`), so marking trainable keeps it."""
+        data = self.model_dump(mode="json", exclude={"spec_digest"})
+        for node in data["nodes"]:
+            for p in node["params"].values():
+                p.pop("requires_grad", None)
+        return sha256_hex(data)
+
+
+class WorkflowBundle(BaseModel):
+    spec: WorkflowSpec
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+    def save(self, path: str | Path) -> None:
+        Path(path).write_text(self.model_dump_json(indent=2), encoding="utf-8")
+
+    @classmethod
+    def load(cls, path: str | Path) -> WorkflowBundle:
+        return cls.model_validate_json(Path(path).read_text(encoding="utf-8"))
+
+
+def import_path(obj: Any) -> str:
+    """`module:Qualname` of an importable class/function, else BuildError("not_serializable").
+
+    Pydantic generic parametrizations encode as `origin[arg,...]` (e.g. `pkg:MapIn[pkg:Q]`).
+    """
+    meta = getattr(obj, "__pydantic_generic_metadata__", None)
+    if meta and meta["origin"] is not None and all(isinstance(a, type) for a in meta["args"]):
+        return f"{import_path(meta['origin'])}[{','.join(import_path(a) for a in meta['args'])}]"
+    path = f"{obj.__module__}:{obj.__qualname__}"
+    try:
+        found = load(path)
+    except (ImportError, AttributeError):
+        found = None
+    if found is not obj:
+        raise BuildError("not_serializable", f"{path} is not importable (lambda, local, or dynamic object)")
+    return path
+
+
+def load(path: str) -> Any:
+    head, generic, args = path.partition("[")
+    if generic:
+        parts, depth, start = [], 0, 0
+        for i, ch in enumerate(args[:-1]):  # split on top-level commas only
+            depth += (ch == "[") - (ch == "]")
+            if ch == "," and not depth:
+                parts.append(args[start:i])
+                start = i + 1
+        return load(head)[tuple(load(a) for a in [*parts, args[start:-1]])]
+    mod, _, qual = path.partition(":")
+    obj: Any = importlib.import_module(mod)
+    for part in qual.split("."):
+        obj = getattr(obj, part)
+    return obj
+
+
+@functools.cache
+def type_spec(cls: type[BaseModel]) -> TypeSpec:
+    """Cached per class: JSON schema (draft 2020-12) is generated once per type per process."""
+    try:
+        path: str | None = import_path(cls)
+    except BuildError:
+        path = None
+    return TypeSpec(name=cls.__name__, import_path=path, json_schema=cls.model_json_schema())
+
+
+@functools.cache
+def type_key(cls: type[BaseModel]) -> str:
+    """Import path, or `Name@<schema hash>` for dynamic/generic models (unique per schema)."""
+    ts = type_spec(cls)
+    return ts.import_path or f"{cls.__qualname__}@{sha256_hex(ts.json_schema)[:12]}"
+
+
+def join(path: str, name: str) -> str:
+    return f"{path}.{name}" if path else name
+
+
+def to_spec(module: Module) -> WorkflowSpec:
+    from operad.core.module import Module
+
+    module.build()
+    types: dict[str, TypeSpec] = {}
+    nodes: list[NodeSpec] = []
+    edges: list[EdgeSpec] = []
+
+    def tkey(cls: type[BaseModel]) -> str:
+        key = type_key(cls)
+        if key not in types:
+            types[key] = type_spec(cls).model_copy(deep=True)  # never share the process-wide cached object
+        return key
+
+    def visit(m: Module, path: str, parent: str | None, name: str, back: bool) -> None:
+        attrs = m._spec_attrs()
+        if type(m)._from_spec.__func__ is Module._from_spec.__func__:  # default: cls(**attrs) must be able to work
+            try:
+                inspect.signature(type(m)).bind(**attrs)
+            except TypeError:
+                msg = f"{type(m).__qualname__} needs _spec_attrs/_from_spec overrides (its __init__ cannot take {sorted(attrs)})"
+                raise BuildError("not_serializable", msg, path=path) from None
+        nodes.append(
+            NodeSpec(
+                path=path,
+                parent=parent,
+                name=name,
+                class_path=import_path(type(m)),
+                node_kind=m.node_kind,
+                composite_kind=m.composite_kind,
+                input_type=tkey(m.input),
+                output_type=tkey(m.output),
+                attrs=attrs,
+                params={n: p.spec() for n, p in m._params.items()},
+                pinned_rules=list(getattr(m, "pinned_rules", ())),
+                predicate=m._predicate,
+                is_back_edge=back,
+            )
+        )
+        edges.extend(m._spec_edges(path))
+        for n, c in m._children.items():
+            visit(c, join(path, n), path, n, n in m._back_edges)
+
+    visit(module, "", None, "", False)
+    spec = WorkflowSpec(root=nodes[0].class_path, types=types, nodes=nodes, edges=edges)
+    spec.spec_digest = spec.compute_digest()
+    return spec
+
+
+def from_spec(spec: WorkflowSpec | dict[str, Any] | str) -> Module:
+    """Rebuild a module tree from JSON; graphs come from `edges` (forward is not re-run)."""
+    if isinstance(spec, str):
+        spec = WorkflowSpec.model_validate_json(spec)
+    elif isinstance(spec, dict):
+        spec = WorkflowSpec.model_validate(spec)
+    if spec.spec_digest and spec.spec_digest != spec.compute_digest():
+        raise BuildError("invalid_spec", "spec_digest does not match content")
+    kids: dict[str | None, list[NodeSpec]] = {}
+    for n in spec.nodes:
+        kids.setdefault(n.parent, []).append(n)
+    graph: dict[str, list[EdgeSpec]] = {}
+    for e in spec.edges:
+        graph.setdefault(e.parent, []).append(e)
+
+    from operad.core.module import Module
+
+    def make(node: NodeSpec) -> Module:
+        cls = load(node.class_path)
+        if not (isinstance(cls, type) and issubclass(cls, Module)):
+            raise BuildError("invalid_spec", f"{node.class_path} is not a Module subclass", path=node.path)
+        children = {c.name: make(c) for c in kids.get(node.path, ())}
+        m = cls._from_spec(node, children)
+        for name, ps in node.params.items():
+            p = m._params.get(name)
+            if p is None:
+                raise BuildError("schema_drift", f"unknown parameter {name!r}", path=node.path)
+            p.set(ps["value"])
+            p.requires_grad = ps["requires_grad"]
+        if node.path in graph:
+            m._load_edges(graph[node.path])
+        return m
+
+    (root_node,) = kids[None]
+    root = make(root_node).build()
+    by_path = {n.path: n for n in spec.nodes}
+    for path, m in root.named_modules():
+        node = by_path[path]
+        for cls, key in ((m.input, node.input_type), (m.output, node.output_type)):
+            if type_spec(cls).json_schema != spec.types[key].json_schema:
+                raise BuildError("schema_drift", f"{key} schema differs from the spec", path=path)
+    return root

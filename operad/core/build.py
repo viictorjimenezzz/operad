@@ -1,0 +1,270 @@
+"""Symbolic tracing: `PortProxy`, static port checks, and the traced-graph `Workflow` composite."""
+
+from __future__ import annotations
+
+import asyncio
+import functools
+import json
+import types
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Any, Literal, Union, get_args, get_origin
+
+from pydantic import BaseModel, TypeAdapter, ValidationError
+
+from operad.core.module import TRACER, In, Module, Out
+from operad.ir.expr import Const, FieldMap, PredicateExpr, RefExpr, as_predicate, evaluate, step_deps
+from operad.ir.spec import OUTPUT_STEP, EdgeSpec, from_spec, join
+from operad.runtime.fanout import gather
+from operad.utils.errors import BuildError
+
+_UNIONS = (Union, types.UnionType)
+
+
+# -- static types ---------------------------------------------------------------------------
+def _strip_optional(tp: Any) -> Any:
+    if get_origin(tp) in _UNIONS:
+        args = [a for a in get_args(tp) if a is not type(None)]
+        if len(args) == 1:
+            return args[0]
+    return tp
+
+
+def field_type(tp: Any, key: str | int) -> Any:
+    """Static type of `tp[key]` / `tp.key`, or BuildError("port_mismatch")."""
+    tp = _strip_optional(tp)
+    if tp is Any:
+        return Any
+    if isinstance(key, str) and isinstance(tp, type) and issubclass(tp, BaseModel):
+        if key in tp.model_fields:
+            return tp.model_fields[key].annotation
+    origin, args = get_origin(tp), get_args(tp)
+    if isinstance(key, int) and origin in (list, tuple) and args:
+        if origin is list or args[-1] is Ellipsis:
+            return args[0]
+        if -len(args) <= key < len(args):  # heterogeneous tuple: the indexed element's own type
+            return args[key]
+    if isinstance(key, str) and origin is dict and args:
+        return args[1]
+    name = getattr(tp, "__name__", repr(tp))
+    raise BuildError("port_mismatch", f"{name} has no {'item' if isinstance(key, int) else 'field'} {key!r}")
+
+
+def compatible(src: Any, dst: Any) -> bool:
+    """Can a value statically typed `src` flow into a slot typed `dst`?"""
+    if src is Any or dst is Any or src == dst or (src is int and dst is float):
+        return True
+    so, do = get_origin(src), get_origin(dst)
+    if so in _UNIONS:
+        return all(compatible(a, dst) for a in get_args(src))
+    if do in _UNIONS:
+        return any(compatible(src, a) for a in get_args(dst))
+    if so is Literal:
+        vals = get_args(src)
+        return set(vals) <= set(get_args(dst)) if do is Literal else all(compatible(type(v), dst) for v in vals)
+    if so is not None or do is not None:  # generics: origin subclass (list -> Sequence) and pairwise args
+        s, d, sa, da = so or src, do or dst, get_args(src), get_args(dst)
+        if not (isinstance(s, type) and isinstance(d, type) and issubclass(s, d)):
+            return False
+        return not da or (len(sa) == len(da) and all(compatible(a, b) for a, b in zip(sa, da)))
+    return isinstance(src, type) and isinstance(dst, type) and issubclass(src, dst)
+
+
+def _require(ok: bool, msg: str, path: str | None = None) -> None:
+    if not ok:
+        raise BuildError("port_mismatch", msg, path=path)
+
+
+def check_fieldmap(target: type[BaseModel], provided: dict[str, Any], where: str) -> None:
+    """Every provided field exists with a compatible type; every required field is provided."""
+    fields = target.model_fields
+    for k, tp in provided.items():
+        _require(k in fields, f"{target.__name__} has no field {k!r}", where)
+        if tp is not None:
+            _require(compatible(tp, fields[k].annotation), f"{k}: {tp} -> {fields[k].annotation}", where)
+    missing = [k for k, f in fields.items() if f.is_required() and k not in provided]
+    _require(not missing, f"{target.__name__} missing required fields {missing}", where)
+
+
+def coerce(tp: type[BaseModel], v: Any) -> BaseModel:
+    return v if isinstance(v, tp) else tp.model_validate(v)
+
+
+# -- symbolic ports -------------------------------------------------------------------------
+def _branch(*_: Any) -> Any:
+    raise BuildError("payload_branch", "branch/loop on a symbolic port: use Router, Guard, Map or Loop")
+
+
+class PortProxy:
+    """Symbolic value during tracing: `.field` / `[i]` extend the ref; comparisons build predicates."""
+
+    __slots__ = ("_ref", "_type")
+
+    def __init__(self, ref: RefExpr, tp: Any) -> None:
+        self._ref, self._type = ref, tp
+
+    def __repr__(self) -> str:
+        return f"PortProxy({self._ref.source}:{self._ref.step or ''}{''.join(f'.{p}' for p in self._ref.path)})"
+
+    def _at(self, key: str | int) -> PortProxy:
+        r = self._ref
+        return PortProxy(RefExpr(source=r.source, step=r.step, path=(*r.path, key)), field_type(self._type, key))
+
+    def __getattr__(self, name: str) -> PortProxy:
+        if name.startswith("__"):
+            raise AttributeError(name)
+        return self._at(name)
+
+    def __getitem__(self, key: str | int) -> PortProxy:
+        return self._at(key)
+
+    def _cmp(self, op: str, other: Any) -> PredicateExpr:
+        rhs = other._ref if isinstance(other, PortProxy) else Const(value=other)
+        return PredicateExpr(op=op, args=[self._ref, rhs])  # type: ignore[arg-type]
+
+    def __eq__(self, o: Any) -> PredicateExpr:  # type: ignore[override]
+        return self._cmp("eq", o)
+
+    def __ne__(self, o: Any) -> PredicateExpr:  # type: ignore[override]
+        return self._cmp("ne", o)
+
+    def __lt__(self, o: Any) -> PredicateExpr:
+        return self._cmp("lt", o)
+
+    def __le__(self, o: Any) -> PredicateExpr:
+        return self._cmp("le", o)
+
+    def __gt__(self, o: Any) -> PredicateExpr:
+        return self._cmp("gt", o)
+
+    def __ge__(self, o: Any) -> PredicateExpr:
+        return self._cmp("ge", o)
+
+    def __and__(self, o: Any) -> PredicateExpr:
+        return as_predicate(self) & o
+
+    def __or__(self, o: Any) -> PredicateExpr:
+        return as_predicate(self) | o
+
+    def __invert__(self) -> PredicateExpr:
+        return ~as_predicate(self)
+
+    __hash__ = None  # type: ignore[assignment]
+    __bool__ = __iter__ = __len__ = __index__ = __contains__ = __str__ = __format__ = _branch
+
+
+def trace_predicate(fn: Callable[[Any], Any] | PredicateExpr, source: Literal["input", "state"], tp: type) -> PredicateExpr:
+    """Trace `lambda x: <predicate>` over a symbolic port of type `tp`."""
+    if isinstance(fn, PredicateExpr):
+        return fn
+    return as_predicate(fn(PortProxy(RefExpr(source=source), tp)))
+
+
+# -- traced graphs --------------------------------------------------------------------------
+@dataclass(frozen=True, slots=True)
+class Step:
+    id: str  # child name, `name#2` on reuse; OUTPUT_STEP for the output binding
+    child: str
+    binding: RefExpr | FieldMap
+    deps: tuple[str, ...]
+
+
+def _binding(target: type[BaseModel], x: Any, fields: dict[str, Any], where: str) -> RefExpr | FieldMap:
+    if x is not None and fields:
+        raise BuildError("port_mismatch", "pass either a whole port or keyword fields, not both", path=where)
+    if x is not None:
+        _require(isinstance(x, PortProxy), f"whole-port argument must be a traced value, got {type(x).__name__}", where)
+        _require(compatible(x._type, target), f"{x._type} -> {target.__name__}", where)
+        return x._ref
+    check_fieldmap(target, {k: v._type if isinstance(v, PortProxy) else None for k, v in fields.items()}, where)
+    ann = target.model_fields
+    return FieldMap(fields={k: v._ref if isinstance(v, PortProxy) else _const(v, ann[k].annotation, where) for k, v in fields.items()})
+
+
+@functools.cache
+def _adapter(tp: Any) -> TypeAdapter[Any]:
+    return TypeAdapter(tp)
+
+
+def _const(v: Any, tp: Any, where: str) -> Const:
+    try:
+        json.dumps(v)
+    except (TypeError, ValueError):
+        raise BuildError("port_mismatch", f"constants must be plain JSON (no ports inside containers): {v!r}", path=where) from None
+    try:
+        _adapter(tp).validate_python(v)
+    except ValidationError as e:
+        raise BuildError("port_mismatch", f"constant {v!r} is not a valid {tp}: {e.errors()[0]['msg']}", path=where) from None
+    return Const(value=v)
+
+
+class _Tracer:
+    def __init__(self, owner: Workflow) -> None:
+        self.owner = owner
+        self.steps: list[Step] = []
+        self.calls: dict[str, int] = {}
+
+    def call(self, child: Module, x: Any, fields: dict[str, Any]) -> PortProxy:
+        name = next((n for n, c in self.owner._children.items() if c is child), None)
+        if name is None:
+            raise BuildError("trace_failed", f"{type(child).__name__} is not a registered child of {type(self.owner).__name__}")
+        n = self.calls[name] = self.calls.get(name, 0) + 1
+        sid = name if n == 1 else f"{name}#{n}"
+        b = _binding(child.input, x, fields, sid)
+        self.steps.append(Step(sid, name, b, tuple(step_deps(b))))
+        return PortProxy(RefExpr(source="step", step=sid), child.output)
+
+
+async def _from_intent(goal: str, **kw: Any) -> Module:
+    """Lazy seam: `operad.ir.intent` imports agents and platform nodes."""
+    from operad.ir.intent import from_intent
+
+    return await from_intent(goal, **kw)
+
+
+class Workflow(Module[In, Out]):
+    """Graph composite: write a sync `def forward(self, x)` over children; it is traced once at build."""
+
+    node_kind = "composite"
+    composite_kind = "graph"
+    from_spec = staticmethod(from_spec)
+    from_intent = staticmethod(_from_intent)
+    _graph: tuple[Step, ...] = ()
+
+    def _build(self) -> None:
+        tracer = _Tracer(self)
+        token = TRACER.set(tracer)
+        try:
+            out = self.forward(PortProxy(RefExpr(source="input"), self.input))
+        finally:
+            TRACER.reset(token)
+        if isinstance(out, dict):
+            binding = _binding(self.output, None, out, OUTPUT_STEP)
+        else:
+            binding = _binding(self.output, out, {}, OUTPUT_STEP)
+        self._graph = (*tracer.steps, Step(OUTPUT_STEP, OUTPUT_STEP, binding, tuple(step_deps(binding))))
+
+    def forward(self, x: Any) -> Any:  # type: ignore[override]
+        raise NotImplementedError(f"{type(self).__name__}.forward")
+
+    async def _forward(self, x: Any, path: str) -> Any:
+        env: dict[str, Any] = {"input": x}
+        *steps, out = self._graph
+        ready = {s.id: asyncio.Event() for s in steps}
+
+        async def run(s: Step) -> None:
+            for d in s.deps:
+                await ready[d].wait()
+            child = self._children[s.child]
+            env[s.id] = await child._run(coerce(child.input, evaluate(s.binding, env)), join(path, s.child))
+            ready[s.id].set()
+
+        await gather(run(s) for s in steps)  # a failing step cancels (and awaits) every other step
+        return coerce(self.output, evaluate(out.binding, env))
+
+    def _spec_edges(self, path: str) -> list[EdgeSpec]:
+        return [EdgeSpec(parent=path, step=s.id, binding=s.binding, depends_on=list(s.deps)) for s in self._graph]
+
+    def _load_edges(self, edges: list[EdgeSpec]) -> None:
+        self._graph = tuple(Step(e.step, e.step.split("#")[0], e.binding, tuple(e.depends_on)) for e in edges)
+        self.__dict__["_built"] = True
