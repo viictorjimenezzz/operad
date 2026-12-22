@@ -1,0 +1,53 @@
+{
+ "name": "dev_iter3",
+ "suite": "t2-ragbench",
+ "split": "train",
+ "n": 12,
+ "primary_metric": "numerical_accuracy_tol",
+ "primary_mean": 0.6667,
+ "per_stratum": {
+  "ConvFinQA": 0.75,
+  "FinQA": 0.75,
+  "TAT-DQA": 0.5
+ },
+ "secondary": {
+  "alt_gold_match": 0.8333,
+  "any_candidate_match": 0.6667,
+  "cited_recall": 0.9167,
+  "empty_or_error": 0.0,
+  "merged_r10": 1.0,
+  "missing_record": 0.0,
+  "mrr": 0.9583,
+  "mrr_full": 0.9583,
+  "numerical_accuracy_tol": 0.6667,
+  "primary": 0.6667,
+  "retrieval_r1": 0.9167,
+  "retrieval_r10": 1.0,
+  "verified_acc": 0.6667
+ },
+ "citation_grounding_rate": 1.0,
+ "veto_rate": 0.0,
+ "errors": 0,
+ "cost_microusd_mean": 751.8,
+ "cost_microusd_total": 9022,
+ "judge_cost_microusd": 0,
+ "latency_p50_ms": 3787,
+ "latency_p95_ms": 6780,
+ "vs_baseline": null,
+ "wall_s": 14.6,
+ "scores": {
+  "t2conv_0029": 1.0,
+  "t2conv_0137": 1.0,
+  "t2conv_0143": 1.0,
+  "t2conv_0451": 0.0,
+  "t2td_00092": 1.0,
+  "t2td_00453": 0.0,
+  "t2td_00729": 1.0,
+  "t2td_01113": 1.0,
+  "t2td_07394": 1.0,
+  "t2td_07632": 0.0,
+  "t2td_08264": 1.0,
+  "t2td_08665": 0.0
+ },
+ "tags": {}
+}

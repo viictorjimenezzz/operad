@@ -1,0 +1,41 @@
+{
+ "name": "b_iter1",
+ "suite": "t2-ragbench",
+ "split": "train",
+ "n": 2,
+ "primary_metric": "numerical_accuracy_tol",
+ "primary_mean": 0.5,
+ "per_stratum": {
+  "ConvFinQA": 0.5
+ },
+ "secondary": {
+  "alt_gold_match": 0.5,
+  "any_candidate_match": 0.5,
+  "cited_recall": 1.0,
+  "empty_or_error": 0.0,
+  "merged_r10": 1.0,
+  "missing_record": 0.0,
+  "mrr": 1.0,
+  "mrr_full": 1.0,
+  "numerical_accuracy_tol": 0.5,
+  "primary": 0.5,
+  "retrieval_r1": 1.0,
+  "retrieval_r10": 1.0,
+  "verified_acc": 0.5
+ },
+ "citation_grounding_rate": 1.0,
+ "veto_rate": 0.0,
+ "errors": 0,
+ "cost_microusd_mean": 1182.5,
+ "cost_microusd_total": 2365,
+ "judge_cost_microusd": 0,
+ "latency_p50_ms": 21066,
+ "latency_p95_ms": 23711,
+ "vs_baseline": null,
+ "wall_s": 24.0,
+ "scores": {
+  "t2conv_0029": 1.0,
+  "t2conv_0137": 0.0
+ },
+ "tags": {}
+}
