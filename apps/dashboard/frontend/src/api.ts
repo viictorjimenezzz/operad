@@ -322,7 +322,12 @@ async function req<T>(path: string, body?: unknown): Promise<T> {
   const init: RequestInit =
     body === undefined
       ? {}
-      : { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) };
+      : {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          // a string is already JSON text (bundle import: a JS parse/stringify turns `1.0` into `1`, breaking the digest)
+          body: typeof body === "string" ? body : JSON.stringify(body),
+        };
   const res = await fetch(`/api${path}`, init);
   const text = await res.text();
   const data = text ? JSON.parse(text) : null;
@@ -338,6 +343,8 @@ const q = encodeURIComponent;
 export const api = {
   health: () => req<Health>("/health"),
   workflows: () => req<WorkflowRow[]>("/workflows"),
+  importBundle: (bundleJson: string) =>
+    req<{ name: string; digest: string }>("/workflows/import", bundleJson),
   workflow: (digest: string) => req<WorkflowDetail>(`/workflows/${q(digest)}`),
   fromIntent: (body: { goal: string; knowledge: string[]; name?: string }) =>
     req<{ name: string; digest: string; graph: IoGraph }>("/workflows/from_intent", body),

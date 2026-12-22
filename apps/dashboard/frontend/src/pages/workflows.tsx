@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Database, Loader2, Play, Sparkles, TrendingUp } from "lucide-react";
-import { type KeyboardEvent, useState } from "react";
+import { Database, Download, Loader2, Play, Sparkles, TrendingUp, Upload } from "lucide-react";
+import { type KeyboardEvent, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { type GraphNode, type Json, api } from "../api";
 import { WorkflowGraph } from "../graph";
@@ -141,12 +141,49 @@ function BuildPanel() {
   );
 }
 
+/** Import a `Module.save` / exported bundle JSON; backend 422s (schema_drift, untrusted imports) show verbatim. */
+function ImportControl() {
+  const qc = useQueryClient();
+  const file = useRef<HTMLInputElement>(null);
+  const imp = useMutation({
+    mutationFn: async (f: File) => api.importBundle(await f.text()),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["workflows"] }),
+  });
+  return (
+    <div className="mb-3 space-y-2">
+      <input
+        ref={file}
+        type="file"
+        accept="application/json,.json"
+        data-testid="import-file"
+        className="hidden"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          if (f) imp.mutate(f);
+          e.target.value = "";
+        }}
+      />
+      <Button onClick={() => file.current?.click()} disabled={imp.isPending}>
+        <Upload size={12} /> Import bundle
+      </Button>
+      {imp.error && <ErrorBox error={imp.error} />}
+      {imp.data && (
+        <div className="text-xs">
+          Imported <b>{imp.data.name}</b>@draft ·{" "}
+          <span className="font-mono">{short(imp.data.digest, 12)}</span>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function WorkflowsPage() {
   const nav = useNavigate();
   const q = useQuery({ queryKey: ["workflows"], queryFn: api.workflows });
   return (
     <>
       <PageTitle>Workflows</PageTitle>
+      <ImportControl />
       <div className="grid items-start gap-4 xl:grid-cols-[1fr_520px]">
         <Query q={q}>
           {(rows) => (
@@ -174,6 +211,21 @@ export function WorkflowsPage() {
                 { key: "root", label: "Root", className: "font-mono text-muted" },
                 { key: "nodes", label: "Nodes" },
                 { key: "created_at", label: "Created", render: (r) => fmtTime(r.created_at) },
+                {
+                  key: "export",
+                  label: "",
+                  render: (r) => (
+                    <a
+                      href={`/api/workflows/${r.digest}/bundle`}
+                      download
+                      onClick={(e) => e.stopPropagation()}
+                      className="inline-flex items-center gap-1 text-accent hover:underline"
+                      title="download the WorkflowBundle JSON"
+                    >
+                      <Download size={12} /> Export
+                    </a>
+                  ),
+                },
               ]}
             />
           )}

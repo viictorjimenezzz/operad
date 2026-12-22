@@ -11,10 +11,12 @@ from typing import Any, Literal
 
 import httpx
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 
 from operad import WorkflowOutput, WorkflowSpec, from_spec
+from operad.ir.spec import WorkflowBundle
+from operad.utils.errors import BuildError
 from operad.ir import intent, to_io_graph, to_mermaid
 from operad.platform import gateways, knowledge
 from operad_dashboard import optimize
@@ -137,6 +139,24 @@ def create_app(data_dir: str | Path | None = None) -> FastAPI:
     def workflow(digest: str) -> dict[str, Any]:
         spec = spec_of(digest)
         return {"spec": spec.model_dump(mode="json"), "graph": to_io_graph(spec), "mermaid": to_mermaid(spec)}
+
+    @app.get("/api/workflows/{digest}/bundle")
+    def export_bundle(digest: str) -> Response:
+        name, spec = _get(lambda: store.find(digest), "workflow")
+        body = store.bundle(name, spec).model_dump_json(indent=2)
+        disposition = f'attachment; filename="{name}-{spec.spec_digest[:12]}.json"'
+        return Response(body, media_type="application/json", headers={"Content-Disposition": disposition})
+
+    @app.post("/api/workflows/import")
+    def import_bundle(bundle: WorkflowBundle, name: str | None = None) -> dict[str, Any]:
+        try:  # schema_drift (tampered/missing digest) and untrusted imports surface as BuildError
+            if not bundle.spec.spec_digest:
+                raise BuildError("schema_drift", "bundle has no spec_digest")
+            from_spec(bundle.spec)
+        except BuildError as e:
+            raise HTTPException(422, str(e)) from e
+        name = name or bundle.metadata.get("name") or bundle.spec.root.rpartition(":")[2]
+        return {"name": name, "digest": store.publish(name, bundle.spec)}
 
     @app.post("/api/workflows/from_intent")
     async def build_from_intent(body: IntentBody) -> dict[str, Any]:
