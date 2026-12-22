@@ -1,6 +1,6 @@
 # Foundry Workflows (`operad`) — Program Ledger & Scoreboard (`STATUS.md`)
 
-**Program State:** `READY_TO_START` (Vision, cross-orchestrator contracts, two-orchestrator program charter, and live `"Benchmark"` protocol locked; awaiting launch signal).
+**Program State:** `WAVE_1_ACTIVE` (48h floor timer `task-154` armed until `2026-12-24 18:56 CET`; Wave 0 audit, SOTA design, and live bridge wire recon complete; Wave 1 briefs dispatched to `orch-engine` [`w4:p4P`] and `orch-optim` [`w4:p4Q`]).
 
 ---
 
@@ -9,15 +9,18 @@
 - **[`01-CONTRACTS.md`](file:///Users/viictorjimenezzz/Documents/uthereal/operad/.conductor/foundry-workflows/01-CONTRACTS.md)** — Cross-orchestrator architectural seam (`Module[In, Out]`, `PortProxy`/`WorkflowSpec`, `from_intent`, `ExecutionContext`, `GatewaysAI` + `s1-decision`, `Knowledge` + `ArtifactSidecar`, `EvalContext`, `Blamer`/`Pullback`, `repair`, `fit`).
 - **[`02-PROGRAM-CHARTER.md`](file:///Users/viictorjimenezzz/Documents/uthereal/operad/.conductor/foundry-workflows/02-PROGRAM-CHARTER.md)** — Coordinator + Two-Orchestrator (`orch-engine` & `orch-optim`) iterative wave operating model and mandates.
 - **[`03-BENCHMARK-PROTOCOL.md`](file:///Users/viictorjimenezzz/Documents/uthereal/operad/.conductor/foundry-workflows/03-BENCHMARK-PROTOCOL.md)** — Live `"Benchmark"` account harness (`bridgectl.sh` `:18443` / `:18500`), leakage-free splits, deterministic `bench-hub` scorers, and Baselines A–C.
+- **[`04-SOTA-DESIGN.md`](file:///Users/viictorjimenezzz/Documents/uthereal/operad/.conductor/foundry-workflows/04-SOTA-DESIGN.md)** — Breakthrough `s1-decision` 64-Q batching, `16:1` `ArtifactSidecar`, `PromptCachePrimer`, `TBR-GEPA`, Teacher-Trace Distillation, and 5 anti-overfitting guardrails.
+- **[`05-AUDIT-AND-DELETION-LEDGER.md`](file:///Users/viictorjimenezzz/Documents/uthereal/operad/.conductor/foundry-workflows/05-AUDIT-AND-DELETION-LEDGER.md)** — Line-level repo audit (30.4k -> ~10k LOC target), hard deletion ledger, strict disjoint partition, and Day-1 speed fixes.
+- **[`06-WIRE-AND-SCORERS.md`](file:///Users/viictorjimenezzz/Documents/uthereal/operad/.conductor/foundry-workflows/06-WIRE-AND-SCORERS.md)** — Live `:18443` / `:18500` wire reference, doc-ID alignment gotchas, and `bench-hub/scorers/*.py` signatures.
 
 ---
 
 ## 2. Two-Orchestrator Stream Status
 
-| Stream | Orchestrator | Core Domain | Current Phase | Latest Milestone / Focus |
+| Stream | Orchestrator (Pane / Worktree) | Core Domain | Current Phase | Latest Milestone / Focus |
 | --- | --- | --- | --- | --- |
-| **Engine, IR, Platform & Studio** | **`orch-engine`** | `Module[In, Out]`, `PortProxy` $\to$ `WorkflowSpec` JSON, `from_intent`, lifted patterns, scoped runtime & cassettes, `GatewaysAI` (`gpt-*` + `s1-decision`), `Knowledge` + `ArtifactSidecar`, speed/KV-cache, Studio UX | `READY` | Awaiting Wave 1 kickoff |
-| **Self-Improvement & Live Benchmarks** | **`orch-optim`** | `EvalContext`, `CitationGroundingLoss` veto, deterministic scorers, topological `Blamer` (`DATA_GAP` abstention), reverse-DAG `Pullback`, `wf.repair()`, SOTA `wf.fit(mode="quality" \| "pareto")` (incl. trace-bootstrapped few-shot mining), live `"Benchmark"` suites | `READY` | Awaiting Wave 1 kickoff |
+| **Engine, IR, Platform & Studio** | **`orch-engine`** (`w4:p4P` / `operad-engine` / `feature/workflows-engine`) | `Module[In, Out]`, `PortProxy` $\to$ `WorkflowSpec` JSON, `from_intent`, lifted patterns, scoped runtime & cassettes, `GatewaysAI` (`gpt-*` + `s1-decision`), `Knowledge` + `ArtifactSidecar`, speed/KV-cache, Studio UX | **`WAVE_1_WORKING`** | Clean-slate refactor, legacy deletions, `DecisionBatchScorer`, `ArtifactSidecar`, `from_intent`, live `:18443`/`:18500` smoke |
+| **Self-Improvement & Live Benchmarks** | **`orch-optim`** (`w4:p4Q` / `operad-optim` / `feature/workflows-optim`) | `EvalContext`, `CitationGroundingLoss` veto, deterministic scorers, topological `Blamer` (`DATA_GAP` abstention), reverse-DAG `Pullback`, `wf.repair()`, `TBR-GEPA` + Pareto `wf.fit()`, live `"Benchmark"` suites | **`WAVE_1_WORKING`** | Clean-slate `eval`/`optim`/`train`, `LeakageGuard` + `TBR-GEPA` + `Pareto`, `"Benchmark"` loaders/scorers, live Day-0 Monolithic Baseline A |
 
 ---
 

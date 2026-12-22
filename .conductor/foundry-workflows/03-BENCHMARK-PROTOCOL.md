@@ -42,15 +42,18 @@ Do **not** reinvent auth or Cloud proxy scripts. Reuse the verified Foundry Loop
 
 ---
 
-## 2. Canonical Model Tiers & Exact Microdollar Pricing (`gateways-ai` `GlobalStandard`)
+## 2. Canonical Model Tiers & Live Loopback Pricing (`127.0.0.1:18443` `GlobalStandard`)
 
-| Tier Alias in `operad` | `gateways-ai` Model ID | `uthereal-foundry` Deployment | Input / Cached / Output (`micro-USD` per 1M tokens) | Typical Workflow Role |
+> Always record and optimize against the **live `x-uth-cost-microusd` / `uth.cost_microusd.total`** returned by `127.0.0.1:18443` (see `06-WIRE-AND-SCORERS.md`). Note that on `:18443`, `s1-decision` (`$0.042/$0`, 15M TPM, 64 Qs/call) is the cheapest cognitive primitive and `gpt-6-luna` (`$0.10/$0.50`, `$0.01` cached) is cheaper than `gpt-5.4-nano`/`mini` — so Pareto compression follows the true live cost/latency lattice (`gpt-6.1-sol` $\to$ `gpt-6.1-terra` $\to$ `gpt-6-luna [medium/low/none]` $\to$ `s1-decision`)!
+
+| Tier Alias in `operad` | `gateways-ai` Model ID | `uthereal-foundry` Deployment | Live Bridge Pricing (`in / cached / out` USD per 1M tok) | Typical Workflow Role |
 | --- | --- | --- | --- | --- |
-| `nano` | `gpt-5.4-nano` | `gpt-5.4-nano-prod` | `220,000` / `22,000` / `1,375,000` | High-speed `Safeguard`, `RouteClassifier`, simple `FactFilter` (Pareto target) |
-| `fast` | `gpt-5.4-mini` | `gpt-5.4-mini-prod` | `825,000` / `82,500` / `4,950,000` | Structured `Extractor`, `QueryPlanner`, `FactFilter`, fast Judge |
-| `balanced` / `thinking_low` | `gpt-6-luna` | `gpt-6-luna-prod` | `825,000` / `82,500` / `4,950,000` | Default Day-0 cognitive leaf (`Reasoner`, `Synthesizer`, `RewriteAgent`) |
-| `thinking_high` | `gpt-6.1-terra` | `gpt-6.1-terra-prod` | `1,375,000` / `137,500` / `8,250,000` | `Blamer`, `RubricJudgeLoss`, complex multi-hop critic |
-| `frontier` | `gpt-6.1-sol` | `gpt-6.1-sol-prod` | `2,750,000` / `275,000` / `16,500,000` | Optional ceiling baseline comparison |
+| `decision` | `s1-decision` | `decision-1-1-prod` | `$0.042` / — / `$0.00` (64 Qs/call, 15M TPM) | `DecisionAgent` & `DecisionBatchScorer` (chunk screening, routing, authority/proviso gating) |
+| `balanced` / `luna` | `gpt-6-luna` | `gpt-6-luna-prod` | `$0.10` / `$0.01` / `$0.50` *(omit `temperature`!)* | Default high-speed cognitive leaf (`QueryPlanner`, `Extractor`, `Synthesizer`, `RewriteAgent`) |
+| `nano` | `gpt-5.4-nano` | `gpt-5.4-nano-prod` | `$0.20` / `$0.02` / `$1.25` | Fast low-latency alternative leaf |
+| `fast` / `mini` | `gpt-5.4-mini` | `gpt-5.4-mini-prod` | `$0.75` / `$0.075` / `$4.50` | Structured extraction / judge alternative |
+| `thinking_high` / `terra` | `gpt-6.1-terra` | `gpt-6.1-terra-prod` | `$1.00` / `$0.10` / `$5.00` | `Blamer`, `RubricJudgeLoss`, `IntentArchitectAgent`, hard multi-hop synthesis |
+| `frontier` / `sol` | `gpt-6.1-sol` | `gpt-6.1-sol-prod` | `$2.00` / `$0.20` / `$10.00` | Ceiling reference / deep diagnostic teacher |
 
 ---
 
