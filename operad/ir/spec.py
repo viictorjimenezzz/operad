@@ -9,6 +9,8 @@ from __future__ import annotations
 import functools
 import importlib
 import inspect
+import os
+import uuid
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -76,8 +78,13 @@ class WorkflowBundle(BaseModel):
     spec: WorkflowSpec
     metadata: dict[str, Any] = Field(default_factory=dict)
 
-    def save(self, path: str | Path) -> None:
-        Path(path).write_text(self.model_dump_json(indent=2), encoding="utf-8")
+    def save(self, path: str | Path) -> Path:
+        """Atomic (temp file + `os.replace`): readers never see a partial bundle."""
+        path = Path(path)
+        tmp = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
+        tmp.write_text(self.model_dump_json(indent=2), encoding="utf-8")
+        os.replace(tmp, path)
+        return path
 
     @classmethod
     def load(cls, path: str | Path) -> WorkflowBundle:
@@ -196,7 +203,7 @@ def from_spec(spec: WorkflowSpec | dict[str, Any] | str) -> Module:
     elif isinstance(spec, dict):
         spec = WorkflowSpec.model_validate(spec)
     if spec.spec_digest and spec.spec_digest != spec.compute_digest():
-        raise BuildError("invalid_spec", "spec_digest does not match content")
+        raise BuildError("schema_drift", "spec_digest does not match content")
     kids: dict[str | None, list[NodeSpec]] = {}
     for n in spec.nodes:
         kids.setdefault(n.parent, []).append(n)

@@ -7,6 +7,7 @@ import time
 from collections.abc import Iterator
 from contextvars import ContextVar
 from fnmatch import fnmatch
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar, Generic, Self, TypeVar, get_args, get_origin
 from weakref import WeakSet
 
@@ -304,6 +305,39 @@ class Module(Generic[In, Out]):
         from operad.ir.views import to_io_graph
 
         return to_io_graph(self.to_spec())
+
+    def summary(self) -> str:
+        """Markdown table, one row per node: kind, resolved model, trainable/total params, pinned rules."""
+        g = self.to_io_graph()
+        rows, trainable, total = [], 0, 0
+        for n in g["nodes"]:
+            on = sum(p["requires_grad"] for p in n["trainable_params"])
+            trainable, total = trainable + on, total + len(n["trainable_params"])
+            cells = [n["path"] or "(root)", n["class"], n["composite_kind"] or n["node_kind"], n["model"] or "-"]
+            cells += [f"{on}/{len(n['trainable_params'])}", str(len(n["pinned_rules"]))]
+            rows.append(f"| {' | '.join(cells)} |")
+        head = f"**{g['root']}** · {len(rows)} nodes · {trainable}/{total} trainable params · spec_digest `{g['spec_digest'][:12]}`"
+        return "\n".join([head, "", "| path | class | kind | model | trainable | pinned |", "|---|---|---|---|---|---|", *rows])
+
+    def save(self, path: str | Path, **metadata: Any) -> Path:
+        """Write a zero-pickle `WorkflowBundle` JSON atomically; `metadata` extends operad_version/created_at."""
+        from datetime import UTC, datetime
+        from importlib.metadata import version
+
+        from operad.ir.spec import WorkflowBundle
+
+        meta = {"operad_version": version("operad"), "created_at": datetime.now(UTC).isoformat(), **metadata}
+        return WorkflowBundle(spec=self.to_spec(), metadata=meta).save(path)
+
+    @staticmethod
+    def load(path: str | Path) -> Module:
+        """Rebuild a `save`d bundle; BuildError("schema_drift") unless its spec_digest matches the content."""
+        from operad.ir.spec import WorkflowBundle, from_spec
+
+        spec = WorkflowBundle.load(path).spec
+        if not spec.spec_digest:  # `from_spec` checks a present digest; a bundle must carry one
+            raise BuildError("schema_drift", f"{path}: bundle has no spec_digest")
+        return from_spec(spec)
 
     def _spec_attrs(self) -> dict[str, Any]:
         """JSON constructor state (not params, not children)."""

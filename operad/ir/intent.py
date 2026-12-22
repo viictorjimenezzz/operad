@@ -40,12 +40,15 @@ _PRIMITIVES: dict[str, type] = {"str": str, "int": int, "float": float, "bool": 
 TASK_MAX = 300  # compact goal charters (law 4); longer plan tasks are clipped at compile
 PROCEDURE_MAX = 3  # a task with more numbered/bulleted lines is a procedure, not a goal charter
 CALC_RULE = ("Compute every number with the `calculate` tool (one expression per step, operands copied from the "
-             "evidence, intermediates unrounded); never do arithmetic yourself. Report final values rounded as asked, "
-             "else percentages and ratios to 2 decimals (wrap the last expression in round(x, 2)).")  # fmt: skip
-ANSWER_RULE = ("Answer every part plainly from the evidence that addresses it: no remarks on what the evidence does not "
-               "state, specify or make explicit, no hedging between alternatives. Say the documents lack the information "
-               "only when no given evidence is relevant to the question. When sources conflict, follow the governing, "
-               "latest or exception-stating one.")  # fmt: skip
+             "evidence, intermediates unrounded); never do arithmetic yourself. A stated decrease, decline or loss is "
+             "negative unless the question asks for its magnitude. Report final values rounded as asked, else "
+             "percentages and ratios to 2 decimals (wrap the last expression in round(x, 2)); end with "
+             "'Final answer: <value>' copied from the last `calculate` result.")  # fmt: skip
+ANSWER_RULE = ("Answer every part of the question directly from the evidence that addresses it, even partially: never "
+               "write that the documents do not identify, state or specify something any given evidence addresses, and "
+               "never hedge between alternatives. Say the documents lack the information only for a part no given "
+               "evidence addresses. When sources conflict, follow the governing, latest or exception-stating one.")  # fmt: skip
+SYNTHESIS_CONFIG = Configuration(reasoning_effort="low")  # the final writer: evidence-bound, audited, <= 1 patch
 _AMOUNTS = r"number of|how many|totals?|sum of|average|per year|year[- ]over[- ]year|growth|ratios?"
 _COMPARE = r"compare[ds]?|comparison"
 _CONFLICT = r"conflict\w*|contradict\w*|supersed\w*|retract\w*|clauses?"
@@ -237,6 +240,8 @@ def _node(
         verify = verify or s.archetype == "VerifiedSynthesizer"
         rules = (*PlannedAgent.pinned_rules, *((PATCH_RULE, ANSWER_RULE) if verify else ()), *((CALC_RULE,) if calc else ()))
         kw: dict[str, Any] = {"tools": [NumericCalcTool]} if calc else {}
+        if verify:
+            kw["config"] = SYNTHESIS_CONFIG
         agent = PlannedAgent(
             inputs=inputs, outputs=outputs, verified=verify, task=(s.task or "")[:TASK_MAX], pinned_rules=rules, **kw
         )
@@ -269,14 +274,16 @@ def compile_plan(plan: WorkflowPlanSpec, tables: Mapping[str, str], *, goal: str
     """Plan -> built workflow over `tables` (database -> its table digest, "" = text only).
 
     The output Agent of a Knowledge-backed plan always compiles to a `VerifiedSynthesizer`; it gets the
-    `calculate` tool when `needs_calc`; `SearchScreenRead` screens policy/legal/conflict goals on an extra
-    `authority_or_exception` axis and, for those and multi-part goals, also searches <= 2 planned reformulations;
-    for document/policy/procedure goals (not span extraction or numeric ones) it reads around approved hits
-    (`deep`). Every defect is a `BuildError` whose text is fed back for repair.
+    `calculate` tool when `needs_calc`, and `reasoning_effort="low"` (`SYNTHESIS_CONFIG`); `SearchScreenRead`
+    screens policy/legal/conflict goals on an extra `authority_or_exception` axis (relevance only beside a
+    `HybridTabularRetrieve`, whose rows carry the status/policy flags) and, for those and multi-part goals, searches
+    <= 3 planned queries; for document/policy/procedure goals (not span extraction or numeric ones) it reads around
+    approved hits (`deep`). Every defect is a `BuildError` whose text is fed back for repair.
     """
     grounded = any(s.archetype in _DATABASE for s in plan.steps)
-    calc, exceptions = needs_calc(plan, goal), bool(_EXCEPTIONS.search(goal))
-    expand = exceptions or bool(_MULTI.search(goal))
+    calc, policy = needs_calc(plan, goal), bool(_EXCEPTIONS.search(goal))
+    exceptions = policy and not any(s.archetype == "HybridTabularRetrieve" for s in plan.steps)
+    expand = policy or bool(_MULTI.search(goal))
     deep = bool(_DEEP.search(goal)) and not _SHALLOW.search(goal)
     inputs = [(_ident(f.name, "input"), f.type, f.description) for f in plan.input_fields]
     steps = [(s.id, {b.field: b.source for b in s.inputs}) for s in plan.steps]

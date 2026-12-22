@@ -12,6 +12,7 @@ from pydantic import BaseModel
 
 from operad.agents.leaves import DecisionBatchScorer, DecisionOut, ScoredBatchOut, ScoredItem
 from operad.agents.patterns import (
+    Audit,
     BestOfN,
     Debate,
     DraftAuditor,
@@ -29,6 +30,7 @@ from operad.agents.patterns import (
 from operad.core import Workflow
 from operad.core.agent import Agent
 from operad.core.llm import LLMResponse
+from operad.core.render import user_message
 from operad.platform import knowledge
 from operad.platform.knowledge import Evidence, KnowledgeExpand, KnowledgeQuery, KnowledgeRead, KnowledgeRetrieve
 from operad.platform.sidecar import Pin
@@ -256,6 +258,8 @@ async def test_verified_synthesizer_patch_agent_round_trip():
         _bind(ctx)
         out = await vs(Draft(text="no cite"))
     assert (draft._calls, patch._calls) == (1, 1) and out.response.text == "no cite [C1]"
+    msg = user_message(draft, Draft(text="t", draft=A(text="d"), audit=Audit(ok=False)))
+    assert msg.index('"text"') < msg.index('"draft"') < msg.index('"audit"')  # patch turn keeps the draft turn's prefix
     assert {n.path: n for n in spec.nodes}["loop.body.auditor"].node_kind == "transform"
 
 
@@ -288,6 +292,10 @@ def test_macro_archetypes_build_round_trip_and_approve():
     frags = Screened(query="q", evidence=ev, scores=[scored(0, "irrelevant", 0.45), scored(1, "irrelevant", 0.6),
                                                      scored(2, "relevant", 0.9), scored(3, "irrelevant", 0.3)])  # fmt: skip
     assert approve(frags).aliases == ["C3"] and approve(frags, docs={"C1": "a", "C2": "a", "C3": "b"}).aliases == ["C2", "C3", "C1"]
+    # one passing document: padded to min_docs with the next document's best hit (C4); min_docs=1 reads it alone
+    one = {"C1": "a", "C2": "a", "C3": "a", "C4": "b"}
+    assert approve(frags, docs=one).aliases == ["C3", "C4", "C2", "C1"]
+    assert approve(frags, docs=one, min_docs=1).aliases == ["C3", "C2", "C1"]
 
 
 def test_search_screen_read_axes_hypers_round_trip():
@@ -307,8 +315,9 @@ async def test_search_screen_read_expand_searches_planned_queries_concurrently(m
     monkeypatch.setenv("KNOWLEDGE_QUERY_URL", URL)
     monkeypatch.setattr(knowledge, "_CLIENTS", {})
 
-    async def plan(self, req):  # blank and duplicate queries drop; the original + 2 are searched
-        return LLMResponse(text=json.dumps({"queries": ["notice period", " ", "q", "termination notice", "extra"]}), model="f")
+    async def plan(self, req):  # blank and duplicate queries drop; <= 3 are searched (lexical first)
+        queries = {"lexical": "q", "conceptual": ["notice period", " ", "q", "termination notice", "extra"]}
+        return LLMResponse(text=json.dumps(queries), model="f")
 
     async def screen(self, x):
         ok = DecisionOut(choice="relevant", confidence=0.9, probabilities={"relevant": 0.9}, entropy=0.0, needs_escalation=False)
@@ -330,4 +339,5 @@ async def test_search_screen_read_expand_searches_planned_queries_concurrently(m
     assert not SearchScreenRead(DB).expand
     deep = Workflow.from_spec(SearchScreenRead(DB, deep=True).to_spec())
     assert deep.deep and isinstance(deep.read, KnowledgeExpand) and isinstance(SearchScreenRead(DB).read, KnowledgeRead)
-    assert deep.approve.by_document and not SearchScreenRead(DB).approve.by_document
+    assert (deep.approve.min_docs, deep.read.max_docs, deep.read.window_chars) == (2, 6, 2400)
+    assert not any(p.endswith("min_docs") for p, _ in SearchScreenRead(DB).named_parameters())  # deep-only knob

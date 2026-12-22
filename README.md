@@ -59,6 +59,9 @@ spec = wf.to_spec()                           # pure JSON, SHA-256 spec_digest
 with cassette_context("audit.jsonl", mode="record_missing"):
     out = await wf(Question(question="Can either party terminate for convenience?"))
 out.response, out.cost_microusd, out.cached_input_tokens, out.citations, out.trace
+print(wf.summary())                           # Markdown table: kinds, models, trainable/pinned counts
+wf.save("audit.json")                         # zero-pickle WorkflowBundle (spec + metadata), atomic
+wf = Workflow.load("audit.json")              # or operad.load(); BuildError("schema_drift") if tampered
 ```
 
 ## Layout

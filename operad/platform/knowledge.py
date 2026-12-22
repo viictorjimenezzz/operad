@@ -609,8 +609,8 @@ class KnowledgeRead(_KnowledgeNode):
 
 
 ELEMENT_MODEL = "uth.src.dbelement.document.element.DocumentElement"
-DOC_CHARS, ELEMENT_CHARS = 6000, 2000  # verbatim budget per expanded document / per element window
-RECORD_CHARS = 200  # element text below this: a record-type source (ticket, issue), read without the element filter
+DOC_CHARS = 6000  # verbatim budget per expanded document
+FEW_ELEMENTS = 2  # a source with this few elements (or under one window of element text) is a record: read unfiltered
 
 
 def source_of(b: VerifiedCitationBinding) -> tuple[str, str] | None:
@@ -631,15 +631,18 @@ class KnowledgeExpand(_KnowledgeNode):
 
     The first `max_docs` distinct source documents of the approved aliases (`source_of`) each get ONE
     focus-ranked `DocumentElement` search (concurrent; pinned, so coalesced and cached by the client); a
-    record-type source with no element text is searched once more without the element filter. Hits bind as
+    record-type source (email, ticket: <= `FEW_ELEMENTS` elements, or less element text than one window) is
+    searched once more without the element filter, so its record-level objects come back whole. Hits bind as
     new `[C#]`s (documents in approval order, elements by search rank); each document returns <= `DOC_CHARS`
-    of windows (its approved aliases first, then elements by rank), emitted in reading order. Approved aliases
-    without a source identity, or beyond `max_docs`, return their plain focused window (as `KnowledgeRead`).
+    of windows of <= `window_chars` (its approved aliases first, then elements by rank), emitted in reading
+    order. Approved aliases without a source identity, or beyond `max_docs`, return their plain focused
+    window (as `KnowledgeRead`).
     """
 
     input, output = ReadRequest, VerbatimSet
     per_doc = hyper(12, (6, 12, 20))
-    max_docs = hyper(3, (1, 2, 3, 5))
+    max_docs = hyper(6, (2, 3, 4, 6, 8))
+    window_chars = hyper(2400, (1200, 2400, 4000))
 
     async def _answer(self, sc: ArtifactSidecar, ticket: BindTicket, x: ReadRequest) -> VerbatimSet:
         cites, db, query = sc._citations, self.database, x.focus or "*"
@@ -653,10 +656,10 @@ class KnowledgeExpand(_KnowledgeNode):
 
         async def read(doc: tuple[str, str]) -> list[KnowledgeObject]:  # pinned: the client shares and caches it
             kw = {"limit": self.per_doc, "publication_id": pin.publication_id, "source": dict(zip(("id_database", "id_datasource"), doc))}
-            hits = await client.search(db, query, model=ELEMENT_MODEL, **kw)
-            if sum(len(o.content) for o in hits.objects) < RECORD_CHARS:
-                hits = await client.search(db, query, **kw)
-            return hits.objects
+            hits = (await client.search(db, query, model=ELEMENT_MODEL, **kw)).objects
+            if len(hits) <= FEW_ELEMENTS or sum(len(o.content) for o in hits) < self.window_chars:
+                hits = (await client.search(db, query, **kw)).objects or hits
+            return hits
 
         found = await asyncio.gather(*(read(d) for d in docs))
         objs = [o for h in found for o in h]
@@ -670,7 +673,7 @@ class KnowledgeExpand(_KnowledgeNode):
             for a in dict.fromkeys([*mine, *ranked]):  # approved first, then by search rank, until the budget is spent
                 if budget <= 0:
                     break
-                kept.append(w := sc.window(a, x.focus, max_chars=min(budget, ELEMENT_CHARS)))
+                kept.append(w := sc.window(a, x.focus, max_chars=min(budget, self.window_chars)))
                 budget -= len(w.text)
             windows += sorted(kept, key=lambda w: _reading_key(reading, w.alias))
         grouped = {a for m in docs.values() for a in m}

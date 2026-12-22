@@ -118,6 +118,17 @@ async def test_record_missing_calls_only_on_miss(tmp_path):
     assert len(calls) == 3
 
 
+def test_cassette_lines_split_on_newline_only_and_later_lines_win(tmp_path):
+    path = tmp_path / "c.jsonl"
+    with cassette_context(path, "record") as session:
+        session.put("a", "llm", {"text": "x\u2028y\x85z"})  # raw Unicode line separators are JSON string data
+        session.put("b", "llm", {"text": "old"})
+    with path.open("a", encoding="utf-8") as fh:  # hand-written, non-canonical key order
+        fh.write('{"response": {"text": "new"}, "kind": "llm", "key": "b"}\n')
+    with cassette_context(path, "replay") as session:
+        assert session.get("a") == {"text": "x\u2028y\x85z"} and session.get("b") == {"text": "new"}
+
+
 async def test_observer_bus_gates_events():
     events: list[dict] = []
     async with run_context() as ctx:
