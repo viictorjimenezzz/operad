@@ -104,6 +104,18 @@ class Leaf(Protocol[In_co, Out_co]):
     async def __call__(self, x: In_co) -> Any: ...  # returns an object with `.response: Out`
 
 
+class Sample(BaseModel):
+    """One dataset row; `id` is the split-integrity and pairing key."""
+
+    model_config = ConfigDict(arbitrary_types_allowed=True, frozen=True)
+
+    id: str
+    input: Any
+    expected: Any = None
+    stratum: str = "all"
+    tags: tuple[str, ...] = ()
+
+
 class EvalContext(BaseModel):
     """Everything a criterion may look at (C4.1)."""
 
@@ -134,6 +146,7 @@ __all__ = [
     "Leaf",
     "NodeKind",
     "Param",
+    "Sample",
     "TextualGradient",
     "TraceFrame",
     "Workflow",

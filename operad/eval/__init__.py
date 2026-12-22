@@ -2,6 +2,6 @@
 
 from __future__ import annotations
 
-from .seam import EvalContext, EvalOutcome
+from .seam import EvalContext, EvalOutcome, Sample
 
-__all__ = ["EvalContext", "EvalOutcome"]
+__all__ = ["EvalContext", "EvalOutcome", "Sample"]
