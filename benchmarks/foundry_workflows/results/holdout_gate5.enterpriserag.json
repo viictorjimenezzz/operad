@@ -1,0 +1,99 @@
+{
+ "suite": "enterpriserag",
+ "teacher": {
+  "n": 60,
+  "mean": 0.6805,
+  "per_stratum": {
+   "basic": 0.8798,
+   "completeness": 0.1389,
+   "conflicting_info": 0.4714,
+   "constrained": 0.7253,
+   "high_level": 0.0,
+   "info_not_found": 1.0,
+   "intra_document_reasoning": 0.7333,
+   "miscellaneous": 0.9167,
+   "project_related": 0.2857,
+   "semantic": 0.6111
+  },
+  "cost_microusd_mean": 7732.8,
+  "latency_p50_ms": 19116,
+  "latency_p95_ms": 34927,
+  "grounding_vetoes": 0,
+  "errors": 0,
+  "model_latency_ms": {
+   "p50": 7155,
+   "p95": 12318
+  }
+ },
+ "candidate": {
+  "n": 60,
+  "mean": 0.6745,
+  "per_stratum": {
+   "basic": 0.8766,
+   "completeness": 0.1667,
+   "conflicting_info": 0.4714,
+   "constrained": 0.7878,
+   "high_level": 0.0,
+   "info_not_found": 1.0,
+   "intra_document_reasoning": 0.6833,
+   "miscellaneous": 1.0,
+   "project_related": 0.2964,
+   "semantic": 0.5711
+  },
+  "cost_microusd_mean": 2817.7,
+  "latency_p50_ms": 3184,
+  "latency_p95_ms": 11412,
+  "grounding_vetoes": 0,
+  "errors": 0,
+  "model_latency_ms": {
+   "p50": 7159,
+   "p95": 16449
+  }
+ },
+ "candidate_values": {
+  "answer.loop.body.writer.config": {
+   "backend": "gateways_ai",
+   "model": "gpt-6-luna",
+   "host": null,
+   "api": "responses",
+   "reasoning_effort": null,
+   "temperature": null,
+   "max_output_tokens": null,
+   "timeout_s": 120.0
+  }
+ },
+ "candidate_vs_teacher": {
+  "mean_delta": -0.006047008547008545,
+  "ci_low": -0.05509722222222222,
+  "ci_high": 0.035527777777777776,
+  "p_ge_zero": 0.431,
+  "n": 60,
+  "verdict": "Yellow"
+ },
+ "cost_cut": 0.6356,
+ "wall_p95_cut": 0.6733,
+ "model_latency_p95_cut": -0.3354,
+ "model_latency_p50_cut": -0.0006,
+ "live_spend": {
+  "teacher": {
+   "microusd": 462958,
+   "new_effects": {
+    "llm": 180,
+    "knowledge_query": 247,
+    "decision": 60
+   },
+   "search_lexical_fallbacks": 0
+  },
+  "candidate": {
+   "microusd": 35545,
+   "new_effects": {
+    "llm": 53
+   },
+   "search_lexical_fallbacks": 0
+  }
+ },
+ "judge_cost_microusd": {
+  "teacher": 10597,
+  "candidate": 9765
+ }
+}

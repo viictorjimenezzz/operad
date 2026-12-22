@@ -1,0 +1,8 @@
+{
+ "t2-ragbench:control_flow:t2conv_1817": {
+  "truth": "control_flow",
+  "repair_verdict": "control_flow",
+  "rationale": "null",
+  "blamer_reached": true
+ }
+}

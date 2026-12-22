@@ -128,6 +128,7 @@ class EvalContext(BaseModel):
     citations: tuple[Any, ...] = ()  # Citation
     cost_microusd: int = 0
     latency_ms: float = 0.0
+    error: str | None = None  # the workflow raised: `trace` holds the frames recorded before it, `predicted` is None
 
 
 class EvalOutcome(BaseModel):

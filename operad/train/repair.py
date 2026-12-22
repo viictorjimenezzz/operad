@@ -1,8 +1,11 @@
 """`repair()`: one failing run -> blame -> patch only the blamed node -> verify + canary gate.
 
-Upstream replay: wrap the call in the engine's `cassette_context(mode="record_missing")` so
-frames upstream of the blamed node replay from the run's cassette at $0 and only the patched
-node onward re-executes live. This module does not depend on cassettes itself.
+Upstream replay: pass `cassette_path` (to `repair` or `fit`) and the whole call runs inside the
+engine's `cassette_context(path, "record_missing")`, so effects upstream of the blamed node replay
+from the run's cassette at $0 and only the patched node onward re-executes live.
+
+`on_event` (Studio hooks) receives small JSON-safe dicts `{"type": "blame" | "proposal" |
+"candidate" | "promoted" | "rejected" | "done", ...}`; `blame()` is the one-shot verdict hook.
 
 Also home of the candidate helpers shared with `fit`: a candidate is an *assignment*
 `{param_path: value}` over a base snapshot of the single live workflow; `load` resets to
@@ -13,19 +16,35 @@ the rule cap always hold), `restore` writes an already-accepted snapshot back di
 from __future__ import annotations
 
 import copy
-from collections.abc import Awaitable, Callable, Sequence
-from dataclasses import dataclass
+from collections.abc import Awaitable, Callable, Collection, Sequence
+from contextlib import AbstractContextManager, nullcontext
+from dataclasses import dataclass, replace
+from pathlib import Path
 from typing import Any
 
 from operad.eval import EvalContext, EvalOutcome, Sample, Scorecard, evaluate
+from operad.eval.evaluate import run_samples, scorecard
 from operad.eval.grounding import GROUNDING_TAGS
 from operad.eval.seam import Leaf, Workflow
 from operad.optim.blamer import Blamer, BlameVerdict
+from operad.optim.gradient import TextualGradient
 from operad.optim.pullback import pullback
 from operad.optim.rewrite import LeakageGuard, PinnedLock, Rewrite, RewriteRejected, apply_rewrite, propose
+from operad.utils.cassette import cassette_context
 
 Assignment = dict[str, Any]
 CriterionFn = Callable[[EvalContext], Awaitable[EvalOutcome]]
+OnEvent = Callable[[dict[str, Any]], None]
+
+
+def cassette(path: str | Path | None) -> AbstractContextManager[Any]:
+    return cassette_context(path, "record_missing") if path else nullcontext()
+
+
+def calibrated(blamer: Blamer, criterion: Any, pass_threshold: float | None) -> Blamer:
+    """`blamer` carrying the run's passing bar: explicit > `criterion.pass_threshold` > the blamer's own."""
+    bar = pass_threshold if pass_threshold is not None else getattr(criterion, "pass_threshold", blamer.pass_threshold)
+    return replace(blamer, pass_threshold=bar)
 
 
 def snapshot(wf: Workflow) -> Assignment:
@@ -53,20 +72,20 @@ def load(wf: Workflow, base: Assignment, assign: Assignment, *, guard: LeakageGu
 
 
 async def scored(
-    wf: Workflow, samples: Sequence[Sample], criterion: CriterionFn, **kw: Any
+    wf: Workflow, samples: Sequence[Sample], criterion: CriterionFn, *, concurrency: int = 8, **kw: Any
 ) -> tuple[Scorecard, dict[str, EvalContext]]:
-    """`evaluate` that also keeps every non-errored run's `EvalContext` (trace, citations, cost)."""
-    ctxs: dict[str, EvalContext] = {}
-
-    async def keep(ctx: EvalContext) -> EvalOutcome:
-        ctxs[ctx.sample_id] = ctx
-        return await criterion(ctx)
-
-    return await evaluate(wf, samples, keep, **kw), ctxs
+    """`evaluate` that also keeps every run's `EvalContext` (trace, citations, cost; a raised run's
+    partial trace with `error` set)."""
+    samples = list(samples)
+    results = await run_samples(wf, samples, criterion, concurrency=concurrency)
+    ctxs = {s.id: c for s, (c, _) in zip(samples, results)}
+    return scorecard(samples, results, **kw), ctxs
 
 
-def grounding_vetoes(sc: Scorecard) -> int:
-    return sum(o.veto and bool(GROUNDING_TAGS.intersection(o.tags)) for o in sc.outcomes.values())
+def grounding_vetoes(sc: Scorecard, ids: Collection[str] | None = None) -> int:
+    return sum(
+        o.veto and bool(GROUNDING_TAGS.intersection(o.tags)) for i, o in sc.outcomes.items() if ids is None or i in ids
+    )
 
 
 def node_views(ctx: EvalContext, node: str) -> list[dict[str, Any]]:
@@ -83,10 +102,41 @@ class RepairReport:
     patched_workflow: Workflow  # the input workflow, patched in place (or rolled back)
     blame: BlameVerdict
     diff: list[Rewrite]  # applied edits; [] on abstention, no viable edit, or rollback
-    before_out: EvalContext | None  # full-context view of the run; None if it raised
+    before_out: EvalContext | None  # full-context view of the run (partial trace + `error` if it raised)
     after_out: EvalContext | None  # None when no patch was tried
     canary_scorecard: Scorecard | None  # canary after the patch; None when not reached
     abstained: bool  # structural verdict (data_gap/control_flow/external_service/no_fault)
+
+
+async def blame(
+    wf: Workflow,
+    output: Any,
+    *,
+    input: Any = None,
+    expected: Any = None,
+    critique: str = "",
+    score: float = 0.0,
+    blamer: Blamer | None = None,
+) -> dict[str, Any]:
+    """Studio hook: `BlameVerdict` dump for one finished `WorkflowOutput` (no re-run).
+
+    `wf` is the hook contract's module (unused: the trace already names every node). `input`
+    defaults to the first frame's input; `score` (default 0.0: failing) and `critique` stand
+    in for a criterion's outcome.
+    """
+    trace = output.trace
+    ctx = EvalContext(
+        sample_id=output.run_id,
+        input=input if input is not None else (trace.frames[0].input_dump if trace.frames else None),
+        predicted=output.response,
+        expected=expected,
+        trace=trace,
+        citations=tuple(output.citations),
+        cost_microusd=output.cost_microusd,
+        latency_ms=output.latency_ms,
+    )
+    outcome = EvalOutcome(score=score, gradient=TextualGradient(message=critique))
+    return (await (blamer or Blamer()).blame(ctx, outcome)).model_dump(mode="json")
 
 
 async def repair(
@@ -99,6 +149,9 @@ async def repair(
     guard: LeakageGuard,
     canary: Sequence[Sample],
     critique: str | None = None,
+    pass_threshold: float | None = None,
+    cassette_path: str | Path | None = None,
+    on_event: OnEvent | None = None,
 ) -> RepairReport:
     """Single-trace surgery: patch only the blamed node, then gate on the sample and the canary.
 
@@ -106,15 +159,22 @@ async def repair(
     grounding veto is added; otherwise (or on any exception) the pre-repair snapshot is restored.
     A NaN canary mean (empty or all-unrated canary) is never promoted. `propose` gets no anchors:
     canary runs are typically val, so passing them would leak val into the rewriter; contrastive
-    anchors come only from train, in `fit`.
+    anchors come only from train, in `fit`. `pass_threshold` resolves as in `calibrated`.
     """
+    emit = on_event or (lambda _: None)
+    with cassette(cassette_path):
+        rep = await _repair(wf, sample, criterion, calibrated(blamer, criterion, pass_threshold), rewriter, guard,
+                            canary, critique, emit)  # fmt: skip
+    emit({"type": "done", "accepted": bool(rep.diff), "abstained": rep.abstained})
+    return rep
+
+
+async def _repair(wf, sample, criterion, blamer, rewriter, guard, canary, critique, emit) -> RepairReport:
     lock, snap = PinnedLock.capture(wf), snapshot(wf)
     sc, ctxs = await scored(wf, [sample], criterion)
-    before, outcome = ctxs.get(sample.id), sc.outcomes[sample.id]
-    if before is None:  # the run raised before producing a trace
-        verdict = BlameVerdict(kind="external_service", rationale=outcome.gradient.message, severity=1.0)
-    else:
-        verdict = await blamer.blame(before, outcome, critique=critique)
+    before, outcome = ctxs[sample.id], sc.outcomes[sample.id]
+    verdict = await blamer.blame(before, outcome, critique=critique)  # a raised run blames from its partial trace
+    emit({"type": "blame", "verdict": verdict.model_dump(mode="json")})
     if verdict.kind != "node":
         return RepairReport(wf, verdict, [], before, None, None, abstained=True)
 
@@ -129,7 +189,8 @@ async def repair(
             try:
                 new = await propose(rewriter, params[path], grad, failures=node_views(before, node), anchors=[], path=path)
                 diff.append(apply_rewrite(wf, path, new, guard=guard, lock=lock))
-            except RewriteRejected:  # non-textual kind, or leaking / over-long proposal
+                emit({"type": "proposal", "path": path})
+            except RewriteRejected:  # non-rewritable kind, or leaking / over-long / invalid proposal
                 continue
         if not diff:
             return RepairReport(wf, verdict, [], before, None, None, abstained=False)
@@ -139,10 +200,12 @@ async def repair(
         can_sc = await evaluate(wf, canary, criterion) if improved else None
         # NaN-safe: an empty / all-unrated canary has a NaN mean, which fails `>=` and is rejected.
         accepted = improved and can_sc.mean >= base_sc.mean and grounding_vetoes(can_sc) <= grounding_vetoes(base_sc)
+        emit({"type": "promoted" if accepted else "rejected", "paths": [d.path for d in diff], "improved": improved,
+              "canary_mean": None if can_sc is None else can_sc.mean})  # fmt: skip
         return RepairReport(wf, verdict, diff if accepted else [], before, after_ctxs.get(sample.id), can_sc, abstained=False)
     finally:
         if not accepted:
             restore(wf, snap)
 
 
-__all__ = ["RepairReport", "repair"]
+__all__ = ["RepairReport", "blame", "repair"]

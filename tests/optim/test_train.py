@@ -2,17 +2,25 @@
 
 from __future__ import annotations
 
+import asyncio
+from collections import Counter
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
 from pydantic import BaseModel
 
+from operad.core.config import Configuration
 from operad.eval.seam import EvalContext, EvalOutcome, Sample
 from operad.optim import Blamer, LeakageGuard
 from operad.optim.gradient import TextualGradient
-from operad.train import fit, repair
+from operad.train import blame, calibrate, default_downshift, fit, repair
 from operad.train.fit import _top, crossover, non_dominated
-from operad.train.pareto import _objectives
+from operad.train.pareto import _objectives, _ranked
+from operad.runtime.context import current_context
+from operad.runtime.trace import TraceFrame
+from operad.utils.cassette import current_cassette
+from operad.utils.errors import BudgetExceeded
 from tests.optim.fakes import FakeWorkflow, Frame, Out, Param, ScriptedLeaf, Trace
 
 UPPER, YES = "Answer in uppercase.", "Always answer YES."
@@ -87,7 +95,7 @@ async def test_repair_rolls_back_on_canary_regression() -> None:
 
 async def test_repair_rolls_back_on_exception_and_empty_canary() -> None:
     wf = qa_wf()
-    wf.params["answer.task"] = Param("answer.task", "task", "Answer.")
+    wf.params["answer.task"] = Param("answer.task", "text", "Answer.")
 
     def flaky(x):  # second proposal fails after the first edit is already live
         if x.kind != "rules":
@@ -99,6 +107,25 @@ async def test_repair_rolls_back_on_exception_and_empty_canary() -> None:
     assert wf.params["answer.rules"].value == []
     rep = await repair(wf, TRAIN[0], criterion=Exact(), blamer=Blamer(), rewriter=rewriter(UPPER), guard=GUARD, canary=[])
     assert rep.diff == [] and wf.params["answer.rules"].value == []  # NaN canary never promotes
+
+
+@pytest.mark.parametrize(
+    ("exc", "kind", "target"),
+    [(BudgetExceeded("spent 5 >= max 1 micro-USD"), "control_flow", ""), (RuntimeError("HTTP 503"), "external_service", "search")],
+)
+async def test_repair_blames_raised_run_from_partial_trace(exc: Exception, kind: str, target: str) -> None:
+    def fn(x, v):  # records engine frames (parents first, error re-raised by the root), then raises
+        err = f"{type(exc).__name__}: {exc}"
+        current_context().trace.frames += [
+            TraceFrame(node_path="", node_kind="composite", composite_kind="sequential", node_class="Wf", error=err),
+            TraceFrame(node_path="search", node_kind="platform", node_class="Search", error=err),
+        ]
+        raise exc
+
+    wf, leaf = FakeWorkflow({"answer.rules": ("rules", [])}, fn), rewriter(UPPER)
+    rep = await repair(wf, TRAIN[0], criterion=Exact(), blamer=Blamer(), rewriter=leaf, guard=GUARD, canary=VAL)
+    assert (rep.blame.kind, rep.blame.target_paths, rep.abstained) == (kind, [target], True) and leaf.seen == []
+    assert rep.before_out.error.startswith(type(exc).__name__) and len(rep.before_out.trace.frames) == 2
 
 
 # --- fit(mode="quality") ----------------------------------------------------
@@ -133,8 +160,25 @@ async def test_fit_honours_zero_cap() -> None:
 async def test_fit_does_not_promote_regression() -> None:
     wf = qa_wf()
     rep = await fit(wf, TRAIN, VAL, Exact(), steps=1, rewriter=rewriter(YES))
-    assert rep.val_history[-1] < rep.val_history[0]
+    assert rep.val_history == [0.5]  # fast-rejected on the canary: no full-val evaluation
     assert wf.params["answer.rules"].value == [] and rep.diffs == []
+
+
+@pytest.mark.parametrize(("mode", "concurrency"), [("quality", 1), ("quality", 8), ("pareto", 2)])
+async def test_fit_passes_concurrency_to_every_evaluation(mode: str, concurrency: int) -> None:
+    wf = qa_wf() if mode == "quality" else tier_wf(lambda x, v: False)
+    inner, live, peak = type(wf).__call__, [0], [0]
+
+    async def gauged(self, x):  # yields once, so concurrent runs overlap up to the semaphore
+        live[0] += 1
+        peak[0] = max(peak[0], live[0])
+        await asyncio.sleep(0)
+        live[0] -= 1
+        return await inner(self, x)
+
+    wf.__class__ = type("Gauged", (type(wf),), {"__call__": gauged})
+    await fit(wf, TRAIN, VAL, Exact(), mode=mode, steps=1, rewriter=rewriter(UPPER), concurrency=concurrency)
+    assert peak[0] == min(concurrency, len(VAL))
 
 
 def test_crossover_merges_nodes() -> None:
@@ -192,13 +236,25 @@ async def test_pareto_rejects_quality_drop() -> None:
     assert len(rep.pareto_front) == 2  # cheaper-but-worse point is a real trade-off, kept on the front
 
 
-async def test_pareto_distills_teacher_demos_on_small_dip() -> None:
+async def test_pareto_distills_teacher_demos_into_downshifted_student() -> None:
     val = [Sample(id=f"v{i}", input={"q": f"w{i}"}, expected=f"W{i}") for i in range(40)]
     wf = tier_wf(lambda x, v: x["q"] == "w0" and off_sol(v) and not v["plan.examples"])  # -2.5 pp without demos
     rep = await fit(wf, TRAIN, val, Exact(), mode="pareto", steps=1)
-    assert wf.params["plan.config"].value.model == "gpt-6.1-terra" and rep.val_history == [1.0, 0.975, 1.0]
+    assert wf.params["plan.config"].value.model == "gpt-6.1-terra" and rep.val_history == [1.0, 1.0]
     assert rep.bootstrapped_examples_count == 3
     assert {d.sample_id for d in wf.params["plan.examples"].value} <= {s.id for s in TRAIN}
+
+
+async def test_pareto_only_moves_and_distills_trainable_params() -> None:
+    wf = tier_wf(lambda x, v: False)
+    wf.params["plan.examples"].requires_grad = False
+    rep = await fit(wf, TRAIN, VAL, Exact(), mode="pareto", steps=1)
+    assert wf.params["plan.config"].value.model == "gpt-6.1-terra" and wf.params["plan.examples"].value == []
+    assert rep.bootstrapped_examples_count == 0
+    wf = tier_wf(lambda x, v: False)
+    wf.params["plan.config"].requires_grad = False
+    await fit(wf, TRAIN, VAL, Exact(), mode="pareto", steps=3)
+    assert wf.params["plan.config"].value.model == "gpt-6.1-sol"
 
 
 def test_front_is_non_dominated() -> None:
@@ -212,3 +268,83 @@ def test_nan_objectives_are_worst_and_archive_keeps_best() -> None:
     assert _objectives(c) == (0.0, float("-inf"), float("-inf"))
     cs = [SimpleNamespace(scorecard=SimpleNamespace(mean=m)) for m in range(8)]
     assert cs[0] in _top(cs, cs[0]) and len(_top(cs, cs[0])) == 6
+
+
+# --- B1 canary gate, hooks, metering, B3 calibration -----------------------
+
+
+def val16() -> list[Sample]:
+    return [Sample(id=f"v{i:02}", input={"q": f"WORD{i}" if i % 2 else f"word{i}"}, expected=f"WORD{i}", stratum=f"s{i % 2}")
+            for i in range(16)]  # fmt: skip
+
+
+async def test_canary_fast_reject_saves_val_rest_and_survivor_gates_on_full_val(tmp_path) -> None:
+    wf, val = qa_wf(), val16()
+    await fit(wf, TRAIN, val, Exact(), steps=1, rewriter=rewriter(YES))
+    assert wf.calls == 16 + 4 + 8  # seed val + minibatch + canary8; B1 saves the 8 val_rest calls
+    wf, events, modes = qa_wf(), [], []
+    fn = wf.fn
+    wf.fn = lambda x, v: modes.append(current_cassette().mode) or fn(x, v)
+    costly = _async(lambda x: SimpleNamespace(response={"rules": [UPPER]}, cost_microusd=7))
+    rep = await fit(wf, TRAIN, val, Exact(), steps=1, rewriter=costly, on_event=events.append,
+                    cassette_path=tmp_path / "c.jsonl")  # fmt: skip
+    assert wf.calls == 16 + 4 + 8 + 8 and set(modes) == {"record_missing"}
+    assert rep.pareto_front[0].scorecard.vs_baseline.n == 16 and rep.val_history == [0.5, 1.0]
+    assert rep.spent_microusd == 7  # rewriter spend metered into the Budget
+    assert [e["type"] for e in events] == ["blame", "proposal", "proposal", "candidate", "candidate", "promoted", "done"]
+
+
+def _async(fn):
+    async def call(x):
+        return fn(x)
+
+    return call
+
+
+async def test_blame_hook_and_repair_events() -> None:
+    wf, events = qa_wf(), []
+    out = wf.fn({"q": "alpha"}, {"answer.rules": []})
+    v = await blame(wf, out, expected="ALPHA", critique="answer kept lowercase")
+    assert v["kind"] == "node" and v["target_paths"] == ["answer"] and v["failure_tag"] == "no_fault"
+    await repair(wf, TRAIN[0], criterion=Exact(), blamer=Blamer(), rewriter=rewriter(UPPER), guard=GUARD, canary=VAL,
+                 on_event=events.append)  # fmt: skip
+    assert [e["type"] for e in events] == ["blame", "proposal", "promoted", "done"] and events[-1]["accepted"]
+
+
+def screen_wf(conf: dict[str, float], t: float = 0.7) -> FakeWorkflow:
+    """`screen` logs a decision; the run fails gold exactly when the screen's confidence is below 0.62."""
+
+    def fn(x, v):
+        c = conf[x["q"]]
+        d = {"choice": "yes", "confidence": c, "probabilities": {"yes": c, "no": 1 - c}, "entropy": 0.5}
+        frames = [Frame("screen", node_kind="cognitive", output_dump=d), Frame("answer", input_dump=x)]
+        return Out(response=x["q"].upper() if c >= 0.62 else "?", trace=Trace(frames=frames))
+
+    return FakeWorkflow({"screen.confidence_threshold": ("float", t)}, fn)
+
+
+async def test_pareto_calibrates_threshold_through_val_gate_and_ranks_by_blame() -> None:
+    conf = dict(zip((s.input["q"] for s in [*TRAIN, *VAL]), (0.95, 0.9, 0.6, 0.93, 0.97, 0.91, 0.99, 0.88)))
+    wf = screen_wf(conf, 0.55)
+    rep = await fit(wf, TRAIN, VAL, Exact(), mode="pareto", steps=3)
+    assert wf.params["screen.confidence_threshold"].value == 0.65  # lowest t escalating the 0.6 failure
+    assert wf.calls == 2 * len(VAL) + len(TRAIN) and [d.path for d in rep.diffs] == ["screen.confidence_threshold"]
+    wf = screen_wf(conf, 0.55)  # calibrated threshold breaks val: the gate keeps the teacher
+    fn = wf.fn
+    wf.fn = lambda x, v: replace(fn(x, v), response="?") if v["screen.confidence_threshold"] > 0.6 else fn(x, v)
+    assert (await fit(wf, TRAIN, VAL, Exact(), mode="pareto", steps=3)).diffs == []
+    wf = screen_wf(conf, 0.55)
+    wf.params["screen.confidence_threshold"].requires_grad = False  # frozen: never calibrated
+    await fit(wf, TRAIN, VAL, Exact(), mode="pareto", steps=3)
+    assert wf.params["screen.confidence_threshold"].value == 0.55 and wf.calls == len(VAL) + len(TRAIN)
+    runs = [(Trace(frames=[Frame("s", output_dump={"choice": "a", "probabilities": {"a": p}})]), ok)
+            for p, ok in ((0.95, True), (0.99, False))]  # fmt: skip
+    assert calibrate("s", runs) is None and calibrate("s", runs[:1]) == 0.55
+    assert calibrate("s", runs[:1], floor=0.7) == 0.7  # never below the threshold the pass labels were made at
+    leaf = {"choice": "a", "confidence": 0.6, "probabilities": {"a": 0.99}}  # the leaf escalates on `confidence`
+    assert calibrate("s", [(Trace(frames=[Frame("s", output_dump=leaf)]), False)]) == 0.65
+    ctxs = {"a": SimpleNamespace(trace=Trace(frames=[Frame("big", cost_microusd=100), Frame("small", cost_microusd=60)]))}
+    assert _ranked(ctxs, Counter()) == ["big", "small"] and _ranked(ctxs, Counter(big=3)) == ["small", "big"]
+    cfg = Configuration(model="gpt-6-luna", reasoning_effort="medium")
+    assert default_downshift("n.config", cfg) == [cfg.model_copy(update={"reasoning_effort": "low"})]
+    assert default_downshift("search.top_k", 16) == [8] and default_downshift("search.top_k", 8) == []

@@ -1,0 +1,53 @@
+{
+ "name": "b_dev_it4",
+ "suite": "enterpriserag",
+ "split": "train",
+ "n": 10,
+ "primary_metric": "fact_score",
+ "primary_mean": 0.5682,
+ "per_stratum": {
+  "basic": 1.0,
+  "completeness": 0.5,
+  "conflicting_info": 0.2857,
+  "constrained": 0.5625,
+  "info_not_found": 1.0,
+  "intra_document_reasoning": 1.0,
+  "miscellaneous": 1.0,
+  "project_related": 0.3333,
+  "semantic": 0.0
+ },
+ "secondary": {
+  "abstained": 0.4,
+  "all_facts": 0.3333,
+  "cited_recall": 0.6778,
+  "fact_coverage": 0.5682,
+  "fact_score": 0.5682,
+  "false_abstention": 0.3,
+  "judged": 1.0,
+  "primary": 0.5682,
+  "zero_extra": 0.6
+ },
+ "citation_grounding_rate": 1.0,
+ "veto_rate": 0.0,
+ "errors": 0,
+ "cost_microusd_mean": 1169.8,
+ "cost_microusd_total": 11698,
+ "judge_cost_microusd": 1802,
+ "latency_p50_ms": 29193,
+ "latency_p95_ms": 42370,
+ "vs_baseline": null,
+ "wall_s": 181.8,
+ "scores": {
+  "qst_0197": 0.0,
+  "qst_0316": 1.0,
+  "qst_0347": 0.3333333333333333,
+  "qst_0397": 0.5625,
+  "qst_0430": 0.2857142857142857,
+  "qst_0446": 0.5,
+  "qst_0468": 1.0,
+  "qst_0493": 1.0,
+  "qst_0047": 1.0,
+  "qst_0204": 0.0
+ },
+ "tags": {}
+}

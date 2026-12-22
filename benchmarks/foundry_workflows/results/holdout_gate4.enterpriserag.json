@@ -1,0 +1,84 @@
+{
+ "suite": "enterpriserag",
+ "n": 60,
+ "seed": {
+  "n": 60,
+  "mean": 0.6439,
+  "per_stratum": {
+   "basic": 0.7528,
+   "completeness": 0.2778,
+   "conflicting_info": 0.4714,
+   "constrained": 0.6587,
+   "high_level": 0.0,
+   "info_not_found": 1.0,
+   "intra_document_reasoning": 0.6833,
+   "miscellaneous": 1.0,
+   "project_related": 0.3055,
+   "semantic": 0.6311
+  },
+  "cost_microusd_mean": 1048.7,
+  "latency_p50_ms": 28813,
+  "latency_p95_ms": 43453,
+  "grounding_vetoes": 0,
+  "errors": 0
+ },
+ "fit_quality": {
+  "n": 60,
+  "mean": 0.6439,
+  "per_stratum": {
+   "basic": 0.7528,
+   "completeness": 0.2778,
+   "conflicting_info": 0.4714,
+   "constrained": 0.6587,
+   "high_level": 0.0,
+   "info_not_found": 1.0,
+   "intra_document_reasoning": 0.6833,
+   "miscellaneous": 1.0,
+   "project_related": 0.3055,
+   "semantic": 0.6311
+  },
+  "cost_microusd_mean": 1048.7,
+  "latency_p50_ms": 14,
+  "latency_p95_ms": 63,
+  "grounding_vetoes": 0,
+  "errors": 0
+ },
+ "fit_vs_seed": {
+  "mean_delta": 0.0,
+  "ci_low": 0.0,
+  "ci_high": 0.0,
+  "p_ge_zero": 0.5,
+  "n": 60,
+  "verdict": "Yellow"
+ },
+ "live_spend": {
+  "seed": {
+   "microusd": 62922,
+   "new_effects": {
+    "llm": 180,
+    "knowledge_query": 435,
+    "decision": 69
+   },
+   "search_lexical_fallbacks": 0
+  },
+  "fit": {
+   "microusd": 0,
+   "new_effects": {},
+   "search_lexical_fallbacks": 0
+  }
+ },
+ "judge_cost_microusd": {
+  "seed": 10763,
+  "fit": 0
+ },
+ "model_latency_ms": {
+  "seed": {
+   "p50": 7725,
+   "p95": 11503
+  },
+  "fit": {
+   "p50": 7725,
+   "p95": 11503
+  }
+ }
+}

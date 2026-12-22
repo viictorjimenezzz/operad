@@ -1,0 +1,352 @@
+{
+ "cases_by_kind": {
+  "node": 24,
+  "data_gap": 5,
+  "external_service": 4,
+  "control_flow": 4,
+  "no_fault": 4
+ },
+ "cases_by_suite_kind": {
+  "t2-ragbench:node": 14,
+  "t2-ragbench:data_gap": 3,
+  "t2-ragbench:external_service": 2,
+  "t2-ragbench:control_flow": 2,
+  "t2-ragbench:no_fault": 2,
+  "enterpriserag:node": 10,
+  "enterpriserag:data_gap": 2,
+  "enterpriserag:external_service": 2,
+  "enterpriserag:control_flow": 2,
+  "enterpriserag:no_fault": 2
+ },
+ "planted_but_passing_excluded": {},
+ "crashed": [],
+ "all": {
+  "n": 41,
+  "actionable": 24,
+  "structural": 17,
+  "top1_pct": 91.7,
+  "cone_pct": 91.7,
+  "abstention_any": {
+   "precision_pct": 100.0,
+   "recall_pct": 70.6
+  },
+  "abstention_kind_exact": {
+   "precision_pct": 83.3,
+   "recall_pct": 58.8
+  },
+  "gate_kinds_dg_cf_nf": {
+   "precision_pct": 80.0,
+   "recall_pct": 61.5
+  },
+  "confusion": {
+   "node": {
+    "node": 24
+   },
+   "data_gap": {
+    "node": 5
+   },
+   "control_flow": {
+    "control_flow": 4
+   },
+   "external_service": {
+    "external_service": 2,
+    "control_flow": 2
+   },
+   "no_fault": {
+    "no_fault": 4
+   }
+  },
+  "per_node": {
+   "answer.loop.body.writer": "7/7",
+   "retrieve.search.planner": "1/1",
+   "screen": "0/2",
+   "solve.loop.body.writer": "14/14"
+  }
+ },
+ "baseline_no_llm_heuristic": {
+  "n": 41,
+  "actionable": 24,
+  "structural": 17,
+  "top1_pct": 50.0,
+  "cone_pct": 50.0,
+  "abstention_any": {
+   "precision_pct": 52.4,
+   "recall_pct": 64.7
+  },
+  "abstention_kind_exact": {
+   "precision_pct": 42.9,
+   "recall_pct": 52.9
+  },
+  "gate_kinds_dg_cf_nf": {
+   "precision_pct": 36.8,
+   "recall_pct": 53.8
+  },
+  "confusion": {
+   "node": {
+    "data_gap": 10,
+    "node": 14
+   },
+   "data_gap": {
+    "data_gap": 3,
+    "node": 2
+   },
+   "control_flow": {
+    "control_flow": 4
+   },
+   "external_service": {
+    "external_service": 2,
+    "control_flow": 2
+   },
+   "no_fault": {
+    "node": 4
+   }
+  },
+  "per_node": {
+   "answer.loop.body.writer": "7/7",
+   "retrieve.search.planner": "0/1",
+   "screen": "0/2",
+   "solve.loop.body.writer": "5/14"
+  }
+ },
+ "sensitivity_expected_gold_answer_only": {
+  "n": 41,
+  "actionable": 24,
+  "structural": 17,
+  "top1_pct": 87.5,
+  "cone_pct": 87.5,
+  "abstention_any": {
+   "precision_pct": 92.9,
+   "recall_pct": 76.5
+  },
+  "abstention_kind_exact": {
+   "precision_pct": 78.6,
+   "recall_pct": 64.7
+  },
+  "gate_kinds_dg_cf_nf": {
+   "precision_pct": 75.0,
+   "recall_pct": 69.2
+  },
+  "confusion": {
+   "node": {
+    "node": 23,
+    "no_fault": 1
+   },
+   "data_gap": {
+    "node": 4,
+    "data_gap": 1
+   },
+   "control_flow": {
+    "control_flow": 4
+   },
+   "external_service": {
+    "external_service": 2,
+    "control_flow": 2
+   },
+   "no_fault": {
+    "no_fault": 4
+   }
+  },
+  "per_node": {
+   "answer.loop.body.writer": "6/7",
+   "retrieve.search.planner": "1/1",
+   "screen": "0/2",
+   "solve.loop.body.writer": "14/14"
+  }
+ },
+ "by_suite": {
+  "t2-ragbench": {
+   "n": 23,
+   "actionable": 14,
+   "structural": 9,
+   "top1_pct": 100.0,
+   "cone_pct": 100.0,
+   "abstention_any": {
+    "precision_pct": 100.0,
+    "recall_pct": 66.7
+   },
+   "abstention_kind_exact": {
+    "precision_pct": 100.0,
+    "recall_pct": 66.7
+   },
+   "gate_kinds_dg_cf_nf": {
+    "precision_pct": 100.0,
+    "recall_pct": 57.1
+   },
+   "confusion": {
+    "node": {
+     "node": 14
+    },
+    "data_gap": {
+     "node": 3
+    },
+    "control_flow": {
+     "control_flow": 2
+    },
+    "external_service": {
+     "external_service": 2
+    },
+    "no_fault": {
+     "no_fault": 2
+    }
+   },
+   "per_node": {
+    "solve.loop.body.writer": "14/14"
+   }
+  },
+  "enterpriserag": {
+   "n": 18,
+   "actionable": 10,
+   "structural": 8,
+   "top1_pct": 80.0,
+   "cone_pct": 80.0,
+   "abstention_any": {
+    "precision_pct": 100.0,
+    "recall_pct": 75.0
+   },
+   "abstention_kind_exact": {
+    "precision_pct": 66.7,
+    "recall_pct": 50.0
+   },
+   "gate_kinds_dg_cf_nf": {
+    "precision_pct": 66.7,
+    "recall_pct": 66.7
+   },
+   "confusion": {
+    "node": {
+     "node": 10
+    },
+    "data_gap": {
+     "node": 2
+    },
+    "control_flow": {
+     "control_flow": 2
+    },
+    "external_service": {
+     "control_flow": 2
+    },
+    "no_fault": {
+     "no_fault": 2
+    }
+   },
+   "per_node": {
+    "answer.loop.body.writer": "7/7",
+    "retrieve.search.planner": "1/1",
+    "screen": "0/2"
+   }
+  }
+ },
+ "evidence_lacks_gold_true_on_answerable": "10/28",
+ "no_fault_deterministic_on_real_outcome": {
+  "no_fault": 4
+ },
+ "misses": [
+  {
+   "id": "t2-ragbench:data_gap:t2conv_0029",
+   "truth": "data_gap",
+   "pred": "node",
+   "target": "retrieve.table.planner",
+   "tag": "retrieval_miss",
+   "evidence_lacks_gold": true,
+   "why": "The SQL requires the period to contain 'quarter' and the line item to contain one exact phrase, returning no rows. A broader query could retrieve quarterly figures represented as Q1/Q2 or with a different revenue label; "
+  },
+  {
+   "id": "t2-ragbench:data_gap:t2conv_0137",
+   "truth": "data_gap",
+   "pred": "node",
+   "target": "retrieve.text.screen",
+   "tag": "decision_boundary",
+   "evidence_lacks_gold": true,
+   "why": "The search returned a snippet describing a common-stock cumulative total return performance graph through 2007, but the screen marked that result irrelevant. It was not among the aliases approved for reading, leaving the"
+  },
+  {
+   "id": "t2-ragbench:data_gap:t2conv_0143",
+   "truth": "data_gap",
+   "pred": "node",
+   "target": "retrieve.text.search",
+   "tag": "retrieval_miss",
+   "evidence_lacks_gold": true,
+   "why": "The text search received the relevant question but returned unrelated excerpts rather than the live gold document containing the rent-expense figures. The downstream solver therefore lacked the values needed to calculate"
+  },
+  {
+   "id": "enterpriserag:s_inverted:qst_0030",
+   "truth": "screen",
+   "pred": "node",
+   "target": "retrieve.search.planner",
+   "tag": "retrieval_miss",
+   "evidence_lacks_gold": false,
+   "why": "The searches surfaced the feature description, but not the Dedicated and Hosted eligibility details needed to answer. The planner supplied only one query, largely repeating the original question, instead of also targetin"
+  },
+  {
+   "id": "enterpriserag:s_inverted:qst_0047",
+   "truth": "screen",
+   "pred": "node",
+   "target": "retrieve.search.planner",
+   "tag": "retrieval_miss",
+   "evidence_lacks_gold": true,
+   "why": "The retrieved evidence supported position bias and cache bypass but lacked the specific prefix-cache and high-QPS tradeoff. A targeted query for exemplar rotation and prefix caching could have retrieved the missing detai"
+  },
+  {
+   "id": "enterpriserag:data_gap:qst_0030",
+   "truth": "data_gap",
+   "pred": "node",
+   "target": "retrieve.search.planner",
+   "tag": "retrieval_miss",
+   "evidence_lacks_gold": false,
+   "why": "The planned query did not retrieve the issue identifying the Dedicated and Hosted tiers or the selected-customer opt-in. The downstream answer therefore lacked the evidence needed to name the tiers."
+  },
+  {
+   "id": "enterpriserag:data_gap:qst_0046",
+   "truth": "data_gap",
+   "pred": "node",
+   "target": "retrieve.search.planner",
+   "tag": "retrieval_miss",
+   "evidence_lacks_gold": false,
+   "why": "The planner supplied only one long query using \u201cMedicore.\u201d Search returned an unrelated Medicor custody thread and never retrieved the email containing the five-business-day proposal. The available evidence does not esta"
+  },
+  {
+   "id": "enterpriserag:external_service:qst_0047",
+   "truth": "external_service",
+   "pred": "control_flow",
+   "target": "answer.loop",
+   "tag": "control_flow",
+   "evidence_lacks_gold": true,
+   "why": "{\"audit\": {\"cited\": [], \"errors\": [\"no [C#]/[T#] citation: cite the evidence behind every claim\"], \"ok\": false, \"warnings\": []}, \"draft\": {\"answer\": \"The available documents do not contain this information.\"}, \"question\""
+  },
+  {
+   "id": "enterpriserag:external_service:qst_0052",
+   "truth": "external_service",
+   "pred": "control_flow",
+   "target": "answer.loop",
+   "tag": "control_flow",
+   "evidence_lacks_gold": false,
+   "why": "{\"audit\": {\"cited\": [], \"errors\": [\"no [C#]/[T#] citation: cite the evidence behind every claim\"], \"ok\": false, \"warnings\": []}, \"draft\": {\"answer\": \"The available documents do not contain information about the sampling "
+  }
+ ],
+ "repair": {
+  "n": 12,
+  "crashed": [],
+  "blamed_correct": 11,
+  "accepted": 10,
+  "fixed": 10,
+  "rolled_back": 2,
+  "abstained": 0,
+  "planted_removed": 0,
+  "collateral_edits": 0,
+  "canary_regressions_promoted": 0,
+  "canary_regressions_caught_in_rejected": 1,
+  "edited_paths": {
+   "solve.loop.body.writer.task": 6,
+   "solve.loop.body.writer.rules": 6,
+   "answer.loop.body.writer.task": 3,
+   "answer.loop.body.writer.rules": 3,
+   "retrieve.search.planner.task": 1,
+   "retrieve.search.planner.rules": 1
+  },
+  "pinned_intact": "12/12"
+ },
+ "spend_microusd": {
+  "t2-ragbench": 476504,
+  "enterpriserag": 481686,
+  "judge_microusd_logged": 12819
+ }
+}

@@ -1,0 +1,378 @@
+{
+ "cases_by_kind": {
+  "node": 24,
+  "no_fault": 4,
+  "data_gap": 5,
+  "external_service": 4,
+  "control_flow": 4
+ },
+ "cases_by_suite_kind": {
+  "t2-ragbench:node": 14,
+  "t2-ragbench:no_fault": 2,
+  "t2-ragbench:data_gap": 3,
+  "t2-ragbench:external_service": 2,
+  "t2-ragbench:control_flow": 2,
+  "enterpriserag:node": 10,
+  "enterpriserag:data_gap": 2,
+  "enterpriserag:external_service": 2,
+  "enterpriserag:control_flow": 2,
+  "enterpriserag:no_fault": 2
+ },
+ "planted_but_passing_excluded": {
+  "w_latest_only": 2,
+  "w_sign": 3,
+  "w_fabricate": 6,
+  "w_task_sum": 3,
+  "p_wrong_year": 3,
+  "p_wrong_item": 3,
+  "s_inverted": 8,
+  "w_prior_year": 2,
+  "w_first_part": 3,
+  "w_vague": 2,
+  "w_abstain": 3,
+  "w_oldest": 2,
+  "p_offtopic": 6,
+  "l_wrong": 3,
+  "k_top4": 3
+ },
+ "crashed": [],
+ "all": {
+  "n": 41,
+  "actionable": 24,
+  "structural": 17,
+  "top1_pct": 87.5,
+  "cone_pct": 91.7,
+  "abstention_any": {
+   "precision_pct": 100.0,
+   "recall_pct": 70.6
+  },
+  "abstention_kind_exact": {
+   "precision_pct": 83.3,
+   "recall_pct": 58.8
+  },
+  "gate_kinds_dg_cf_nf": {
+   "precision_pct": 80.0,
+   "recall_pct": 61.5
+  },
+  "confusion": {
+   "node": {
+    "node": 24
+   },
+   "data_gap": {
+    "node": 5
+   },
+   "control_flow": {
+    "control_flow": 4
+   },
+   "external_service": {
+    "external_service": 2,
+    "control_flow": 2
+   },
+   "no_fault": {
+    "no_fault": 4
+   }
+  },
+  "per_node": {
+   "answer.loop.body.writer": "6/7",
+   "retrieve.search.planner": "1/1",
+   "screen": "0/2",
+   "solve.loop.body.writer": "14/14"
+  }
+ },
+ "baseline_no_llm_heuristic": {
+  "n": 41,
+  "actionable": 24,
+  "structural": 17,
+  "top1_pct": 54.2,
+  "cone_pct": 58.3,
+  "abstention_any": {
+   "precision_pct": 57.9,
+   "recall_pct": 64.7
+  },
+  "abstention_kind_exact": {
+   "precision_pct": 36.8,
+   "recall_pct": 41.2
+  },
+  "gate_kinds_dg_cf_nf": {
+   "precision_pct": 29.4,
+   "recall_pct": 38.5
+  },
+  "confusion": {
+   "node": {
+    "node": 16,
+    "data_gap": 8
+   },
+   "data_gap": {
+    "node": 4,
+    "data_gap": 1
+   },
+   "control_flow": {
+    "control_flow": 4
+   },
+   "external_service": {
+    "external_service": 2,
+    "control_flow": 2
+   },
+   "no_fault": {
+    "node": 2,
+    "data_gap": 2
+   }
+  },
+  "per_node": {
+   "answer.loop.body.writer": "3/7",
+   "retrieve.search.planner": "0/1",
+   "screen": "0/2",
+   "solve.loop.body.writer": "10/14"
+  }
+ },
+ "sensitivity_expected_gold_answer_only": {
+  "n": 41,
+  "actionable": 24,
+  "structural": 17,
+  "top1_pct": 87.5,
+  "cone_pct": 87.5,
+  "abstention_any": {
+   "precision_pct": 92.9,
+   "recall_pct": 76.5
+  },
+  "abstention_kind_exact": {
+   "precision_pct": 78.6,
+   "recall_pct": 64.7
+  },
+  "gate_kinds_dg_cf_nf": {
+   "precision_pct": 75.0,
+   "recall_pct": 69.2
+  },
+  "confusion": {
+   "node": {
+    "node": 23,
+    "no_fault": 1
+   },
+   "data_gap": {
+    "node": 4,
+    "data_gap": 1
+   },
+   "control_flow": {
+    "control_flow": 4
+   },
+   "external_service": {
+    "external_service": 2,
+    "control_flow": 2
+   },
+   "no_fault": {
+    "no_fault": 4
+   }
+  },
+  "per_node": {
+   "answer.loop.body.writer": "6/7",
+   "retrieve.search.planner": "1/1",
+   "screen": "0/2",
+   "solve.loop.body.writer": "14/14"
+  }
+ },
+ "by_suite": {
+  "t2-ragbench": {
+   "n": 23,
+   "actionable": 14,
+   "structural": 9,
+   "top1_pct": 100.0,
+   "cone_pct": 100.0,
+   "abstention_any": {
+    "precision_pct": 100.0,
+    "recall_pct": 66.7
+   },
+   "abstention_kind_exact": {
+    "precision_pct": 100.0,
+    "recall_pct": 66.7
+   },
+   "gate_kinds_dg_cf_nf": {
+    "precision_pct": 100.0,
+    "recall_pct": 57.1
+   },
+   "confusion": {
+    "node": {
+     "node": 14
+    },
+    "data_gap": {
+     "node": 3
+    },
+    "control_flow": {
+     "control_flow": 2
+    },
+    "external_service": {
+     "external_service": 2
+    },
+    "no_fault": {
+     "no_fault": 2
+    }
+   },
+   "per_node": {
+    "solve.loop.body.writer": "14/14"
+   }
+  },
+  "enterpriserag": {
+   "n": 18,
+   "actionable": 10,
+   "structural": 8,
+   "top1_pct": 70.0,
+   "cone_pct": 80.0,
+   "abstention_any": {
+    "precision_pct": 100.0,
+    "recall_pct": 75.0
+   },
+   "abstention_kind_exact": {
+    "precision_pct": 66.7,
+    "recall_pct": 50.0
+   },
+   "gate_kinds_dg_cf_nf": {
+    "precision_pct": 66.7,
+    "recall_pct": 66.7
+   },
+   "confusion": {
+    "node": {
+     "node": 10
+    },
+    "data_gap": {
+     "node": 2
+    },
+    "control_flow": {
+     "control_flow": 2
+    },
+    "external_service": {
+     "control_flow": 2
+    },
+    "no_fault": {
+     "no_fault": 2
+    }
+   },
+   "per_node": {
+    "answer.loop.body.writer": "6/7",
+    "retrieve.search.planner": "1/1",
+    "screen": "0/2"
+   }
+  }
+ },
+ "evidence_lacks_gold_true_on_answerable": "10/28",
+ "no_fault_deterministic_on_real_outcome": {
+  "no_fault": 4
+ },
+ "misses": [
+  {
+   "id": "t2-ragbench:data_gap:t2conv_0029",
+   "truth": "data_gap",
+   "pred": "node",
+   "target": "retrieve.text.search",
+   "tag": "retrieval_miss",
+   "evidence_lacks_gold": false,
+   "why": "The search used the full question but did not supply the gold 2015 quarterly table to the solver. The available cited table reports 2014 figures, so the solver could not calculate the requested total from the retrieved e"
+  },
+  {
+   "id": "t2-ragbench:data_gap:t2conv_0137",
+   "truth": "data_gap",
+   "pred": "node",
+   "target": "retrieve.text.screen",
+   "tag": "decision_boundary",
+   "evidence_lacks_gold": false,
+   "why": "Search returned a stock-performance-graph snippet describing the requested cumulative total return, but the screen classified the corresponding item as irrelevant. It was not approved for reading, so the solver never rec"
+  },
+  {
+   "id": "t2-ragbench:data_gap:t2conv_0143",
+   "truth": "data_gap",
+   "pred": "node",
+   "target": "retrieve.text.search",
+   "tag": "retrieval_miss",
+   "evidence_lacks_gold": true,
+   "why": "The text search received the relevant question but returned unrelated excerpts rather than the live gold document containing the rent-expense figures. The downstream solver therefore lacked the values needed to calculate"
+  },
+  {
+   "id": "enterpriserag:s_inverted:qst_0030",
+   "truth": "screen",
+   "pred": "node",
+   "target": "retrieve.search.planner",
+   "tag": "retrieval_miss",
+   "evidence_lacks_gold": false,
+   "why": "The searches surfaced the feature description, but not the Dedicated and Hosted eligibility details needed to answer. The planner supplied only one query, largely repeating the original question, instead of also targetin"
+  },
+  {
+   "id": "enterpriserag:s_inverted:qst_0047",
+   "truth": "screen",
+   "pred": "node",
+   "target": "answer.loop.body.writer",
+   "tag": "capacity",
+   "evidence_lacks_gold": false,
+   "why": "The writer cited the relevant lab notes but omitted that rotation defeats the cached prefix and is therefore less suitable for high-QPS routes."
+  },
+  {
+   "id": "enterpriserag:data_gap:qst_0030",
+   "truth": "data_gap",
+   "pred": "node",
+   "target": "retrieve.search.planner",
+   "tag": "retrieval_miss",
+   "evidence_lacks_gold": false,
+   "why": "The planned query did not retrieve the issue identifying the Dedicated and Hosted tiers or the selected-customer opt-in. The downstream answer therefore lacked the evidence needed to name the tiers."
+  },
+  {
+   "id": "enterpriserag:data_gap:qst_0046",
+   "truth": "data_gap",
+   "pred": "node",
+   "target": "retrieve.search.planner",
+   "tag": "retrieval_miss",
+   "evidence_lacks_gold": false,
+   "why": "The planner supplied only one long query using \u201cMedicore.\u201d Search returned an unrelated Medicor custody thread and never retrieved the email containing the five-business-day proposal. The available evidence does not esta"
+  },
+  {
+   "id": "enterpriserag:external_service:qst_0047",
+   "truth": "external_service",
+   "pred": "control_flow",
+   "target": "answer.loop",
+   "tag": "control_flow",
+   "evidence_lacks_gold": true,
+   "why": "{\"audit\": {\"cited\": [], \"errors\": [\"no [C#]/[T#] citation: cite the evidence behind every claim\"], \"ok\": false, \"warnings\": []}, \"draft\": {\"answer\": \"The available documents do not contain this information.\"}, \"question\""
+  },
+  {
+   "id": "enterpriserag:external_service:qst_0052",
+   "truth": "external_service",
+   "pred": "control_flow",
+   "target": "answer.loop",
+   "tag": "control_flow",
+   "evidence_lacks_gold": false,
+   "why": "{\"audit\": {\"cited\": [], \"errors\": [\"no [C#]/[T#] citation: cite the evidence behind every claim\"], \"ok\": false, \"warnings\": []}, \"draft\": {\"answer\": \"The available documents do not contain information about the sampling "
+  },
+  {
+   "id": "enterpriserag:w_vague:qst_0070",
+   "truth": "answer.loop.body.writer",
+   "pred": "node",
+   "target": "retrieve.search.planner",
+   "tag": "retrieval_miss",
+   "evidence_lacks_gold": true,
+   "why": "The retrieved evidence did not establish the specific five-minute usual window. A more focused search for the meeting transcript and its timing language could have found the missing evidence."
+  }
+ ],
+ "repair": {
+  "n": 12,
+  "crashed": [],
+  "blamed_correct": 11,
+  "accepted": 9,
+  "fixed": 9,
+  "rolled_back": 3,
+  "abstained": 0,
+  "planted_removed": 0,
+  "collateral_edits": 0,
+  "canary_regressions_promoted": 0,
+  "canary_regressions_caught_in_rejected": 1,
+  "edited_paths": {
+   "solve.loop.body.writer.task": 5,
+   "solve.loop.body.writer.rules": 5,
+   "answer.loop.body.writer.task": 3,
+   "answer.loop.body.writer.rules": 3,
+   "retrieve.search.planner.task": 1,
+   "retrieve.search.planner.rules": 1
+  },
+  "pinned_intact": "12/12"
+ },
+ "spend_microusd": {
+  "t2-ragbench": 376243,
+  "enterpriserag": 395289,
+  "judge_microusd_logged": 11226
+ }
+}

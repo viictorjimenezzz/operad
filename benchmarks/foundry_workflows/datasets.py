@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import random
 import re
 from collections import Counter, defaultdict
@@ -18,7 +19,7 @@ from typing import Any
 
 from operad.eval.seam import Sample
 
-U = Path("/Users/viictorjimenezzz/Documents/uthereal")
+U = Path(os.environ.get("UTHEREAL_ROOT", "/Users/viictorjimenezzz/Documents/uthereal"))
 HERE = Path(__file__).resolve().parent
 SUITES = ("legalbench-rag", "t2-ragbench", "enterpriserag")
 SPLITS = ("train", "val", "holdout")

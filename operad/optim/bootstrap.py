@@ -1,17 +1,25 @@
-"""Trace-bootstrapped few-shot mining (04-SOTA-DESIGN §2.2.2).
+"""Trace-bootstrapped few-shot mining and hard contrastive anchors (04-SOTA-DESIGN §2.2.2, B4).
 
-Harvests real `(input_dump, output_dump)` pairs of one node from passing train
-runs only (zero synthetic examples). Demos over `max_tokens` (~ len(json) / 4)
-are dropped, identical inputs are de-duplicated, and `k` demos are picked greedily
-by new-tag coverage, ties broken by fewer tokens then `(sample_id, input)`.
-Offering a sample id outside `train_ids` raises: holdout/val data never becomes
-an example. Path conventions are documented in `operad.optim.blamer`.
+`BootstrapExampleMiner` harvests real `(input_dump, output_dump)` pairs of one node from
+passing train runs only (zero synthetic examples). Demos over `max_tokens` (~ len(json) / 4)
+are dropped, identical inputs are de-duplicated, and `k` demos are picked greedily by
+`new stratum/tag coverage + 0.5 * hardness`, ties broken by fewer tokens then
+`(sample_id, input)`. `hardness = min(1, (1 - score) + max decision entropy)` rewards
+near-boundary passes, so coverage always dominates. Offering a sample id outside
+`train_ids` raises: holdout/val data never becomes an example.
+
+`hard_anchors` pairs each failing stratum at a node with its `k` hardest passing runs:
+lowest score, then highest decision entropy (`DecisionOut.entropy`, nested allowed), then
+highest token Jaccard of the node input to the failures' inputs.
+Path conventions are documented in `operad.optim.blamer`.
 """
 
 from __future__ import annotations
 
 import json
-from collections.abc import Iterable, Mapping
+import re
+from collections import defaultdict
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from functools import cached_property
 from typing import Any
@@ -19,7 +27,9 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict
 
 from operad.eval.seam import EvalOutcome, Sample, WorkflowTrace
-from operad.optim.blamer import passed
+from operad.optim.blamer import PASS_THRESHOLD, as_text, passed
+
+Run = tuple[Sample, WorkflowTrace, EvalOutcome]
 
 
 class Demo(BaseModel):
@@ -35,43 +45,84 @@ class Demo(BaseModel):
         return len(json.dumps({"input": self.input, "output": self.output}, default=str)) // 4
 
 
+def decisions(x: Any) -> Iterator[Mapping[str, Any]]:
+    """Every `DecisionOut`-shaped dict (has `probabilities`) nested anywhere in an output dump."""
+    if isinstance(x, Mapping):
+        if isinstance(x.get("probabilities"), Mapping):
+            yield x
+        for v in x.values():
+            yield from decisions(v)
+    elif isinstance(x, list):
+        for v in x:
+            yield from decisions(v)
+
+
+def entropy(x: Any) -> float:
+    return max((float(d.get("entropy", 0.0)) for d in decisions(x)), default=0.0)
+
+
+def _tokens(x: Any) -> set[str]:
+    return set(re.findall(r"[a-z0-9]+", as_text(x).lower()))
+
+
+def _jaccard(a: set[str], b: set[str]) -> float:
+    return len(a & b) / len(a | b) if a | b else 0.0
+
+
+def _views(trace: WorkflowTrace, node: str) -> list[dict[str, Any]]:
+    return [{"input": f.input_dump, "output": f.output_dump} for f in trace.frames if f.node_path == node]
+
+
+def hard_anchors(node: str, passing: Iterable[Run], failing: Iterable[Run], *, k: int = 3) -> list[dict[str, Any]]:
+    """`(input, output)` views at `node` of the `k` hardest same-stratum passing runs per failing stratum."""
+    fails: dict[str, list[set[str]]] = defaultdict(list)
+    for s, t, _ in failing:
+        fails[s.stratum] += [_tokens(v["input"]) for v in _views(t, node)]
+    passing = list(passing)
+    out: list[dict[str, Any]] = []
+    for stratum, ftoks in sorted(fails.items()):
+        ranked = sorted(
+            (o.score, -entropy([v["output"] for v in vs]), -max(_jaccard(_tokens(v["input"]), f) for v in vs for f in ftoks), s.id, vs)
+            for s, t, o in passing
+            if s.stratum == stratum and ftoks and (vs := _views(t, node))
+        )  # fmt: skip
+        out += [v for *_, vs in ranked[:k] for v in vs]
+    return out
+
+
 @dataclass(frozen=True)
 class BootstrapExampleMiner:
     k: int = 3
     max_tokens: int = 350
-    threshold: float = 1.0
+    pass_threshold: float = PASS_THRESHOLD
 
-    def mine(
-        self,
-        node_path: str,
-        runs: Iterable[tuple[Sample, WorkflowTrace, EvalOutcome]],
-        *,
-        train_ids: set[str],
-    ) -> list[Demo]:
-        pool: dict[str, Demo] = {}
+    def mine(self, node_path: str, runs: Iterable[Run], *, train_ids: set[str]) -> list[Demo]:
+        pool: dict[str, tuple[Demo, frozenset[str], float]] = {}
         for sample, trace, outcome in runs:
             if sample.id not in train_ids:
                 raise ValueError(f"sample {sample.id!r} is not in train_ids")
-            if not passed(outcome, self.threshold):
+            if not passed(outcome, self.pass_threshold):
                 continue
+            cover = frozenset({f"stratum:{sample.stratum}", *sample.tags})
             for f in trace.frames:
                 if f.node_path != node_path or f.error:
                     continue
                 if not isinstance(f.input_dump, Mapping) or not isinstance(f.output_dump, Mapping):
                     continue
                 demo = Demo(sample_id=sample.id, input=dict(f.input_dump), output=dict(f.output_dump), tags=sample.tags)
+                hard = min(1.0, max(0.0, 1.0 - outcome.score) + entropy(demo.output))
                 key = json.dumps(demo.input, sort_keys=True, default=str)
-                if demo.tokens <= self.max_tokens and (key not in pool or sample.id < pool[key].sample_id):
-                    pool[key] = demo
-        candidates = [pool[key] for key in sorted(pool, key=lambda key: (pool[key].sample_id, key))]
+                if demo.tokens <= self.max_tokens and (key not in pool or sample.id < pool[key][0].sample_id):
+                    pool[key] = (demo, cover, hard)
+        candidates = [pool[key] for key in sorted(pool, key=lambda key: (pool[key][0].sample_id, key))]
         chosen: list[Demo] = []
         covered: set[str] = set()
         while candidates and len(chosen) < self.k:
-            best = min(candidates, key=lambda d: (-len(set(d.tags) - covered), d.tokens))
+            best = min(candidates, key=lambda c: (-(len(c[1] - covered) + 0.5 * c[2]), c[0].tokens))
             candidates.remove(best)
-            chosen.append(best)
-            covered |= set(best.tags)
+            chosen.append(best[0])
+            covered |= best[1]
         return chosen
 
 
-__all__ = ["BootstrapExampleMiner", "Demo"]
+__all__ = ["BootstrapExampleMiner", "Demo", "decisions", "entropy", "hard_anchors"]

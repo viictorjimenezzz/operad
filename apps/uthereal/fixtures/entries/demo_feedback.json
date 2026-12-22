@@ -1,0 +1,6 @@
+{
+  "critique": "Too long for a capabilities question; answer in at most two short sentences.",
+  "desired_behavior": "A brief, plain summary of what the assistant covers.",
+  "target": "conv_talker",
+  "severity": 0.6
+}

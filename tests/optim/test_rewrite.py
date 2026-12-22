@@ -41,6 +41,13 @@ def test_guard_allows_generic_rule(text: str) -> None:
     assert GUARD.check(text) == []
 
 
+def test_guard_gold_numbers_come_from_answer_fields_only() -> None:
+    row = {"id": "t2_0029", "gold_answer": "3315.0 (100% of 12 months)", "page": "page_120", "year": "2015"}
+    guard = LeakageGuard.from_samples([Sample(id="t", input={"question": "q"}, expected=row)])
+    assert guard.gold_numbers == {"3315"}  # 100 / 12 are generic; page/year metadata is not the answer
+    assert guard.check("Multiply ratios by 100 and report 2015 figures.") == []
+
+
 def wf(**pinned) -> FakeWorkflow:
     return FakeWorkflow(
         {"planner.rules": ("rules", ["Be brief."]), "planner.task": ("task", "Plan.")},
@@ -106,3 +113,21 @@ def test_guard_subspans_connectors_and_nested_values() -> None:
     leak = {"k": "Acme Gold Plan covers it"}
     assert _violations(Param("n.criteria", "criteria", leak), leak, g)
     assert _violations(Param("n.rules", "rules", []), ("Acme Gold Plan covers it",), g)
+
+
+async def test_propose_structured_criteria_and_bounded_hyper() -> None:
+    from operad.core.parameters import ChoiceConstraint
+
+    crit = Param("d.criteria", "criteria", {"yes": "Holds.", "no": "Does not."})
+    leaf = ScriptedLeaf(lambda _: {"text": '{"yes": "Holds as stated, exceptions included.", "no": "Does not."}'})
+    assert (await propose(leaf, crit, TextualGradient(message="m"), failures=[], anchors=[]))["yes"].startswith("Holds as")
+    with pytest.raises(RewriteRejected, match="keys"):
+        await propose(ScriptedLeaf(lambda _: {"text": '{"maybe": "x"}'}), crit, TextualGradient(message="m"), failures=[], anchors=[])
+    leak = {"yes": "Acme Gold Plan covers it", "no": "Does not."}
+    assert any("entity" in v for v in _violations(crit, leak, LeakageGuard.from_samples([Sample(id="a", input="Acme Gold Plan?")])))
+    top_k = Param("s.top_k", "hyper", 16, constraint=ChoiceConstraint(choices=(4, 8, 16, 32)))
+    assert await propose(ScriptedLeaf(lambda _: {"text": "8"}), top_k, TextualGradient(message="m"), failures=[], anchors=[]) == 8
+    with pytest.raises(RewriteRejected):
+        await propose(ScriptedLeaf(lambda _: {"text": "12"}), top_k, TextualGradient(message="m"), failures=[], anchors=[])
+    with pytest.raises(RewriteRejected, match="no rewrite"):
+        await propose(ScriptedLeaf(lambda _: {}), Param("s.k", "hyper", 3), TextualGradient(message="m"), failures=[], anchors=[])

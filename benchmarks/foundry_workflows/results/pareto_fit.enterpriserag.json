@@ -1,0 +1,350 @@
+{
+ "suite": "enterpriserag",
+ "mode": "pareto",
+ "steps": 3,
+ "max_cost_microusd": 1400000,
+ "teacher_model": "gpt-6.1-terra",
+ "blamer": "heuristic",
+ "trainable": [
+  "retrieve.search.planner.examples",
+  "retrieve.search.planner.config",
+  "retrieve.search.search.body.top_k",
+  "retrieve.locate.planner.examples",
+  "retrieve.locate.planner.config",
+  "screen.confidence_threshold",
+  "screen.config",
+  "answer.loop.body.writer.examples",
+  "answer.loop.body.writer.config"
+ ],
+ "teacher_val": {
+  "n": 30,
+  "mean": 0.7886,
+  "per_stratum": {
+   "basic": 0.9591,
+   "completeness": 1.0,
+   "conflicting_info": 1.0,
+   "constrained": 0.875,
+   "high_level": 1.0,
+   "info_not_found": 1.0,
+   "intra_document_reasoning": 0.8333,
+   "miscellaneous": 0.0,
+   "project_related": 0.3462,
+   "semantic": 0.625
+  },
+  "cost_microusd_mean": 7422.8,
+  "latency_p50_ms": 62076,
+  "latency_p95_ms": 86436,
+  "grounding_vetoes": 0,
+  "errors": 0,
+  "model_latency_ms": {
+   "p50": 7499,
+   "p95": 13713
+  }
+ },
+ "val_history": [
+  0.7886324786324787,
+  0.7386324786324786,
+  0.735940170940171,
+  0.7883760683760684
+ ],
+ "event_counts": {
+  "candidate": 3,
+  "rejected": 2,
+  "promoted": 1,
+  "done": 1
+ },
+ "fit_final_values": {
+  "answer.loop.body.writer.config": {
+   "backend": "gateways_ai",
+   "model": "gpt-6-luna",
+   "host": null,
+   "api": "responses",
+   "reasoning_effort": null,
+   "temperature": null,
+   "max_output_tokens": null,
+   "timeout_s": 120.0
+  }
+ },
+ "front": [
+  {
+   "values": {},
+   "n": 30,
+   "mean": 0.7886,
+   "per_stratum": {
+    "basic": 0.9591,
+    "completeness": 1.0,
+    "conflicting_info": 1.0,
+    "constrained": 0.875,
+    "high_level": 1.0,
+    "info_not_found": 1.0,
+    "intra_document_reasoning": 0.8333,
+    "miscellaneous": 0.0,
+    "project_related": 0.3462,
+    "semantic": 0.625
+   },
+   "cost_microusd_mean": 7422.8,
+   "latency_p50_ms": 82,
+   "latency_p95_ms": 86,
+   "grounding_vetoes": 0,
+   "errors": 0,
+   "model_latency_ms": {
+    "p50": 7499,
+    "p95": 13713
+   },
+   "replay_mean": 0.7886,
+   "delta_vs_teacher": 0.0
+  },
+  {
+   "values": {
+    "answer.loop.body.writer.config": {
+     "backend": "gateways_ai",
+     "model": "gpt-6-luna",
+     "host": null,
+     "api": "responses",
+     "reasoning_effort": null,
+     "temperature": null,
+     "max_output_tokens": null,
+     "timeout_s": 120.0
+    }
+   },
+   "n": 30,
+   "mean": 0.7884,
+   "per_stratum": {
+    "basic": 0.9182,
+    "completeness": 1.0,
+    "conflicting_info": 1.0,
+    "constrained": 0.9167,
+    "high_level": 0.5,
+    "info_not_found": 1.0,
+    "intra_document_reasoning": 0.6667,
+    "miscellaneous": 1.0,
+    "project_related": 0.1923,
+    "semantic": 0.6875
+   },
+   "cost_microusd_mean": 2816.1,
+   "latency_p50_ms": 3150,
+   "latency_p95_ms": 14328,
+   "grounding_vetoes": 0,
+   "errors": 0,
+   "model_latency_ms": {
+    "p50": 8090,
+    "p95": 18438
+   },
+   "replay_mean": 0.7884,
+   "delta_vs_teacher": -0.0003
+  },
+  {
+   "values": {
+    "retrieve.locate.planner.config": {
+     "backend": "gateways_ai",
+     "model": "gpt-6-luna",
+     "host": null,
+     "api": "responses",
+     "reasoning_effort": "low",
+     "temperature": null,
+     "max_output_tokens": null,
+     "timeout_s": 120.0
+    },
+    "retrieve.locate.planner.examples": [
+     {
+      "sample_id": "qst_0162",
+      "input": {
+       "query": "What caused the brief period where a few tenants were not being throttled correctly after a shard reassignment happened at the same time as a runtime policy reload?"
+      },
+      "output": {
+       "rationale": "Find documents mentioning shard reassignment, policy reload, or throttling.",
+       "sql": "SELECT id_datasource, title, tool, item_kind, status, updated_at, policy_authority_status, decision_status, is_retracted_or_superseded FROM enterpriserag_operations WHERE title ILIKE '%shard reassignment%' OR title ILIKE '%policy reload%' OR title ILIKE '%throttling%' OR title ILIKE '%shard rebalance%' LIMIT 6"
+      },
+      "tags": [
+       "enterpriserag",
+       "train"
+      ]
+     },
+     {
+      "sample_id": "qst_0417",
+      "input": {
+       "query": "What does Redwood Private on-prem recommend for signing backup manifests?"
+      },
+      "output": {
+       "rationale": "Find documents mentioning Redwood or backup manifests in their titles.",
+       "sql": "SELECT id_datasource, title, tool, item_kind, status, updated_at, policy_authority_status, decision_status, is_retracted_or_superseded FROM enterpriserag_operations WHERE title ILIKE '%Redwood%' OR title ILIKE '%backup manifest%' OR title ILIKE '%on-prem%' LIMIT 6"
+      },
+      "tags": [
+       "enterpriserag",
+       "train"
+      ]
+     },
+     {
+      "sample_id": "qst_0404",
+      "input": {
+       "query": "We saw quality regressions after enabling an INT8/mixed-precision variant and suspect KV-cache rounding on long-context requests. What request header can we set as a quick mitigation to bypass the KV cache, and in the dynamic quant handoff policy for the interactive-chat route what minimum KV-cache hit-rate and max sequence length are required before routing to a quant variant?"
+      },
+      "output": {
+       "rationale": "Find documents mentioning KV-cache, dynamic quantization, mixed precision, or the interactive-chat route.",
+       "sql": "SELECT id_datasource, title, tool, item_kind, status, updated_at, policy_authority_status, decision_status, is_retracted_or_superseded FROM enterpriserag_operations WHERE title ILIKE '%KV-cache%' OR title ILIKE '%dynamic quant%' OR title ILIKE '%mixed-precision%' OR title ILIKE '%interactive-chat%' LIMIT 6"
+      },
+      "tags": [
+       "enterpriserag",
+       "train"
+      ]
+     }
+    ]
+   },
+   "n": 30,
+   "mean": 0.7386,
+   "per_stratum": {
+    "basic": 0.8227,
+    "completeness": 1.0,
+    "conflicting_info": 1.0,
+    "constrained": 0.875,
+    "high_level": 1.0,
+    "info_not_found": 1.0,
+    "intra_document_reasoning": 0.8333,
+    "miscellaneous": 0.0,
+    "project_related": 0.3462,
+    "semantic": 0.625
+   },
+   "cost_microusd_mean": 6024.3,
+   "latency_p50_ms": 1906,
+   "latency_p95_ms": 4516,
+   "grounding_vetoes": 0,
+   "errors": 0,
+   "model_latency_ms": {
+    "p50": 7355,
+    "p95": 12974
+   },
+   "replay_mean": 0.7386,
+   "delta_vs_teacher": -0.05
+  }
+ ],
+ "chosen": {
+  "values": {
+   "answer.loop.body.writer.config": {
+    "backend": "gateways_ai",
+    "model": "gpt-6-luna",
+    "host": null,
+    "api": "responses",
+    "reasoning_effort": null,
+    "temperature": null,
+    "max_output_tokens": null,
+    "timeout_s": 120.0
+   }
+  },
+  "n": 30,
+  "mean": 0.7884,
+  "per_stratum": {
+   "basic": 0.9182,
+   "completeness": 1.0,
+   "conflicting_info": 1.0,
+   "constrained": 0.9167,
+   "high_level": 0.5,
+   "info_not_found": 1.0,
+   "intra_document_reasoning": 0.6667,
+   "miscellaneous": 1.0,
+   "project_related": 0.1923,
+   "semantic": 0.6875
+  },
+  "cost_microusd_mean": 2816.1,
+  "latency_p50_ms": 3150,
+  "latency_p95_ms": 14328,
+  "grounding_vetoes": 0,
+  "errors": 0,
+  "model_latency_ms": {
+   "p50": 8090,
+   "p95": 18438
+  },
+  "replay_mean": 0.7884,
+  "delta_vs_teacher": -0.0003
+ },
+ "chosen_rule": "cheapest front member with val mean >= teacher - 0.010",
+ "chosen_vs_teacher_val": {
+  "mean_delta": -0.0002564102564102592,
+  "ci_low": -0.07773504273504274,
+  "ci_high": 0.09098611111111107,
+  "p_ge_zero": 0.482,
+  "n": 30,
+  "verdict": "Yellow"
+ },
+ "chosen_spec_digest": "2027303cdf5ea10575cc6b38c0fcfc3120fca607e76d76289cfdb5149c826126",
+ "fit_spent_microusd_incl_replayed": 1226341,
+ "live_spend": {
+  "microusd": 948646,
+  "new_effects": {
+   "llm": 421,
+   "knowledge_query": 621,
+   "decision": 147
+  },
+  "search_lexical_fallbacks": 0
+ },
+ "fit_judge_cost_microusd": 21916,
+ "leak_check": {
+  "retrieve.search.planner.task": [],
+  "retrieve.search.planner.rules": [],
+  "retrieve.search.planner.examples": [],
+  "retrieve.locate.planner.task": [],
+  "retrieve.locate.planner.rules": [],
+  "retrieve.locate.planner.examples": [],
+  "screen.axes": [],
+  "answer.loop.body.writer.task": [],
+  "answer.loop.body.writer.rules": [
+   "text longer than 160"
+  ],
+  "answer.loop.body.writer.examples": []
+ },
+ "events": [
+  {
+   "type": "candidate",
+   "path": "retrieve.locate.planner.config",
+   "mean": 0.7386324786324786,
+   "delta": -0.05,
+   "cost_cut": 0.18840514628286598
+  },
+  {
+   "type": "rejected",
+   "path": "retrieve.locate.planner.config",
+   "delta": -0.05,
+   "cost_cut": 0.18840514628286598,
+   "vetoed": false
+  },
+  {
+   "type": "candidate",
+   "path": "retrieve.search.planner.config",
+   "mean": 0.735940170940171,
+   "delta": -0.05269230769230769,
+   "cost_cut": 0.11844982823270533
+  },
+  {
+   "type": "rejected",
+   "path": "retrieve.search.planner.config",
+   "delta": -0.05269230769230769,
+   "cost_cut": 0.11844982823270533,
+   "vetoed": false
+  },
+  {
+   "type": "candidate",
+   "path": "answer.loop.body.writer.config",
+   "mean": 0.7883760683760684,
+   "delta": -0.0002564102564102592,
+   "cost_cut": 0.6206165660013023
+  },
+  {
+   "type": "promoted",
+   "path": "answer.loop.body.writer.config",
+   "mean": 0.7883760683760684,
+   "cost_cut": 0.6206165660013023
+  },
+  {
+   "type": "done",
+   "val_history": [
+    0.7886324786324787,
+    0.7386324786324786,
+    0.735940170940171,
+    0.7883760683760684
+   ],
+   "spent_microusd": 1226341,
+   "diffs": [
+    "answer.loop.body.writer.config"
+   ]
+  }
+ ]
+}

@@ -1,0 +1,22 @@
+{
+ "suite": "t2-ragbench",
+ "name": "holdout_pareto_candidate",
+ "excluded_fields": [
+  "latency_p50_ms",
+  "latency_p95_ms",
+  "name",
+  "wall_s"
+ ],
+ "summary_identical": true,
+ "scorecard_identical": true,
+ "traces": 66,
+ "traces_replayed": 66,
+ "trace_digest_mismatches": [],
+ "summary_field_diffs": [],
+ "cassette_misses": {},
+ "replay_live_spend": {
+  "microusd": 0,
+  "new_effects": {},
+  "search_lexical_fallbacks": 0
+ }
+}

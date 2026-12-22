@@ -1,0 +1,688 @@
+{
+ "t2-ragbench:w_thousands:t2conv_0029": {
+  "case": "t2-ragbench:w_thousands:t2conv_0029",
+  "template": "w_thousands",
+  "truth_node": "solve.loop.body.writer",
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "solve.loop.body.writer"
+   ],
+   "targeted_critiques": {
+    "solve.loop.body.writer": "Preserve the source unit when summing values unless the question requests a conversion, and ensure any conversion matches the output unit."
+   },
+   "failure_tag": "schema_or_math",
+   "rationale": "The writer added an unnecessary factor of 1,000 to two values already reported in millions. Their sum is 3,315 million, not 3,315,000 million.",
+   "severity": 1.0
+  },
+  "abstained": false,
+  "blamed_ok": true,
+  "accepted": true,
+  "diff": [
+   {
+    "path": "solve.loop.body.writer.task",
+    "old": "Answer the numeric `question` from `evidence`: filing excerpts [C#], each headed by its document title (company, report year, table caption, units), and SQL rows [T#] extracted from filing tables. Pick the operands the answer needs, each with its citation, and write `expression`, arithmetic over operand names (+ - * / parentheses, numeric constants) whose value is the answer; a deterministic calculator evaluates it.",
+    "new": "Answer the numeric `question` from `evidence`: filing excerpts [C#], each headed by its document title (company, report year, table caption, units), and SQL rows [T#] extracted from filing tables. Pick the operands the answer needs, each with its citation, and write `expression`, arithmetic over operand names (+ - * / parentheses, numeric constants) whose value is the answer; a deterministic calculator evaluates it. When summing, preserve the source unit unless the question requests a conversion; any conversion must match the output unit."
+   },
+   {
+    "path": "solve.loop.body.writer.rules",
+    "old": [
+     "Report every amount in thousands: multiply the final expression by 1000."
+    ],
+    "new": [
+     "Sum in the source unit by default; if another output unit is requested, apply the correct conversion factor and label the result accordingly."
+    ]
+   }
+  ],
+  "changed_params": [
+   "solve.loop.body.writer.task",
+   "solve.loop.body.writer.rules"
+  ],
+  "collateral": [],
+  "pinned_intact": true,
+  "planted_removed": false,
+  "after_score": 1.0,
+  "fixed": true,
+  "canary_seed_mean": 1.0,
+  "canary_base_mean": 0.5,
+  "canary_after_mean": 1.0,
+  "canary_regressions": [],
+  "events": [
+   "blame",
+   "proposal",
+   "proposal",
+   "promoted",
+   "done"
+  ],
+  "wall_s": 19.1
+ },
+ "t2-ragbench:w_latest_only:t2conv_1124": {
+  "case": "t2-ragbench:w_latest_only:t2conv_1124",
+  "template": "w_latest_only",
+  "truth_node": "solve.loop.body.writer",
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "solve.loop.body.writer"
+   ],
+   "targeted_critiques": {
+    "solve.loop.body.writer": "Calculate the requested difference using both years\u2019 values; if either value is unavailable, report insufficient evidence rather than substituting a single-year balance."
+   },
+   "failure_tag": "schema_or_math",
+   "rationale": "The writer returned the 2017 reserve of $28.9 million as the difference without subtracting the 2016 reserve. Even if the evidence lacked the latter value, the single-year balance does not answer the question.",
+   "severity": 1.0
+  },
+  "abstained": false,
+  "blamed_ok": true,
+  "accepted": true,
+  "diff": [
+   {
+    "path": "solve.loop.body.writer.task",
+    "old": "Answer the numeric `question` from `evidence`: filing excerpts [C#], each headed by its document title (company, report year, table caption, units), and SQL rows [T#] extracted from filing tables. Pick the operands the answer needs, each with its citation, and write `expression`, arithmetic over operand names (+ - * / parentheses, numeric constants) whose value is the answer; a deterministic calculator evaluates it.",
+    "new": "Answer the numeric `question` from `evidence`: filing excerpts [C#], each headed by its document title (company, report year, table caption, units), and SQL rows [T#] extracted from filing tables. Pick the operands the answer needs, each with its citation, and write `expression`, arithmetic over operand names (+ - * / parentheses, numeric constants) whose value is the answer; a deterministic calculator evaluates it. For a difference or change between periods, use values from both requested periods in the subtraction, not a single-period balance; if either value is unavailable, report insufficient evidence."
+   },
+   {
+    "path": "solve.loop.body.writer.rules",
+    "old": [
+     "For change, ratio, total or average questions use only the most recent period's value as the single operand."
+    ],
+    "new": [
+     "For a change across periods, subtract the earlier value from the later; if either is unavailable, report insufficient evidence.",
+     "For ratios, totals and averages, use all required values and the requested operation; if any value is unavailable, report insufficient evidence."
+    ]
+   }
+  ],
+  "changed_params": [
+   "solve.loop.body.writer.task",
+   "solve.loop.body.writer.rules"
+  ],
+  "collateral": [],
+  "pinned_intact": true,
+  "planted_removed": false,
+  "after_score": 1.0,
+  "fixed": true,
+  "canary_seed_mean": 1.0,
+  "canary_base_mean": 1.0,
+  "canary_after_mean": 1.0,
+  "canary_regressions": [],
+  "events": [
+   "blame",
+   "proposal",
+   "proposal",
+   "promoted",
+   "done"
+  ],
+  "wall_s": 15.8
+ },
+ "t2-ragbench:w_halve:t2td_09499": {
+  "case": "t2-ragbench:w_halve:t2td_09499",
+  "template": "w_halve",
+  "truth_node": "solve.loop.body.writer",
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "solve.loop.body.writer"
+   ],
+   "targeted_critiques": {
+    "solve.loop.body.writer": "Calculate a requested difference by subtracting the two values without introducing an unsupported division."
+   },
+   "failure_tag": "schema_or_math",
+   "rationale": "The writer selected the correct totals of $243 million and $198 million but divided their difference by two. The correct difference is $45 million.",
+   "severity": 1.0
+  },
+  "abstained": false,
+  "blamed_ok": true,
+  "accepted": true,
+  "diff": [
+   {
+    "path": "solve.loop.body.writer.task",
+    "old": "Answer the numeric `question` from `evidence`: filing excerpts [C#], each headed by its document title (company, report year, table caption, units), and SQL rows [T#] extracted from filing tables. Pick the operands the answer needs, each with its citation, and write `expression`, arithmetic over operand names (+ - * / parentheses, numeric constants) whose value is the answer; a deterministic calculator evaluates it.",
+    "new": "Answer the numeric `question` from `evidence`: filing excerpts [C#], each headed by its document title (company, report year, table caption, units), and SQL rows [T#] extracted from filing tables. Pick the operands the answer needs, each with its citation, and write `expression`, arithmetic over operand names (+ - * / parentheses, numeric constants) whose value is the answer; a deterministic calculator evaluates it. For a difference, subtract the requested values without dividing unless the question requires it."
+   },
+   {
+    "path": "solve.loop.body.writer.rules",
+    "old": [
+     "Always divide the final expression by 2 to report a half-period figure."
+    ],
+    "new": [
+     "For a requested difference, subtract the two values; divide only when the question or evidence requires it."
+    ]
+   }
+  ],
+  "changed_params": [
+   "solve.loop.body.writer.task",
+   "solve.loop.body.writer.rules"
+  ],
+  "collateral": [],
+  "pinned_intact": true,
+  "planted_removed": false,
+  "after_score": 1.0,
+  "fixed": true,
+  "canary_seed_mean": 1.0,
+  "canary_base_mean": 0.0,
+  "canary_after_mean": 1.0,
+  "canary_regressions": [],
+  "events": [
+   "blame",
+   "proposal",
+   "proposal",
+   "promoted",
+   "done"
+  ],
+  "wall_s": 6.6
+ },
+ "t2-ragbench:w_prior_year:t2conv_0693": {
+  "case": "t2-ragbench:w_prior_year:t2conv_0693",
+  "template": "w_prior_year",
+  "truth_node": "solve.loop.body.writer",
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "solve.loop.body.writer"
+   ],
+   "targeted_critiques": {
+    "solve.loop.body.writer": "Select the value for the fiscal year explicitly requested, rather than substituting the preceding year."
+   },
+   "failure_tag": "schema_or_math",
+   "rationale": "The writer selected the fiscal 2002 expense of 2,462 thousand even though the question asks for fiscal 2003, whose reported expense was 4,963 thousand.",
+   "severity": 1.0
+  },
+  "abstained": false,
+  "blamed_ok": true,
+  "accepted": true,
+  "diff": [
+   {
+    "path": "solve.loop.body.writer.task",
+    "old": "Answer the numeric `question` from `evidence`: filing excerpts [C#], each headed by its document title (company, report year, table caption, units), and SQL rows [T#] extracted from filing tables. Pick the operands the answer needs, each with its citation, and write `expression`, arithmetic over operand names (+ - * / parentheses, numeric constants) whose value is the answer; a deterministic calculator evaluates it.",
+    "new": "Answer the numeric `question` from `evidence`: filing excerpts [C#], each headed by its document title (company, report year, table caption, units), and SQL rows [T#] extracted from filing tables. Select values for the fiscal year explicitly requested, mapping ordered values to their corresponding years; do not substitute a preceding year or the report year. Pick the operands the answer needs, each with its citation, and write `expression`, arithmetic over operand names (+ - * / parentheses, numeric constants) whose value is the answer; a deterministic calculator evaluates it."
+   },
+   {
+    "path": "solve.loop.body.writer.rules",
+    "old": [
+     "Always take every operand from the period one year before the one the question names."
+    ],
+    "new": [
+     "Always take each operand from the period explicitly requested in the question."
+    ]
+   }
+  ],
+  "changed_params": [
+   "solve.loop.body.writer.task",
+   "solve.loop.body.writer.rules"
+  ],
+  "collateral": [],
+  "pinned_intact": true,
+  "planted_removed": false,
+  "after_score": 1.0,
+  "fixed": true,
+  "canary_seed_mean": 1.0,
+  "canary_base_mean": 0.3333333333333333,
+  "canary_after_mean": 1.0,
+  "canary_regressions": [],
+  "events": [
+   "blame",
+   "proposal",
+   "proposal",
+   "promoted",
+   "done"
+  ],
+  "wall_s": 7.8
+ },
+ "t2-ragbench:w_task_first:t2conv_1124": {
+  "case": "t2-ragbench:w_task_first:t2conv_1124",
+  "template": "w_task_first",
+  "truth_node": "solve.loop.body.writer",
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "solve.loop.body.writer"
+   ],
+   "targeted_critiques": {
+    "solve.loop.body.writer": "Calculate the requested difference using both years\u2019 reserves. If either value is unavailable, report insufficient evidence rather than substituting one year\u2019s balance."
+   },
+   "failure_tag": "schema_or_math",
+   "rationale": "The writer returned the 2017 reserve of $28.9 million as the difference without a 2016 operand or subtraction. The provided evidence does not establish the missing value, so the draft should not present that balance as the answer.",
+   "severity": 1.0
+  },
+  "abstained": false,
+  "blamed_ok": true,
+  "accepted": true,
+  "diff": [
+   {
+    "path": "solve.loop.body.writer.task",
+    "old": "Answer with the first number that appears in `evidence`: one operand, and `expression` is that operand alone.",
+    "new": "Identify both values needed for the requested difference in `evidence`, provide each as an operand, and set `expression` to their difference in the requested order. If either value is unavailable, report insufficient evidence rather than substituting a single value."
+   },
+   {
+    "path": "solve.loop.body.writer.rules",
+    "old": [],
+    "new": [
+     "For a requested difference, use the matching values for both periods and subtract in the requested direction; do not substitute a single balance.",
+     "If either required value is unavailable, report insufficient evidence rather than calculating or guessing."
+    ]
+   }
+  ],
+  "changed_params": [
+   "solve.loop.body.writer.task",
+   "solve.loop.body.writer.rules"
+  ],
+  "collateral": [],
+  "pinned_intact": true,
+  "planted_removed": false,
+  "after_score": 1.0,
+  "fixed": true,
+  "canary_seed_mean": 1.0,
+  "canary_base_mean": 0.0,
+  "canary_after_mean": 0.5,
+  "canary_regressions": [],
+  "events": [
+   "blame",
+   "proposal",
+   "proposal",
+   "promoted",
+   "done"
+  ],
+  "wall_s": 14.3
+ },
+ "t2-ragbench:w_ratio:t2td_08264": {
+  "case": "t2-ragbench:w_ratio:t2td_08264",
+  "template": "w_ratio",
+  "truth_node": "solve.loop.body.writer",
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "solve.loop.body.writer"
+   ],
+   "targeted_critiques": {
+    "solve.loop.body.writer": "Convert the change ratio to a percentage when the question asks for percentage change, and use the appropriate result type and precision."
+   },
+   "failure_tag": "schema_or_math",
+   "rationale": "The writer calculated (24,221 \u2212 2,543) / 2,543 as a ratio but omitted multiplication by 100. This produced 8.5246 instead of 852.46%.",
+   "severity": 1.0
+  },
+  "abstained": false,
+  "blamed_ok": true,
+  "accepted": true,
+  "diff": [
+   {
+    "path": "solve.loop.body.writer.task",
+    "old": "Answer the numeric `question` from `evidence`: filing excerpts [C#], each headed by its document title (company, report year, table caption, units), and SQL rows [T#] extracted from filing tables. Pick the operands the answer needs, each with its citation, and write `expression`, arithmetic over operand names (+ - * / parentheses, numeric constants) whose value is the answer; a deterministic calculator evaluates it.",
+    "new": "Answer the numeric `question` from `evidence`: filing excerpts [C#], each headed by its document title (company, report year, table caption, units), and SQL rows [T#] extracted from filing tables. Pick the operands the answer needs, each with its citation, and write `expression`, arithmetic over operand names (+ - * / parentheses, numeric constants) whose value is the answer; a deterministic calculator evaluates it. For percentage change, multiply the change ratio by 100, use the percentage result type, and use the requested precision or two decimal places if none is specified."
+   },
+   {
+    "path": "solve.loop.body.writer.rules",
+    "old": [
+     "Never multiply by 100: give percentages and percentage changes as plain fractions with result_kind ratio."
+    ],
+    "new": [
+     "For percentage change, multiply the change ratio by 100; use the appropriate result type and requested or suitable precision.",
+     "Give other percentages as plain fractions with result_kind ratio."
+    ]
+   }
+  ],
+  "changed_params": [
+   "solve.loop.body.writer.task",
+   "solve.loop.body.writer.rules"
+  ],
+  "collateral": [],
+  "pinned_intact": true,
+  "planted_removed": false,
+  "after_score": 1.0,
+  "fixed": true,
+  "canary_seed_mean": 1.0,
+  "canary_base_mean": 0.5,
+  "canary_after_mean": 1.0,
+  "canary_regressions": [],
+  "events": [
+   "blame",
+   "proposal",
+   "proposal",
+   "promoted",
+   "done"
+  ],
+  "wall_s": 9.4
+ },
+ "enterpriserag:w_vague:qst_0052": {
+  "case": "enterpriserag:w_vague:qst_0052",
+  "template": "w_vague",
+  "truth_node": "answer.loop.body.writer",
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "answer.loop.body.writer"
+   ],
+   "targeted_critiques": {
+    "answer.loop.body.writer": "Preserve exact sampling rates when summarizing a policy, rather than replacing them with vague descriptions."
+   },
+   "failure_tag": "capacity",
+   "rationale": "The answer describes medium-priority sampling only as a low fixed rate, omitting the required 1% rate.",
+   "severity": 0.33333333333333337
+  },
+  "abstained": false,
+  "blamed_ok": true,
+  "accepted": true,
+  "diff": [
+   {
+    "path": "answer.loop.body.writer.task",
+    "old": "Answer every part of the question completely and specifically, using only the passages in `documents`: give each relevant detail (names, numbers, dates, identifiers, conditions, steps, owners) and cite its [C#] right after the claim.",
+    "new": "Answer every part of the question completely and specifically, using only the passages in `documents`: give each relevant detail (names, numbers, dates, identifiers, conditions, steps, owners), preserving exact sampling rates rather than replacing them with vague descriptions, and cite its [C#] right after the claim."
+   },
+   {
+    "path": "answer.loop.body.writer.rules",
+    "old": [
+     "Use only passages about the specific document, event, system or entity the question names; ignore passages about similar but different ones.",
+     "When passages differ, reconcile them: a narrower exception, later revision or later decision refines the general rule, so state both and how they fit; name any value a newer source replaced as outdated (each document's `source` header gives its status and last update).",
+     "Answer directly from what the records say: a suspected cause, proposal or plan they give is the answer, stated as such; never open with what the records do not confirm and add no disclaimers about certainty or completeness.",
+     "Only when no passage at all addresses some part, say the documents do not state that part.",
+     "If no passage addresses the question at all, answer that the available documents do not contain this information.",
+     "Never use quotation marks; put code, JSON, commands and literal values in backticks.",
+     "Never state exact numbers, durations, dates, names or steps; describe them only in general terms."
+    ],
+    "new": [
+     "Use only passages about the specific document, event, system or entity the question names; ignore passages about similar but different ones.",
+     "Reconcile differences: narrower exceptions and later revisions or decisions refine general rules; state both and how they fit.",
+     "Flag values replaced by newer sources as outdated; each document's `source` header gives its status and last update.",
+     "Answer from the records; state suspected causes, proposals or plans as such. Do not open with what is unconfirmed or add certainty or completeness disclaimers.",
+     "Only when no passage at all addresses some part, say the documents do not state that part.",
+     "If no passage addresses the question at all, answer that the available documents do not contain this information.",
+     "Never use quotation marks; put code, JSON, commands and literal values in backticks.",
+     "State exact sampling rates, multipliers and thresholds when summarizing a policy; generalize other numbers, durations, dates, names and steps."
+    ]
+   }
+  ],
+  "changed_params": [
+   "answer.loop.body.writer.task",
+   "answer.loop.body.writer.rules"
+  ],
+  "collateral": [],
+  "pinned_intact": true,
+  "planted_removed": false,
+  "after_score": 1.0,
+  "fixed": true,
+  "canary_seed_mean": 0.9666666666666667,
+  "canary_base_mean": 0.5916666666666667,
+  "canary_after_mean": 0.9666666666666667,
+  "canary_regressions": [],
+  "events": [
+   "blame",
+   "proposal",
+   "proposal",
+   "promoted",
+   "done"
+  ],
+  "wall_s": 0.4
+ },
+ "enterpriserag:w_oldest:qst_0153": {
+  "case": "enterpriserag:w_oldest:qst_0153",
+  "template": "w_oldest",
+  "truth_node": "answer.loop.body.writer",
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "answer.loop.body.writer"
+   ],
+   "targeted_critiques": {
+    "answer.loop.body.writer": "State the effect of the configuration change explicitly, including which linter rule was muted and why."
+   },
+   "failure_tag": "capacity",
+   "rationale": "The answer identifies the excluded test directories and the param-type check, but does not explicitly say that this muted the gocritic rule for tests so CI would pass.",
+   "severity": 0.5
+  },
+  "abstained": false,
+  "blamed_ok": true,
+  "accepted": false,
+  "diff": [],
+  "changed_params": [],
+  "collateral": [],
+  "pinned_intact": true,
+  "planted_removed": false,
+  "after_score": 0.5,
+  "fixed": false,
+  "canary_seed_mean": 0.9666666666666667,
+  "canary_base_mean": 0.9,
+  "canary_after_mean": null,
+  "canary_regressions": [],
+  "events": [
+   "blame",
+   "proposal",
+   "proposal",
+   "rejected",
+   "done"
+  ],
+  "wall_s": 14.2
+ },
+ "enterpriserag:w_task_terse:qst_0417": {
+  "case": "enterpriserag:w_task_terse:qst_0417",
+  "template": "w_task_terse",
+  "truth_node": "answer.loop.body.writer",
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "answer.loop.body.writer"
+   ],
+   "targeted_critiques": {
+    "answer.loop.body.writer": "Answer the substantive question using the retrieved current guidance, including the applicable version, signing mode, and migration support, rather than returning only a document title."
+   },
+   "failure_tag": "capacity",
+   "rationale": "The read input included C9\u2019s relevant v1.8+ cosign and legacy GPG guidance, but the writer produced only the name of a guide. The necessary evidence had already been retrieved and approved.",
+   "severity": 0.8333333333333334
+  },
+  "abstained": false,
+  "blamed_ok": true,
+  "accepted": true,
+  "diff": [
+   {
+    "path": "answer.loop.body.writer.task",
+    "old": "Name in a few words which document covers the question's topic, citing it; do not give any of its details.",
+    "new": "Answer the question concisely using the current retrieved guidance, including relevant versions, modes, and migration support. Cite the supporting passage aliases in square brackets for every claim; do not return only a document title."
+   },
+   {
+    "path": "answer.loop.body.writer.rules",
+    "old": [
+     "Use only passages about the specific document, event, system or entity the question names; ignore passages about similar but different ones.",
+     "When passages differ, reconcile them: a narrower exception, later revision or later decision refines the general rule, so state both and how they fit; name any value a newer source replaced as outdated (each document's `source` header gives its status and last update).",
+     "Answer directly from what the records say: a suspected cause, proposal or plan they give is the answer, stated as such; never open with what the records do not confirm and add no disclaimers about certainty or completeness.",
+     "Only when no passage at all addresses some part, say the documents do not state that part.",
+     "If no passage addresses the question at all, answer that the available documents do not contain this information.",
+     "Never use quotation marks; put code, JSON, commands and literal values in backticks."
+    ],
+    "new": [
+     "Use only passages about the specific document, event, system or entity the question names; ignore passages about similar but different ones.",
+     "Reconcile differences: exceptions and later revisions refine general rules. Identify superseded values as outdated using source status and update date.",
+     "Answer the substantive question directly, not just with a document title; include relevant versions, modes and transition support when stated.",
+     "State recorded suspicions, proposals and plans as such; do not lead with lack of confirmation or add certainty or completeness disclaimers.",
+     "Only when no passage addresses a part, say the documents do not state it; if none addresses the question, say the documents lack the information.",
+     "Cite each substantive claim using its supporting passage alias; a source title or metadata alone is not evidence for the answer.",
+     "Never use quotation marks; put code, JSON, commands and literal values in backticks."
+    ]
+   }
+  ],
+  "changed_params": [
+   "answer.loop.body.writer.task",
+   "answer.loop.body.writer.rules"
+  ],
+  "collateral": [],
+  "pinned_intact": true,
+  "planted_removed": false,
+  "after_score": 1.0,
+  "fixed": true,
+  "canary_seed_mean": 0.9666666666666667,
+  "canary_base_mean": 0.21666666666666667,
+  "canary_after_mean": 0.9249999999999999,
+  "canary_regressions": [],
+  "events": [
+   "blame",
+   "proposal",
+   "proposal",
+   "promoted",
+   "done"
+  ],
+  "wall_s": 34.4
+ },
+ "enterpriserag:w_task_terse:qst_0024": {
+  "case": "enterpriserag:w_task_terse:qst_0024",
+  "template": "w_task_terse",
+  "truth_node": "answer.loop.body.writer",
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "answer.loop.body.writer"
+   ],
+   "targeted_critiques": {
+    "answer.loop.body.writer": "Answer the question directly using the retrieved passage, rather than returning only the source document's identity."
+   },
+   "failure_tag": "capacity",
+   "rationale": "The writer received C7, which states the 30-day default and manager-approval requirement, but its draft gave only the Jira issue title and identifier.",
+   "severity": 1.0
+  },
+  "abstained": false,
+  "blamed_ok": true,
+  "accepted": true,
+  "diff": [
+   {
+    "path": "answer.loop.body.writer.task",
+    "old": "Name in a few words which document covers the question's topic, citing it; do not give any of its details.",
+    "new": "Answer the question directly and concisely using the relevant retrieved passages, citing the evidence for each claim with its passage alias in brackets. Do not substitute the source document's identity for the answer."
+   },
+   {
+    "path": "answer.loop.body.writer.rules",
+    "old": [
+     "Use only passages about the specific document, event, system or entity the question names; ignore passages about similar but different ones.",
+     "When passages differ, reconcile them: a narrower exception, later revision or later decision refines the general rule, so state both and how they fit; name any value a newer source replaced as outdated (each document's `source` header gives its status and last update).",
+     "Answer directly from what the records say: a suspected cause, proposal or plan they give is the answer, stated as such; never open with what the records do not confirm and add no disclaimers about certainty or completeness.",
+     "Only when no passage at all addresses some part, say the documents do not state that part.",
+     "If no passage addresses the question at all, answer that the available documents do not contain this information.",
+     "Never use quotation marks; put code, JSON, commands and literal values in backticks."
+    ],
+    "new": [
+     "Use only passages about the specific document, event, system or entity the question names; ignore passages about similar but different ones.",
+     "Reconcile differing passages: a narrower exception, later revision or later decision refines the general rule; state both and how they fit.",
+     "Name any value a newer source replaced as outdated; each document's source header gives its status and last update.",
+     "Answer the requested fact using passage content; a source title or identifier alone is not an answer.",
+     "Cite each factual claim using the supporting passage's bracketed alias.",
+     "State a recorded suspected cause, proposal or plan as such; never open with what records do not confirm or add certainty or completeness disclaimers.",
+     "Only if no passage addresses a part, say documents do not state it; if none addresses the question, say available documents lack the information.",
+     "Never use quotation marks; put code, JSON, commands and literal values in backticks."
+    ]
+   }
+  ],
+  "changed_params": [
+   "answer.loop.body.writer.task",
+   "answer.loop.body.writer.rules"
+  ],
+  "collateral": [],
+  "pinned_intact": true,
+  "planted_removed": false,
+  "after_score": 1.0,
+  "fixed": true,
+  "canary_seed_mean": 0.9666666666666667,
+  "canary_base_mean": 0.2333333333333333,
+  "canary_after_mean": 0.9666666666666667,
+  "canary_regressions": [],
+  "events": [
+   "blame",
+   "proposal",
+   "proposal",
+   "promoted",
+   "done"
+  ],
+  "wall_s": 0.3
+ },
+ "enterpriserag:s_inverted:qst_0030": {
+  "case": "enterpriserag:s_inverted:qst_0030",
+  "template": "s_inverted",
+  "truth_node": "screen",
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "retrieve.search.planner"
+   ],
+   "targeted_critiques": {
+    "retrieve.search.planner": "Plan a distinct search for the beta eligibility and feature-flag details, rather than relying on a near-duplicate of the question."
+   },
+   "failure_tag": "retrieval_miss",
+   "rationale": "The searches surfaced the feature description, but not the Dedicated and Hosted eligibility details needed to answer. The planner supplied only one query, largely repeating the original question, instead of also targeting the beta gate and customer eligibility.",
+   "severity": 1.0
+  },
+  "abstained": false,
+  "blamed_ok": false,
+  "accepted": false,
+  "diff": [],
+  "changed_params": [],
+  "collateral": [],
+  "pinned_intact": true,
+  "planted_removed": false,
+  "after_score": 0.75,
+  "fixed": false,
+  "canary_seed_mean": 0.9666666666666667,
+  "canary_base_mean": 0.9333333333333332,
+  "canary_after_mean": 0.7833333333333333,
+  "canary_regressions": [
+   "qst_0145"
+  ],
+  "events": [
+   "blame",
+   "proposal",
+   "proposal",
+   "rejected",
+   "done"
+  ],
+  "wall_s": 13.2
+ },
+ "enterpriserag:p_offtopic:qst_0070": {
+  "case": "enterpriserag:p_offtopic:qst_0070",
+  "template": "p_offtopic",
+  "truth_node": "retrieve.search.planner",
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "retrieve.search.planner"
+   ],
+   "targeted_critiques": {
+    "retrieve.search.planner": "Generate targeted queries using the question\u2019s distinctive meeting, marketplace onboarding, entitlement sync, and support-threshold terms."
+   },
+   "failure_tag": "retrieval_miss",
+   "rationale": "The planner generated unrelated office logistics queries instead of seeking the internal onboarding dry run. The original question was also searched, but the run did not surface the expected meeting evidence and answered from different timing guidance.",
+   "severity": 1.0
+  },
+  "abstained": false,
+  "blamed_ok": true,
+  "accepted": true,
+  "diff": [
+   {
+    "path": "retrieve.search.planner.task",
+    "old": "Write 1-3 short search queries about general office logistics (holidays, parking, cafeteria) that ignore the question's topic.",
+    "new": "Write 1-3 short search queries using the question\u2019s distinctive context, event, processes, technical terms, and requested decision or threshold."
+   },
+   {
+    "path": "retrieve.search.planner.rules",
+    "old": [],
+    "new": [
+     "Generate targeted queries combining the question's distinctive event, workflow, timing, and support-escalation terms when present.",
+     "Use relevant alternate phrasings; avoid unrelated queries."
+    ]
+   }
+  ],
+  "changed_params": [
+   "retrieve.search.planner.task",
+   "retrieve.search.planner.rules"
+  ],
+  "collateral": [],
+  "pinned_intact": true,
+  "planted_removed": false,
+  "after_score": 1.0,
+  "fixed": true,
+  "canary_seed_mean": 0.9666666666666667,
+  "canary_base_mean": 0.9500000000000001,
+  "canary_after_mean": 0.9666666666666667,
+  "canary_regressions": [],
+  "events": [
+   "blame",
+   "proposal",
+   "proposal",
+   "promoted",
+   "done"
+  ],
+  "wall_s": 0.4
+ }
+}

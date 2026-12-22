@@ -1,0 +1,455 @@
+{
+ "name": "pareto_front2",
+ "spec_digest": "1603b073d248f718f0b2313228e9c538509a3ef4e3f16ef1686e33aa6e8349af",
+ "card": {
+  "n": 24,
+  "mean": 0.75,
+  "per_stratum": {
+   "ConvFinQA": 0.2857,
+   "FinQA": 0.8889,
+   "TAT-DQA": 1.0
+  },
+  "cost_microusd_mean": 3128.6,
+  "latency_p50_ms": 40,
+  "latency_p95_ms": 56,
+  "grounding_vetoes": 0,
+  "errors": 1
+ },
+ "live_spend": {
+  "microusd": 0,
+  "new_effects": {},
+  "search_lexical_fallbacks": 0
+ },
+ "model_latency_ms": {
+  "p50": 4100,
+  "p95": 4693
+ },
+ "traces": {
+  "t2rag_002": {
+   "spec_digest": "1603b073d248f718f0b2313228e9c538509a3ef4e3f16ef1686e33aa6e8349af",
+   "model_latency_ms": 3967.2,
+   "hash_content": "fc3c3e586ec6d4a880188783579a9cdea47ecd6923cc2d6a2122154a37ab63cb"
+  },
+  "t2rag_008": {
+   "spec_digest": "1603b073d248f718f0b2313228e9c538509a3ef4e3f16ef1686e33aa6e8349af",
+   "model_latency_ms": 3914.8,
+   "hash_content": "2d06f7181a5d65cfa6f5f085b87cf4f48394275cb0e666733519ff9b3cc0d7dd"
+  },
+  "t2rag_013": {
+   "spec_digest": "1603b073d248f718f0b2313228e9c538509a3ef4e3f16ef1686e33aa6e8349af",
+   "model_latency_ms": 4629.1,
+   "hash_content": "0e7294a57d7c530988cc4b867fc8665b26700717057213c71c16a0411871c44b"
+  },
+  "t2rag_015": {
+   "spec_digest": "1603b073d248f718f0b2313228e9c538509a3ef4e3f16ef1686e33aa6e8349af",
+   "model_latency_ms": 4689.1,
+   "hash_content": "7f978b7b4061c3e8029740548af4a2b13f2a197723c46f1a50bad47fa23a15c4"
+  },
+  "t2rag_023": {
+   "spec_digest": "1603b073d248f718f0b2313228e9c538509a3ef4e3f16ef1686e33aa6e8349af",
+   "model_latency_ms": 4391.9,
+   "hash_content": "323ca0b1adfb1982ddce7996c32cd81e3319bbccab81baf35a65fa20df5b867a"
+  },
+  "t2rag_026": {
+   "spec_digest": "1603b073d248f718f0b2313228e9c538509a3ef4e3f16ef1686e33aa6e8349af",
+   "model_latency_ms": 4692.9,
+   "hash_content": "e3ab699637f97988737f5a652eacb4918d1f8b7da0ae38df1a52ab1b97649728"
+  },
+  "t2rag_029": {
+   "spec_digest": "1603b073d248f718f0b2313228e9c538509a3ef4e3f16ef1686e33aa6e8349af",
+   "model_latency_ms": 4099.7,
+   "hash_content": "4dc975e11942650f37b0ce843ca6b63e12df9874eaa39f8a0b9412791b637473"
+  },
+  "t2rag_031": {
+   "spec_digest": "1603b073d248f718f0b2313228e9c538509a3ef4e3f16ef1686e33aa6e8349af",
+   "model_latency_ms": 4113.7,
+   "hash_content": "e4b3f9637202db327ebd2eabcf91532da93db66553d6d969bcbb3d17d6f3d2cd"
+  },
+  "t2rag_035": {
+   "spec_digest": "1603b073d248f718f0b2313228e9c538509a3ef4e3f16ef1686e33aa6e8349af",
+   "model_latency_ms": 3408.0,
+   "hash_content": "745dcad55c27f646f8679e5511b6d482fa39f872a147b048da9cdbe7ab05f1bc"
+  },
+  "t2rag_037": {
+   "spec_digest": "1603b073d248f718f0b2313228e9c538509a3ef4e3f16ef1686e33aa6e8349af",
+   "model_latency_ms": 3831.9,
+   "hash_content": "27fbcbecd8e6ca740c8ed7f2dc87f5fca06c9682f119d8baddbef1c6e4b77deb"
+  },
+  "t2rag_038": {
+   "spec_digest": "1603b073d248f718f0b2313228e9c538509a3ef4e3f16ef1686e33aa6e8349af",
+   "model_latency_ms": 4337.5,
+   "hash_content": "b28c9172ac4e0c5ed36cf3924c9745e29af50f68ec12feaf01120a3972cefe35"
+  },
+  "t2rag_044": {
+   "spec_digest": "1603b073d248f718f0b2313228e9c538509a3ef4e3f16ef1686e33aa6e8349af",
+   "model_latency_ms": 3474.2,
+   "hash_content": "09851dd034bbcbc59c505a851eb675ffa28a79b4d303b34f07189417aaee91d9"
+  },
+  "t2rag_045": {
+   "spec_digest": "1603b073d248f718f0b2313228e9c538509a3ef4e3f16ef1686e33aa6e8349af",
+   "model_latency_ms": 4158.4,
+   "hash_content": "6ac2341342a0cb299b2f2900f8e0a6bf32c6af05aad7653477d3767642d66887"
+  },
+  "t2rag_047": {
+   "spec_digest": "1603b073d248f718f0b2313228e9c538509a3ef4e3f16ef1686e33aa6e8349af",
+   "model_latency_ms": 3986.7,
+   "hash_content": "3203825740f65ab2beedbfc9d1e614eaeb7f967cf15e046f6caf635d3afcabd2"
+  },
+  "t2rag_052": {
+   "spec_digest": "1603b073d248f718f0b2313228e9c538509a3ef4e3f16ef1686e33aa6e8349af",
+   "model_latency_ms": 5059.1,
+   "hash_content": "ad2bda3a002084bca6dc4e7469bb145fc36c006ea1a621b0917ec5f40660a9c1"
+  },
+  "t2rag_064": {
+   "spec_digest": "1603b073d248f718f0b2313228e9c538509a3ef4e3f16ef1686e33aa6e8349af",
+   "model_latency_ms": 3956.0,
+   "hash_content": "fe55cd5700d66a0c83970fb9326b3fabab9568111c5c48225fdec92171446e8a"
+  },
+  "t2rag_066": {
+   "spec_digest": "1603b073d248f718f0b2313228e9c538509a3ef4e3f16ef1686e33aa6e8349af",
+   "model_latency_ms": 4114.9,
+   "hash_content": "fa963f92e19dbd5f87a27cc54bb113bd323bef7e1cc54f741dfe256cd956bd96"
+  },
+  "t2rag_067": {
+   "spec_digest": "1603b073d248f718f0b2313228e9c538509a3ef4e3f16ef1686e33aa6e8349af",
+   "model_latency_ms": 4014.3,
+   "hash_content": "f78906dac8c2f9d6c07fb056897bdd62ab512f49a0558a159aef7b73b2daac9f"
+  },
+  "t2rag_071": {
+   "spec_digest": "1603b073d248f718f0b2313228e9c538509a3ef4e3f16ef1686e33aa6e8349af",
+   "model_latency_ms": 3482.6,
+   "hash_content": "6ad4074e759e8ad311a03ec40704217fa7406a5bbf11ee8a9025a51d752ee114"
+  },
+  "t2rag_074": {
+   "spec_digest": "1603b073d248f718f0b2313228e9c538509a3ef4e3f16ef1686e33aa6e8349af",
+   "model_latency_ms": 4166.3,
+   "hash_content": "3e8ac238455ae55a271a469eda6686f23edba3fca5259b7fed8c0a2d35867de6"
+  },
+  "t2rag_075": {
+   "spec_digest": "1603b073d248f718f0b2313228e9c538509a3ef4e3f16ef1686e33aa6e8349af",
+   "model_latency_ms": 3984.9,
+   "hash_content": "bbd3df5c65df9f2a8418b2a44d3224b0b6cb202bff7974ab026d6c90a780caf3"
+  },
+  "t2rag_084": {
+   "spec_digest": "1603b073d248f718f0b2313228e9c538509a3ef4e3f16ef1686e33aa6e8349af",
+   "model_latency_ms": 4344.3,
+   "hash_content": "e7ea4b282df77ba3465ed8aa82694f0946aa4dd04531670bd71221f500dd897e"
+  },
+  "t2rag_089": {
+   "spec_digest": "1603b073d248f718f0b2313228e9c538509a3ef4e3f16ef1686e33aa6e8349af",
+   "model_latency_ms": 4067.4,
+   "hash_content": "be36b4b4575dba37b576b9bbc3f6fcc8f28e5b509d539cc45e2f6706dfd588a1"
+  }
+ },
+ "scorecard": {
+  "n": 24,
+  "mean": 0.75,
+  "scores": {
+   "t2rag_002": 1.0,
+   "t2rag_008": 1.0,
+   "t2rag_009": 0.0,
+   "t2rag_013": 1.0,
+   "t2rag_015": 1.0,
+   "t2rag_023": 1.0,
+   "t2rag_026": 1.0,
+   "t2rag_029": 1.0,
+   "t2rag_031": 1.0,
+   "t2rag_035": 1.0,
+   "t2rag_037": 1.0,
+   "t2rag_038": 1.0,
+   "t2rag_044": 1.0,
+   "t2rag_045": 1.0,
+   "t2rag_047": 1.0,
+   "t2rag_052": 1.0,
+   "t2rag_064": 1.0,
+   "t2rag_066": 0.0,
+   "t2rag_067": 0.0,
+   "t2rag_071": 0.0,
+   "t2rag_074": 0.0,
+   "t2rag_075": 1.0,
+   "t2rag_084": 1.0,
+   "t2rag_089": 0.0
+  },
+  "outcomes": {
+   "t2rag_002": {
+    "score": 1.0,
+    "gradient": {
+     "message": "",
+     "by_field": {},
+     "severity": 0.0,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "t2rag_008": {
+    "score": 1.0,
+    "gradient": {
+     "message": "",
+     "by_field": {},
+     "severity": 0.0,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "t2rag_009": {
+    "score": 0.0,
+    "gradient": {
+     "message": "ValidationError: 1 validation error for SQLPlan\n  Invalid JSON: trailing characters at line 1 column 450 [type=json_invalid, input_value='{\"rationale\":\"Retrieve W..._year = 2018 LIMIT 50\"}', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.13/v/json_invalid",
+     "by_field": {},
+     "severity": 0.0,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": [
+     "error"
+    ]
+   },
+   "t2rag_013": {
+    "score": 1.0,
+    "gradient": {
+     "message": "",
+     "by_field": {},
+     "severity": 0.0,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "t2rag_015": {
+    "score": 1.0,
+    "gradient": {
+     "message": "",
+     "by_field": {},
+     "severity": 0.0,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "t2rag_023": {
+    "score": 1.0,
+    "gradient": {
+     "message": "",
+     "by_field": {},
+     "severity": 0.0,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "t2rag_026": {
+    "score": 1.0,
+    "gradient": {
+     "message": "",
+     "by_field": {},
+     "severity": 0.0,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "t2rag_029": {
+    "score": 1.0,
+    "gradient": {
+     "message": "",
+     "by_field": {},
+     "severity": 0.0,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "t2rag_031": {
+    "score": 1.0,
+    "gradient": {
+     "message": "",
+     "by_field": {},
+     "severity": 0.0,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "t2rag_035": {
+    "score": 1.0,
+    "gradient": {
+     "message": "",
+     "by_field": {},
+     "severity": 0.0,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "t2rag_037": {
+    "score": 1.0,
+    "gradient": {
+     "message": "",
+     "by_field": {},
+     "severity": 0.0,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "t2rag_038": {
+    "score": 1.0,
+    "gradient": {
+     "message": "",
+     "by_field": {},
+     "severity": 0.0,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "t2rag_044": {
+    "score": 1.0,
+    "gradient": {
+     "message": "",
+     "by_field": {},
+     "severity": 0.0,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "t2rag_045": {
+    "score": 1.0,
+    "gradient": {
+     "message": "",
+     "by_field": {},
+     "severity": 0.0,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "t2rag_047": {
+    "score": 1.0,
+    "gradient": {
+     "message": "",
+     "by_field": {},
+     "severity": 0.0,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "t2rag_052": {
+    "score": 1.0,
+    "gradient": {
+     "message": "",
+     "by_field": {},
+     "severity": 0.0,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "t2rag_064": {
+    "score": 1.0,
+    "gradient": {
+     "message": "",
+     "by_field": {},
+     "severity": 0.0,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "t2rag_066": {
+    "score": 0.0,
+    "gradient": {
+     "message": "numerical_accuracy_tol=0.000",
+     "by_field": {},
+     "severity": 1.0,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "t2rag_067": {
+    "score": 0.0,
+    "gradient": {
+     "message": "numerical_accuracy_tol=0.000",
+     "by_field": {},
+     "severity": 1.0,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "t2rag_071": {
+    "score": 0.0,
+    "gradient": {
+     "message": "numerical_accuracy_tol=0.000",
+     "by_field": {},
+     "severity": 1.0,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "t2rag_074": {
+    "score": 0.0,
+    "gradient": {
+     "message": "numerical_accuracy_tol=0.000",
+     "by_field": {},
+     "severity": 1.0,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "t2rag_075": {
+    "score": 1.0,
+    "gradient": {
+     "message": "",
+     "by_field": {},
+     "severity": 0.0,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "t2rag_084": {
+    "score": 1.0,
+    "gradient": {
+     "message": "",
+     "by_field": {},
+     "severity": 0.0,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "t2rag_089": {
+    "score": 0.0,
+    "gradient": {
+     "message": "numerical_accuracy_tol=0.000",
+     "by_field": {},
+     "severity": 1.0,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   }
+  },
+  "per_stratum": {
+   "FinQA": 0.8888888888888888,
+   "TAT-DQA": 1.0,
+   "ConvFinQA": 0.2857142857142857
+  },
+  "veto_rate": 0.0,
+  "citation_grounding_rate": 1.0,
+  "cost_microusd_mean": 3128.5652173913045,
+  "cost_microusd_total": 71957,
+  "latency_p50_ms": 40.42966599809006,
+  "latency_p95_ms": 55.808204220375046,
+  "vs_baseline": null,
+  "verdict": null
+ }
+}

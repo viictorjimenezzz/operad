@@ -1,0 +1,132 @@
+{
+ "name": "b_seed",
+ "suite": "t2-ragbench",
+ "split": "val",
+ "n": 24,
+ "primary_metric": "numerical_accuracy_tol",
+ "primary_mean": 0.0833,
+ "per_stratum": {
+  "ConvFinQA": 0.0,
+  "FinQA": 0.2222,
+  "TAT-DQA": 0.0
+ },
+ "secondary": {
+  "alt_gold_match": 1.0,
+  "any_candidate_match": 1.0,
+  "cited_recall": 1.0,
+  "empty_or_error": 0.0,
+  "merged_r10": 1.0,
+  "missing_record": 0.0,
+  "mrr": 1.0,
+  "mrr_full": 1.0,
+  "numerical_accuracy_tol": 1.0,
+  "primary": 1.0,
+  "retrieval_r1": 1.0,
+  "retrieval_r10": 1.0,
+  "verified_acc": 1.0
+ },
+ "citation_grounding_rate": 1.0,
+ "veto_rate": 0.0,
+ "errors": 22,
+ "cost_microusd_mean": 495.5,
+ "cost_microusd_total": 991,
+ "judge_cost_microusd": 0,
+ "latency_p50_ms": 44505,
+ "latency_p95_ms": 84556,
+ "vs_baseline": null,
+ "wall_s": 126.3,
+ "scores": {
+  "t2rag_002": 1.0,
+  "t2rag_008": 0.0,
+  "t2rag_009": 0.0,
+  "t2rag_013": 0.0,
+  "t2rag_015": 1.0,
+  "t2rag_023": 0.0,
+  "t2rag_026": 0.0,
+  "t2rag_029": 0.0,
+  "t2rag_031": 0.0,
+  "t2rag_035": 0.0,
+  "t2rag_037": 0.0,
+  "t2rag_038": 0.0,
+  "t2rag_044": 0.0,
+  "t2rag_045": 0.0,
+  "t2rag_047": 0.0,
+  "t2rag_052": 0.0,
+  "t2rag_064": 0.0,
+  "t2rag_066": 0.0,
+  "t2rag_067": 0.0,
+  "t2rag_071": 0.0,
+  "t2rag_074": 0.0,
+  "t2rag_075": 0.0,
+  "t2rag_084": 0.0,
+  "t2rag_089": 0.0
+ },
+ "tags": {
+  "t2rag_008": [
+   "error"
+  ],
+  "t2rag_009": [
+   "error"
+  ],
+  "t2rag_013": [
+   "error"
+  ],
+  "t2rag_023": [
+   "error"
+  ],
+  "t2rag_026": [
+   "error"
+  ],
+  "t2rag_029": [
+   "error"
+  ],
+  "t2rag_031": [
+   "error"
+  ],
+  "t2rag_035": [
+   "error"
+  ],
+  "t2rag_037": [
+   "error"
+  ],
+  "t2rag_038": [
+   "error"
+  ],
+  "t2rag_044": [
+   "error"
+  ],
+  "t2rag_045": [
+   "error"
+  ],
+  "t2rag_047": [
+   "error"
+  ],
+  "t2rag_052": [
+   "error"
+  ],
+  "t2rag_064": [
+   "error"
+  ],
+  "t2rag_066": [
+   "error"
+  ],
+  "t2rag_067": [
+   "error"
+  ],
+  "t2rag_071": [
+   "error"
+  ],
+  "t2rag_074": [
+   "error"
+  ],
+  "t2rag_075": [
+   "error"
+  ],
+  "t2rag_084": [
+   "error"
+  ],
+  "t2rag_089": [
+   "error"
+  ]
+ }
+}
