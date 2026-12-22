@@ -39,6 +39,7 @@ async def effect(
         ctx._occurrences[base] = n + 1
     digest = sha256_hex(f"{base}:{n}")
     response = cassette.get(digest) if cassette is not None and cassette.mode != "record" else None
+    from_cassette = response is not None
     if response is None:
         if cassette is not None and cassette.mode == "replay":
             raise CassetteMiss(f"{kind} effect {digest}")
@@ -62,5 +63,7 @@ async def effect(
         if kind in PRICED:
             for k in USAGE:
                 setattr(frame, k, getattr(frame, k) + response.get(k, 0))
+            if from_cassette:
+                frame.replayed_cost_microusd += response.get("cost_microusd", 0)
         frame.effect_keys.append(digest)
     return response

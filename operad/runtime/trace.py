@@ -32,6 +32,7 @@ class TraceFrame(BaseModel):
     minted_citations: list[str] = Field(default_factory=list)
     effect_keys: list[str] = Field(default_factory=list)
     cost_microusd: int = 0
+    replayed_cost_microusd: int = 0
     input_tokens: int = 0
     cached_input_tokens: int = 0
     output_tokens: int = 0
@@ -102,6 +103,10 @@ class WorkflowTrace(BaseModel):
     @property
     def cost_microusd(self) -> int:
         return self._leaf_sum("cost_microusd")
+
+    @property
+    def replayed_cost_microusd(self) -> int:
+        return self._leaf_sum("replayed_cost_microusd")
 
     @property
     def input_tokens(self) -> int:

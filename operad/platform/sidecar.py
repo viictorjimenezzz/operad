@@ -246,7 +246,7 @@ class ArtifactSidecar:
             if m is not None:
                 start = max(0, min(m.start() - (max_chars - (m.end() - m.start())) // 2, len(b.text) - max_chars))
             else:
-                tokens = sorted({t for t in re.findall(r"[A-Za-z0-9]{3,}", focus.casefold())}, key=len, reverse=True)[:12]
+                tokens = sorted({t for t in re.findall(r"[A-Za-z0-9]{3,}", focus.casefold())}, key=lambda t: (-len(t), t))[:12]
                 if tokens:
                     pat = re.compile("|".join(map(re.escape, tokens)), re.IGNORECASE)
                     hits = [mm.start() for mm in pat.finditer(b.text)]
