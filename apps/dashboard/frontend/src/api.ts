@@ -15,6 +15,18 @@ export interface TraceStats {
   citations_minted: number;
   fired_branches: string[];
   decision?: DecisionStats | null;
+  /** Loops: most iterations any execution ran; `converged: false` = `until` never held (max_iter hit). */
+  iterations?: number | null;
+  converged?: boolean | null;
+  /** Loop-body leaves producing a boolean `sufficient` / `ok` (e.g. a hop auditor): one per execution. */
+  verdicts?: Verdict[] | null;
+}
+
+export interface Verdict {
+  iteration: number | null;
+  ok: boolean;
+  next_query?: string;
+  missing_bridge?: string;
 }
 
 export interface LabelP {

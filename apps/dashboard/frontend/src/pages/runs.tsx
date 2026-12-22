@@ -14,7 +14,7 @@ import {
 } from "../api";
 import { DecisionPanel } from "../charts";
 import { EvidenceDrawer, OutputView, verdict } from "../citations";
-import { WorkflowGraph } from "../graph";
+import { VerdictChip, WorkflowGraph } from "../graph";
 import { RepairDrawer } from "../repair";
 import {
   Button,
@@ -32,6 +32,7 @@ import {
   fmtMs,
   fmtTime,
   fmtUsd,
+  leafName,
   short,
 } from "../ui";
 
@@ -127,19 +128,32 @@ function Timeline({ frames, onPick }: { frames: TraceFrame[]; onPick: (f: TraceF
   );
 }
 
-const under = (path: string, container: string) =>
-  container === "" ? path !== "" : path.startsWith(`${container}.`);
+/** The deepest Map/Loop whose `body` subtree holds `path`: its frames carry that container's item/iteration index. */
+function ownerOf(path: string, containers: string[]) {
+  let best: string | null = null;
+  for (const c of containers) {
+    const body = c === "" ? "body" : `${c}.body`;
+    if ((path === body || path.startsWith(`${body}.`)) && (best == null || c.length > best.length)) best = c;
+  }
+  return best;
+}
 
-/** Map/Loop containers with the item/iteration indices their descendant frames carry. */
+/** Map/Loop containers with their items/iterations (frames grouped by the index the body frames carry). */
 function itemGroups(t: RunTrace) {
-  return t.graph.nodes
-    .filter((n) => n.composite_kind === "map" || n.composite_kind === "loop")
+  const containers = t.graph.nodes.filter((n) => n.composite_kind === "map" || n.composite_kind === "loop");
+  const paths = containers.map((n) => n.path);
+  const owner = new Map(t.frames.map((f) => [f, ownerOf(f.node_path, paths)]));
+  return containers
     .map((n) => {
       const by = new Map<number, TraceFrame[]>();
       for (const f of t.frames)
-        if (f.iteration_or_item_index != null && under(f.node_path, n.path))
+        if (f.iteration_or_item_index != null && owner.get(f) === n.path)
           by.set(f.iteration_or_item_index, [...(by.get(f.iteration_or_item_index) ?? []), f]);
-      return { node: n, items: [...by.entries()].sort((a, b) => a[0] - b[0]) };
+      // auditor verdicts (`sufficient` / `ok`) of the leaves this loop's iterations own
+      const verdicts = t.graph.nodes
+        .filter((m) => m.trace_stats?.verdicts && ownerOf(m.path, paths) === n.path)
+        .flatMap((m) => (m.trace_stats?.verdicts ?? []).map((v) => ({ ...v, name: leafName(m.class) })));
+      return { node: n, items: [...by.entries()].sort((a, b) => a[0] - b[0]), verdicts, owner };
     })
     .filter((g) => g.items.length > 0);
 }
@@ -152,18 +166,23 @@ function ItemSelector({
 }: { groups: ReturnType<typeof itemGroups>; value: Item | null; onChange: (v: Item | null) => void }) {
   return (
     <div className="space-y-2" data-testid="item-selector">
-      {groups.map(({ node: n, items }) => (
+      {groups.map(({ node: n, items, verdicts }) => (
         <div key={n.path}>
           <div className="mb-1 flex items-center gap-1.5 text-[11px]">
             <Pill tone={n.composite_kind === "loop" ? "algo" : "neutral"}>
               {n.composite_kind === "loop" ? "iteration" : "item"}
             </Pill>
             <span className="font-mono">{n.path || "(root)"}</span>
-            <span className="text-muted">{items.length}</span>
+            <span className="text-muted">
+              {items.length}
+              {n.loop && ` / ≤${n.loop.max_iter}`}
+            </span>
+            {n.trace_stats?.converged === false && <Pill tone="warn">max_iter hit</Pill>}
           </div>
           <div className="flex flex-wrap gap-1">
             {items.map(([i, fs]) => {
               const on = value?.path === n.path && value.index === i;
+              const vs = verdicts.filter((v) => v.iteration === i);
               return (
                 <button
                   key={i}
@@ -181,10 +200,28 @@ function ItemSelector({
                   )}
                 >
                   {i}
+                  {vs.length > 0 && (vs.every((v) => v.ok) ? " ✓" : " ✗")}
                 </button>
               );
             })}
           </div>
+          {verdicts.length > 0 && (
+            <div className="mt-1.5 space-y-0.5" data-testid="hop-verdicts">
+              {verdicts
+                .filter((v) => value?.path !== n.path || v.iteration === value.index)
+                .map((v, k) => (
+                  <div key={k} className="flex items-baseline gap-1.5 text-[11px]">
+                    <VerdictChip v={v} />
+                    <span className="shrink-0 font-mono text-muted">{v.name}</span>
+                    <span className="min-w-0 truncate" title={[v.missing_bridge, v.next_query].join("\n")}>
+                      {v.missing_bridge && <span className="text-warn">missing {v.missing_bridge}</span>}
+                      {v.missing_bridge && v.next_query && " · "}
+                      {v.next_query && <span className="text-muted">→ {v.next_query}</span>}
+                    </span>
+                  </div>
+                ))}
+            </div>
+          )}
         </div>
       ))}
     </div>
@@ -314,21 +351,22 @@ export function RunPage() {
   const citations = t?.citations ?? [];
   const audit = t?.grounding_audit;
   const groups = useMemo(() => (t ? itemGroups(t) : []), [t]);
+  const owner = useMemo(() => groups.find((g) => g.node.path === item?.path)?.owner, [groups, item]);
   const inItem = (f: TraceFrame) =>
     !item ||
     f.node_path === item.path ||
-    (under(f.node_path, item.path) && f.iteration_or_item_index === item.index);
+    (owner?.get(f) === item.path && f.iteration_or_item_index === item.index);
   const frames = (t?.frames ?? []).filter((f) => (!node || f.node_path === node.path) && inItem(f));
   const focus = useMemo(
     () =>
-      item && t
+      item && t && owner
         ? new Set(
             t.frames
-              .filter((f) => under(f.node_path, item.path) && f.iteration_or_item_index === item.index)
+              .filter((f) => owner.get(f) === item.path && f.iteration_or_item_index === item.index)
               .map((f) => f.node_path),
           )
         : null,
-    [item, t],
+    [item, t, owner],
   );
   const decisions = (t?.graph.nodes ?? []).filter((n) => n.trace_stats?.decision);
   const pickNode = (n: GraphNode) => {
