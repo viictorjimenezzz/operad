@@ -163,7 +163,8 @@ class Critic(Agent):
 
 class HopAuditIn(BaseModel):
     question: str
-    evidence: str = Field(description="Compact [C#] windows gathered so far.")
+    evidence: str = Field(description="One line per source gathered so far: [C#] title, a short excerpt, and "
+                                      "`facts:` names, dates and numbers found in the rest of its text.")
     searched: list[str] = Field(description="Queries already searched, one per hop.")
 
 
@@ -181,9 +182,11 @@ class HopAuditor(Agent):
     task = ("Decide whether `evidence` states every fact the question chains through (each bridge entity and the "
             "final fact). If not, name the first missing bridge fact and write the search query that finds it.")
     rules = (
-        "`sufficient` only when `evidence` states every hop; never rely on facts the evidence does not state.",
-        "`missing_bridge` is empty when sufficient; else the one missing fact, naming the entity found so far.",
-        "`next_query` is a short keyword query (entity name + the fact sought), never a query in `searched`.",
+        "`sufficient` = true as soon as `evidence` shows every entity, date and fact the answer needs (arithmetic on "
+        "shown dates or numbers is not missing evidence); never from facts it does not show.",
+        "`missing_bridge` is empty when sufficient; else the ONE missing link, naming the entity found so far.",
+        "`next_query`: one crisp query for that link (the known entity's exact name + the fact sought); never a query "
+        "in `searched` or a rewording of one.",
     )
     pinned_rules = ("Never answer the question.",)
     config = Configuration(model="luna", reasoning_effort="low")
