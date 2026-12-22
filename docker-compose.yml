@@ -1,9 +1,7 @@
 # Self-hosted observability stack for operad.
 #
 # Brings up Langfuse v3 (web + worker + postgres + clickhouse + redis +
-# minio) alongside the two operad apps (dashboard + studio). Operad's
-# OtelObserver is wired to Langfuse via OTLP/HTTP; the dashboard renders
-# a "View in Langfuse" deep-link from each run-detail page.
+# minio) alongside the unified operad Studio (`operad-dashboard`).
 #
 # Quick start:
 #   cp .env.example .env   # edit as needed
@@ -12,7 +10,6 @@
 # Browser-facing ports:
 #   - Langfuse        : http://localhost:3000
 #   - operad-dashboard: http://localhost:7860
-#   - operad-studio   : http://localhost:7870
 
 services:
   postgres:
@@ -176,34 +173,6 @@ services:
       - "--data-dir"
       - "/app/.dashboard-data"
 
-  operad-studio:
-    build:
-      context: .
-      dockerfile: apps/studio/Dockerfile
-    restart: unless-stopped
-    depends_on:
-      operad-dashboard: {condition: service_started}
-    ports:
-      - "${OPERAD_STUDIO_PORT:-7870}:7870"
-    environment:
-      # Studio fires the same OTel spans as any operad process; spans
-      # land in Langfuse alongside dashboard-driven runs. The deep-link
-      # button itself lives in the dashboard's run-detail page.
-      OTEL_EXPORTER_OTLP_ENDPOINT: http://langfuse-web:3000/api/public/otel
-      OTEL_EXPORTER_OTLP_HEADERS: ${OTEL_EXPORTER_OTLP_HEADERS}
-    volumes:
-      - studio_data:/data
-    # ENTRYPOINT in the Dockerfile is `operad-studio`; only flags here.
-    command:
-      - "--host"
-      - "0.0.0.0"
-      - "--port"
-      - "7870"
-      - "--data-dir"
-      - "/data"
-      - "--dashboard-port"
-      - "7860"
-
 volumes:
   postgres_data:
   clickhouse_data:
@@ -211,4 +180,3 @@ volumes:
   redis_data:
   minio_data:
   dashboard_data:
-  studio_data:

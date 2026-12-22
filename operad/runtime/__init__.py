@@ -6,6 +6,7 @@ from operad.runtime.context import (
     ObserverBus,
     current_context,
     current_frame,
+    current_slots,
     node_frame,
     run_context,
 )
@@ -27,6 +28,7 @@ __all__ = [
     "WorkflowTrace",
     "current_context",
     "current_frame",
+    "current_slots",
     "effect",
     "node_frame",
     "run_context",

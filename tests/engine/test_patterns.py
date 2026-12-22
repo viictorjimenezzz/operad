@@ -8,8 +8,26 @@ from typing import Any, Literal
 import pytest
 from pydantic import BaseModel
 
-from operad.agents.patterns import BestOfN, Debate, ReAct, SelfRefine, Step, Verifier
-from operad.core import Fn, Workflow
+from operad.agents.leaves import DecisionOut, ScoredItem
+from operad.agents.patterns import (
+    BestOfN,
+    Debate,
+    DraftAuditor,
+    DraftIn,
+    HybridTabularRetrieve,
+    PatchIn,
+    ReAct,
+    Screened,
+    SearchScreenRead,
+    SelfRefine,
+    Step,
+    VerifiedSynthesizer,
+    approve,
+)
+from operad.core import Workflow
+from operad.platform.knowledge import Evidence
+from operad.platform.sidecar import Pin
+from operad.runtime.context import run_context
 from operad.tools import tool
 from tests.engine.conftest import FakeLeaf
 
@@ -37,11 +55,6 @@ class Crit(BaseModel):
     score: float
 
 
-class Verdict(BaseModel):
-    ok: bool
-    feedback: str
-
-
 class Gen(FakeLeaf):
     input, output = Q, A
     fn = staticmethod(lambda x: {"text": f"{x.text}{'+' + x.feedback if x.feedback else ''}"})
@@ -67,10 +80,6 @@ class Grow(FakeLeaf):  # each call yields a longer candidate
 
     def __init__(self, **kw: Any) -> None:
         super().__init__(fn=lambda x: {"text": x.text * self._calls}, **kw)
-
-
-def audit(x: Review) -> Verdict:  # $0 deterministic auditor
-    return Verdict(ok="fixed" in x.candidate.text, feedback="fixed")
 
 
 class Panel(BaseModel):
@@ -167,16 +176,6 @@ async def test_best_of_n_same_generator_concurrent_argmax(monkeypatch):
     assert (await _roundtrip(best, Q(text="ab"))).response.text == "abab" and best.fanout.n == 2
 
 
-async def test_verifier_fn_auditor_terminates_on_ok():
-    gen = Gen()
-    v = Verifier(gen, Fn(audit, input=Review, output=Verdict))
-    out = await _roundtrip(v, Q(text="d"))
-    assert out.response.text == "d+fixed" and gen._calls == 2  # draft + 1 surgical patch
-    gen._calls = 0
-    assert (await v(Q(text="fixed"))).response.text == "fixed" and gen._calls == 1  # clean audit: 0 extra calls
-    assert {n.path: n for n in v.to_spec().nodes}["loop.body.verifier"].node_kind == "transform"
-
-
 async def test_debate_rounds_feed_critique_back():
     d = Debate({"a": Gen(), "b": Gen()}, DCritic(), Synth(), rounds=2)
     out = await _roundtrip(d, Q(text="x"))
@@ -194,3 +193,79 @@ async def test_react_two_tool_steps_then_finish():
     assert [f.node_kind for f in out.trace.by_path("loop.body.act.add.tool")] == ["platform"]
     capped = await ReAct(Planner(), [add, mul], max_steps=1)(Q(text="x"))
     assert capped.response.label == "add"
+
+
+# -- grounding: DraftAuditor + VerifiedSynthesizer ----------------------------------------------
+PIN = Pin(database_id="db", publication_id="p", revision="r", source_snapshot_sha256="s")
+SOURCE = "Either party may terminate this Agreement for convenience upon thirty days written notice."
+
+
+def _bind(ctx: Any) -> None:
+    ctx.sidecar.bind(PIN, {"id": 1}, text=SOURCE)
+    ctx.sidecar.bind(PIN, {"id": 2}, text="Old policy.", metadata={"is_retracted": True})
+
+
+@pytest.mark.parametrize(("text", "ok", "error", "warning"), [
+    ('Terminable "upon thirty days written notice" [C1].', True, None, None),
+    ("Terminable on notice [C9].", False, "unknown citation C9", None),
+    ("Terminable on notice.", False, "no [C#]/[T#] citation", None),
+    ("Old guidance [C2].", True, None, "[C2] retracted"),
+    ('It says "upon ninety days written notice" [C1].', False, "quote not verbatim", None),
+])  # fmt: skip
+async def test_draft_auditor(text, ok, error, warning):
+    async with run_context() as ctx:
+        _bind(ctx)
+        audit = (await DraftAuditor().invoke(DraftIn(draft=A(text=text)))).response
+    assert audit.ok is ok and DraftAuditor.node_kind == "transform"
+    assert any(error in e for e in audit.errors) if error else not audit.errors
+    assert audit.warnings == ([warning] if warning else [])
+
+
+class Draft(PatchIn[A]):
+    text: str
+
+
+def _write(x: Draft) -> dict[str, Any]:  # patch turn: append the citation the audit asked for
+    return {"text": x.text if x.audit is None else f"{x.draft.text} [C1]"}
+
+
+@pytest.mark.parametrize(("text", "calls", "converged"), [("ok [C1]", 1, None), ("no cite", 2, None), ("[C9]", 2, False)])
+async def test_verified_synthesizer_fast_finalize_patch_exhaustion(text, calls, converged):
+    writer = FakeLeaf(_write, input=Draft, output=A)
+    vs = VerifiedSynthesizer(writer)
+    async with run_context() as ctx:
+        _bind(ctx)
+        out = await vs(Draft(text=text))
+    assert writer._calls == calls and out.trace.by_path("loop")[0].converged is converged
+    assert out.response.text == {1: text, 2: f"{text} [C1]"}[calls]
+
+
+async def test_verified_synthesizer_patch_agent_round_trip():
+    draft, patch = FakeLeaf(_write, input=Draft, output=A), FakeLeaf(_write, input=Draft, output=A)
+    vs = VerifiedSynthesizer(draft, patch)
+    spec = vs.to_spec()
+    back = Workflow.from_spec(spec.model_dump_json())
+    assert back.spec_digest == spec.spec_digest and back.loop.max_iter == 2
+    async with run_context() as ctx:
+        _bind(ctx)
+        out = await vs(Draft(text="no cite"))
+    assert (draft._calls, patch._calls) == (1, 1) and out.response.text == "no cite [C1]"
+    assert {n.path: n for n in spec.nodes}["loop.body.auditor"].node_kind == "transform"
+
+
+def test_macro_archetypes_build_round_trip_and_approve():
+    for m in (SearchScreenRead("db"), HybridTabularRetrieve("db", catalog="table t: a, b")):
+        back = Workflow.from_spec(m.to_spec())
+        assert type(back) is type(m) and back.spec_digest == m.spec_digest and back.database == "db"
+    assert back.planner.context == "table t: a, b" and SearchScreenRead("db").search.top_k == 16
+
+    def scored(i: int, choice: str, p: float) -> ScoredItem:
+        d = DecisionOut(choice=choice, confidence=p, probabilities={"relevant": p}, entropy=0.0, needs_escalation=False)
+        return ScoredItem(index=i, scores={"relevance": d})
+
+    ev = [Evidence(alias=f"C{i + 1}", handle="h", title="", receipt="") for i in range(3)]
+    picks = approve(Screened(query="q", evidence=ev, scores=[scored(0, "irrelevant", 0.1), scored(1, "relevant", 0.6),
+                                                             scored(2, "relevant", 0.9)]))  # fmt: skip
+    assert picks.aliases == ["C3", "C2"] and picks.focus == "q"
+    none = approve(Screened(query="q", evidence=ev, scores=[scored(i, "irrelevant", i / 10) for i in range(3)]))
+    assert none.aliases == ["C3", "C2"]

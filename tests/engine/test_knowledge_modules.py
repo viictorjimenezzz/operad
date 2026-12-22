@@ -1,4 +1,4 @@
-"""Knowledge platform nodes (respx-mocked), WorkflowRegistry, and `Workflow.from_intent` with a fake architect."""
+"""Knowledge platform nodes (respx-mocked) and WorkflowRegistry."""
 
 from __future__ import annotations
 
@@ -9,9 +9,7 @@ import pytest
 import respx
 
 from operad.agents.leaves import DecisionBatchScorer, ScoredBatchOut
-from operad.core.agent import Agent
 from operad.core.build import Workflow
-from operad.core.llm import LLMResponse
 from operad.ir.spec import from_spec
 from operad.platform import knowledge
 from operad.platform.knowledge import (
@@ -165,40 +163,3 @@ def test_registry_publish_promote_load(tmp_path):
     assert not list(tmp_path.rglob("*.tmp")) and not list(tmp_path.rglob("*.pkl"))
     with pytest.raises(KeyError):
         reg.resolve("qa", "nope")
-
-
-def plan(source: str) -> str:
-    return json.dumps({
-        "rationale": "retrieve then answer",
-        "input_fields": [{"name": "question", "type": "str", "description": "A contract question."}],
-        "steps": [
-            {"id": "retrieve", "archetype": "KnowledgeRetrieve", "database": DB, "task": None,
-             "inputs": [{"field": "query", "source": "input.question"}], "output_fields": []},
-            {"id": "answer", "archetype": "Agent", "database": None, "task": "Answer with [C#] citations.",
-             "inputs": [{"field": "question", "source": source}, {"field": "evidence", "source": "retrieve.windows"}],
-             "output_fields": [{"name": "answer", "type": "str", "description": "Cited answer."}]},
-        ],
-        "output_step": "answer",
-    })  # fmt: skip
-
-
-async def test_from_intent_compiles_builds_and_repairs_once(kn, monkeypatch):
-    kn.get(url__regex=r"/knowledge/tabular/").respond(404)
-    kn.post("/knowledge/search").respond(200, json=hits(0))
-    requests = []
-
-    async def fake_generate(self, req):
-        requests.append(req)
-        if req.schema_name == "WorkflowPlanSpec":
-            return LLMResponse(text=plan("input.nope" if len(requests) == 1 else "input.question"), model="fake")
-        return LLMResponse(text=json.dumps({"answer": "60 days [C1]."}), model="fake")
-
-    monkeypatch.setattr(Agent, "_generate", fake_generate)
-    wf = await Workflow.from_intent("Answer contract questions with citations", knowledge=[DB])
-    assert len(requests) == 2 and "IntentIn has no field 'nope'" in requests[1].messages[1]["content"]
-    assert f"- {DB} (revision rev1): text objects only" in requests[0].messages[1]["content"]
-    back = from_spec(wf.to_spec())
-    assert back.spec_digest == wf.spec_digest and back.answer.task == "Answer with [C#] citations."
-    out = await back.invoke({"question": "Notice period?"})
-    assert out.response.answer == "60 days [C1]." and len(requests) == 3 and "Clause 0" in requests[2].messages[1]["content"]
-    assert "retrieve" in back.to_mermaid()

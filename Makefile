@@ -16,19 +16,17 @@ ENV_LOAD  := if [ -f $(ENV_FILE) ]; then set -a; . ./$(ENV_FILE); set +a; fi
 #   make up LANGFUSE_PUBLIC_URL=http://my-host:3000
 LANGFUSE_PUBLIC_URL ?= http://localhost:3000
 DASHBOARD_PORT      ?= 7860
-STUDIO_PORT         ?= 7870
 DASHBOARD_HOST      ?= 127.0.0.1
 
 .PHONY: help \
         up down restart rebuild logs ps clean \
         env header \
-        dashboard studio \
+        dashboard \
         test test-dashboard \
         verify \
         cassettes-refresh cassettes-check \
-        frontend-install frontend-typecheck frontend-test frontend-build \
-        build-frontend dev-frontend dev-studio-frontend \
-        ensure-bundles
+        frontend-install frontend-typecheck \
+        build-frontend dev-frontend
 
 # ------------------------------------------------------------------
 # Help (default target)
@@ -37,7 +35,7 @@ DASHBOARD_HOST      ?= 127.0.0.1
 help:
 	@printf '\noperad — common workflows\n\n'
 	@printf '  Stack (docker compose):\n'
-	@printf '    make up           Bring up Langfuse + dashboard + studio (background)\n'
+	@printf '    make up           Bring up Langfuse + dashboard (background)\n'
 	@printf '    make down         Stop the stack (keeps volumes)\n'
 	@printf '    make restart      Down + up\n'
 	@printf '    make rebuild      Rebuild app images and bring up\n'
@@ -48,15 +46,12 @@ help:
 	@printf '    make env          Copy .env.example to .env if .env is missing\n'
 	@printf '    make header       Regenerate OTEL_EXPORTER_OTLP_HEADERS in .env from project keys\n\n'
 	@printf '  Run apps directly on host (no docker):\n'
-	@printf '    make dashboard    operad-dashboard on :$(DASHBOARD_PORT) (--langfuse-url from .env)\n'
-	@printf '    make studio       operad-studio on :$(STUDIO_PORT) (data-dir=./.studio-data)\n\n'
+	@printf '    make dashboard    operad-dashboard (unified Studio) on :$(DASHBOARD_PORT) (data-dir=./.operad-studio)\n\n'
 	@printf '  Demos:\n'
-	@printf '  Frontend (apps/frontend/):\n'
-	@printf '    make build-frontend     Build dashboard + studio bundles, copy into both apps\n'
-	@printf '    make dev-frontend       Vite dev server for dashboard (:5173, proxies to :$(DASHBOARD_PORT))\n'
-	@printf '    make dev-studio-frontend Vite dev server for studio (:5174, proxies to :$(STUDIO_PORT))\n'
-	@printf '    make frontend-test      pnpm vitest in apps/frontend/\n'
-	@printf '    make frontend-typecheck pnpm tsc --noEmit in apps/frontend/\n\n'
+	@printf '  Frontend (apps/dashboard/frontend/):\n'
+	@printf '    make build-frontend     pnpm build into apps/dashboard/frontend/dist (served by operad-dashboard)\n'
+	@printf '    make dev-frontend       Vite dev server (:5173, proxies /api to :$(DASHBOARD_PORT))\n'
+	@printf '    make frontend-typecheck pnpm tsc --noEmit in apps/dashboard/frontend/\n\n'
 	@printf '  Tests:\n'
 	@printf '    make test               Full offline suite\n'
 	@printf '    make test-dashboard     Just the dashboard tests\n'
@@ -74,7 +69,6 @@ up:
 	echo; \
 	echo "Stack starting. Watch progress: make logs SVC=langfuse-web"; \
 	echo "Dashboard: http://localhost:$(DASHBOARD_PORT)"; \
-	echo "Studio:    http://localhost:$(STUDIO_PORT)"; \
 	echo "Langfuse:  $${LANGFUSE_PUBLIC_URL:-$(LANGFUSE_PUBLIC_URL)}  (first boot ~2-3 min for migrations)"
 
 down:
@@ -117,33 +111,12 @@ header:
 # Host-mode app launchers (no docker)
 # ------------------------------------------------------------------
 
-DASHBOARD_BUNDLE := apps/dashboard/operad_dashboard/web/index.html
-STUDIO_BUNDLE    := apps/studio/operad_studio/web/index.html
-
-# The dashboard and studio Python packages force-include their `web/`
-# directories at wheel-build time. A fresh clone has no bundle, so the
-# editable install fails. `ensure-bundles` builds them on demand the
-# first time anyone runs the apps locally.
-ensure-bundles:
-	@if [ ! -f $(DASHBOARD_BUNDLE) ] || [ ! -f $(STUDIO_BUNDLE) ]; then \
-		echo "==> ensure-bundles: missing frontend bundle(s); running build-frontend"; \
-		$(MAKE) build-frontend; \
-	fi
-
-dashboard: ensure-bundles
+dashboard:
 	@$(ENV_LOAD); \
-	uv run --extra dashboard --extra observers operad-dashboard \
-		--host 127.0.0.1 \
-		--port $(DASHBOARD_PORT)
-
-studio: ensure-bundles
-	@$(ENV_LOAD); \
-	mkdir -p .studio-data; \
-	uv run operad-studio \
-		--host 127.0.0.1 \
-		--port $(STUDIO_PORT) \
-		--data-dir ./.studio-data \
-		--dashboard-port $(DASHBOARD_PORT)
+	uv run --extra dashboard operad-dashboard \
+		--host $(DASHBOARD_HOST) \
+		--port $(DASHBOARD_PORT) \
+		--data-dir ./.operad-studio
 
 # ------------------------------------------------------------------
 # Tests
@@ -153,7 +126,7 @@ test:
 	uv run pytest tests/ -q
 
 test-dashboard:
-	cd apps/dashboard && uv run pytest tests/ -q
+	uv run --no-sync pytest apps/dashboard/tests -q
 
 verify:
 	bash scripts/verify.sh
@@ -165,32 +138,22 @@ cassettes-check:
 	uv run python scripts/cassettes_check.py
 
 # ------------------------------------------------------------------
-# Frontend (apps/frontend/) — pnpm-driven React 19 SPA
+# Frontend (apps/dashboard/frontend/) — pnpm-driven React 19 SPA
 # ------------------------------------------------------------------
 
+FRONTEND := apps/dashboard/frontend
+
 frontend-install:
-	cd apps/frontend && pnpm install --frozen-lockfile
+	cd $(FRONTEND) && pnpm install --frozen-lockfile
 
 frontend-typecheck: frontend-install
-	cd apps/frontend && pnpm typecheck
+	cd $(FRONTEND) && pnpm typecheck
 
-frontend-test: frontend-install
-	cd apps/frontend && pnpm test
-
-# Build both bundles (dashboard, studio) and copy into the FastAPI
-# packages so `operad-dashboard` / `operad-studio` serve them from /web.
+# operad-dashboard serves $(FRONTEND)/dist at / (SPA fallback) when it exists.
 build-frontend: frontend-install
-	cd apps/frontend && pnpm build
-	@test -f apps/frontend/dist-dashboard/index.html \
-	    || { echo "ERROR: dist-dashboard/index.html missing after pnpm build"; exit 1; }
-	@test -f apps/frontend/dist-studio/index.html \
-	    || { echo "ERROR: dist-studio/index.html missing after pnpm build"; exit 1; }
-	rsync -a --delete apps/frontend/dist-dashboard/ apps/dashboard/operad_dashboard/web/
-	rsync -a --delete apps/frontend/dist-studio/    apps/studio/operad_studio/web/
-	@echo "build-frontend: dashboard + studio bundles deployed."
+	cd $(FRONTEND) && pnpm build
+	@test -f $(FRONTEND)/dist/index.html \
+	    || { echo "ERROR: dist/index.html missing after pnpm build"; exit 1; }
 
 dev-frontend:
-	cd apps/frontend && pnpm dev:dashboard
-
-dev-studio-frontend:
-	cd apps/frontend && pnpm dev:studio
+	cd $(FRONTEND) && pnpm dev

@@ -1,8 +1,10 @@
-"""Shared loopback-bridge transport bits: per-(loop, base_url) keep-alive pools and the bearer `Secret`."""
+"""Shared loopback-bridge transport bits: per-(loop, base_url) keep-alive pools, the bearer `Secret`, env credentials."""
 
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import os
 from weakref import WeakKeyDictionary
 
 import httpx
@@ -23,10 +25,20 @@ class Secret:
     def get(self) -> str:
         return self._value
 
+    def fingerprint(self) -> str:
+        """Short digest for cache keys (keys never hold the raw token)."""
+        return hashlib.sha256(self._value.encode()).hexdigest()[:16]
+
     def __repr__(self) -> str:
         return "***"
 
     __str__ = __repr__
+
+
+def credentials(token: str | None, token_env: str, tenant: str | None = None) -> tuple[Secret, str]:
+    """(bearer, tenant): explicit args, else env (`token_env`, `UTHEREAL_TENANT`), else the local defaults."""
+    secret = Secret(token or os.environ.get(token_env) or PLACEHOLDER_TOKEN)
+    return secret, tenant or os.environ.get("UTHEREAL_TENANT") or DEFAULT_TENANT
 
 
 def pool(base_url: str, limits: httpx.Limits) -> httpx.AsyncClient:

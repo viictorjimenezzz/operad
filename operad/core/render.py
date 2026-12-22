@@ -7,7 +7,6 @@ from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel
 
-from operad.core.parameters import param_epoch
 from operad.ir.spec import type_spec
 from operad.utils.hashing import sha256_hex
 
@@ -29,10 +28,10 @@ def _json(v: Any) -> str:
 
 
 def static_prefix(agent: Agent) -> tuple[str, str]:
-    """(system prefix, prompt_cache_key); re-rendered only when `param_epoch()` moves."""
+    """(system prefix, prompt_cache_key); re-rendered only when this agent's `_version` moves."""
     cached = agent.__dict__.get("_prefix")
-    epoch = param_epoch()
-    if cached is not None and cached[0] == epoch:
+    version = agent._version
+    if cached is not None and cached[0] == version:
         return cached[1], cached[2]
     schema = json.dumps(type_spec(agent.output).json_schema, sort_keys=True, separators=(",", ":"))
     examples = "\n".join(
@@ -52,7 +51,7 @@ def static_prefix(agent: Agent) -> tuple[str, str]:
     tool_schemas = [t.schema for t in sorted(agent.tools, key=lambda t: t.name)] if agent.tools else None
     key_material = prefix if tool_schemas is None else f"{prefix}\n<tools>{_json(tool_schemas)}</tools>"
     key = f"operad:{type(agent).__name__}:{sha256_hex(key_material)[:16]}"
-    agent.__dict__["_prefix"] = (epoch, prefix, key)
+    agent.__dict__["_prefix"] = (version, prefix, key)
     return prefix, key
 
 

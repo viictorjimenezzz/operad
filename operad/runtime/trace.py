@@ -11,6 +11,13 @@ CompositeKind = Literal["sequential", "parallel", "router", "map", "loop", "patt
 
 
 class TraceFrame(BaseModel):
+    """One node execution.
+
+    `rendered_prompt` is the dynamic user suffix whenever `prompt_cache_key` is registered in the owning
+    `WorkflowTrace.prompt_registry` (the static prefix is stored there once); otherwise it is the whole
+    prompt. Read prompts via `WorkflowTrace.full_prompt(frame)`.
+    """
+
     node_path: str
     node_kind: NodeKind
     composite_kind: CompositeKind | None = None
@@ -37,11 +44,45 @@ class TraceFrame(BaseModel):
     converged: bool | None = None
 
 
+# Every field in `model_fields` order (dumps follow `__dict__` order); required ones are always passed by callers.
+_DEFAULTS = {k: None if f.is_required() or f.default_factory else f.default for k, f in TraceFrame.model_fields.items()}
+_FACTORIES = tuple((k, f.default_factory) for k, f in TraceFrame.model_fields.items() if f.default_factory is not None)
+# Shared by every fast frame: all fields count as set, and pydantic's `fields_set.add(name)` on assignment
+# never grows it (names are already present), so frames carry no per-instance set.
+_ALL_FIELDS = set(TraceFrame.model_fields)
+
+
+def new_frame(**fields: Any) -> TraceFrame:
+    """Unvalidated `TraceFrame` for the engine hot path (callers pass well-typed values); ~2x `__init__`.
+
+    `model_construct` is slower than validation on pydantic 2.13, so the instance state is set directly.
+    """
+    d = _DEFAULTS.copy()
+    d.update(fields)
+    for k, factory in _FACTORIES:
+        if k not in fields:
+            d[k] = factory()  # type: ignore[call-arg]  # fresh per frame: no shared mutable defaults
+    frame = object.__new__(TraceFrame)
+    object.__setattr__(frame, "__dict__", d)
+    object.__setattr__(frame, "__pydantic_fields_set__", _ALL_FIELDS)
+    object.__setattr__(frame, "__pydantic_extra__", None)
+    object.__setattr__(frame, "__pydantic_private__", None)
+    return frame
+
+
 class WorkflowTrace(BaseModel):
     run_id: str
     spec_digest: str | None = None
     frames: list[TraceFrame] = Field(default_factory=list)
     edges: list[tuple[str, str]] = Field(default_factory=list)
+    prompt_registry: dict[str, str] = Field(default_factory=dict)  # prompt_cache_key -> static prefix
+
+    def full_prompt(self, frame: TraceFrame) -> str | None:
+        """The exact prompt sent: registered static prefix + "\n\n" + suffix (or `rendered_prompt` as is)."""
+        prefix = self.prompt_registry.get(frame.prompt_cache_key) if frame.prompt_cache_key else None
+        if prefix is None or frame.rendered_prompt is None:
+            return frame.rendered_prompt
+        return f"{prefix}\n\n{frame.rendered_prompt}"
 
     @property
     def unfired(self) -> dict[str, list[str]]:

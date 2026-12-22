@@ -1,19 +1,5 @@
-"""operad-dashboard: local-first web UI for operad event streams."""
+"""Unified operad Studio: FastAPI backend over `WorkflowRegistry`, runs, traces and evidence."""
 
-from .app import create_app
-from .observer import WebDashboardObserver, serialize_event
-from .persistence import SQLiteRunArchive
-from .replay import load_records, record_to_envelope, replay_file
-from .runs import RunInfo, RunRegistry
+from operad_dashboard.app import create_app
 
-__all__ = [
-    "RunInfo",
-    "RunRegistry",
-    "SQLiteRunArchive",
-    "WebDashboardObserver",
-    "create_app",
-    "load_records",
-    "record_to_envelope",
-    "replay_file",
-    "serialize_event",
-]
+__all__ = ["create_app"]

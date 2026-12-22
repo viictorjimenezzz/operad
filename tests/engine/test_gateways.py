@@ -164,3 +164,18 @@ async def test_token_never_reaches_cassette(respx_mock, tmp_path):
     assert respx_mock.calls.call_count == 1 and first == second
     assert "sekret-token-123" not in path.read_text() and "Bearer" not in path.read_text()
     assert "sekret" not in repr(vars(client)) and str(client._token) == "***"  # tracebacks with locals stay clean
+
+
+def test_client_for_keys_on_env_identity(monkeypatch):
+    from operad.core.config import Configuration
+
+    monkeypatch.setattr(gateways, "_CLIENTS", {})
+    cfg = Configuration(host=URL)
+    monkeypatch.setenv("UTHEREAL_TENANT", "tenant-a")
+    a = gateways.client_for(cfg)
+    assert gateways.client_for(cfg) is a
+    monkeypatch.setenv("UTHEREAL_TENANT", "tenant-b")
+    monkeypatch.setenv("GATEWAYS_AI_TOKEN", "sekret-2")
+    b = gateways.client_for(cfg)
+    assert b is not a and b._tenant == "tenant-b" and b._token.get() == "sekret-2"
+    assert "sekret-2" not in repr(list(gateways._CLIENTS))

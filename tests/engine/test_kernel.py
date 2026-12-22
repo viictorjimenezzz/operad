@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import re
 import time
 from collections.abc import Sequence
@@ -135,6 +136,40 @@ async def test_parameter_identity_persists_across_calls_and_writes():
         a.rules.append("two")
     assert a.to_spec().nodes[0].params["rules"]["value"] == ["one"]
     assert static_prefix(a) != before and "Shout." in static_prefix(a)[0]
+
+
+def test_cache_versions_are_per_module_and_propagate_to_parents():
+    a, b, judge = Upper(), Upper(), Lower()
+    inner = Parallel(x=a, y=b)
+    root = Parallel(inner=inner, j=judge)
+    prefix_a, spec_judge, digest = static_prefix(a)[0], judge.to_spec(), root.spec_digest
+    b.task = "Changed."  # sibling write: a's prefix object and judge's spec stay cached
+    assert static_prefix(a)[0] is prefix_a and judge.to_spec() is spec_judge
+    assert root.spec_digest != digest  # grandchild write invalidates the root (through `inner`)
+    spec = root.to_spec()
+    assert root.to_spec() is spec
+    b.requires_grad = True
+    assert root.to_spec() is not spec
+    inner.y = c = Upper()  # replacing a child unlinks the old one
+    spec = root.to_spec()
+    b.task = "Detached."
+    assert root.to_spec() is spec and b not in inner._children.values()
+    c.rules = ["r"]
+    assert root.to_spec() is not spec
+    twin = copy.deepcopy(root)  # copies re-link parents among themselves
+    spec = twin.to_spec()
+    twin.inner.x.task = "Twin."
+    assert twin.to_spec() is not spec and root.inner.x.task == "Upper-case the text."
+
+
+
+def test_child_shared_by_two_slots_stays_linked_after_one_is_replaced():
+    a = Upper()
+    wf = Parallel(x=a, y=a)
+    wf.y = Lower()
+    digest = wf.spec_digest
+    a.task = "Changed."
+    assert wf.spec_digest != digest
 
 
 def test_requires_grad_default_false_and_patterns():

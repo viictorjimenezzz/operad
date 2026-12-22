@@ -5,30 +5,49 @@ Loop/Guard/Router/Map/Parallel/Select/Fn nodes, so it appears 1:1 in `to_spec()`
 Leaves are never cloned; every decision is a leaf output or a predicate.
 
 Leaf contracts (FieldMaps, so any input model with exactly these fields fits):
-- critic / judge / verifier input: `{question: In, candidate: Out}`.
-- critic output: `{score: float, critique: str}` (e.g. `Critique`); judge output: `{score: float}`;
-  verifier output: `{ok: bool, feedback: str}` (a `$0` `Fn` auditor or a cognitive leaf).
+- critic / judge input: `{question: In, candidate: Out}`.
+- critic output: `{score: float, critique: str}` (e.g. `Critique`); judge output: `{score: float}`.
 - refiner input: `{question: In, candidate: Out, critique: str}` -> `Out`.
-- a leaf re-run with feedback (Verifier generator, Debate proposers) declares `feedback: str` on its input.
+- Debate proposers declare `feedback: str` on their input (the last critique).
+- a `VerifiedSynthesizer` writer's input subclasses `PatchIn[Out]` (`draft` + `audit`, set on a patch turn).
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+import re
+from collections.abc import Iterator, Mapping, Sequence
 from operator import attrgetter
 from typing import Any, Generic, Self, TypeVar
 
 from pydantic import BaseModel
 
+from operad.agents.leaves import DecisionBatchScorer, ScoredItem
+from operad.core.agent import Agent
 from operad.core.build import PortProxy, Workflow, field_type
 from operad.core.module import Module
 from operad.core.operators import Fn, Guard, Loop, Map, MapIn, MapOut, Parallel, Router, Select, dynamic_model
 from operad.core.parameters import hyper
 from operad.ir.expr import Const, PredicateExpr, RefExpr
 from operad.ir.spec import NodeSpec, import_path, load
+from operad.platform.knowledge import (
+    Evidence,
+    EvidenceSet,
+    KnowledgeQuery,
+    KnowledgeRead,
+    KnowledgeSearch,
+    KnowledgeTabular,
+    ReadRequest,
+    TableOut,
+    VerbatimSet,
+)
+from operad.platform.sidecar import ArtifactSidecar, matches_quote
+from operad.runtime.context import current_context
 from operad.tools import Tool, ToolNode
 
-__all__ = ["BestOfN", "Debate", "ReAct", "SelfRefine", "Step", "Verifier"]
+__all__ = [
+    "Audit", "BestOfN", "Debate", "DraftAuditor", "HybridTabularRetrieve", "PatchIn", "ReAct", "SQLPlanner",
+    "SearchScreenRead", "SelfRefine", "Step", "VerifiedSynthesizer",
+]  # fmt: skip
 
 I = TypeVar("I")  # noqa: E741
 O = TypeVar("O")  # noqa: E741
@@ -41,13 +60,6 @@ class Refinement(BaseModel, Generic[I, O]):
     candidate: O
     score: float = 0.0
     critique: str = ""
-
-
-class Verification(BaseModel, Generic[I, O]):
-    question: I
-    candidate: O | None = None
-    ok: bool = False
-    feedback: str = ""
 
 
 class Scored(BaseModel, Generic[O]):
@@ -110,17 +122,13 @@ def _identity(tp: type[BaseModel]) -> Select:
     return Select(tp, tp, **{f: f for f in tp.model_fields})
 
 
-def _with_feedback(target: type[BaseModel], question: PortProxy, feedback: PortProxy) -> dict[str, Any]:
-    """FieldMap re-running a leaf on its original input with `feedback` replaced."""
-    return {**{k: question[k] for k in target.model_fields if k != "feedback"}, "feedback": feedback}
+def _rerun(target: type[BaseModel], question: PortProxy, **over: PortProxy) -> dict[str, Any]:
+    """FieldMap re-running a leaf on its original input with the `over` fields replaced."""
+    return {**{k: question[k] for k in target.model_fields if k not in over}, **over}
 
 
 def _score_at_least(source: str, t: float) -> PredicateExpr:
     return PredicateExpr(op="ge", args=[RefExpr(source=source, path=("score",)), Const(value=t)])  # type: ignore[arg-type]
-
-
-def _candidate(s: Verification) -> Any:
-    return s.candidate
 
 
 def _best(m: MapOut) -> Any:
@@ -170,35 +178,6 @@ class SelfRefine(_Pattern):
     def _from_spec(cls, node: NodeSpec, children: dict[str, Module]) -> Self:
         loop = children["refine"]
         return cls(children["generator"], loop.body.critic, loop.body.gate.otherwise.refiner, max_iter=loop.max_iter)
-
-
-# -- Verifier (VerifiedDraftLoop) -----------------------------------------------------------
-class _Attempt(_Graph):
-    def forward(self, s):
-        d = self.generator(**_with_feedback(self.generator.input, s.question, s.feedback))
-        v = self.verifier(question=s.question, candidate=d)
-        return {"question": s.question, "candidate": d, "ok": v.ok, "feedback": v.feedback}
-
-
-class Verifier(_Pattern):
-    """Loop(generate -> verify) until ok; a failed audit re-runs the SAME generator with the feedback."""
-
-    def __init__(self, generator: Module, verifier: Module, *, max_iter: int = 2) -> None:
-        super().__init__()
-        S = Verification[generator.input, generator.output]  # type: ignore[name-defined]
-        self.loop = Loop(
-            _Attempt(S, S, generator=generator, verifier=verifier), until=lambda s: s.ok, max_iter=max_iter,
-            finalize=Fn(_candidate, input=S, output=generator.output),
-        )  # fmt: skip
-        self.input, self.output = generator.input, generator.output
-
-    def forward(self, x):
-        return self.loop(question=x)
-
-    @classmethod
-    def _from_spec(cls, node: NodeSpec, children: dict[str, Module]) -> Self:
-        loop = children["loop"]
-        return cls(loop.body.generator, loop.body.verifier, max_iter=loop.max_iter)
 
 
 # -- BestOfN --------------------------------------------------------------------------------
@@ -274,7 +253,7 @@ class _Collect(Module):
 
 class _Round(_Graph):
     def forward(self, s):
-        p = self.panel(**_with_feedback(self.panel.input, s.question, s.critique))
+        p = self.panel(**_rerun(self.panel.input, s.question, feedback=s.critique))
         c = self.critic(question=s.question, proposals=p.proposals)
         return {"question": s.question, "proposals": p.proposals, "critique": c.critique}
 
@@ -362,3 +341,194 @@ class ReAct(_Pattern):
         loop = children["loop"]
         act = loop.body.act
         return cls(loop.body.reasoner, [act._children[k].tool.tool for k in act._routes if k != "finish"], max_steps=loop.max_iter)
+
+
+# -- VerifiedSynthesizer ($0 DraftAuditor + fast-finalize) -----------------------------------
+class Audit(BaseModel):
+    """`errors` block (the draft gets patched); `warnings` are informational; `cited` = resolved aliases."""
+
+    ok: bool
+    errors: list[str] = []
+    warnings: list[str] = []
+    cited: list[str] = []
+
+
+class DraftIn(BaseModel):
+    draft: Any  # any draft model: the audit reads every string inside it
+
+
+class PatchIn(BaseModel, Generic[O]):
+    """Writer-input base for `VerifiedSynthesizer`: `draft` + `audit` are set only on a patch turn."""
+
+    draft: O | None = None
+    audit: Audit | None = None
+
+
+PATCH_RULE = "When `audit` is set, return `draft` with exactly its `errors` fixed; keep everything else verbatim."
+_QUOTE = re.compile(r'["“]([^"“”]{20,})["”]')
+_ELLIPSIS = re.compile(r"\s*(?:\.\.\.|…)\s*")
+_MARKER = re.compile(r"\s*\[[CT]\d+(?:\s*,\s*[CT]\d+)*\]")
+
+
+def _strings(v: Any) -> Iterator[str]:
+    if isinstance(v, str):
+        yield v
+    elif isinstance(v, dict | list):
+        for x in v.values() if isinstance(v, dict) else v:
+            yield from _strings(x)
+
+
+class DraftAuditor(Module):
+    """$0 grounding audit of a draft against the run's evidence ledger (`ctx.sidecar`).
+
+    Errors: fabricated `[C#]`/`[T#]` markers, no citation while evidence exists, quoted spans
+    (>= 20 chars, `...` splits fragments) found verbatim in no cited source. Warnings: typed
+    conflicts (retracted / superseded / amended) on cited bindings.
+    """
+
+    input, output = DraftIn, Audit
+
+    async def forward(self, x: DraftIn) -> Audit:
+        sc: ArtifactSidecar = current_context().sidecar  # type: ignore[union-attr]  # always inside invoke()
+        draft = x.draft.model_dump(mode="json") if isinstance(x.draft, BaseModel) else x.draft
+        text = "\n".join(_strings(draft))
+        unknown, bound = sc.unknown_markers(text), sc.resolve_markers(text)
+        cited = [m for m in sc.markers(text) if m not in unknown]
+        errors = [f"unknown citation {m}: cite only aliases present in the evidence" for m in unknown]
+        if not cited and (sc.citations() or sc.tables()):
+            errors.append("no [C#]/[T#] citation: cite the evidence behind every claim")
+        sources = [b.text for b in bound or sc.citations()]
+        for q in _QUOTE.findall(text):
+            frags = [f for f in _ELLIPSIS.split(_MARKER.sub("", q)) if len(f) >= 12]
+            if sources and not all(any(matches_quote(f, s) for s in sources) for f in frags):
+                errors.append(f'quote not verbatim in the cited evidence: "{q[:120]}"')
+        warnings = [f"[{b.alias}] {b.conflict}" for b in bound if b.conflict]
+        return Audit(ok=not errors, errors=errors, warnings=warnings, cited=cited)
+
+
+class Drafting(BaseModel, Generic[I, O]):
+    question: I
+    draft: O | None = None
+    audit: Audit | None = None
+
+
+class _Attempt(Workflow):
+    """Loop body: write (a patch when `audit` is set) -> $0 audit; port types follow the writer."""
+
+    def __init__(self, writer: Module, auditor: Module) -> None:
+        super().__init__()
+        self.writer, self.auditor = writer, auditor
+        self.input = self.output = Drafting[writer.input, writer.output]  # type: ignore[name-defined]
+
+    def forward(self, s):
+        d = self.writer(**_rerun(self.writer.input, s.question, draft=s.draft, audit=s.audit))
+        return {"question": s.question, "draft": d, "audit": self.auditor(draft=d)}
+
+    @classmethod
+    def _from_spec(cls, node: NodeSpec, children: dict[str, Module]) -> Self:
+        return cls(children["writer"], children["auditor"])
+
+
+class VerifiedSynthesizer(_Pattern):
+    """Loop[max_iter](write -> $0 DraftAuditor) until clean: 1 LLM call on a clean first draft.
+
+    On blocking errors the SAME evidence-holding `draft_agent` (or `patch_agent`, same input) re-runs on its
+    original input plus `draft` + `audit` (`PatchIn`): a targeted patch, never a fresh-context rewrite.
+    An exhausted loop marks its frame `converged=False` and returns the last draft.
+    """
+
+    def __init__(self, draft_agent: Module, patch_agent: Module | None = None, *, max_iter: int = 2) -> None:
+        super().__init__()
+        writer = draft_agent if patch_agent is None else Guard(lambda w: w.audit, then=patch_agent, otherwise=draft_agent)
+        self.loop = Loop(_Attempt(writer, DraftAuditor()), until=lambda s: s.audit.ok, max_iter=max_iter)
+        self.input, self.output = draft_agent.input, draft_agent.output
+
+    def forward(self, x):
+        s = self.loop(question=x)
+        return {f: s.draft[f] for f in self.output.model_fields}
+
+    @classmethod
+    def _from_spec(cls, node: NodeSpec, children: dict[str, Module]) -> Self:
+        loop = children["loop"]
+        w = loop.body.writer
+        return cls(*((w.otherwise, w.then) if isinstance(w, Guard) else (w,)), max_iter=loop.max_iter)
+
+
+# -- retrieval macro-archetypes ---------------------------------------------------------------
+class Screened(BaseModel):
+    query: str
+    evidence: list[Evidence]
+    scores: list[ScoredItem]
+
+
+def approve(x: Screened) -> ReadRequest:
+    """$0: aliases the screen judged relevant, most probable first (<= 8; the top 2 when none passes)."""
+    rel = {s.index: s.scores["relevance"] for s in x.scores}
+    ranked = sorted(rel, key=lambda i: -rel[i].probabilities.get("relevant", 0.0))
+    keep = [i for i in ranked if rel[i].choice == "relevant"] or ranked[:2]
+    return ReadRequest(aliases=[x.evidence[i].alias for i in keep[:8]], focus=x.query)
+
+
+class SearchScreenRead(_Pattern):
+    """16 Tier-1 receipts -> one s1-decision relevance screen -> verbatim windows of approved [C#] only."""
+
+    input, output = KnowledgeQuery, VerbatimSet
+
+    def __init__(self, database: str, *, top_k: int = 16) -> None:
+        super().__init__()
+        self.database = database
+        self.search = KnowledgeSearch(database, top_k=top_k)
+        self.screen = DecisionBatchScorer()
+        self.approve = Fn(approve, input=Screened, output=ReadRequest)
+        self.read = KnowledgeRead(database)
+
+    def forward(self, x):
+        hits = self.search(x)
+        scores = self.screen(items=hits.receipts, context=x.query)
+        return self.read(self.approve(query=x.query, evidence=hits.items, scores=scores.items))
+
+    def _spec_attrs(self) -> dict[str, Any]:
+        return {"database": self.database}
+
+
+class SQLPlan(BaseModel):
+    rationale: str
+    sql: str
+
+
+class SQLPlanner(Agent):
+    """Query -> one DuckDB SELECT over the catalog in `context` (tables, columns, enum values)."""
+
+    input, output = KnowledgeQuery, SQLPlan
+    role = "You write one DuckDB SQL query over a known catalog."
+    task = "Write the single SELECT that returns the rows needed to answer the query."
+    pinned_rules = (
+        "Use only tables and columns listed in <context>; copy filter literals exactly from its enum values.",
+        "Match names and free text with ILIKE '%...%'; select identifying columns plus every value you filter or compute on.",
+        "Never SELECT *; end with LIMIT 50 or less.",
+    )
+
+
+class HybridEvidence(BaseModel):
+    evidence: EvidenceSet
+    table: TableOut
+
+
+class HybridTabularRetrieve(_Pattern):
+    """Concurrently: search receipts [C#] and SQLPlanner (enum-grounded catalog) -> KnowledgeTabular rows [T#]."""
+
+    input, output = KnowledgeQuery, HybridEvidence
+
+    def __init__(self, database: str, *, catalog: str = "") -> None:
+        super().__init__()
+        self.database = database
+        self.search = KnowledgeSearch(database)
+        self.planner = SQLPlanner(context=catalog)
+        self.tabular = KnowledgeTabular(database)
+
+    def forward(self, x):
+        plan = self.planner(x)
+        return {"evidence": self.search(x), "table": self.tabular(sql=plan.sql)}
+
+    def _spec_attrs(self) -> dict[str, Any]:
+        return {"database": self.database}

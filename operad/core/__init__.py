@@ -26,7 +26,6 @@ from operad.core.parameters import (
     examples,
     floating,
     hyper,
-    param_epoch,
     rules,
     text,
 )
@@ -76,7 +75,6 @@ __all__ = [
     "examples",
     "floating",
     "hyper",
-    "param_epoch",
     "resolve_model",
     "rules",
     "text",

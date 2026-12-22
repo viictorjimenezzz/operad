@@ -1,14 +1,16 @@
-"""KnowledgeClient wire shapes, 503 cold-start retry with slot release, harness flow, cassette reuse (respx)."""
+"""KnowledgeClient wire shapes, 503 retry, lanes, hybrid fallback, coalescing/LRU, harness, cassettes (respx)."""
 
 from __future__ import annotations
 
 import asyncio
 import json
 
+import httpx
 import pytest
 import respx
 
 from operad.platform import knowledge
+from operad.platform._http import DEFAULT_TENANT
 from operad.platform.knowledge import KnowledgeClient
 from operad.runtime import SLOTS
 from operad.utils.cassette import cassette_context
@@ -59,7 +61,7 @@ async def test_head_pin_and_headers(respx_mock, client):
         "source_snapshot_sha256": "snap1",
     }
     headers = route.calls[0].request.headers
-    assert headers["authorization"] == "Bearer tok-secret" and headers["x-uthereal-tenant"] == knowledge.DEFAULT_TENANT
+    assert headers["authorization"] == "Bearer tok-secret" and headers["x-uthereal-tenant"] == DEFAULT_TENANT
 
 
 @respx.mock(base_url=URL)
@@ -88,12 +90,12 @@ async def test_503_retry_releases_slot_before_sleep(respx_mock, client, monkeypa
     slept: list[tuple[float, int]] = []
 
     async def fake_sleep(delay: float) -> None:
-        slept.append((delay, SLOTS.acquire("knowledge", URL, "knowledge")._value))
+        slept.append((delay, SLOTS.acquire("knowledge", URL, "knowledge-read")._value))
 
     monkeypatch.setattr(asyncio, "sleep", fake_sleep)
     hits = await client.read_objects("legalbench-rag", [REF], publication_id="pub-1")
     assert route.call_count == 3 and hits.objects[0].reference == REF
-    assert slept == [(2.0, 4), (5.0, 4)]  # every slot free while backing off
+    assert slept == [(2.0, 16), (5.0, 16)]  # every slot free while backing off
     assert body_of(route) == {"database_id": "legalbench-rag", "publication_id": "pub-1", "references": [REF]}
 
 
@@ -159,3 +161,87 @@ async def test_cassette_reuses_pinned_response_and_never_stores_token(respx_mock
         for _ in range(2):
             await client.search("legalbench-rag", "termination", publication_id="pub-1")
     assert route.call_count == 1 and "tok-secret" not in path.read_text()
+
+
+@respx.mock(base_url=URL)
+async def test_tabular_values(respx_mock, client):
+    payload = {"total_rows": 9, "null_count": 1, "distinct_count": 2, "snapshot_sha256": "t",
+               "items": [{"value": "open", "count": 5}, {"value": "draft", "count": 3}]}  # fmt: skip
+    route = respx_mock.post("/knowledge/tabular/values").respond(200, json=payload)
+    res = await client.tabular_values("enterpriserag", "ops", "status", limit=5)
+    assert body_of(route) == {"database_id": "enterpriserag", "target": {"table": "ops", "column": "status"}, "limit": 5}
+    assert (res.values, res.counts, res.distinct_count, res.null_count) == (["open", "draft"], [5, 3], 2, 1)
+
+
+@respx.mock(base_url=URL)
+async def test_slow_hybrid_falls_back_to_one_lexical_retry(respx_mock, client):
+    def answer(request):
+        if json.loads(request.content)["mode"] == "hybrid":
+            raise httpx.ReadTimeout("slow upstream")
+        return respx.MockResponse(200, json=HITS)
+
+    route = respx_mock.post("/knowledge/search").mock(side_effect=answer)
+    hits = await client.search("legalbench-rag", "termination", publication_id="pub-1")
+    assert route.call_count == 2 and body_of(route)["mode"] == "lexical" and hits.fallback_mode == "lexical"
+    await client.search("legalbench-rag", "termination", publication_id="pub-1")
+    assert route.call_count == 4  # degraded answers are never LRU-cached
+
+
+@respx.mock(base_url=URL)
+async def test_identical_searches_share_one_call_and_pinned_hits_are_cached(respx_mock, client):
+    async def slow(request):
+        await asyncio.sleep(0.01)
+        return respx.MockResponse(200, json=HITS)
+
+    route = respx_mock.post("/knowledge/search").mock(side_effect=slow)
+    a, b = await asyncio.gather(*(client.search("legalbench-rag", "t", publication_id="pub-1") for _ in range(2)))
+    assert route.call_count == 1 and a == b
+    await client.search("legalbench-rag", "t", publication_id="pub-1")
+    assert route.call_count == 1  # pinned: served by the per-client LRU
+    await client.search("legalbench-rag", "t")
+    await client.search("legalbench-rag", "t")
+    assert route.call_count == 3  # unpinned: always on the wire
+
+
+
+async def test_cancelled_first_caller_does_not_cancel_waiters_and_results_are_private(client):
+    async def fetch():
+        await asyncio.sleep(0.01)
+        return {"objects": [1]}
+
+    first = asyncio.create_task(client._shared("k", "pub-1", fetch))
+    await asyncio.sleep(0)
+    waiter = asyncio.create_task(client._shared("k", "pub-1", fetch))
+    await asyncio.sleep(0)
+    first.cancel()
+    got = await waiter
+    assert first.cancelled() and got == {"objects": [1]} and not client._inflight
+    got["objects"].append(2)
+    assert await client._shared("k", "pub-1", fetch) == {"objects": [1]}  # LRU hit is a fresh copy
+
+@respx.mock(base_url=URL)
+async def test_held_search_lane_does_not_block_reads(respx_mock, client):
+    respx_mock.post("/knowledge/read-objects").respond(200, json=HITS)
+    sem = SLOTS.acquire("knowledge", URL, "knowledge")
+    held = sem._value
+    for _ in range(held):
+        await sem.acquire()
+    try:
+        hits = await asyncio.wait_for(client.read_objects("legalbench-rag", [REF], publication_id="pub-1"), 1)
+    finally:
+        for _ in range(held):
+            sem.release()
+    assert hits.objects[0].reference == REF
+
+
+def test_shared_client_keys_on_env_identity(monkeypatch):
+    monkeypatch.setattr(knowledge, "_CLIENTS", {})
+    monkeypatch.setenv("UTHEREAL_TENANT", "tenant-a")
+    a = knowledge.knowledge_client(URL)
+    assert knowledge.knowledge_client(URL) is a
+    monkeypatch.setenv("UTHEREAL_TENANT", "tenant-b")
+    b = knowledge.knowledge_client(URL)
+    monkeypatch.setenv("KNOWLEDGE_TOKEN", "other-token")
+    c = knowledge.knowledge_client(URL)
+    assert len({id(a), id(b), id(c)}) == 3 and b._tenant == "tenant-b"
+    assert not any("other-token" in part for key in knowledge._CLIENTS for part in key)
