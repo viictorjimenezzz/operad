@@ -108,11 +108,12 @@ async def test_from_intent_registry_promote_and_listing(client, monkeypatch):
     assert (await client.post("/api/workflows/w/promote", json={"ref": "nope"})).status_code == 404
 
 
-async def test_repair_fit_501_and_libraries(client):
+async def test_repair_fit_hooks_and_libraries(client):
     digest = (await client.post("/api/workflows", json={"name": "u", "spec": Upper().to_spec().model_dump(mode="json")})).json()["digest"]
-    for path in (f"/api/workflows/{digest}/fit", "/api/runs/x/blame", "/api/runs/x/repair"):
-        r = await client.post(path, json={})
-        assert r.status_code == 501 and r.json() == {"detail": "operad.train not available"}
+    fit_resp = await client.post(f"/api/workflows/{digest}/fit", json={})
+    assert fit_resp.status_code == 202 and "job_id" in fit_resp.json()
+    assert (await client.post("/api/runs/x/repair", json={})).status_code == 404
+    assert (await client.post("/api/runs/x/blame", json={})).status_code == 501
     assert (await client.get("/api/cassettes")).json()[0]["name"] == "a.jsonl"
     assert (await client.get("/api/cassettes/a.jsonl")).json() == [{"key": "k1", "kind": "llm", "response_preview": '{"x": 1}'}]
     assert (await client.get("/api/health")).json()["ok"] is True
