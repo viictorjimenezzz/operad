@@ -16,7 +16,6 @@ from typing import Any, TypeVar
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from operad.eval.grounding import matches_quote
 from operad.utils.hashing import sha256_hex
 
 T = TypeVar("T")
@@ -75,6 +74,13 @@ def typed_conflict(data: dict[str, Any] | list[dict[str, Any]] | None) -> str | 
         target = edge.get("target") or edge.get("id")
         found.append(f"{rel}:{target}" if target else rel)
     return "; ".join(found) or None
+
+
+def matches_quote(quote: str, source_text: str) -> bool:
+    """`operad.eval.grounding.matches_quote`, resolved on first call: keeps `operad.eval` off `import operad`."""
+    from operad.eval.grounding import matches_quote as match
+
+    return match(quote, source_text)
 
 
 def _clip(text: str, n: int) -> str:
@@ -196,7 +202,10 @@ class ArtifactSidecar:
         binding = VerifiedCitationBinding(
             handle=handle,
             alias=f"C{len(self._order) + 1}",
-            **pin.model_dump(),
+            database_id=pin.database_id,
+            publication_id=pin.publication_id,
+            revision=pin.revision,
+            source_snapshot_sha256=pin.source_snapshot_sha256,
             reference=reference,
             title=title,
             section_path=section_path,

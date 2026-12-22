@@ -6,8 +6,9 @@ from typing import Literal
 
 from pydantic import BaseModel
 
-from operad import DecisionAgent, Fn, Loop, Router, Sequential
+from operad import DecisionAgent, DecisionBatchScorer, Fn, Loop, Router, Sequential
 from operad.ir.views import to_io_graph
+from operad.runtime.trace import TraceFrame, WorkflowTrace
 from operad.utils.hashing import sha256_hex
 from tests.engine.conftest import FakeLeaf
 
@@ -103,3 +104,32 @@ async def test_merge_edges_fire_only_from_routes_that_ran():
     assert merged == {"a": True, "b": False}
     single = Router(Pick(), {"a": Echo(), "b": Echo()}, merge=Echo())
     assert not any(e["target"] == "merge" for e in to_io_graph(single.to_spec())["edges"] if e["edge_kind"] == "data")
+
+
+def _out(choice: str, p: float, entropy: float, escalate: bool = False) -> dict:
+    probs = {"yes": p, "no": 1 - p} if choice in ("yes", "no") else {"relevant": p, "irrelevant": 1 - p}
+    return {"choice": choice, "confidence": p, "probabilities": probs, "entropy": entropy, "needs_escalation": escalate}
+
+
+def test_decision_trace_stats_aggregate_decision_out_and_scored_batch_axes():
+    wf = Sequential(Echo(), DecisionAgent(input=Q))
+    frames = [TraceFrame(node_path="0", node_kind="cognitive", node_class="Echo", output_dump={"text": "x"})]
+    frames += [TraceFrame(node_path="1", node_kind="cognitive", node_class="DecisionAgent", output_dump=_out(c, p, e, esc))
+               for c, p, e, esc in [("yes", 0.9, 0.2, False), ("no", 0.5, 0.6, True)]]  # fmt: skip
+    g = by_path(to_io_graph(wf.to_spec(), WorkflowTrace(run_id="r", frames=frames)))
+    assert g["0"]["trace_stats"]["decision"] is None
+    d = g["1"]["trace_stats"]["decision"]
+    assert d["n"] == 2 and d["escalations"] == 1 and "axes" not in d
+    assert round(d["mean_confidence"], 6) == 0.7 and round(d["mean_entropy"], 6) == 0.4
+    assert [(x["label"], round(x["mean_p"], 6)) for x in d["labels"]] == [("yes", 0.7), ("no", 0.3)]
+
+    scorer = DecisionBatchScorer()
+    items = [{"index": i, "scores": {"relevance": _out("relevant", p, 0.3, p < 0.7), "authority": _out("governing", 1.0, 0.0, True)}}
+             for i, p in enumerate((0.8, 0.6))]  # fmt: skip
+    frame = TraceFrame(node_path="", node_kind="cognitive", node_class="DecisionBatchScorer", output_dump={"items": items})
+    d = by_path(to_io_graph(scorer.to_spec(), WorkflowTrace(run_id="r", frames=[frame])))[""]["trace_stats"]["decision"]
+    assert d["n"] == 2 and d["escalations"] == 1  # top level = the first (relevance) axis, never pooled across axes
+    axis, other = d["axes"]
+    assert d["labels"] == axis["labels"] and (other["axis"], other["escalations"]) == ("authority", 2)
+    assert axis["axis"] == "relevance" and axis["escalations"] == 1
+    assert [(x["label"], round(x["mean_p"], 6)) for x in axis["labels"]] == [("relevant", 0.7), ("irrelevant", 0.3)]

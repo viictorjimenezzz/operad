@@ -1,13 +1,18 @@
-"""Shared loopback-bridge transport bits: per-(loop, base_url) keep-alive pools, the bearer `Secret`, env credentials."""
+"""Shared loopback-bridge transport bits: per-(loop, base_url) keep-alive pools, the bearer `Secret`, env credentials.
+
+`httpx` is imported on first use (by `pool` and the senders), keeping it off the `import operad` path.
+"""
 
 from __future__ import annotations
 
 import asyncio
 import hashlib
 import os
+from typing import TYPE_CHECKING, Any
 from weakref import WeakKeyDictionary
 
-import httpx
+if TYPE_CHECKING:
+    import httpx
 
 DEFAULT_TENANT = "722917c9-4a07-8cea-8136-a856c1e7254c"
 PLACEHOLDER_TOKEN = "local-benchmark-token"
@@ -41,10 +46,12 @@ def credentials(token: str | None, token_env: str, tenant: str | None = None) ->
     return secret, tenant or os.environ.get("UTHEREAL_TENANT") or DEFAULT_TENANT
 
 
-def pool(base_url: str, limits: httpx.Limits) -> httpx.AsyncClient:
-    """One pooled HTTP/1.1 keep-alive client per (running event loop, base_url)."""
+def pool(base_url: str, limits: dict[str, Any]) -> httpx.AsyncClient:
+    """One pooled HTTP/1.1 keep-alive client per (running event loop, base_url); `limits` are `httpx.Limits` kwargs."""
     pools = _POOLS.setdefault(asyncio.get_running_loop(), {})
     http = pools.get(base_url)
     if http is None or http.is_closed:
-        http = pools[base_url] = httpx.AsyncClient(base_url=base_url, limits=limits)
+        import httpx
+
+        http = pools[base_url] = httpx.AsyncClient(base_url=base_url, limits=httpx.Limits(**limits))
     return http

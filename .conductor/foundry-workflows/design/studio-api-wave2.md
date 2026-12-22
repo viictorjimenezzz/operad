@@ -49,3 +49,23 @@ edges, s1-decision teal cards, `🔒 N pinned` badges, `$0` transform pills, Map
 `<CitationText>` clickable `[C#]` chips → `<EvidenceDrawer>` with receipt + verbatim window + handle; Blame→Fix→Verify
 drawer calling blame/repair and showing 501 gracefully), `/fit/:jobId` (Pareto scatter cost vs quality from job
 result), `/benchmarks` (scorecards table), `/cassettes` (list + entries). Data via TanStack Query; SSE via EventSource.
+
+## Wave 3 additions (backend ⇄ frontend; authoritative)
+- `GET /api/knowledge/databases` → `[{id, tables: [str]}]` from `:18500/healthz` (`corpora`, `tabular_tables`; tables
+  mapped to a corpus by `<slug with - → _>_` prefix), 2 s timeout, `[]` when offline. Build rail renders selectable chips.
+- `GET /api/runs/{run_id}/frames/{index}/prompt` → `{full_prompt: str | null}` (= `trace.full_prompt(frames[index])`, 404 out of range); bulk trace frames omit it (fetched lazily when the viewer is expanded).
+  Frames keep `iteration_or_item_index`; the Run inspector groups frames under a Map/Loop node by that index (selector).
+- `to_io_graph(spec, trace)` node `trace_stats.decision` (decision leaves only, null otherwise):
+  `{n: int, escalations: int, mean_confidence: float, mean_entropy: float, labels: [{label, mean_p}]}`
+  aggregated from frame `output_dump`s (`DecisionOut` or `ScoredBatchOut.items[].scores[axis]`; for the scorer also
+  `axes: [{axis, labels: [{label, mean_p}], escalations}]`, and the top-level fields are the first (relevance) axis's,
+  never pooled across axes). Frontend draws probability + entropy bars.
+- `GET /api/benchmarks` → `{suites: [{suite, split, primary_metric, arms: [{arm, n, primary_mean, by_stratum: {..},
+  citation_grounding_rate, mean_cost_microusd, p50_latency_ms, p95_latency_ms, source}]}]}` parsed from
+  `$OPERAD_BENCHMARKS_DIR/{baselines,results}/*.json` (Baseline A `day0_monolithic.json` → arm `baseline_a`;
+  `Scorecard`-shaped JSONs → arm from file stem / `arm` field; unknown shapes skipped with `errors: [{file, error}]`).
+  Frontend: suite comparison table + SVG Pareto scatter (x = mean cost µUSD, y = primary score, r ∝ p95, tooltip).
+- Blame/Repair/Fit adapt Studio records to the REAL `operad.train` / `operad.optim` API (see operad/train/{repair,fit}.py,
+  operad/optim/blamer.py, operad/eval/seam.py); responses: blame → `BlameVerdict` JSON; repair/fit → `202 {job_id}` +
+  `GET /api/jobs/{job_id}` `{status, events, result}` where fit `result.candidates: [{digest?, cost_microusd, quality, p95_ms, ci?}]`.
+  One running job per kind (else `409`); each job runs under `max_cost_microusd` (default `optimize.DEFAULT_CAP` = $2).

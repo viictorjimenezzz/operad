@@ -1,4 +1,4 @@
-"""`Workflow.from_intent`: enum-grounded catalog digest ($0) -> one architect call -> $0 compile + build (<= 1 repair)."""
+"""`Workflow.from_intent`: enum-grounded catalog digest ($0) -> one architect call -> $0 lint + compile (<= 1 repair)."""
 
 from __future__ import annotations
 
@@ -26,6 +26,7 @@ from operad.core.module import Module
 from operad.ir.expr import RefExpr
 from operad.ir.spec import import_path, load
 from operad.platform import knowledge as kn
+from operad.tools.calc import NumericCalcTool
 from operad.utils.errors import BuildError
 
 FieldType = Literal["str", "int", "float", "bool", "list[str]"]
@@ -37,6 +38,35 @@ _MACROS = {"SearchScreenRead": SearchScreenRead, "HybridTabularRetrieve": Hybrid
 _DATABASE = get_args(Archetype)[:7]  # steps bound to one catalog database
 _PRIMITIVES: dict[str, type] = {"str": str, "int": int, "float": float, "bool": bool}
 TASK_MAX = 300  # compact goal charters (law 4); longer plan tasks are clipped at compile
+PROCEDURE_MAX = 3  # a task with more numbered/bulleted lines is a procedure, not a goal charter
+CALC_RULE = ("Compute every number with the `calculate` tool (one expression per step, operands copied from the "
+             "evidence, intermediates unrounded); never do arithmetic yourself. Report final values rounded as asked, "
+             "else percentages and ratios to 2 decimals (wrap the last expression in round(x, 2)).")  # fmt: skip
+ANSWER_RULE = ("Answer every part plainly from the evidence that addresses it: no remarks on what the evidence does not "
+               "state, specify or make explicit, no hedging between alternatives. Say the documents lack the information "
+               "only when no given evidence is relevant to the question. When sources conflict, follow the governing, "
+               "latest or exception-stating one.")  # fmt: skip
+_AMOUNTS = r"number of|how many|totals?|sum of|average|per year|year[- ]over[- ]year|growth|ratios?"
+_COMPARE = r"compare[ds]?|comparison"
+_CONFLICT = r"conflict\w*|contradict\w*|supersed\w*|retract\w*|clauses?"
+_KEYWORDS = {  # $0 goal/plan heuristics; shared vocabulary is written once above
+    # attach `calculate` (wide on purpose: an unused tool is harmless); a "%" also counts (see `needs_calc`)
+    "calc": (_AMOUNTS, _COMPARE, r"calculat\w*|compute[ds]?|computation|percent\w*|grew|cagr|yoy|increase[ds]?|"
+             r"decrease[ds]?|change in|difference|mean|median|sum|aggregate[ds]?|margins?|how much|more than|"
+             r"less than|exceed\w*"),
+    # lint -> HybridTabularRetrieve (narrow: a false positive forces a needless, harmful repair)
+    "tabular": (_AMOUNTS,),
+    "exceptions": (_CONFLICT, r"polic(?:y|ies)|legal\w*|laws?|statut\w*|regulat\w*|complian\w*|contract\w*|"
+                   r"exceptions?|exempt\w*|provisos?|amend\w*|overrid\w*|waive\w*|notwithstanding|authorit\w*|"
+                   r"precedence|governing"),
+    "multi": (_COMPARE, _CONFLICT, r"across|each|both|multiple|several|inconsisten\w*|extract\w*|spans?|verbatim|"
+              r"list (?:all|every)"),
+    # SearchScreenRead reads around approved hits (`deep`), except for span-extraction or numeric goals (`shallow`)
+    "deep": (r"documents?|documentation|polic(?:y|ies)|procedur\w*|handbooks?|manuals?|guidelines?",),
+    "shallow": (_AMOUNTS, r"clauses?|spans?|verbatim|extract\w*"),
+}  # fmt: skip
+_CALC, _TABULAR, _EXCEPTIONS, _MULTI, _DEEP, _SHALLOW = (re.compile(r"\b(?:" + "|".join(a) + r")\b", re.I) for a in _KEYWORDS.values())
+_PROCEDURE = re.compile(r"^\s*(?:\d+[.)]|[-*•]|step\s*\d+)", re.I | re.M)
 
 
 # -- plan vocabulary: strict-json_schema friendly (closed literals, no free-form dicts, every field required) --
@@ -66,6 +96,8 @@ class WorkflowPlanSpec(BaseModel):
     input_fields: list[FieldDecl]
     steps: list[PlanStep]
     output_step: str
+    needs_calc: bool = Field(description="True when the answer needs arithmetic (percent change, ratio, sum, average, "
+                                         "difference, comparison of amounts).")
 
 
 class ArchitectIn(BaseModel):
@@ -186,14 +218,28 @@ def _ident(name: str, where: str) -> str:
     return name
 
 
-def _node(s: PlanStep, env: dict[str, Any], tables: Mapping[str, str], verify: bool) -> Module:
+def _node(
+    s: PlanStep,
+    env: dict[str, Any],
+    tables: Mapping[str, str],
+    *,
+    verify: bool,
+    calc: bool,
+    exceptions: bool,
+    expand: bool,
+    deep: bool,
+) -> Module:
     if s.archetype in ("Agent", "VerifiedSynthesizer"):
         inputs = [(_ident(b.field, s.id), _encode(_source(env, b.source, s.id)._type, s.id), "") for b in s.inputs]
         outputs = [(_ident(f.name, s.id), f.type, f.description) for f in s.output_fields]
         if not outputs:
             raise BuildError("invalid_spec", f"{s.archetype} steps need output_fields", path=s.id)
         verify = verify or s.archetype == "VerifiedSynthesizer"
-        agent = PlannedAgent(inputs=inputs, outputs=outputs, verified=verify, task=(s.task or "")[:TASK_MAX])
+        rules = (*PlannedAgent.pinned_rules, *((PATCH_RULE, ANSWER_RULE) if verify else ()), *((CALC_RULE,) if calc else ()))
+        kw: dict[str, Any] = {"tools": [NumericCalcTool]} if calc else {}
+        agent = PlannedAgent(
+            inputs=inputs, outputs=outputs, verified=verify, task=(s.task or "")[:TASK_MAX], pinned_rules=rules, **kw
+        )
         return VerifiedSynthesizer(agent) if verify else agent
     if s.archetype == "DecisionBatchScorer":
         return DecisionBatchScorer()
@@ -203,16 +249,35 @@ def _node(s: PlanStep, env: dict[str, Any], tables: Mapping[str, str], verify: b
         if not tables[s.database]:
             raise BuildError("invalid_spec", f"{s.database} has no tables: use SearchScreenRead", path=s.id)
         return HybridTabularRetrieve(s.database, catalog=tables[s.database])
-    return (_MACROS.get(s.archetype) or getattr(kn, s.archetype))(s.database)
+    if s.archetype == "SearchScreenRead":
+        return SearchScreenRead(s.database, exceptions=exceptions, expand=expand, deep=deep)
+    return getattr(kn, s.archetype)(s.database)
 
 
-def compile_plan(plan: WorkflowPlanSpec, tables: Mapping[str, str]) -> PlannedWorkflow:
+def _plan_text(plan: WorkflowPlanSpec, goal: str) -> str:
+    fields = (f.description for s in plan.steps for f in s.output_fields)
+    return " ".join((goal, plan.rationale, *(s.task or "" for s in plan.steps), *fields))
+
+
+def needs_calc(plan: WorkflowPlanSpec, goal: str = "") -> bool:
+    """$0: the plan flag, or calculation/percentage/ratio/aggregation/comparison wording in goal + plan."""
+    text = _plan_text(plan, goal)
+    return plan.needs_calc or "%" in text or bool(_CALC.search(text))
+
+
+def compile_plan(plan: WorkflowPlanSpec, tables: Mapping[str, str], *, goal: str = "") -> PlannedWorkflow:
     """Plan -> built workflow over `tables` (database -> its table digest, "" = text only).
 
-    The output Agent of a Knowledge-backed plan always compiles to a `VerifiedSynthesizer`.
-    Every defect is a `BuildError` whose text is fed back for repair.
+    The output Agent of a Knowledge-backed plan always compiles to a `VerifiedSynthesizer`; it gets the
+    `calculate` tool when `needs_calc`; `SearchScreenRead` screens policy/legal/conflict goals on an extra
+    `authority_or_exception` axis and, for those and multi-part goals, also searches <= 2 planned reformulations;
+    for document/policy/procedure goals (not span extraction or numeric ones) it reads around approved hits
+    (`deep`). Every defect is a `BuildError` whose text is fed back for repair.
     """
     grounded = any(s.archetype in _DATABASE for s in plan.steps)
+    calc, exceptions = needs_calc(plan, goal), bool(_EXCEPTIONS.search(goal))
+    expand = exceptions or bool(_MULTI.search(goal))
+    deep = bool(_DEEP.search(goal)) and not _SHALLOW.search(goal)
     inputs = [(_ident(f.name, "input"), f.type, f.description) for f in plan.input_fields]
     steps = [(s.id, {b.field: b.source for b in s.inputs}) for s in plan.steps]
     wf = PlannedWorkflow(input_fields=inputs, steps=steps, output_step=plan.output_step)
@@ -220,11 +285,48 @@ def compile_plan(plan: WorkflowPlanSpec, tables: Mapping[str, str]) -> PlannedWo
     for s in plan.steps:
         if s.id in env or hasattr(PlannedWorkflow, _ident(s.id, "steps")):
             raise BuildError("invalid_spec", f"step id {s.id!r} is duplicated or reserved", path=s.id)
-        setattr(wf, s.id, _node(s, env, tables, grounded and s.id == plan.output_step))
+        last = s.id == plan.output_step
+        node = _node(
+            s, env, tables, verify=grounded and last, calc=calc and last, exceptions=exceptions, expand=expand, deep=deep
+        )
+        setattr(wf, s.id, node)
         env[s.id] = PortProxy(RefExpr(source="step", step=s.id), wf._children[s.id].output)
     if plan.output_step not in wf._children:
         raise BuildError("invalid_spec", f"output_step {plan.output_step!r} is not a step id")
     return wf.build()
+
+
+def lint_plan(plan: WorkflowPlanSpec, tables: Mapping[str, str], goal: str = "") -> list[str]:
+    """$0 plan lint ([] = clean); each message is repair feedback for the architect."""
+    errors = []
+    for s in plan.steps:
+        if s.archetype in ("Agent", "VerifiedSynthesizer"):
+            task = (s.task or "").strip()
+            if not task:
+                errors.append(f"step {s.id}: empty task; write a goal charter (goal, output contract, citation duty)")
+            elif len(task) > TASK_MAX:
+                errors.append(f"step {s.id}: task has {len(task)} chars; compress it to a goal charter <= {TASK_MAX} chars")
+            elif len(_PROCEDURE.findall(task)) > PROCEDURE_MAX:
+                errors.append(f"step {s.id}: task is a step-by-step procedure; state the goal and output contract instead")
+    retrieval = [s for s in plan.steps if s.archetype in _DATABASE]
+    if tables and not retrieval:
+        errors.append(f"the goal has knowledge databases {list(tables)} but no step retrieves from them")
+    if retrieval:
+        out = next((s for s in plan.steps if s.id == plan.output_step), None)
+        if out is None or out.archetype not in ("Agent", "VerifiedSynthesizer"):
+            errors.append("a knowledge-backed plan must answer in one final VerifiedSynthesizer output step")
+        errors += [f"step {s.id}: only the output step may be a VerifiedSynthesizer; never add an Agent after it"
+                   for s in plan.steps if s.archetype == "VerifiedSynthesizer" and s.id != plan.output_step]  # fmt: skip
+    tabular = {s.database for s in retrieval if s.archetype in ("HybridTabularRetrieve", "KnowledgeTabular")}
+    if plan.needs_calc or _TABULAR.search(goal):  # narrow: never the wide `needs_calc` vocabulary
+        errors += [f"{db} has DuckDB tables and the goal needs numbers, counts or filters: retrieve with "
+                   f"HybridTabularRetrieve on {db}" for db in dict.fromkeys(s.database for s in retrieval)
+                   if tables.get(db or "") and db not in tabular]  # fmt: skip
+    screened = any(s.archetype in _MACROS for s in retrieval)
+    if _MULTI.search(goal) and len(retrieval) == 1 and not screened:
+        errors.append(f"the goal is multi-document/conflict/extraction: replace the single {retrieval[0].archetype} step "
+                      "with SearchScreenRead (one per distinct sub-question)")
+    return errors
 
 
 # -- stage 1: architect -------------------------------------------------------------------------
@@ -238,7 +340,7 @@ def _ports(m: type[BaseModel]) -> str:
 def _archetypes() -> str:
     nodes = [*_MACROS.values(), *(getattr(kn, a) for a in _DATABASE[2:]), DecisionBatchScorer]
     lines = [f"- {c.__name__}: {_ports(c.input)} -> {_ports(c.output)}. {c.__doc__.splitlines()[0]}" for c in nodes]
-    models = (kn.Evidence, kn.EvidenceSet, kn.FocusedVerbatimWindow, kn.TableOut, HybridEvidence, ScoredItem)
+    models = (kn.Evidence, kn.EvidenceSet, kn.VerbatimSet, kn.FocusedVerbatimWindow, kn.TableOut, HybridEvidence, ScoredItem)
     lines += [f"  {m.__name__} = {_ports(m)}" for m in models]
     lines.append("- Agent: one LLM call; its inputs are typed from the bound sources; returns `output_fields`; `task` instructs it.")
     lines.append("- VerifiedSynthesizer: an Agent whose draft gets a $0 citation/quote audit and <= 1 targeted patch.")
@@ -264,8 +366,9 @@ class IntentArchitect(Agent):
         "rewriter, reviewer or paraphrasing Agent after it.",
         f"Agent `task` is a goal charter <= {TASK_MAX} chars (goal, output contract, citation duty), not a procedure; "
         "for clause or span extraction it states the span boundary (the complete clause, verbatim).",
+        "Set `needs_calc` when the answer needs arithmetic; the final synthesizer then gets an exact `calculate` tool.",
         "Prefer the fewest steps that satisfy these rules.",
-        "When `build_error` is non-empty, return `previous_plan` with exactly that error fixed.",
+        "When `build_error` is non-empty, return `previous_plan` with exactly those errors fixed.",
     )
     config = Configuration(model="thinking_high")
 
@@ -327,14 +430,29 @@ async def catalog_digest(databases: Sequence[str]) -> str:
 
 
 async def from_intent(goal: str, *, knowledge: Sequence[str] = (), config: Configuration | None = None) -> Module:
-    """Goal -> built, spec-round-trippable workflow: catalog digest, 1 architect call, <= 1 repair call."""
+    """Goal -> built, spec-round-trippable workflow: catalog digest, 1 architect call, $0 lint + compile.
+
+    Build and lint errors go (verbatim) into <= 1 repair call. The repaired plan wins only if it compiles and
+    lints no worse than the original; otherwise the original is returned when that one built.
+    """
     catalog = await _catalog(list(knowledge))
     tables = {db: t for db, (_, t) in catalog.items()}
     architect = IntentArchitect(config=config)
     x = ArchitectIn(goal=goal, catalog=_render(catalog), previous_plan="", build_error="")
     plan = (await architect.invoke(x)).response
+    errors = lint_plan(plan, tables, goal)
     try:
-        return compile_plan(plan, tables)
+        wf: Module | None = compile_plan(plan, tables, goal=goal)
+        if not errors:
+            return wf
     except BuildError as e:
-        x = x.model_copy(update={"previous_plan": plan.model_dump_json(), "build_error": str(e)})
-    return compile_plan((await architect.invoke(x)).response, tables)
+        wf, errors = None, [str(e), *errors]
+    x = x.model_copy(update={"previous_plan": plan.model_dump_json(), "build_error": "\n".join(errors)})
+    fixed = (await architect.invoke(x)).response
+    try:
+        repaired = compile_plan(fixed, tables, goal=goal)
+    except BuildError:
+        if wf is None:
+            raise
+        return wf
+    return repaired if wf is None or len(lint_plan(fixed, tables, goal)) <= len(errors) else wf

@@ -1,4 +1,4 @@
-"""KnowledgeClient wire shapes, 503 retry, lanes, hybrid fallback, coalescing/LRU, harness, cassettes (respx)."""
+"""KnowledgeClient wire shapes, 503 retry, lanes, hybrid fallback, coalescing/LRU/disk cache, harness, cassettes (respx)."""
 
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ from operad.platform._http import DEFAULT_TENANT
 from operad.platform.knowledge import KnowledgeClient
 from operad.runtime import SLOTS
 from operad.utils.cassette import cassette_context
-from operad.utils.errors import KnowledgeError
+from operad.utils.errors import CassetteMiss, KnowledgeError
 
 URL = "http://kn.test"
 REF = {"model": "m.GeneralStatement", "identity": {"id_datasource": "ds-1", "id": "knowledge-v1-abc"}}
@@ -245,3 +245,66 @@ def test_shared_client_keys_on_env_identity(monkeypatch):
     c = knowledge.knowledge_client(URL)
     assert len({id(a), id(b), id(c)}) == 3 and b._tenant == "tenant-b"
     assert not any("other-token" in part for key in knowledge._CLIENTS for part in key)
+
+
+def _pinned_client(monkeypatch, tmp_path) -> KnowledgeClient:
+    monkeypatch.setenv("OPERAD_KNOWLEDGE_CACHE_DIR", str(tmp_path / "kcache"))
+    return KnowledgeClient(URL, token="tok-secret")  # a fresh client = a fresh process (empty LRU)
+
+
+@respx.mock(base_url=URL)
+async def test_disk_cache_serves_pinned_answers_across_clients(respx_mock, monkeypatch, tmp_path):
+    respx_mock.get("/knowledge/databases/legalbench-rag/head").respond(200, json=HEAD)
+    route = respx_mock.post("/knowledge/search").respond(200, json=HITS)
+    for _ in range(2):
+        client = _pinned_client(monkeypatch, tmp_path)
+        await client.head("legalbench-rag")
+        hits = await client.search("legalbench-rag", "t", publication_id="pub-1")
+        assert hits.objects[0].reference == REF
+    assert route.call_count == 1  # the second client was answered from disk
+    await _pinned_client(monkeypatch, tmp_path).search("legalbench-rag", "t", publication_id="pub-1")
+    assert route.call_count == 2  # no `head` yet: the release is unknown, so the disk is not consulted
+    (file,) = (tmp_path / "kcache").rglob("*.json")
+    assert file.parent.name == file.name[:2] and "tok-secret" not in file.read_text()
+    file.write_text("{not json")  # corrupt -> ignored and rewritten
+    client = _pinned_client(monkeypatch, tmp_path)
+    await client.head("legalbench-rag")
+    await client.search("legalbench-rag", "t", publication_id="pub-1")
+    assert route.call_count == 3 and json.loads(file.read_text())["revision"] == "rev1"
+
+
+@respx.mock(base_url=URL)
+async def test_disk_cache_never_stores_fallback_answers(respx_mock, monkeypatch, tmp_path):
+    respx_mock.get("/knowledge/databases/legalbench-rag/head").respond(200, json=HEAD)
+
+    def answer(request):
+        if json.loads(request.content)["mode"] == "hybrid":
+            raise httpx.ReadTimeout("slow upstream")
+        return respx.MockResponse(200, json=HITS)
+
+    route = respx_mock.post("/knowledge/search").mock(side_effect=answer)
+    client = _pinned_client(monkeypatch, tmp_path)
+    await client.head("legalbench-rag")
+    assert (await client.search("legalbench-rag", "t", publication_id="pub-1")).fallback_mode == "lexical"
+    assert route.call_count == 2 and not list(tmp_path.rglob("*.json"))
+
+
+@respx.mock(base_url=URL)
+async def test_disk_cache_is_recorded_but_bypassed_in_replay(respx_mock, monkeypatch, tmp_path):
+    respx_mock.get("/knowledge/databases/legalbench-rag/head").respond(200, json=HEAD)
+    route = respx_mock.post("/knowledge/search").respond(200, json=HITS)
+    warm, heads, full = _pinned_client(monkeypatch, tmp_path), tmp_path / "heads.jsonl", tmp_path / "full.jsonl"
+    await warm.head("legalbench-rag")
+    await warm.search("legalbench-rag", "t", publication_id="pub-1")
+    with cassette_context(heads, "record"):
+        await _pinned_client(monkeypatch, tmp_path).head("legalbench-rag")
+    with cassette_context(heads, "replay"):  # replay never consults the disk cache: a cassette miss stays a miss
+        client = _pinned_client(monkeypatch, tmp_path)
+        await client.head("legalbench-rag")
+        with pytest.raises(CassetteMiss):
+            await client.search("legalbench-rag", "t", publication_id="pub-1")
+    with cassette_context(full, "record"):  # a disk hit is still recorded by the effect
+        client = _pinned_client(monkeypatch, tmp_path)
+        await client.head("legalbench-rag")
+        await client.search("legalbench-rag", "t", publication_id="pub-1")
+    assert route.call_count == 1 and '"kind":"knowledge_query"' in full.read_text().splitlines()[-1]

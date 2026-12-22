@@ -219,7 +219,7 @@ class Module(Generic[In, Out]):
             y = await self._run(x, "")
         digest = self._digest()
         ctx.trace.spec_digest = digest
-        _, _, edges = self._trace_graph("")
+        edges = self._edges()
         reg = ctx.trace.prompt_registry
         prompts = {k: reg[k] for k in {f.prompt_cache_key for f in frames} if k in reg} if reg else {}
         trace = WorkflowTrace(run_id=ctx.run_id, spec_digest=digest, frames=frames, edges=edges, prompt_registry=prompts)
@@ -229,7 +229,7 @@ class Module(Generic[In, Out]):
             response=y,
             run_id=ctx.run_id,
             spec_digest=digest,
-            hash_content=sha256_hex(y.model_dump(mode="json")),
+            hash_content=sha256_hex(frames[0].output_dump),  # the root frame already holds y's JSON dump
             latency_ms=(time.perf_counter() - t0) * 1000,
             input_tokens=trace.input_tokens,
             cached_input_tokens=trace.cached_input_tokens,
@@ -243,6 +243,13 @@ class Module(Generic[In, Out]):
     def _trace_graph(self, path: str = "") -> tuple[list[str], list[str], list[tuple[str, str]]]:
         """Return (entry_paths, exit_paths, dataflow_edges) for `WorkflowTrace.edges`."""
         return [path], [path], []
+
+    def _edges(self) -> list[tuple[str, str]]:
+        """Root `_trace_graph` edges, cached per `_version` (structure only; `WorkflowTrace` copies the list)."""
+        cached = self.__dict__.get("_edges_cache")
+        if cached is None or cached[0] != self._version:
+            cached = self.__dict__["_edges_cache"] = (self._version, self._trace_graph("")[2])
+        return cached[1]
 
     async def _run(self, x: Any, path: str, index: int | None = None) -> Any:
         with node_frame(path, self, x, index=index) as frame:

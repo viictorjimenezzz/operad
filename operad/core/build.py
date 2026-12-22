@@ -215,6 +215,25 @@ class _Tracer:
         return PortProxy(RefExpr(source="step", step=sid), child.output)
 
 
+def _task_chains(steps: list[Step]) -> tuple[tuple[Step, ...], ...]:
+    """Group steps into task chains: a step whose single dep feeds only it runs right after it, in its task."""
+    users: dict[str, int] = {}
+    for s in steps:
+        for d in s.deps:
+            users[d] = users.get(d, 0) + 1
+    chains: list[list[Step]] = []
+    owner: dict[str, list[Step]] = {}
+    for s in steps:
+        if len(s.deps) == 1 and users[s.deps[0]] == 1:
+            chain = owner[s.deps[0]]
+        else:
+            chain = []
+            chains.append(chain)
+        chain.append(s)
+        owner[s.id] = chain
+    return tuple(map(tuple, chains))
+
+
 async def _from_intent(goal: str, **kw: Any) -> Module:
     """Lazy seam: `operad.ir.intent` imports agents and platform nodes."""
     from operad.ir.intent import from_intent
@@ -230,6 +249,7 @@ class Workflow(Module[In, Out]):
     from_spec = staticmethod(from_spec)
     from_intent = staticmethod(_from_intent)
     _graph: tuple[Step, ...] = ()
+    _chains: tuple[tuple[Step, ...], ...] = ()  # `_graph` steps (minus the output) grouped by `_task_chains`
 
     def _build(self) -> None:
         tracer = _Tracer(self)
@@ -242,31 +262,35 @@ class Workflow(Module[In, Out]):
             binding = _binding(self.output, None, out, OUTPUT_STEP)
         else:
             binding = _binding(self.output, out, {}, OUTPUT_STEP)
-        self._graph = (*tracer.steps, Step(OUTPUT_STEP, OUTPUT_STEP, binding, tuple(step_deps(binding))))
+        self._set_graph((*tracer.steps, Step(OUTPUT_STEP, OUTPUT_STEP, binding, tuple(step_deps(binding)))))
+
+    def _set_graph(self, graph: tuple[Step, ...]) -> None:
+        self._graph = graph
+        self.__dict__["_chains"] = _task_chains(list(graph[:-1]))
 
     def forward(self, x: Any) -> Any:  # type: ignore[override]
         raise NotImplementedError(f"{type(self).__name__}.forward")
 
     async def _forward(self, x: Any, path: str) -> Any:
         env: dict[str, Any] = {"input": x}
-        *steps, out = self._graph
-        ready = {s.id: asyncio.Event() for s in steps}
+        ready = {c[-1].id: asyncio.Event() for c in self._chains}  # only chain tails have outside dependents
 
-        async def run(s: Step) -> None:
-            for d in s.deps:
+        async def run(chain: tuple[Step, ...]) -> None:
+            for d in chain[0].deps:
                 await ready[d].wait()
-            child = self._children[s.child]
-            env[s.id] = await child._run(coerce(child.input, evaluate(s.binding, env)), join(path, s.child))
-            ready[s.id].set()
+            for s in chain:
+                child = self._children[s.child]
+                env[s.id] = await child._run(coerce(child.input, evaluate(s.binding, env)), join(path, s.child))
+            ready[chain[-1].id].set()
 
-        await gather(run(s) for s in steps)  # a failing step cancels (and awaits) every other step
-        return coerce(self.output, evaluate(out.binding, env))
+        await gather(run(c) for c in self._chains)  # a failing step cancels (and awaits) every other chain
+        return coerce(self.output, evaluate(self._graph[-1].binding, env))
 
     def _spec_edges(self, path: str) -> list[EdgeSpec]:
         return [EdgeSpec(parent=path, step=s.id, binding=s.binding, depends_on=list(s.deps)) for s in self._graph]
 
     def _load_edges(self, edges: list[EdgeSpec]) -> None:
-        self._graph = tuple(Step(e.step, e.step.split("#")[0], e.binding, tuple(e.depends_on)) for e in edges)
+        self._set_graph(tuple(Step(e.step, e.step.split("#")[0], e.binding, tuple(e.depends_on)) for e in edges))
         self.__dict__["_built"] = True
 
     def _trace_graph(self, path: str = "") -> tuple[list[str], list[str], list[tuple[str, str]]]:

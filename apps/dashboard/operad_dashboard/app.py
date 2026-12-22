@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import importlib
 import json
 import os
 from collections.abc import Callable
@@ -10,6 +9,7 @@ from importlib.metadata import version
 from pathlib import Path
 from typing import Any, Literal
 
+import httpx
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
@@ -17,8 +17,11 @@ from pydantic import BaseModel, Field
 from operad import WorkflowOutput, WorkflowSpec, from_spec
 from operad.ir import intent, to_io_graph, to_mermaid
 from operad.platform import gateways, knowledge
+from operad_dashboard import optimize
 from operad_dashboard.evidence import evidence
-from operad_dashboard.store import Store, jsonable
+from operad_dashboard.optimize import FitBody, RepairBody
+from operad_dashboard.scorecards import benchmarks as scorecards
+from operad_dashboard.store import Store
 
 DIST = Path(__file__).resolve().parents[1] / "frontend" / "dist"
 
@@ -63,12 +66,20 @@ def _get(fn: Callable[[], Any], what: str) -> Any:
         raise HTTPException(404, f"unknown {what}") from None
 
 
-def _train(attr: str) -> Callable[..., Any]:
-    """`operad.train.<attr>`, or 501 while orch-optim has not landed it on this branch."""
+def _knowledge_url() -> str:
+    return (os.environ.get("KNOWLEDGE_QUERY_URL") or knowledge.DEFAULT_URL).rstrip("/")
+
+
+async def _healthz() -> dict[str, Any]:
+    """The knowledge bridge's `/healthz` (2 s timeout), `{}` when it is offline or answers garbage."""
     try:
-        return getattr(importlib.import_module("operad.train"), attr)
-    except (ImportError, AttributeError):
-        raise HTTPException(501, "operad.train not available") from None
+        async with httpx.AsyncClient(timeout=2.0) as c:
+            r = await c.get(f"{_knowledge_url()}/healthz")
+            r.raise_for_status()
+            body = r.json()
+    except (httpx.HTTPError, ValueError):
+        return {}
+    return body if isinstance(body, dict) else {}
 
 
 def _under(env: str, default: str, name: str = "") -> Path:
@@ -77,13 +88,6 @@ def _under(env: str, default: str, name: str = "") -> Path:
     if not path.is_relative_to(root):
         raise HTTPException(404, "outside the configured directory")
     return path
-
-
-def _scorecard(path: Path) -> dict[str, Any]:
-    try:
-        return {"scorecard": json.loads(path.read_text(encoding="utf-8"))}
-    except (OSError, ValueError) as e:
-        return {"scorecard": None, "error": f"{type(e).__name__}: {e}"}
 
 
 def _row(line: str) -> dict[str, Any] | None:
@@ -170,9 +174,16 @@ def create_app(data_dir: str | Path | None = None) -> FastAPI:
             "budget_cap_microusd": s.get("budget_cap_microusd"), "input_tokens": out.input_tokens,
             "cached_input_tokens": out.cached_input_tokens, "output_tokens": out.output_tokens,
         }  # fmt: skip
-        frames = [f.model_dump(mode="json") for f in out.trace.frames]
+        frames = [f.model_dump(mode="json") for f in out.trace.frames]  # full prompts: lazily, per frame (below)
         graph = to_io_graph(spec, out.trace)
         return {"run_id": run_id, "digest": spec.spec_digest, "status": s["status"], "totals": totals, "frames": frames, "graph": graph, **evidence(out)}
+
+    @app.get("/api/runs/{run_id}/frames/{index}/prompt")
+    def frame_prompt(run_id: str, index: int) -> dict[str, str | None]:
+        tr = output_of(run_id)[1].trace
+        if not 0 <= index < len(tr.frames):
+            raise HTTPException(404, "unknown frame")
+        return {"full_prompt": tr.full_prompt(tr.frames[index])}
 
     @app.get("/api/runs/{run_id}/events")
     def events(run_id: str) -> StreamingResponse:
@@ -184,26 +195,42 @@ def create_app(data_dir: str | Path | None = None) -> FastAPI:
 
         return StreamingResponse(sse(), media_type="text/event-stream", headers={"Cache-Control": "no-cache"})
 
-    # -- repair / fit (operad.train hooks) ----------------------------------------------------
+    # -- blame / repair / fit (operad.optim + operad.train over stored runs; see optimize.py) ---
+    def load(run_id: str) -> WorkflowOutput:
+        return output_of(run_id)[1]
+
+    def publisher(name: str, alias: str) -> optimize.Publish:
+        return lambda wf: store.publish(name, wf.to_spec(), alias=alias)
+
+    def start_job(kind: str, work: Callable[[optimize.Emit], Any]) -> dict[str, str]:
+        """At most one running job per kind: a second one is a 409 (poll the running job, then retry)."""
+        if any(j["kind"] == kind and j["status"] == "running" for j in store.jobs.values()):
+            raise HTTPException(409, f"a {kind} job is already running")
+        return {"job_id": store.start_job(kind, work)}
+
     @app.post("/api/runs/{run_id}/blame")
-    async def blame(run_id: str, body: dict[str, Any] | None = None) -> Any:
-        fn = _train("blame")
-        doc, out = output_of(run_id)
-        spec = spec_of(doc["spec_digest"])
-        return jsonable(await fn(from_spec(spec), out, **(body or {})))
+    async def blame(run_id: str, body: RepairBody | None = None) -> dict[str, Any]:
+        body = body or RepairBody()
+        _, out = output_of(run_id)
+        return await optimize.blame(optimize.sample(run_id, out, body.expected), out, body)
 
     @app.post("/api/runs/{run_id}/repair", status_code=202)
-    async def repair(run_id: str, body: dict[str, Any] | None = None) -> dict[str, str]:
-        fn = _train("repair")
+    async def repair(run_id: str, body: RepairBody | None = None) -> dict[str, str]:
+        body = body or RepairBody()
         doc, out = output_of(run_id)
-        spec = spec_of(doc["spec_digest"])
-        return {"job_id": store.start_job("repair", lambda on_event: fn(from_spec(spec), out, on_event=on_event, **(body or {})))}
+        name, spec = _get(lambda: store.find(doc["spec_digest"]), "workflow")
+        s, canary = optimize.sample(run_id, out, body.expected), optimize.samples(body.canary_run_ids, load, {})
+        return start_job("repair", lambda emit: optimize.repair_job(from_spec(spec), s, canary, body, emit, publisher(name, "repair")))
 
     @app.post("/api/workflows/{digest}/fit", status_code=202)
-    async def fit(digest: str, body: dict[str, Any] | None = None) -> dict[str, str]:
-        fn = _train("fit")
-        spec = spec_of(digest)
-        return {"job_id": store.start_job("fit", lambda on_event: fn(from_spec(spec), on_event=on_event, **(body or {})))}
+    async def fit(digest: str, body: FitBody) -> dict[str, str]:
+        name, spec = _get(lambda: store.find(digest), "workflow")
+        if not body.train_run_ids or not body.val_run_ids:
+            raise HTTPException(400, "fit needs train_run_ids and val_run_ids: stored runs whose inputs become Samples")
+        if both := sorted(set(body.train_run_ids) & set(body.val_run_ids)):
+            raise HTTPException(400, f"runs in both train and val: {both}")
+        train, val = (optimize.samples(ids, load, body.expected) for ids in (body.train_run_ids, body.val_run_ids))
+        return start_job("fit", lambda emit: optimize.fit_job(from_spec(spec), train, val, body, emit, publisher(name, "fit")))
 
     @app.get("/api/jobs/{job_id}")
     def job(job_id: str) -> dict[str, Any]:
@@ -211,10 +238,21 @@ def create_app(data_dir: str | Path | None = None) -> FastAPI:
 
     # -- read-only libraries ------------------------------------------------------------------
     @app.get("/api/benchmarks")
-    def benchmarks() -> list[dict[str, Any]]:
-        root = _under("OPERAD_BENCHMARKS_DIR", "benchmarks/foundry_workflows")
-        files = sorted(root.rglob("*.json")) if root.is_dir() else []
-        return [{"name": str(p.relative_to(root)), **_scorecard(p)} for p in files]
+    def benchmarks() -> dict[str, Any]:
+        return scorecards(_under("OPERAD_BENCHMARKS_DIR", "benchmarks/foundry_workflows"))
+
+    @app.get("/api/knowledge/databases")
+    async def databases() -> list[dict[str, Any]]:
+        """Bridge corpora with their DuckDB tables (`<slug with - -> _>_*`, longest matching prefix wins); `[]` offline."""
+        h = await _healthz()
+        dbs, tables = h.get("corpora"), h.get("tabular_tables")
+        dbs = [db for db in dbs if isinstance(db, str)] if isinstance(dbs, list) else []
+        owned: dict[str, list[str]] = {db: [] for db in dbs}
+        for t in tables if isinstance(tables, list) else ():
+            prefixes = [db for db in dbs if isinstance(t, str) and t.startswith(db.replace("-", "_") + "_")]
+            if prefixes:
+                owned[max(prefixes, key=len)].append(t)
+        return [{"id": db, "tables": ts} for db, ts in owned.items()]
 
     @app.get("/api/cassettes")
     def cassettes() -> list[dict[str, Any]]:
@@ -236,7 +274,7 @@ def create_app(data_dir: str | Path | None = None) -> FastAPI:
             "ok": True,
             "version": version("operad"),
             "gateways_url": os.environ.get("GATEWAYS_AI_URL") or gateways.DEFAULT_URL,
-            "knowledge_url": os.environ.get("KNOWLEDGE_QUERY_URL") or knowledge.DEFAULT_URL,
+            "knowledge_url": _knowledge_url(),
         }
 
     # -- SPA (built by `pnpm build` into frontend/dist) ---------------------------------------

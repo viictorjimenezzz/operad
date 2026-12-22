@@ -171,39 +171,47 @@ def trace_sink() -> Iterator[list[TraceFrame]]:
         _SINKS.reset(token)
 
 
-@contextmanager
-def node_frame(path: str, module: Any, x: BaseModel | None, *, index: int | None = None) -> Iterator[TraceFrame]:
+class node_frame:  # noqa: N801  # a context manager, used as `with node_frame(...) as frame`
     """Record one node execution; appended at start (parents before children). Events only when observed.
 
     `index` defaults to the enclosing frame's, so Map/Loop descendants stay attributable to their item.
+    A slotted class rather than `@contextmanager`: this runs once per node, and the generator protocol costs ~1 us.
     """
-    ctx = _CONTEXT.get()
-    bus = ctx.bus if ctx is not None and ctx.bus.active else None
-    parent = _FRAME.get()
-    frame = new_frame(
-        node_path=path,
-        node_kind=module.node_kind,
-        composite_kind=getattr(module, "composite_kind", None),
-        node_class=type(module).__qualname__,
-        iteration_or_item_index=index if index is not None or parent is None else parent.iteration_or_item_index,
-        input_dump=None if x is None else x.model_dump(mode="json"),
-        started_at=time.time(),
-    )
-    if ctx is not None:
-        ctx.trace.frames.append(frame)
-    for sink in _SINKS.get():
-        sink.append(frame)
-    token = _FRAME.set(frame)
-    if bus is not None:
-        bus.emit({"type": "node_start", "run_id": ctx.run_id, "frame": frame})
-    t0 = time.perf_counter()
-    try:
-        yield frame
-    except BaseException as exc:
-        frame.status, frame.error = "error", f"{type(exc).__name__}: {exc}"
-        raise
-    finally:
-        frame.latency_ms = (time.perf_counter() - t0) * 1000
-        _FRAME.reset(token)
-        if bus is not None:
-            bus.emit({"type": "node_end", "run_id": ctx.run_id, "frame": frame})
+
+    __slots__ = ("_bus", "_ctx", "_t0", "_token", "frame")
+
+    def __init__(self, path: str, module: Any, x: BaseModel | None, *, index: int | None = None) -> None:
+        ctx = _CONTEXT.get()
+        parent = _FRAME.get()
+        self.frame = new_frame(
+            node_path=path,
+            node_kind=module.node_kind,
+            composite_kind=getattr(module, "composite_kind", None),
+            node_class=type(module).__qualname__,
+            iteration_or_item_index=index if index is not None or parent is None else parent.iteration_or_item_index,
+            input_dump=None if x is None else x.model_dump(mode="json"),
+            started_at=time.time(),
+        )
+        self._ctx = ctx
+        self._bus = ctx.bus if ctx is not None and ctx.bus.active else None
+
+    def __enter__(self) -> TraceFrame:
+        frame = self.frame
+        if self._ctx is not None:
+            self._ctx.trace.frames.append(frame)
+        for sink in _SINKS.get():
+            sink.append(frame)
+        self._token = _FRAME.set(frame)
+        if self._bus is not None:
+            self._bus.emit({"type": "node_start", "run_id": self._ctx.run_id, "frame": frame})  # type: ignore[union-attr]
+        self._t0 = time.perf_counter()
+        return frame
+
+    def __exit__(self, exc_type: Any, exc: BaseException | None, tb: Any) -> None:
+        frame = self.frame
+        if exc is not None:
+            frame.status, frame.error = "error", f"{type(exc).__name__}: {exc}"
+        frame.latency_ms = (time.perf_counter() - self._t0) * 1000
+        _FRAME.reset(self._token)
+        if self._bus is not None:
+            self._bus.emit({"type": "node_end", "run_id": self._ctx.run_id, "frame": frame})  # type: ignore[union-attr]

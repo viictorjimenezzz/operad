@@ -14,6 +14,7 @@ import "@xyflow/react/dist/style.css";
 import { Brain, Database, GitBranch, Repeat, Workflow, Zap } from "lucide-react";
 import { memo, useMemo } from "react";
 import type { GraphNode, IoGraph } from "./api";
+import { DecisionMini, decisionRows } from "./charts";
 import { Pill, cx, fmtMs, fmtUsd, leafName } from "./ui";
 
 const W = 240;
@@ -26,6 +27,7 @@ type FlowData = {
   h: number;
   dim: boolean;
   blamed: boolean;
+  focus: boolean;
   live: string | undefined;
 };
 type FlowNode = Node<FlowData>;
@@ -40,12 +42,13 @@ function leafHeight(n: GraphNode) {
     52 +
     (hasBadges(n) ? 22 : 0) +
     (n.decision?.confidence_threshold != null ? 18 : 0) +
-    (n.trace_stats ? 20 : 0)
+    (n.trace_stats ? 20 : 0) +
+    decisionRows(n.trace_stats?.decision) * 14
   );
 }
 
 /** Recursive compound layout: dagre per container, children positioned relative to their parent. */
-function layout(graph: IoGraph, live: Record<string, string>, blamed: string | null) {
+function layout(graph: IoGraph, live: Record<string, string>, blamed: string[], focus: Set<string> | null) {
   const kids = new Map<string | null, GraphNode[]>();
   const byPath = new Map(graph.nodes.map((n) => [n.path, n]));
   for (const n of graph.nodes) {
@@ -126,7 +129,8 @@ function layout(graph: IoGraph, live: Record<string, string>, blamed: string | n
         w: s.w,
         h: s.h,
         dim: n.parent_path != null && (unfired.has(n.path) || (traced && !n.trace_stats)),
-        blamed: blamed === n.path,
+        blamed: blamed.includes(n.path),
+        focus: !!focus?.has(n.path),
         live: live[n.path],
       },
     });
@@ -207,7 +211,7 @@ function PinBadge({ n }: { n: GraphNode }) {
 const ICON = { cognitive: Brain, platform: Database, transform: Zap, composite: Workflow };
 
 const LeafNode = memo(({ data }: NodeProps<FlowNode>) => {
-  const { node: n, dim, blamed, live } = data;
+  const { node: n, dim, blamed, focus, live } = data;
   const decision = hasDecision(n);
   const Icon = ICON[n.node_kind];
   const threshold = n.decision?.confidence_threshold;
@@ -220,9 +224,11 @@ const LeafNode = memo(({ data }: NodeProps<FlowNode>) => {
         n.node_kind === "transform" && "border-dashed",
         dim && "border-dashed opacity-35",
         blamed && "ring-2 ring-err",
+        focus && "ring-2 ring-accent/80",
         live === "running" && "animate-pulse ring-2 ring-accent",
         n.trace_stats?.status === "error" && "border-err",
       )}
+      data-blamed={blamed || undefined}
     >
       {handles}
       <div className="flex items-center gap-1.5">
@@ -270,13 +276,14 @@ const LeafNode = memo(({ data }: NodeProps<FlowNode>) => {
           <span className="font-mono">≥{threshold.toFixed(2)}</span>
         </div>
       )}
+      {n.trace_stats?.decision && <DecisionMini d={n.trace_stats.decision} />}
       <Stats n={n} />
     </div>
   );
 });
 
 const GroupNode = memo(({ data }: NodeProps<FlowNode>) => {
-  const { node: n, dim, blamed, live } = data;
+  const { node: n, dim, blamed, focus, live } = data;
   const kind = n.composite_kind ?? "composite";
   const fired = new Set(n.trace_stats?.fired_branches ?? []);
   return (
@@ -288,6 +295,7 @@ const GroupNode = memo(({ data }: NodeProps<FlowNode>) => {
         kind === "router" && "border-warn/50",
         dim && "opacity-35",
         blamed && "ring-2 ring-err",
+        focus && "ring-2 ring-accent/60",
         live === "running" && "ring-1 ring-accent",
       )}
     >
@@ -330,24 +338,28 @@ const GroupNode = memo(({ data }: NodeProps<FlowNode>) => {
 });
 
 const NO_LIVE: Record<string, string> = {};
+const NO_BLAME: string[] = [];
 const nodeTypes = { leaf: LeafNode, container: GroupNode };
 
 export function WorkflowGraph({
   graph,
   live = NO_LIVE,
-  blamed = null,
+  blamed = NO_BLAME,
+  focus = null,
   onSelect,
   className = "h-[520px]",
 }: {
   graph: IoGraph;
   live?: Record<string, string>;
-  blamed?: string | null;
+  blamed?: string[];
+  /** Nodes that executed in the selected Map/Loop item (highlighted). */
+  focus?: Set<string> | null;
   onSelect?: (n: GraphNode) => void;
   className?: string;
 }) {
-  const { nodes, edges } = useMemo(() => layout(graph, live, blamed), [graph, live, blamed]);
+  const { nodes, edges } = useMemo(() => layout(graph, live, blamed, focus), [graph, live, blamed, focus]);
   return (
-    <div className={cx("rounded-md border border-border bg-bg", className)}>
+    <div className={cx("rounded-md border border-border bg-bg", className)} data-testid="graph">
       <ReactFlow
         nodes={nodes}
         edges={edges}

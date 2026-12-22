@@ -15,6 +15,7 @@ from operad.platform import knowledge
 from operad.platform.knowledge import (
     AskQuery,
     KnowledgeAsk,
+    KnowledgeExpand,
     KnowledgeQuery,
     KnowledgeRead,
     KnowledgeRetrieve,
@@ -109,10 +110,45 @@ async def test_read_is_sidecar_only_and_retrieve_returns_windows(kn):
         got = await KnowledgeRetrieve(DB).invoke(KnowledgeQuery(query="notice period"))
         n = kn.calls.call_count
         read = await KnowledgeRead(DB).invoke(ReadRequest(aliases=["C2", "C2", "C9"], focus="30 days"))
+        handle = ctx.sidecar.get("C1").handle  # only aliases of this database are readable
+        assert not (await KnowledgeRead(DB).invoke(ReadRequest(aliases=[handle]))).response.windows
+        assert not (await KnowledgeRead("other-db").invoke(ReadRequest(aliases=["C1"]))).response.windows
     assert [w.alias for w in got.response.windows] == ["C1", "C2"]
     assert kn.calls.call_count == n  # bound aliases: zero network
     (w,) = read.response.windows
     assert w.text == ctx.sidecar.get("C2").text[w.offset : w.offset + len(w.text)] and "30 days" in w.text
+
+
+def element(doc: str, i: int, order: int) -> dict:
+    ident = {"id_database": "db-1", "id_datasource": doc, "id": f"{doc}-{i}"}
+    text = f"{doc} part {order}." + " Filler." * (12 if doc == "d1" else 0)  # d2: a record-type source (no element text)
+    return {"reference": {"model": knowledge.ELEMENT_MODEL, "identity": ident}, "content": text,
+            "serialized": {"reading_order": order}}  # fmt: skip
+
+
+async def test_expand_reads_around_approved_hits_per_document(kn):
+    seed = [element("d1", 0, 5), element("d2", 0, 1), element("d3", 0, 1)]
+    by_doc = {"d1": [element("d1", 1, 9), element("d1", 0, 5), element("d1", 2, 2)], "d2": [element("d2", 1, 0), element("d2", 0, 1)]}
+
+    def answer(request):
+        body = json.loads(request.content)
+        if "source" not in body:
+            return respx.MockResponse(200, json={**RELEASE, "objects": seed})
+        return respx.MockResponse(200, json={**RELEASE, "objects": by_doc[body["source"]["id_datasource"]]})
+
+    search = kn.post("/knowledge/search").mock(side_effect=answer)
+    async with run_context() as ctx:
+        await KnowledgeSearch(DB).invoke(KnowledgeQuery(query="q"))  # C1 d1, C2 d2, C3 d3
+        out = await KnowledgeExpand(DB, max_docs=2).invoke(ReadRequest(aliases=["C1", "C2", "C3", "C9"], focus="part"))
+    bodies = [json.loads(c.request.content) for c in search.calls[1:]]
+    assert [b.get("model") for b in bodies] == [knowledge.ELEMENT_MODEL] * 2 + [None] and {b["limit"] for b in bodies} == {12}
+    assert [b["source"] for b in bodies] == [{"id_database": "db-1", "id_datasource": d} for d in ("d1", "d2", "d2")]
+    # new elements bound in document-then-rank order; windows per document in reading order; d3 (beyond max_docs) plain
+    assert [(w.alias, w.text[:10]) for w in out.response.windows] == [
+        ("C5", "d1 part 2."), ("C1", "d1 part 5."), ("C4", "d1 part 9."), ("C6", "d2 part 0."), ("C2", "d2 part 1."),
+        ("C3", "d3 part 1."),
+    ]  # fmt: skip
+    assert all(w.text == ctx.sidecar.get(w.alias).text for w in out.response.windows)
 
 
 async def test_ask_hydrates_once_and_remaps_markers(kn, monkeypatch):
@@ -145,12 +181,13 @@ async def test_tabular_registers_table(kn):
 
 def test_zero_prompt_params_and_spec_round_trip():
     nodes = [KnowledgeSearch(DB, top_k=16, mode="lexical"), KnowledgeRetrieve(DB), KnowledgeRead(DB),
-             KnowledgeTabular(DB), KnowledgeAsk(DB, depth="standard")]  # fmt: skip
+             KnowledgeTabular(DB), KnowledgeAsk(DB, depth="standard"), KnowledgeExpand(DB, per_doc=6, max_docs=1)]  # fmt: skip
     for m in nodes:
         assert m.node_kind == "platform" and all(p.kind == "hyper" for p in m.parameters())
         back = from_spec(m.to_spec())
         assert type(back) is type(m) and back.database == DB and back.spec_digest == m.spec_digest
     assert KnowledgeRead(DB).parameters() == [] and from_spec(nodes[0].to_spec()).top_k == 16
+    assert (from_spec(nodes[-1].to_spec()).per_doc, from_spec(nodes[-1].to_spec()).max_docs) == (6, 1)
 
 
 def test_registry_publish_promote_load(tmp_path):

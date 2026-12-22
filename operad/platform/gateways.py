@@ -12,9 +12,7 @@ import json
 import os
 import time
 from collections.abc import Callable
-from typing import Any, Literal, TypeVar
-
-import httpx
+from typing import TYPE_CHECKING, Any, Literal, TypeVar
 
 from operad.core.llm import DecisionResponse, LLMRequest, LLMResponse, ToolCall
 from operad.platform._http import credentials, pool
@@ -23,14 +21,16 @@ from operad.runtime.effects import effect
 from operad.utils.errors import GatewayError
 from operad.utils.hashing import sha256_hex
 
+if TYPE_CHECKING:
+    import httpx  # imported on first request (`_post`)
+
 Api = Literal["responses", "chat"]
 T = TypeVar("T")
 
 DEFAULT_URL = "http://127.0.0.1:18443"
 MAX_QUESTIONS = 64
 _RETRY_DELAYS = (0.5, 1.0)  # 3 attempts total
-_RETRYABLE_TRANSPORT = (httpx.ConnectError, httpx.RemoteProtocolError)
-_LIMITS = httpx.Limits(max_connections=256, max_keepalive_connections=128, keepalive_expiry=60.0)
+_LIMITS = {"max_connections": 256, "max_keepalive_connections": 128, "keepalive_expiry": 60.0}  # `httpx.Limits`
 _CLIENTS: dict[tuple[str, ...], GatewaysAI] = {}
 _MEMO_MAX = 1024
 _STRICT: dict[Any, tuple[Any, Any]] = {}
@@ -332,6 +332,8 @@ class GatewaysAI:
 
     async def _post(self, path: str, body: dict[str, Any], lane: str, operation: str) -> httpx.Response:
         """POST with 429/5xx/connect retries; the lane slot is released before every backoff sleep."""
+        import httpx
+
         headers = {
             "Authorization": f"Bearer {self._token.get()}",
             "Content-Type": "application/json",
@@ -349,7 +351,7 @@ class GatewaysAI:
             if resp is not None and resp.status_code < 400:
                 return resp
             retryable = (
-                isinstance(error, _RETRYABLE_TRANSPORT)
+                isinstance(error, (httpx.ConnectError, httpx.RemoteProtocolError))
                 if resp is None
                 else resp.status_code == 429 or resp.status_code >= 500
             )

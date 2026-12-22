@@ -1,18 +1,22 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { useParams } from "react-router-dom";
-import { type CassetteEntry, type Json, api, pick } from "../api";
-import { jobQuery } from "../repair";
+import { type BenchArm, type BenchSuite, type CassetteEntry, type Json, TERMINAL, api, pick } from "../api";
+import { ParetoScatter, type Point, withFrontier } from "../charts";
+import { JobEvents, jobQuery } from "../repair";
 import {
   AutoTable,
   Card,
+  type Column,
   DataTable,
   Empty,
-  JsonView,
+  ErrorBox,
   PageTitle,
   Query,
   StatusPill,
+  cell,
   cx,
+  fmtMs,
   fmtUsd,
   short,
 } from "../ui";
@@ -25,149 +29,22 @@ const rowsOf = (v: Json | undefined, ...keys: string[]): Record<string, unknown>
 };
 const num = (v: Json | undefined) => (typeof v === "number" ? v : null);
 
-interface Point {
-  id: string;
-  cost: number;
-  quality: number;
-  lo: number | null;
-  hi: number | null;
-  frontier: boolean;
-}
-
-function toPoints(rows: Record<string, unknown>[]): Point[] {
-  const pts = rows
-    .map((r, i) => {
+/** `job.result.candidates: [{digest?, cost_microusd, quality, p95_ms, ci?}]` → scatter points. */
+const toPoints = (rows: Record<string, unknown>[]): Point[] =>
+  withFrontier(
+    rows.map((r, i) => {
       const o = r as { [k: string]: Json };
       const ci = pick(o, "ci", "quality_ci");
       return {
-        id: String(pick(o, "spec_digest", "name", "id") ?? i),
+        id: String(pick(o, "digest", "spec_digest", "name", "id") ?? `#${i}`),
         cost: num(pick(o, "cost_microusd", "cost")) ?? Number.NaN,
         quality: num(pick(o, "quality", "score", "mean")) ?? Number.NaN,
+        p95: num(pick(o, "p95_ms", "latency_p95_ms")),
         lo: num(pick(o, "ci_low")) ?? (Array.isArray(ci) ? num(ci[0]) : null),
         hi: num(pick(o, "ci_high")) ?? (Array.isArray(ci) ? num(ci[1]) : null),
-        frontier: false,
       };
-    })
-    .filter((p) => Number.isFinite(p.cost) && Number.isFinite(p.quality));
-  for (const p of pts)
-    p.frontier = !pts.some(
-      (q) =>
-        q !== p && q.cost <= p.cost && q.quality >= p.quality && (q.cost < p.cost || q.quality > p.quality),
-    );
-  return pts;
-}
-
-const ticks = (lo: number, hi: number, n = 4) =>
-  Array.from({ length: n + 1 }, (_, i) => lo + ((hi - lo) * i) / n);
-
-/** Cost (x) vs quality (y) with the non-dominated frontier as a step line. Plain SVG. */
-function ParetoScatter({ points }: { points: Point[] }) {
-  const [hover, setHover] = useState<Point | null>(null);
-  const W = 640;
-  const H = 360;
-  const m = { l: 48, r: 16, t: 12, b: 36 };
-  const xs = points.map((p) => p.cost);
-  const ys = points.flatMap((p) => [p.quality, p.lo ?? p.quality, p.hi ?? p.quality]);
-  const [x0, x1] = [0, Math.max(...xs) * 1.08 || 1];
-  const [y0, y1] = [Math.min(...ys, 0), Math.max(...ys, 1)];
-  const sx = (v: number) => m.l + ((v - x0) / (x1 - x0)) * (W - m.l - m.r);
-  const sy = (v: number) => H - m.b - ((v - y0) / (y1 - y0 || 1)) * (H - m.t - m.b);
-  const front = points.filter((p) => p.frontier).sort((a, b) => a.cost - b.cost);
-  const step = front
-    .map((p, i) => `${i ? "H" : "M"}${sx(p.cost)} ${i ? `V${sy(p.quality)}` : sy(p.quality)}`)
-    .join(" ");
-  return (
-    <div className="relative">
-      <div className="mb-2 flex gap-4 text-[11px] text-muted">
-        <span className="flex items-center gap-1.5">
-          <span className="h-2 w-2 rounded-full bg-accent" /> Pareto frontier
-        </span>
-        <span className="flex items-center gap-1.5">
-          <span className="h-2 w-2 rounded-full bg-muted-2" /> dominated
-        </span>
-      </div>
-      <svg
-        viewBox={`0 0 ${W} ${H}`}
-        className="w-full max-w-3xl"
-        role="img"
-        aria-label="Cost versus quality scatter"
-      >
-        {ticks(y0, y1).map((t) => (
-          <g key={`y${t}`}>
-            <line x1={m.l} x2={W - m.r} y1={sy(t)} y2={sy(t)} stroke="var(--color-border)" />
-            <text x={m.l - 6} y={sy(t) + 3} textAnchor="end" fontSize="10" fill="var(--color-muted)">
-              {t.toFixed(2)}
-            </text>
-          </g>
-        ))}
-        {ticks(x0, x1).map((t) => (
-          <text
-            key={`x${t}`}
-            x={sx(t)}
-            y={H - m.b + 14}
-            textAnchor="middle"
-            fontSize="10"
-            fill="var(--color-muted)"
-          >
-            {fmtUsd(Math.round(t))}
-          </text>
-        ))}
-        <text x={(W + m.l) / 2} y={H - 4} textAnchor="middle" fontSize="10" fill="var(--color-muted)">
-          cost per run
-        </text>
-        <text
-          x={12}
-          y={H / 2}
-          textAnchor="middle"
-          fontSize="10"
-          fill="var(--color-muted)"
-          transform={`rotate(-90 12 ${H / 2})`}
-        >
-          quality
-        </text>
-        <path d={step} fill="none" stroke="var(--color-accent)" strokeWidth={2} opacity={0.6} />
-        {points.map((p) => (
-          <g key={p.id} onMouseEnter={() => setHover(p)} onMouseLeave={() => setHover(null)}>
-            {p.lo != null && p.hi != null && (
-              <line
-                x1={sx(p.cost)}
-                x2={sx(p.cost)}
-                y1={sy(p.lo)}
-                y2={sy(p.hi)}
-                stroke="var(--color-muted-2)"
-                strokeWidth={1.5}
-              />
-            )}
-            <circle cx={sx(p.cost)} cy={sy(p.quality)} r={12} fill="transparent" />
-            <circle
-              cx={sx(p.cost)}
-              cy={sy(p.quality)}
-              r={hover === p ? 6 : 4.5}
-              fill={p.frontier ? "var(--color-accent)" : "var(--color-muted-2)"}
-              stroke="var(--color-bg-1)"
-              strokeWidth={2}
-            />
-          </g>
-        ))}
-      </svg>
-      {hover && (
-        <div
-          className="pointer-events-none absolute rounded border border-border-strong bg-bg-2 px-2 py-1 font-mono text-[11px] shadow-lg"
-          style={{
-            left: `${(sx(hover.cost) / W) * 100}%`,
-            top: `calc(${(sy(hover.quality) / H) * 100}% + 8px)`,
-          }}
-        >
-          <div>{short(hover.id, 16)}</div>
-          <div className="text-muted">
-            {fmtUsd(hover.cost)} · q={hover.quality.toFixed(3)}
-            {hover.lo != null && hover.hi != null && ` [${hover.lo.toFixed(3)}, ${hover.hi.toFixed(3)}]`}
-          </div>
-        </div>
-      )}
-    </div>
+    }),
   );
-}
 
 export function FitPage() {
   const { jobId = "" } = useParams();
@@ -175,7 +52,7 @@ export function FitPage() {
   return (
     <Query q={q}>
       {(job) => {
-        const rows = rowsOf(job.result, "candidates", "pareto", "frontier");
+        const rows = rowsOf(job.result, "candidates", "pareto_front", "pareto", "frontier");
         const points = toPoints(rows);
         return (
           <>
@@ -186,8 +63,15 @@ export function FitPage() {
               </span>
             </PageTitle>
             <div className="space-y-4">
-              <Card title="Cost vs quality">
-                {points.length ? <ParetoScatter points={points} /> : <Empty>No scored candidates yet.</Empty>}
+              {job.error && <ErrorBox error={job.error} />}
+              <Card title="Cost vs quality · Pareto frontier">
+                {points.length ? (
+                  <ParetoScatter points={points} />
+                ) : (
+                  <Empty>
+                    {TERMINAL.has(job.status) ? "No scored candidates." : "Fitting… candidates appear here."}
+                  </Empty>
+                )}
               </Card>
               {rows.length > 0 && (
                 <Card title="Candidates">
@@ -195,7 +79,7 @@ export function FitPage() {
                 </Card>
               )}
               <Card title={`Events (${job.events.length})`}>
-                <JsonView value={job.events} />
+                <JobEvents events={job.events} />
               </Card>
             </div>
           </>
@@ -205,13 +89,107 @@ export function FitPage() {
   );
 }
 
+const BASE = "baseline_a";
+const delta = (v: number | null | undefined, base: number | null | undefined) =>
+  v == null || base == null ? null : (
+    <span
+      className={cx(
+        "ml-1 text-[10px]",
+        v - base > 0 ? "text-ok" : v - base < 0 ? "text-err" : "text-muted-2",
+      )}
+    >
+      {v - base >= 0 ? "+" : ""}
+      {(v - base).toFixed(3)}
+    </span>
+  );
+const f3 = (v: number | null | undefined) => (v == null ? "–" : v.toFixed(3));
+
+function SuiteCard({ s }: { s: BenchSuite }) {
+  const base = s.arms.find((a) => a.arm === BASE);
+  const best = Math.max(...s.arms.map((a) => a.primary_mean ?? Number.NEGATIVE_INFINITY));
+  const metric = s.primary_metric ?? "primary";
+  const strata = [...new Set(s.arms.flatMap((a) => Object.keys(a.by_stratum)))].sort();
+  const points = withFrontier(
+    s.arms.map((a) => ({
+      id: a.arm,
+      cost: a.mean_cost_microusd ?? Number.NaN,
+      quality: a.primary_mean ?? Number.NaN,
+      p95: a.p95_latency_ms,
+      lo: null,
+      hi: null,
+    })),
+  );
+  const cols: Column<BenchArm>[] = [
+    { key: "arm", label: "Arm", render: (a) => <b title={a.source}>{a.arm}</b> },
+    { key: "n", label: "n" },
+    {
+      key: "primary_mean",
+      label: metric,
+      render: (a) => (
+        <span className={cx("font-mono", a.primary_mean === best && "font-bold text-accent")}>
+          {f3(a.primary_mean)}
+          {a !== base && delta(a.primary_mean, base?.primary_mean)}
+        </span>
+      ),
+    },
+    ...strata.map((k) => ({
+      key: `s:${k}`,
+      label: k,
+      render: (a: BenchArm) => (
+        <span className="whitespace-nowrap font-mono">
+          {f3(a.by_stratum[k])}
+          {a !== base && delta(a.by_stratum[k], base?.by_stratum[k])}
+        </span>
+      ),
+    })),
+    { key: "citation_grounding_rate", label: "Grounding", render: (a) => cell(a.citation_grounding_rate) },
+    {
+      key: "mean_cost_microusd",
+      label: "Cost",
+      render: (a) => (
+        <span className="whitespace-nowrap font-mono" title={fmtUsd(a.mean_cost_microusd)}>
+          {a.mean_cost_microusd?.toFixed(0) ?? "–"} <span className="text-[10px] text-muted">µUSD</span>
+        </span>
+      ),
+    },
+    { key: "p50_latency_ms", label: "p50", render: (a) => fmtMs(a.p50_latency_ms) },
+    { key: "p95_latency_ms", label: "p95", render: (a) => fmtMs(a.p95_latency_ms) },
+  ];
+  return (
+    <Card
+      title={
+        <>
+          {s.suite} · {s.split} · <span className="normal-case">{metric}</span>
+        </>
+      }
+    >
+      <div className="space-y-3" data-testid="suite">
+        <DataTable rows={s.arms} columns={cols} />
+        {points.length > 0 && <ParetoScatter points={points} yLabel={metric} />}
+      </div>
+    </Card>
+  );
+}
+
 export function BenchmarksPage() {
   const q = useQuery({ queryKey: ["benchmarks"], queryFn: api.benchmarks });
   return (
     <>
       <PageTitle>Benchmarks</PageTitle>
       <Query q={q}>
-        {(data) => <AutoTable rows={rowsOf(data, "scorecards", "items")} empty="No scorecards found." />}
+        {(data) => (
+          <div className="space-y-4">
+            {data.suites.length === 0 && <Empty>No scorecards found under $OPERAD_BENCHMARKS_DIR.</Empty>}
+            {data.suites.map((s) => (
+              <SuiteCard key={`${s.suite}/${s.split}`} s={s} />
+            ))}
+            {!!data.errors?.length && (
+              <Card title="Skipped files">
+                <AutoTable rows={data.errors as unknown as Record<string, unknown>[]} />
+              </Card>
+            )}
+          </div>
+        )}
       </Query>
     </>
   );

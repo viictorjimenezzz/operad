@@ -207,6 +207,6 @@ class Store:
 
 
 def jsonable(x: Any) -> Any:
-    if hasattr(x, "model_dump"):
-        return x.model_dump(mode="json")
-    return json.loads(json.dumps(x, default=lambda o: o.model_dump(mode="json") if hasattr(o, "model_dump") else str(o)))
+    """JSON-safe copy: pydantic models dumped, NaN/inf -> None (strict JSON responses reject them)."""
+    text = json.dumps(x, default=lambda o: o.model_dump(mode="json") if hasattr(o, "model_dump") else str(o))
+    return json.loads(text, parse_constant=lambda _: None)

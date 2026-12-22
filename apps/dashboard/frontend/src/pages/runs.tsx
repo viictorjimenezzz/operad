@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Wrench } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import {
   ApiError,
@@ -12,6 +12,7 @@ import {
   api,
   runEventsUrl,
 } from "../api";
+import { DecisionPanel } from "../charts";
 import { EvidenceDrawer, OutputView, verdict } from "../citations";
 import { WorkflowGraph } from "../graph";
 import { RepairDrawer } from "../repair";
@@ -126,6 +127,70 @@ function Timeline({ frames, onPick }: { frames: TraceFrame[]; onPick: (f: TraceF
   );
 }
 
+const under = (path: string, container: string) =>
+  container === "" ? path !== "" : path.startsWith(`${container}.`);
+
+/** Map/Loop containers with the item/iteration indices their descendant frames carry. */
+function itemGroups(t: RunTrace) {
+  return t.graph.nodes
+    .filter((n) => n.composite_kind === "map" || n.composite_kind === "loop")
+    .map((n) => {
+      const by = new Map<number, TraceFrame[]>();
+      for (const f of t.frames)
+        if (f.iteration_or_item_index != null && under(f.node_path, n.path))
+          by.set(f.iteration_or_item_index, [...(by.get(f.iteration_or_item_index) ?? []), f]);
+      return { node: n, items: [...by.entries()].sort((a, b) => a[0] - b[0]) };
+    })
+    .filter((g) => g.items.length > 0);
+}
+type Item = { path: string; index: number };
+
+function ItemSelector({
+  groups,
+  value,
+  onChange,
+}: { groups: ReturnType<typeof itemGroups>; value: Item | null; onChange: (v: Item | null) => void }) {
+  return (
+    <div className="space-y-2" data-testid="item-selector">
+      {groups.map(({ node: n, items }) => (
+        <div key={n.path}>
+          <div className="mb-1 flex items-center gap-1.5 text-[11px]">
+            <Pill tone={n.composite_kind === "loop" ? "algo" : "neutral"}>
+              {n.composite_kind === "loop" ? "iteration" : "item"}
+            </Pill>
+            <span className="font-mono">{n.path || "(root)"}</span>
+            <span className="text-muted">{items.length}</span>
+          </div>
+          <div className="flex flex-wrap gap-1">
+            {items.map(([i, fs]) => {
+              const on = value?.path === n.path && value.index === i;
+              return (
+                <button
+                  key={i}
+                  type="button"
+                  onClick={() => onChange(on ? null : { path: n.path, index: i })}
+                  title={`${fs.length} frames · ${fmtMs(Math.max(...fs.map((f) => f.latency_ms)))} · ${fmtUsd(
+                    fs.reduce((a, f) => a + f.cost_microusd, 0),
+                  )}`}
+                  className={cx(
+                    "min-w-7 rounded border px-1.5 font-mono text-[11px]",
+                    on
+                      ? "border-accent bg-accent-dim text-accent"
+                      : "border-border-strong text-muted hover:text-text",
+                    fs.some((f) => f.status === "error") && "border-err text-err",
+                  )}
+                >
+                  {i}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 function Totals({ t }: { t: RunTrace }) {
   const { totals: x, grounding_audit: a } = t;
   const budget = x.budget_cap_microusd ? Math.min(x.cost_microusd / x.budget_cap_microusd, 1) : null;
@@ -168,6 +233,33 @@ function Totals({ t }: { t: RunTrace }) {
         )}
       </div>
     </div>
+  );
+}
+
+/** Frame prompt: the exact prompt (static prefix + suffix) is fetched only once the viewer is expanded. */
+function FullPrompt({ runId, index, suffix }: { runId: string; index: number; suffix: string }) {
+  const [open, setOpen] = useState(false);
+  const q = useQuery({
+    queryKey: ["prompt", runId, index],
+    queryFn: () => api.framePrompt(runId, index),
+    enabled: open && index >= 0,
+  });
+  const text = q.data?.full_prompt ?? suffix;
+  return (
+    <details
+      className="rounded-md border border-border bg-bg-1"
+      data-testid="full-prompt"
+      onToggle={(e) => setOpen(e.currentTarget.open)}
+    >
+      <summary className="cursor-pointer px-3 py-1.5 text-[11px] font-semibold uppercase tracking-wider text-muted">
+        {q.data ? `Full prompt · ${text.length} chars` : "Full prompt"}
+      </summary>
+      {q.error ? (
+        <ErrorBox error={q.error} />
+      ) : (
+        <JsonView value={q.isFetching && !q.data ? "Loading…" : text} className="m-2 max-h-[60vh]" />
+      )}
+    </details>
   );
 }
 
@@ -214,13 +306,37 @@ export function RunPage() {
   const [frame, setFrame] = useState<TraceFrame | null>(null);
   const [node, setNode] = useState<GraphNode | null>(null);
   const [repair, setRepair] = useState(false);
-  const [blamed, setBlamed] = useState<string | null>(null);
-  const onBlamed = useCallback((p: string | null) => setBlamed(p), []);
+  const [blamed, setBlamed] = useState<string[]>([]);
+  const onBlamed = useCallback((p: string[]) => setBlamed(p), []);
+  const [item, setItem] = useState<Item | null>(null);
 
   const t = trace.data;
   const citations = t?.citations ?? [];
   const audit = t?.grounding_audit;
-  const frames = (t?.frames ?? []).filter((f) => !node || f.node_path === node.path);
+  const groups = useMemo(() => (t ? itemGroups(t) : []), [t]);
+  const inItem = (f: TraceFrame) =>
+    !item ||
+    f.node_path === item.path ||
+    (under(f.node_path, item.path) && f.iteration_or_item_index === item.index);
+  const frames = (t?.frames ?? []).filter((f) => (!node || f.node_path === node.path) && inItem(f));
+  const focus = useMemo(
+    () =>
+      item && t
+        ? new Set(
+            t.frames
+              .filter((f) => under(f.node_path, item.path) && f.iteration_or_item_index === item.index)
+              .map((f) => f.node_path),
+          )
+        : null,
+    [item, t],
+  );
+  const decisions = (t?.graph.nodes ?? []).filter((n) => n.trace_stats?.decision);
+  const pickNode = (n: GraphNode) => {
+    const group = groups.find((g) => g.node.path === n.path);
+    if (group)
+      return setItem(item?.path === n.path ? null : { path: n.path, index: group.items[0]?.[0] ?? 0 });
+    setNode(node?.path === n.path ? null : n);
+  };
   const traceMissing = trace.error instanceof ApiError && trace.error.status === 404;
 
   return (
@@ -257,7 +373,8 @@ export function RunPage() {
                   graph={t.graph}
                   live={live}
                   blamed={blamed}
-                  onSelect={(n) => setNode(node?.path === n.path ? null : n)}
+                  focus={focus}
+                  onSelect={pickNode}
                 />
               ) : (
                 <div className="rounded-md border border-dashed border-border p-6 text-xs text-muted">
@@ -265,10 +382,21 @@ export function RunPage() {
                 </div>
               )}
               <Card
-                title={node ? `Frames · ${node.path || "(root)"}` : "Frame timeline"}
+                title={[
+                  node ? `Frames · ${node.path || "(root)"}` : "Frame timeline",
+                  item && `${item.path || "(root)"} #${item.index}`,
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
                 actions={
-                  node && (
-                    <Button variant="ghost" onClick={() => setNode(null)}>
+                  (node || item) && (
+                    <Button
+                      variant="ghost"
+                      onClick={() => {
+                        setNode(null);
+                        setItem(null);
+                      }}
+                    >
                       all frames
                     </Button>
                   )
@@ -278,6 +406,23 @@ export function RunPage() {
               </Card>
             </div>
             <div className="space-y-4">
+              {groups.length > 0 && (
+                <Card title="Map / Loop items">
+                  <ItemSelector groups={groups} value={item} onChange={setItem} />
+                </Card>
+              )}
+              {decisions.length > 0 && (
+                <Card title="Decisions">
+                  <div className="space-y-3">
+                    {decisions.map((n) => (
+                      <div key={n.path} className={cx(node?.path === n.path && "rounded ring-1 ring-accent")}>
+                        <div className="mb-1 font-mono text-[11px] text-accent">{n.path || n.name}</div>
+                        {n.trace_stats?.decision && <DecisionPanel d={n.trace_stats.decision} />}
+                      </div>
+                    ))}
+                  </div>
+                </Card>
+              )}
               <Card title="Output">
                 {r.output == null ? (
                   <div className="text-xs text-muted">{active ? "Waiting for output…" : "No output."}</div>
@@ -362,10 +507,12 @@ export function RunPage() {
               <Card title="Output">
                 <JsonView value={frame.output_dump} />
               </Card>
-              {frame.rendered_prompt && (
-                <Card title="Prompt">
-                  <JsonView value={frame.rendered_prompt} />
-                </Card>
+              {frame.rendered_prompt != null && (
+                <FullPrompt
+                  runId={runId}
+                  index={t?.frames.indexOf(frame) ?? -1}
+                  suffix={frame.rendered_prompt}
+                />
               )}
             </Drawer>
           )}

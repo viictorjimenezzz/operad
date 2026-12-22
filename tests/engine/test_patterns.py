@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+import json
 import time
 from typing import Any, Literal
 
 import pytest
+import respx
 from pydantic import BaseModel
 
-from operad.agents.leaves import DecisionOut, ScoredItem
+from operad.agents.leaves import DecisionBatchScorer, DecisionOut, ScoredBatchOut, ScoredItem
 from operad.agents.patterns import (
     BestOfN,
     Debate,
@@ -25,11 +27,15 @@ from operad.agents.patterns import (
     approve,
 )
 from operad.core import Workflow
-from operad.platform.knowledge import Evidence
+from operad.core.agent import Agent
+from operad.core.llm import LLMResponse
+from operad.platform import knowledge
+from operad.platform.knowledge import Evidence, KnowledgeExpand, KnowledgeQuery, KnowledgeRead, KnowledgeRetrieve
 from operad.platform.sidecar import Pin
 from operad.runtime.context import run_context
 from operad.tools import tool
 from tests.engine.conftest import FakeLeaf
+from tests.engine.test_knowledge_modules import DB, HEAD, URL, hits
 
 
 class Q(BaseModel):
@@ -258,14 +264,70 @@ def test_macro_archetypes_build_round_trip_and_approve():
         back = Workflow.from_spec(m.to_spec())
         assert type(back) is type(m) and back.spec_digest == m.spec_digest and back.database == "db"
     assert back.planner.context == "table t: a, b" and SearchScreenRead("db").search.top_k == 16
+    assert isinstance(back.search, KnowledgeRetrieve) and back.search.top_k == 8  # focused windows, not receipts
 
-    def scored(i: int, choice: str, p: float) -> ScoredItem:
-        d = DecisionOut(choice=choice, confidence=p, probabilities={"relevant": p}, entropy=0.0, needs_escalation=False)
-        return ScoredItem(index=i, scores={"relevance": d})
+    def scored(i: int, choice: str, p: float, authority: str | None = None) -> ScoredItem:
+        def d(c: str, probs: dict[str, float]) -> DecisionOut:
+            return DecisionOut(choice=c, confidence=p, probabilities=probs, entropy=0.0, needs_escalation=False)
 
-    ev = [Evidence(alias=f"C{i + 1}", handle="h", title="", receipt="") for i in range(3)]
+        axes = {"relevance": d(choice, {"relevant": p})}
+        return ScoredItem(index=i, scores=axes if authority is None else {**axes, "authority_or_exception": d(authority, {})})
+
+    ev = [Evidence(alias=f"C{i + 1}", handle="h", title="", receipt="") for i in range(4)]
     picks = approve(Screened(query="q", evidence=ev, scores=[scored(0, "irrelevant", 0.1), scored(1, "relevant", 0.6),
                                                              scored(2, "relevant", 0.9)]))  # fmt: skip
     assert picks.aliases == ["C3", "C2"] and picks.focus == "q"
     none = approve(Screened(query="q", evidence=ev, scores=[scored(i, "irrelevant", i / 10) for i in range(3)]))
     assert none.aliases == ["C3", "C2"]
+    # authority axis: exceptions get a +0.5 rank boost, a borderline one is rescued, `neither` is not; keep_k caps
+    two = [scored(0, "relevant", 0.9, "governing"), scored(1, "relevant", 0.7, "exception"),
+           scored(2, "irrelevant", 0.35, "exception"), scored(3, "irrelevant", 0.35, "neither")]  # fmt: skip
+    assert approve(Screened(query="q", evidence=ev, scores=two)).aliases == ["C2", "C1", "C3"]
+    assert approve(Screened(query="q", evidence=ev, scores=two), keep_k=1).aliases == ["C2"]
+    # by document: fragments of one document add up (0.45 + 0.6 >= DOC_EVIDENCE); kept hits interleave documents
+    frags = Screened(query="q", evidence=ev, scores=[scored(0, "irrelevant", 0.45), scored(1, "irrelevant", 0.6),
+                                                     scored(2, "relevant", 0.9), scored(3, "irrelevant", 0.3)])  # fmt: skip
+    assert approve(frags).aliases == ["C3"] and approve(frags, docs={"C1": "a", "C2": "a", "C3": "b"}).aliases == ["C2", "C3", "C1"]
+
+
+def test_search_screen_read_axes_hypers_round_trip():
+    plain, legal = SearchScreenRead("db"), SearchScreenRead("db", exceptions=True)
+    assert list(plain.screen.axes) == ["relevance"] and list(legal.screen.axes) == ["relevance", "authority_or_exception"]
+    assert plain.search.mode == "hybrid"  # never hard-locked lexical (the client falls back on timeout/503)
+    assert {p for p, _ in legal.named_parameters()} >= {"search.top_k", "approve.keep_k"}  # one home per knob
+    assert not any(p in ("top_k", "keep_k") for p, _ in legal.named_parameters())
+    legal.search.top_k, legal.approve.keep_k = 32, 4
+    back = Workflow.from_spec(legal.to_spec())
+    assert back.spec_digest == legal.spec_digest and back.exceptions and list(back.screen.axes) == list(legal.screen.axes)
+    assert (back.search.top_k, back.approve.keep_k) == (32, 4)
+    assert SearchScreenRead("db", top_k=32, keep_k=4, exceptions=True).spec_digest == legal.spec_digest  # ctor args set the same knobs
+
+
+async def test_search_screen_read_expand_searches_planned_queries_concurrently(monkeypatch):
+    monkeypatch.setenv("KNOWLEDGE_QUERY_URL", URL)
+    monkeypatch.setattr(knowledge, "_CLIENTS", {})
+
+    async def plan(self, req):  # blank and duplicate queries drop; the original + 2 are searched
+        return LLMResponse(text=json.dumps({"queries": ["notice period", " ", "q", "termination notice", "extra"]}), model="f")
+
+    async def screen(self, x):
+        ok = DecisionOut(choice="relevant", confidence=0.9, probabilities={"relevant": 0.9}, entropy=0.0, needs_escalation=False)
+        return ScoredBatchOut(items=[ScoredItem(index=i, scores={"relevance": ok}) for i in range(len(x.items))])
+
+    monkeypatch.setattr(Agent, "_generate", plan)
+    monkeypatch.setattr(DecisionBatchScorer, "forward", screen)
+    by_query = {"q": hits(0, 1), "notice period": hits(1, 2), "termination notice": hits(3)}
+    m = SearchScreenRead(DB, expand=True)
+    with respx.mock(base_url=URL) as kn:
+        kn.get(f"/knowledge/databases/{DB}/head").respond(200, json=HEAD)
+        search = kn.post("/knowledge/search").mock(
+            side_effect=lambda r: respx.MockResponse(200, json=by_query[json.loads(r.content)["query"]])
+        )
+        out = await m.invoke(KnowledgeQuery(query="q"))
+    assert search.call_count == 3 and [w.alias for w in out.response.windows] == ["C1", "C2", "C3", "C4"]  # merged, deduped
+    back = Workflow.from_spec(m.to_spec())
+    assert back.expand and back.spec_digest == m.spec_digest and back.search.body.top_k == 16
+    assert not SearchScreenRead(DB).expand
+    deep = Workflow.from_spec(SearchScreenRead(DB, deep=True).to_spec())
+    assert deep.deep and isinstance(deep.read, KnowledgeExpand) and isinstance(SearchScreenRead(DB).read, KnowledgeRead)
+    assert deep.approve.by_document and not SearchScreenRead(DB).approve.by_document

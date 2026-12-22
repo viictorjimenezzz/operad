@@ -5,8 +5,9 @@ holds a lane slot only while a request is on the wire. Lanes split by upstream c
 starves reads: `knowledge` (search; Cloud Compass, 4 slots), `knowledge-read` (read*/harness), and
 `knowledge-local` (head + tabular, answered by the bridge itself). Cold publications answer 503 while
 hydrating: retried with 2s -> 5s -> 10s -> 10s... backoff for up to 60s, slot released while sleeping.
-Identical concurrent requests share one wire call; pinned responses also sit in a small per-client LRU.
-Both live inside the effect's `call`, so cassettes still record and replay every occurrence.
+Identical concurrent requests share one wire call; pinned responses also sit in a small per-client LRU,
+and pinned search/read-objects/tabular answers in an opt-in cross-process disk cache (`OPERAD_KNOWLEDGE_CACHE_DIR`).
+All live inside the effect's `call`, so cassettes still record every occurrence and replay never touches them.
 """
 
 from __future__ import annotations
@@ -20,9 +21,9 @@ import time
 import uuid
 from collections import OrderedDict
 from collections.abc import Awaitable, Callable
-from typing import Any, Literal
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, Literal
 
-import httpx
 from pydantic import BaseModel, Field
 
 from operad.core.module import Module
@@ -40,6 +41,9 @@ from operad.runtime.effects import effect
 from operad.utils.errors import KnowledgeError
 from operad.utils.hashing import canonical_json, sha256_hex
 
+if TYPE_CHECKING:
+    import httpx  # imported on first request (`_send`)
+
 SearchMode = Literal["hybrid", "lexical", "dense"]
 
 DEFAULT_URL = "http://127.0.0.1:18500"
@@ -54,7 +58,10 @@ LRU_MAX = 256
 POLL_S = 0.5
 COLD_START_DELAYS = (2.0, 5.0, 10.0)  # last delay repeats
 COLD_START_BUDGET_S = 60.0
-_LIMITS = httpx.Limits(max_connections=64, max_keepalive_connections=32, keepalive_expiry=60.0)
+_LIMITS = {"max_connections": 64, "max_keepalive_connections": 32, "keepalive_expiry": 60.0}  # `httpx.Limits`
+CACHE_DIR_ENV = "OPERAD_KNOWLEDGE_CACHE_DIR"
+# Immutable under a publication pin; `head` (moving), harness and read/read-source are never disk-cached.
+_DISK_ROUTES = frozenset({"/knowledge/search", "/knowledge/read-objects", "/knowledge/tabular/query", "/knowledge/tabular/values"})
 
 
 class KnowledgeObject(BaseModel):
@@ -154,6 +161,7 @@ class KnowledgeClient:
         self.base_url, self.harness_url, self._token, self._tenant = _identity(base_url, token, tenant)
         self._inflight: dict[str, asyncio.Task[str]] = {}
         self._lru: OrderedDict[str, str] = OrderedDict()  # key -> response JSON (each hit parses its own copy)
+        self._releases: dict[str, tuple[str, str]] = {}  # publication_id -> (revision, source_snapshot_sha256)
 
     def __repr__(self) -> str:
         return f"KnowledgeClient({self.base_url!r})"
@@ -163,6 +171,7 @@ class KnowledgeClient:
         data = await self._query("GET", f"/knowledge/databases/{database}/head", database)
         pub = data["scope"]["publication"]
         release = pub["release"]
+        self._releases[pub["publication_id"]] = (release["revision"], release["source_snapshot_sha256"])
         return Pin(
             database_id=database,
             publication_id=pub["publication_id"],
@@ -319,9 +328,24 @@ class KnowledgeClient:
                 return await self._search_call(json or {})
             return await self._send(method, self.base_url, path, json=json, params=params)
 
-        return await effect("knowledge_query", request, lambda: self._shared(share, publication_id, fetch), key=key)
+        disk = self._disk_path(path, publication_id, request)
+        return await effect("knowledge_query", request, lambda: self._shared(share, publication_id, fetch, disk), key=key)
 
-    async def _shared(self, key: str, pinned: str | None, fetch: Callable[[], Awaitable[dict]]) -> dict[str, Any]:
+    def _disk_path(self, route: str, publication_id: str | None, request: dict[str, Any]) -> Path | None:
+        """Cache file for a pinned immutable answer, keyed by the release `head` reported for the publication."""
+        root = os.environ.get(CACHE_DIR_ENV)
+        release = self._releases.get(publication_id) if publication_id else None
+        if not root or release is None or route not in _DISK_ROUTES:
+            return None
+        revision, snapshot = release
+        material = {"revision": revision, "source_snapshot_sha256": snapshot, "route": route, "request": request,
+                    "tenant": self._tenant}  # fmt: skip
+        digest = sha256_hex(material)
+        return Path(root) / digest[:2] / f"{digest}.json"
+
+    async def _shared(
+        self, key: str, pinned: str | None, fetch: Callable[[], Awaitable[dict]], disk: Path | None = None
+    ) -> dict[str, Any]:
         """One wire call per identical in-flight request; pinned non-fallback answers kept in the LRU.
 
         The call runs in its own task that every caller (the first included) awaits through `shield`, so a
@@ -332,17 +356,22 @@ class KnowledgeClient:
             return json.loads(hit)
         task = self._inflight.get(key)
         if task is None or task.get_loop() is not asyncio.get_running_loop():
-            task = self._inflight[key] = asyncio.create_task(self._fetch_text(key, pinned, fetch))
+            task = self._inflight[key] = asyncio.create_task(self._fetch_text(key, pinned, fetch, disk))
             task.add_done_callback(lambda t: self._settle(key, t))
         return json.loads(await asyncio.shield(task))
 
-    async def _fetch_text(self, key: str, pinned: str | None, fetch: Callable[[], Awaitable[dict]]) -> str:
-        data = await fetch()
-        text = json.dumps(data)
-        if pinned and "fallback_mode" not in data:
-            self._lru[key] = text
-            if len(self._lru) > LRU_MAX:
-                self._lru.popitem(last=False)
+    async def _fetch_text(self, key: str, pinned: str | None, fetch: Callable[[], Awaitable[dict]], disk: Path | None) -> str:
+        text = _disk_read(disk) if disk is not None else None
+        if text is None:
+            data = await fetch()
+            text = json.dumps(data)
+            if not pinned or "fallback_mode" in data:  # degraded answers are never cached
+                return text
+            if disk is not None:
+                _disk_write(disk, text)
+        self._lru[key] = text
+        if len(self._lru) > LRU_MAX:
+            self._lru.popitem(last=False)
         return text
 
     def _settle(self, key: str, task: asyncio.Task[str]) -> None:
@@ -372,6 +401,8 @@ class KnowledgeClient:
         retry: bool = True,
     ) -> dict[str, Any]:
         """One request on its route's lane; 503 retried when `retry` (slot released before each sleep)."""
+        import httpx
+
         headers = {"Authorization": f"Bearer {self._token.get()}", "X-Uthereal-Tenant": self._tenant}
         lane, route_timeout = _route(path)
         deadline = time.monotonic() + COLD_START_BUDGET_S
@@ -390,6 +421,26 @@ class KnowledgeClient:
             if resp.status_code != 503 or not retry or time.monotonic() + delay > deadline:
                 raise KnowledgeError(resp.status_code, resp.text[:500])
             await asyncio.sleep(delay)
+
+
+def _disk_read(path: Path) -> str | None:
+    """Cached response text; a missing, unreadable or corrupt file is a miss."""
+    try:
+        text = path.read_text(encoding="utf-8")
+        return text if isinstance(json.loads(text), dict) else None
+    except (OSError, ValueError):
+        return None
+
+
+def _disk_write(path: Path, text: str) -> None:
+    """Atomic (temp file + `os.replace`): concurrent processes never see a partial file. Best effort."""
+    tmp = path.with_name(f"{path.name}.{uuid.uuid4().hex}.tmp")
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp.write_text(text, encoding="utf-8")
+        os.replace(tmp, path)
+    except OSError:
+        tmp.unlink(missing_ok=True)
 
 
 def _route(path: str) -> tuple[str, float]:
@@ -551,9 +602,79 @@ class KnowledgeRead(_KnowledgeNode):
     input, output = ReadRequest, VerbatimSet
 
     async def forward(self, x: ReadRequest) -> VerbatimSet:
-        sc = _sidecar()
-        known = {b.alias for b in sc.citations() if b.database_id == self.database}
-        return VerbatimSet(windows=[sc.window(a, x.focus) for a in dict.fromkeys(x.aliases) if a in known])
+        sc, db = _sidecar(), self.database
+        cites = sc._citations  # alias (or handle) -> binding: O(1) per requested alias
+        known = [a for a in dict.fromkeys(x.aliases) if (b := cites.get(a)) is not None and b.alias == a and b.database_id == db]
+        return VerbatimSet(windows=[sc.window(a, x.focus) for a in known])
+
+
+ELEMENT_MODEL = "uth.src.dbelement.document.element.DocumentElement"
+DOC_CHARS, ELEMENT_CHARS = 6000, 2000  # verbatim budget per expanded document / per element window
+RECORD_CHARS = 200  # element text below this: a record-type source (ticket, issue), read without the element filter
+
+
+def source_of(b: VerifiedCitationBinding) -> tuple[str, str] | None:
+    """The bound object's source document (`identity` id_database, id_datasource), when it has one."""
+    ident = b.reference.get("identity") or {}
+    doc = (ident.get("id_database"), ident.get("id_datasource"))
+    return doc if all(doc) else None  # type: ignore[return-value]
+
+
+def _reading_key(reading: dict[str, int | None], alias: str) -> tuple[bool, int]:
+    """Approved hits the document search did not return lead, then reading order; unordered objects trail."""
+    order = reading.get(alias)
+    return alias in reading and order is None, -1 if order is None else order
+
+
+class KnowledgeExpand(_KnowledgeNode):
+    """Approved aliases -> verbatim windows read around them: one source-scoped element search per document.
+
+    The first `max_docs` distinct source documents of the approved aliases (`source_of`) each get ONE
+    focus-ranked `DocumentElement` search (concurrent; pinned, so coalesced and cached by the client); a
+    record-type source with no element text is searched once more without the element filter. Hits bind as
+    new `[C#]`s (documents in approval order, elements by search rank); each document returns <= `DOC_CHARS`
+    of windows (its approved aliases first, then elements by rank), emitted in reading order. Approved aliases
+    without a source identity, or beyond `max_docs`, return their plain focused window (as `KnowledgeRead`).
+    """
+
+    input, output = ReadRequest, VerbatimSet
+    per_doc = hyper(12, (6, 12, 20))
+    max_docs = hyper(3, (1, 2, 3, 5))
+
+    async def _answer(self, sc: ArtifactSidecar, ticket: BindTicket, x: ReadRequest) -> VerbatimSet:
+        cites, db, query = sc._citations, self.database, x.focus or "*"
+        approved = [b for a in dict.fromkeys(x.aliases) if (b := cites.get(a)) is not None and b.alias == a and b.database_id == db]
+        docs: dict[tuple[str, str], list[str]] = {}
+        for b in approved:
+            if (doc := source_of(b)) is not None and (doc in docs or len(docs) < self.max_docs):
+                docs.setdefault(doc, []).append(b.alias)
+        pin = await self._pin(sc) if docs else None
+        client = knowledge_client()
+
+        async def read(doc: tuple[str, str]) -> list[KnowledgeObject]:  # pinned: the client shares and caches it
+            kw = {"limit": self.per_doc, "publication_id": pin.publication_id, "source": dict(zip(("id_database", "id_datasource"), doc))}
+            hits = await client.search(db, query, model=ELEMENT_MODEL, **kw)
+            if sum(len(o.content) for o in hits.objects) < RECORD_CHARS:
+                hits = await client.search(db, query, **kw)
+            return hits.objects
+
+        found = await asyncio.gather(*(read(d) for d in docs))
+        objs = [o for h in found for o in h]
+        bound = iter(await self._bind(ticket, sc, pin, objs) if docs else ())
+        reading: dict[str, int | None] = {}
+        windows = []
+        for mine, hits in zip(docs.values(), found):
+            ranked = [b.alias for b in itertools.islice(bound, len(hits))]
+            reading.update((a, o.serialized.get("reading_order")) for a, o in zip(ranked, hits))
+            budget, kept = DOC_CHARS, []
+            for a in dict.fromkeys([*mine, *ranked]):  # approved first, then by search rank, until the budget is spent
+                if budget <= 0:
+                    break
+                kept.append(w := sc.window(a, x.focus, max_chars=min(budget, ELEMENT_CHARS)))
+                budget -= len(w.text)
+            windows += sorted(kept, key=lambda w: _reading_key(reading, w.alias))
+        grouped = {a for m in docs.values() for a in m}
+        return VerbatimSet(windows=[*windows, *(sc.window(b.alias, x.focus) for b in approved if b.alias not in grouped)])
 
 
 class KnowledgeTabular(_KnowledgeNode):

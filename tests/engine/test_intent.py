@@ -11,9 +11,10 @@ from operad.agents.patterns import HybridTabularRetrieve, SearchScreenRead, Veri
 from operad.core.agent import Agent
 from operad.core.build import Workflow
 from operad.core.llm import LLMResponse
-from operad.ir.intent import TASK_MAX, WorkflowPlanSpec, catalog_digest, compile_plan
+from operad.ir.intent import ANSWER_RULE, CALC_RULE, TASK_MAX, WorkflowPlanSpec, catalog_digest, compile_plan, lint_plan
 from operad.ir.spec import from_spec
 from operad.platform import knowledge
+from operad.tools.calc import NumericCalcTool
 from operad.utils.errors import BuildError
 from tests.engine.test_knowledge_modules import DB, HEAD, URL, hits
 
@@ -63,9 +64,10 @@ def _step(id, archetype, inputs, database=None, task=None, outputs=()):
             "output_fields": [{"name": n, "type": "str", "description": ""} for n in outputs]}  # fmt: skip
 
 
-def _plan(*steps, output="answer"):
+def _plan(*steps, output="answer", calc=False):
     fields = [{"name": "question", "type": "str", "description": "The question."}]
-    return WorkflowPlanSpec.model_validate({"rationale": "", "input_fields": fields, "steps": steps, "output_step": output})
+    plan = {"rationale": "", "input_fields": fields, "steps": steps, "output_step": output, "needs_calc": calc}
+    return WorkflowPlanSpec.model_validate(plan)
 
 
 def test_compile_macro_archetypes_verified_round_trip():
@@ -81,8 +83,48 @@ def test_compile_macro_archetypes_verified_round_trip():
     assert wf.hybrid.planner.context.startswith("  table t2_ragbench_financials")
     back = from_spec(wf.to_spec())
     assert back.spec_digest == wf.spec_digest and isinstance(back.answer, VerifiedSynthesizer)
+    assert not wf.answer.loop.body.writer.tools and list(wf.screen.screen.axes) == ["relevance"]
     with pytest.raises(BuildError, match="has no tables"):
         compile_plan(_plan(_step("t", "HybridTabularRetrieve", [("query", "input.question")], database=DB), output="t"), {DB: ""})
+
+
+@pytest.mark.parametrize("goal, calc", [("What was the YoY revenue growth in %?", False), ("Summarize the filing", True)])
+def test_compile_attaches_calc_tool_and_exception_axis(goal, calc):
+    plan = _plan(_step("screen", "SearchScreenRead", [("query", "input.question")], database=DB),
+                 _step("answer", "Agent", [("windows", "screen.windows")], task="Answer [C#].", outputs=["answer"]),
+                 calc=calc)  # fmt: skip
+    wf = compile_plan(plan, {DB: ""}, goal=goal)
+    writer = wf.answer.loop.body.writer
+    assert writer.tools == [NumericCalcTool] and {CALC_RULE, ANSWER_RULE} <= set(writer.pinned_rules)
+    back = from_spec(wf.to_spec())
+    assert back.spec_digest == wf.spec_digest and back.answer.loop.body.writer.tools == [NumericCalcTool]
+    legal = compile_plan(plan, {DB: ""}, goal="Which policy applies when two policies conflict?")
+    assert legal.screen.exceptions and "authority_or_exception" in from_spec(legal.to_spec()).screen.screen.axes
+    assert legal.screen.expand and from_spec(legal.to_spec()).screen.expand and not wf.screen.expand
+    assert legal.screen.deep and from_spec(legal.to_spec()).screen.deep and not wf.screen.deep  # reads around hits
+    assert not compile_plan(plan, {DB: ""}, goal="Extract the policy clause verbatim").screen.deep  # spans stay hit-level
+
+
+def test_lint_flags_each_violation():
+    q = [("query", "input.question")]
+    ans = _step("answer", "Agent", [("w", "r.windows")], task="Answer with [C#] citations.", outputs=["answer"])
+    clean = _plan(_step("r", "SearchScreenRead", q, database=DB), ans)
+    assert lint_plan(clean, {DB: ""}, "Extract the termination clause") == []
+    cases = {
+        "compress it": _plan(_step("r", "SearchScreenRead", q, database=DB), {**ans, "task": "x" * 301}),
+        "step-by-step": _plan(_step("r", "SearchScreenRead", q, database=DB), {**ans, "task": "1. a\n2. b\n3. c\n4. d"}),
+        "final VerifiedSynthesizer": _plan(_step("r", "SearchScreenRead", q, database=DB), output="r"),
+        "never add an Agent after": _plan(_step("r", "SearchScreenRead", q, database=DB),
+                                          {**ans, "id": "v", "archetype": "VerifiedSynthesizer"}, ans),
+        "retrieves from them": _plan({**ans, "inputs": [{"field": "q", "source": "input.question"}]}),
+    }  # fmt: skip
+    for want, plan in cases.items():
+        assert any(want in e for e in lint_plan(plan, {DB: ""}, "Answer the question")), want
+    assert "HybridTabularRetrieve on" in lint_plan(clean, {DB: "  table t"}, "How many tickets breached SLA?")[0]
+    for goal in ("What does the indemnity clause mean?", "Which country is the vendor based in?", "List all parties to the contract"):
+        assert not any("HybridTabularRetrieve" in e for e in lint_plan(clean, {DB: "  table t"}, goal)), goal
+    plain = _plan(_step("r", "KnowledgeRetrieve", q, database=DB), ans)
+    assert "replace the single KnowledgeRetrieve" in lint_plan(plain, {DB: ""}, "Compare both contracts")[0]
 
 
 async def test_from_intent_repairs_once_and_runs_verified(kn, monkeypatch):
@@ -108,3 +150,22 @@ async def test_from_intent_repairs_once_and_runs_verified(kn, monkeypatch):
     out = await back.invoke({"question": "Notice period?"})
     assert out.response.answer == "60 days [C1]." and len(requests) == 3  # clean audit: fast-finalize, 1 call
     assert "Clause 0" in requests[2].messages[1]["content"] and "retrieve" in back.to_mermaid()
+
+
+@pytest.mark.parametrize("fix, kept", [("Fixed [C#].", "Fixed [C#]."), ("x" * 301, "Answer [C#].")])
+async def test_from_intent_lint_errors_get_exactly_one_repair(kn, monkeypatch, fix, kept):
+    kn.get(url__regex=r"/knowledge/tabular/").respond(404)
+    requests = []
+
+    async def fake_generate(self, req):  # always a plain-RAG chain: lint fails on both plans
+        requests.append(req)
+        task = "Answer [C#]." if len(requests) == 1 else fix
+        plan = _plan(_step("retrieve", "KnowledgeRetrieve", [("query", "input.question")], database=DB),
+                     _step("answer", "Agent", [("evidence", "retrieve.windows")], task=task, outputs=["answer"]))
+        return LLMResponse(text=plan.model_dump_json(), model="fake")  # fmt: skip
+
+    monkeypatch.setattr(Agent, "_generate", fake_generate)
+    wf = await Workflow.from_intent("Compare the notice periods across both contracts", knowledge=[DB])
+    assert len(requests) == 2 and "replace the single KnowledgeRetrieve" in requests[1].messages[1]["content"]
+    assert isinstance(wf.answer, VerifiedSynthesizer)  # no 2nd repair; a repair that lints worse keeps the original
+    assert wf.answer.loop.body.writer.task == kept[:TASK_MAX]
