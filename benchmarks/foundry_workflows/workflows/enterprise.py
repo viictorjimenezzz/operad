@@ -200,11 +200,12 @@ class DocumentRead(_KnowledgeNode):
         docs = [d for d in dict.fromkeys(_ident(b).get("id_datasource") for b in approved) if d]
         targets = list(dict.fromkeys([*docs[:2], *x.located[:1], *docs[2:]]))[:READ_DOCS]
         db_of = {_ident(b).get("id_datasource"): _ident(b).get("id_database") for b in sc.citations()}
-        any_db = next((v for v in db_of.values() if v), None)
         pin, client = await self._pin(sc), knowledge_client()
 
         async def read(ds: str) -> list[Any]:
-            src = {"id_database": db_of.get(ds) or any_db, "id_datasource": ds}
+            if not db_of.get(ds):  # SQL-located doc with no known database: the read always fails, skip it
+                return []
+            src = {"id_database": db_of[ds], "id_datasource": ds}
             try:
                 hits = await client.search(self.database, x.question, limit=READ_LIMIT, source=src, publication_id=pin.publication_id)
             except KnowledgeError:
