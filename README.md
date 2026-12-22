@@ -64,6 +64,15 @@ wf.save("audit.json")                         # zero-pickle WorkflowBundle (spec
 wf = Workflow.load("audit.json")              # or operad.load(); BuildError("schema_drift") if tampered
 ```
 
+## CLI
+
+```bash
+operad inspect audit.json --mermaid                  # summary, spec_digest, pinned-rules hash, graph
+operad replay audit.json run.jsonl --input '{...}'   # $0 deterministic replay from a cassette
+operad studio --port 8420                            # Studio (needs `operad[dashboard]`)
+```
+Bundles with non-`operad.` classes need `--trust PREFIX` or `OPERAD_TRUSTED_IMPORTS`.
+
 ## Layout
 
 | Package | Contents |
@@ -72,7 +81,7 @@ wf = Workflow.load("audit.json")              # or operad.load(); BuildError("sc
 | `operad/ir` | `RefExpr`/`FieldMap`/`PredicateExpr`, `WorkflowSpec`/`WorkflowBundle`, views, `from_intent` |
 | `operad/runtime` | `ExecutionContext`, `WorkflowTrace`, effects + cassettes, model-lane slots, budgets |
 | `operad/platform` | `GatewaysAI`, Knowledge client + nodes, `ArtifactSidecar` (`[C#]` citations), registry |
-| `operad/agents` | Cognitive leaves and lifted patterns (`SelfRefine`, `BestOfN`, `VerifiedSynthesizer`, `Debate`, `ReAct`, `SearchScreenRead`, `HybridTabularRetrieve`) |
+| `operad/agents` | Cognitive leaves and lifted patterns (`SelfRefine`, `BestOfN`, `VerifiedSynthesizer`, `Debate`, `ReAct`, `SearchScreenRead`, `HybridTabularRetrieve`, `IterativeRetrieve`) |
 | `operad/tools` | `Tool`, `@tool`, `ToolNode`; `calc.NumericCalcTool` ($0 exact Decimal arithmetic) |
 
 `wf.evaluate()`, `wf.repair()` and `wf.fit()` dispatch lazily to `operad.eval` / `operad.train`.

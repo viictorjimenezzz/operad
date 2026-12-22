@@ -7,11 +7,15 @@ import json
 import pytest
 import respx
 
-from operad.agents.patterns import HybridTabularRetrieve, SearchScreenRead, VerifiedSynthesizer
+from operad.agents.patterns import (
+    HybridEvidence, HybridTabularRetrieve, IterativeRetrieve, SearchScreenRead, VerifiedSynthesizer,
+)  # fmt: skip
 from operad.core.agent import Agent
 from operad.core.build import Workflow
 from operad.core.llm import LLMResponse
-from operad.ir.intent import ANSWER_RULE, CALC_RULE, TASK_MAX, WorkflowPlanSpec, catalog_digest, compile_plan, lint_plan
+from operad.ir.intent import (
+    ANSWER_RULE, CALC_RULE, TASK_MAX, IntentArchitect, WorkflowPlanSpec, catalog_digest, compile_plan, lint_plan,
+)  # fmt: skip
 from operad.ir.spec import from_spec
 from operad.platform import knowledge
 from operad.tools.calc import NumericCalcTool
@@ -81,7 +85,7 @@ def test_compile_macro_archetypes_verified_round_trip():
     wf = compile_plan(plan, tables, goal="Which policy applies?")
     assert isinstance(wf.screen, SearchScreenRead) and isinstance(wf.hybrid, HybridTabularRetrieve)
     assert isinstance(wf.answer, VerifiedSynthesizer) and len(wf.answer.loop.body.writer.task) == TASK_MAX
-    assert wf.hybrid.planner.context.startswith("  table t2_ragbench_financials")
+    assert wf.hybrid.tabular_mode == "routed" and wf.hybrid.table.tabular.planner.context.startswith("  table t2_")
     back = from_spec(wf.to_spec())
     assert back.spec_digest == wf.spec_digest and isinstance(back.answer, VerifiedSynthesizer)
     assert not wf.answer.loop.body.writer.tools and list(wf.screen.screen.axes) == ["relevance", "authority_or_exception"]
@@ -128,6 +132,33 @@ def test_lint_flags_each_violation():
         assert not any("HybridTabularRetrieve" in e for e in lint_plan(clean, {DB: "  table t"}, goal)), goal
     plain = _plan(_step("r", "KnowledgeRetrieve", q, database=DB), ans)
     assert "replace the single KnowledgeRetrieve" in lint_plan(plain, {DB: ""}, "Compare both contracts")[0]
+
+
+def test_multi_hop_goal_selects_iterative_retrieve_never_a_fixed_chain():
+    goal = "Answer multi-hop questions that combine facts from several Wikipedia articles"
+    q = [("query", "input.question")]
+    binds = [("question", "input.question"), ("w", "hop.evidence"), ("t", "hop.table")]
+    ans = _step("answer", "Agent", binds, task="Answer [C#].", outputs=["answer"])
+    chain = _plan(_step("r1", "SearchScreenRead", q, database=DB),
+                  _step("bridge", "Agent", [("w", "r1.windows")], task="Name the bridge entity.", outputs=["entity"]),
+                  _step("hop", "SearchScreenRead", [("query", "bridge.entity")], database=DB),
+                  {**ans, "inputs": ans["inputs"][:2]})  # fmt: skip
+    assert "IterativeRetrieve" in IntentArchitect.task
+    assert any("(hop read earlier steps)" in e for e in lint_plan(chain, {DB: ""}, goal))
+    assert not any("multi-hop" in e for e in lint_plan(chain, {DB: ""}, "Answer it"))
+    single = _plan(_step("hop", "SearchScreenRead", q, database=DB), {**ans, "inputs": ans["inputs"][:1]})
+    assert any("ONE IterativeRetrieve" in e for e in lint_plan(single, {DB: ""}, goal))
+    plan = _plan(_step("hop", "IterativeRetrieve", q, database=DB), ans)
+    assert lint_plan(plan, {DB: ""}, goal) == []
+    wf = compile_plan(plan, {DB: ""}, goal=goal)
+    assert isinstance(wf.hop, IterativeRetrieve) and isinstance(wf.answer, VerifiedSynthesizer) and wf.hop.loop.max_iter == 3
+    assert from_spec(wf.to_spec()).spec_digest == wf.spec_digest
+    tab = _plan(_step("hop", "IterativeRetrieve", q, database=FIN), ans)
+    tables, goal = {FIN: "  table t2_ragbench_financials (9 rows): company"}, "How many years apart? " + goal
+    assert lint_plan(tab, tables, goal) == []  # tabular corpus: routed SQL rows beside the hops satisfy the lint
+    wf = compile_plan(tab, tables, goal=goal)
+    assert wf.hop.output is HybridEvidence and wf.hop.table._routes == ("tabular", "text")  # same port on every db
+    assert from_spec(wf.to_spec()).spec_digest == wf.spec_digest and wf.answer.loop.body.writer.tools == [NumericCalcTool]
 
 
 async def test_from_intent_repairs_once_and_runs_verified(kn, monkeypatch):

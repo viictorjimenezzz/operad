@@ -15,6 +15,7 @@ from operad.agents.patterns import (
     PATCH_RULE,
     HybridEvidence,
     HybridTabularRetrieve,
+    IterativeRetrieve,
     PatchIn,
     SearchScreenRead,
     VerifiedSynthesizer,
@@ -31,11 +32,11 @@ from operad.utils.errors import BuildError
 
 FieldType = Literal["str", "int", "float", "bool", "list[str]"]
 Archetype = Literal[
-    "SearchScreenRead", "HybridTabularRetrieve", "KnowledgeSearch", "KnowledgeRetrieve", "KnowledgeRead",
-    "KnowledgeTabular", "KnowledgeAsk", "DecisionBatchScorer", "Agent", "VerifiedSynthesizer",
+    "SearchScreenRead", "HybridTabularRetrieve", "IterativeRetrieve", "KnowledgeSearch", "KnowledgeRetrieve",
+    "KnowledgeRead", "KnowledgeTabular", "KnowledgeAsk", "DecisionBatchScorer", "Agent", "VerifiedSynthesizer",
 ]  # fmt: skip
-_MACROS = {"SearchScreenRead": SearchScreenRead, "HybridTabularRetrieve": HybridTabularRetrieve}
-_DATABASE = get_args(Archetype)[:7]  # steps bound to one catalog database
+_MACROS = {m.__name__: m for m in (SearchScreenRead, HybridTabularRetrieve, IterativeRetrieve)}
+_DATABASE = get_args(Archetype)[:8]  # steps bound to one catalog database
 _PRIMITIVES: dict[str, type] = {"str": str, "int": int, "float": float, "bool": bool}
 TASK_MAX = 300  # compact goal charters (law 4); longer plan tasks are clipped at compile
 PROCEDURE_MAX = 3  # a task with more numbered/bulleted lines is a procedure, not a goal charter
@@ -68,8 +69,14 @@ _KEYWORDS = {  # $0 goal/plan heuristics; shared vocabulary is written once abov
     # SearchScreenRead reads around approved hits (`deep`), except for span-extraction or numeric goals (`shallow`)
     "deep": (r"documents?|documentation|polic(?:y|ies)|procedur\w*|handbooks?|manuals?|guidelines?",),
     "shallow": (_AMOUNTS, r"clauses?|spans?|verbatim|extract\w*"),
+    # lint + architect -> IterativeRetrieve (narrow: "multiple documents" alone is multi-document, not multi-hop)
+    "hops": (r"multi[- ]?hop|multi[- ]?step reasoning|chained|chain of (?:facts|reasoning|lookups)|bridging|"
+             r"bridge[- ]?entit\w*|cross[- ](?:article|page)s?|combin\w* (?:facts|information) from|"
+             r"(?:several|multiple|two or more|different) (?:wikipedia )?(?:articles|pages)",),
 }  # fmt: skip
-_CALC, _TABULAR, _EXCEPTIONS, _MULTI, _DEEP, _SHALLOW = (re.compile(r"\b(?:" + "|".join(a) + r")\b", re.I) for a in _KEYWORDS.values())
+_CALC, _TABULAR, _EXCEPTIONS, _MULTI, _DEEP, _SHALLOW, _HOPS = (
+    re.compile(r"\b(?:" + "|".join(a) + r")\b", re.I) for a in _KEYWORDS.values()
+)
 _AUTHORITY = re.compile(r"\b(?:" + _CONFLICT + r"|polic(?:y|ies))\b", re.I)  # keeps the axis beside tabular rows
 _PROCEDURE = re.compile(r"^\s*(?:\d+[.)]|[-*•]|step\s*\d+)", re.I | re.M)
 
@@ -89,8 +96,8 @@ class Binding(BaseModel):
 class PlanStep(BaseModel):
     id: str = Field(description="Unique snake_case identifier.")
     archetype: Archetype
-    database: str | None = Field(description="Retrieval steps (SearchScreenRead, HybridTabularRetrieve, Knowledge*): "
-                                             "a catalog database; otherwise null.")
+    database: str | None = Field(description="Retrieval steps (SearchScreenRead, HybridTabularRetrieve, "
+                                             "IterativeRetrieve, Knowledge*): a catalog database; otherwise null.")
     task: str | None = Field(description=f"Agent/VerifiedSynthesizer: goal charter <= {TASK_MAX} chars; otherwise null.")
     inputs: list[Binding]
     output_fields: list[FieldDecl] = Field(description="Agent/VerifiedSynthesizer steps (required); [] otherwise.")
@@ -255,7 +262,9 @@ def _node(
     if s.archetype == "HybridTabularRetrieve":
         if not tables[s.database]:
             raise BuildError("invalid_spec", f"{s.database} has no tables: use SearchScreenRead", path=s.id)
-        return HybridTabularRetrieve(s.database, catalog=tables[s.database])
+        return HybridTabularRetrieve(s.database, catalog=tables[s.database], tabular_mode="routed")
+    if s.archetype == "IterativeRetrieve":
+        return IterativeRetrieve(s.database, tabular=tables[s.database] or None)
     if s.archetype == "SearchScreenRead":
         return SearchScreenRead(s.database, exceptions=exceptions, expand=expand, deep=deep)
     return getattr(kn, s.archetype)(s.database)
@@ -280,7 +289,9 @@ def compile_plan(plan: WorkflowPlanSpec, tables: Mapping[str, str], *, goal: str
     screens policy/legal/conflict goals on an extra `authority_or_exception` axis (beside a `HybridTabularRetrieve`,
     whose rows carry the status flags, only for policy/conflict wording) and, for those and multi-part goals, searches
     <= 3 planned queries; for document/policy/procedure goals (not span extraction or numeric ones) it reads around
-    approved hits (`deep`). Every defect is a `BuildError` whose text is fed back for repair.
+    approved hits (`deep`). `HybridTabularRetrieve` gates its SQL behind the s1-decision router (`routed`);
+    `IterativeRetrieve` (multi-hop goals) gets the same routed rows on a database with tables. Every defect is a
+    `BuildError` whose text is fed back for repair.
     """
     grounded = any(s.archetype in _DATABASE for s in plan.steps)
     calc, policy = needs_calc(plan, goal), bool(_EXCEPTIONS.search(goal))
@@ -327,7 +338,8 @@ def lint_plan(plan: WorkflowPlanSpec, tables: Mapping[str, str], goal: str = "")
             errors.append("a knowledge-backed plan must answer in one final VerifiedSynthesizer output step")
         errors += [f"step {s.id}: only the output step may be a VerifiedSynthesizer; never add an Agent after it"
                    for s in plan.steps if s.archetype == "VerifiedSynthesizer" and s.id != plan.output_step]  # fmt: skip
-    tabular = {s.database for s in retrieval if s.archetype in ("HybridTabularRetrieve", "KnowledgeTabular")}
+    sql = ("HybridTabularRetrieve", "IterativeRetrieve", "KnowledgeTabular")  # IterativeRetrieve: routed rows
+    tabular = {s.database for s in retrieval if s.archetype in sql}
     if plan.needs_calc or _TABULAR.search(goal):  # narrow: never the wide `needs_calc` vocabulary
         errors += [f"{db} has DuckDB tables and the goal needs numbers, counts or filters: retrieve with "
                    f"HybridTabularRetrieve on {db}" for db in dict.fromkeys(s.database for s in retrieval)
@@ -336,6 +348,12 @@ def lint_plan(plan: WorkflowPlanSpec, tables: Mapping[str, str], goal: str = "")
     if _MULTI.search(goal) and len(retrieval) == 1 and not screened:
         errors.append(f"the goal is multi-document/conflict/extraction: replace the single {retrieval[0].archetype} step "
                       "with SearchScreenRead (one per distinct sub-question)")
+    ids = {s.id for s in plan.steps}
+    chained = [s.id for s in retrieval if any(b.source.split(".")[0] in ids for b in s.inputs)]
+    if _HOPS.search(goal) and (chained or not any(s.archetype == "IterativeRetrieve" for s in retrieval)):
+        errors.append("the goal is multi-hop: retrieve with ONE IterativeRetrieve step (it searches each missing "
+                      "bridge fact in turn) bound to input.<question>, never a fixed chain of retrieval steps"
+                      + (f" ({', '.join(chained)} read earlier steps)" if chained else ""))
     return errors
 
 
@@ -348,7 +366,7 @@ def _ports(m: type[BaseModel]) -> str:
 
 
 def _archetypes() -> str:
-    nodes = [*_MACROS.values(), *(getattr(kn, a) for a in _DATABASE[2:]), DecisionBatchScorer]
+    nodes = [*_MACROS.values(), *(getattr(kn, a) for a in _DATABASE[len(_MACROS) :]), DecisionBatchScorer]
     lines = [f"- {c.__name__}: {_ports(c.input)} -> {_ports(c.output)}. {c.__doc__.splitlines()[0]}" for c in nodes]
     models = (kn.Evidence, kn.EvidenceSet, kn.VerbatimSet, kn.FocusedVerbatimWindow, kn.TableOut, HybridEvidence, ScoredItem)
     lines += [f"  {m.__name__} = {_ports(m)}" for m in models]
@@ -370,6 +388,8 @@ class IntentArchitect(Agent):
         "never flood full documents into an Agent.",
         "When the catalog lists tables for a database and the goal needs numbers, filters, counts or status, "
         "retrieve with HybridTabularRetrieve (its SQL planner sees the enum values).",
+        "Multi-hop goals (chained facts, bridge entities, facts across several articles): retrieve with ONE "
+        "IterativeRetrieve on the question; never chain retrieval steps through an Agent.",
         "Multi-document or multi-part goals: one retrieval step per distinct sub-question (they run in parallel); "
         "dense single-document policy or clinical prose: one focused retrieval feeding one synthesis.",
         "Answer in ONE final VerifiedSynthesizer citing [C#]/[T#] and quoting evidence verbatim; never add a "

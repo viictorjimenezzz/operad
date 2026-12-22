@@ -90,7 +90,26 @@ def _decision(mine: list[TraceFrame]) -> dict[str, Any] | None:
     return _calibration(outs) if outs else None
 
 
-def _node(spec: WorkflowSpec, n: NodeSpec, kids: list[str], mine: list[TraceFrame]) -> dict[str, Any]:
+def _verdicts(mine: list[TraceFrame]) -> list[dict[str, Any]] | None:
+    """Per-iteration ✓/✗ of a loop-body leaf that produces a boolean `sufficient` / `ok` (e.g. a hop auditor).
+
+    Leaves that merely pass the flag through (it is already in their input) are not verdicts.
+    """
+    out = []
+    for f in mine:
+        d = f.output_dump if isinstance(f.output_dump, dict) else {}
+        seen = f.input_dump if isinstance(f.input_dump, dict) else {}
+        ok = next((d[k] for k in ("sufficient", "ok") if isinstance(d.get(k), bool) and k not in seen), None)
+        if ok is not None:
+            notes = {k: d[k] for k in ("next_query", "missing_bridge") if isinstance(d.get(k), str) and d[k]}
+            out.append({"iteration": f.iteration_or_item_index, "ok": ok, **notes})
+    return out or None
+
+
+def _node(spec: WorkflowSpec, n: NodeSpec, kids: list[str], ran: dict[str, list[TraceFrame]], in_body: bool) -> dict[str, Any]:
+    mine = ran.get(n.path, [])
+    loop = n.composite_kind == "loop"
+    body = ran.get(join(n.path, "body"), []) if loop else []  # body frames carry the iteration index
     cfg = _value(n, "config") or n.attrs.get("config") or {}
     model = cfg.get("model") if isinstance(cfg, dict) else None
     is_decision = "confidence_threshold" in n.params and bool({"criteria", "axes"} & n.params.keys())
@@ -111,6 +130,10 @@ def _node(spec: WorkflowSpec, n: NodeSpec, kids: list[str], mine: list[TraceFram
             "citations_minted": sum(len(f.minted_citations) for f in mine),
             "fired_branches": list(dict.fromkeys(b for f in mine for b in f.fired_branches)),
             "decision": _decision(mine) if is_decision else None,
+            # Loops: most iterations any execution ran; converged = `until` held in every execution (else max_iter hit).
+            "iterations": max((f.iteration_or_item_index or 0) + 1 for f in body) if body else None,
+            "converged": all(f.converged is not False for f in mine) if loop else None,
+            "verdicts": _verdicts(mine) if in_body and n.node_kind != "composite" else None,
         }
     return {
         "path": n.path,
@@ -127,7 +150,7 @@ def _node(spec: WorkflowSpec, n: NodeSpec, kids: list[str], mine: list[TraceFram
         "pinned_rules": list(n.pinned_rules),
         "pinned_rules_sha256": sha256_hex(list(n.pinned_rules)) if n.pinned_rules else None,
         "trainable_params": [{"name": k, "kind": p.get("kind"), "requires_grad": bool(p.get("requires_grad"))} for k, p in n.params.items()],
-        "loop": {"max_iter": n.attrs.get("max_iter"), "until": _pretty(n.predicate) if n.predicate is not None else None} if n.composite_kind == "loop" else None,
+        "loop": {"max_iter": n.attrs.get("max_iter"), "until": _pretty(n.predicate) if n.predicate is not None else None} if loop else None,
         "map": {"concurrency": n.attrs.get("concurrency")} if n.composite_kind == "map" else None,
         "router_branches": [k for k in kids if k not in ("selector", "merge")] if n.composite_kind == "router" else [],
         "trace_stats": stats,
@@ -192,7 +215,17 @@ def to_io_graph(spec: WorkflowSpec, trace: WorkflowTrace | None = None) -> dict[
     ran: dict[str, list[TraceFrame]] = {}
     for f in trace.frames if trace is not None else ():
         ran.setdefault(f.node_path, []).append(f)
-    nodes = [_node(spec, n, kids[n.path], ran.get(n.path, [])) for n in spec.nodes]
+    kind = {n.path: n.composite_kind for n in spec.nodes}
+
+    def in_body(path: str) -> bool:  # inside some Loop's `body` subtree
+        child, p = path, parent.get(path)
+        while p is not None:
+            if kind[p] == "loop" and child == join(p, "body"):
+                return True
+            child, p = p, parent.get(p)
+        return False
+
+    nodes = [_node(spec, n, kids[n.path], ran, in_body(n.path)) for n in spec.nodes]
     edges, seen = [], set()
     for s, d, kind, maps in _typed_edges(spec, kids):
         eid = f"{kind}:{s}->{d}"
