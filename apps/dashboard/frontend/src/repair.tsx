@@ -1,44 +1,287 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { CheckCircle2, Circle, Loader2 } from "lucide-react";
-import { useEffect } from "react";
-import { type Json, TERMINAL, api, pick } from "./api";
-import { Button, Card, Drawer, ErrorBox, JsonView, Pill, StatusPill } from "./ui";
+import { Loader2, TrendingUp } from "lucide-react";
+import { useEffect, useState } from "react";
+import { Link, useNavigate } from "react-router-dom";
+import { type BlameVerdict, type FitBody, type Json, type RepairBody, TERMINAL, api, pick } from "./api";
+import {
+  Button,
+  Card,
+  Drawer,
+  ErrorBox,
+  JsonView,
+  Pill,
+  StatusPill,
+  cx,
+  fmtMs,
+  fmtTime,
+  fmtUsd,
+  short,
+} from "./ui";
 
-const ABSTAIN = new Set(["DATA_GAP", "CONTROL_FLOW", "NO_FAULT"]);
-const STAGES = ["blame_done", "patch_proposed", "cassette_replay_done", "canary_verified", "finished"];
+export const field =
+  "w-full rounded border border-border-strong bg-bg px-2 py-1.5 text-xs outline-none focus:border-accent";
 
 export const jobQuery = (jobId: string | undefined) => ({
   queryKey: ["job", jobId],
   queryFn: () => api.job(jobId ?? ""),
   enabled: !!jobId,
-  refetchInterval: (q: { state: { data?: { status: string } | undefined } }) =>
-    q.state.data && TERMINAL.has(q.state.data.status) ? false : 1500,
+  refetchInterval: (q: { state: { data?: { status: string } | undefined; error: unknown } }) =>
+    q.state.error || (q.state.data && TERMINAL.has(q.state.data.status)) ? false : 1500,
 });
 
-const stageOf = (e: Json) => String(pick(e, "event", "type", "stage", "kind") ?? "");
+/** Budget cap field: "" omits it; anything but whole µUSD is also omitted, but flagged by `capHint`. */
+const WHOLE = /^\d+$/;
+export const capBody = (cap: string): { max_cost_microusd?: number } =>
+  WHOLE.test(cap.trim()) ? { max_cost_microusd: Number(cap.trim()) } : {};
+export const capHint = (cap: string) =>
+  cap.trim() && !WHOLE.test(cap.trim()) ? "Budget cap ignored: enter a whole number of µUSD." : null;
 
-/** Blame → Fix → Verify. Delegates to operad.train via the backend; a 501 renders as "optimizer not installed". */
+/** Polled job event log (`{event, node_class, status, latency_ms, cost_microusd}` per evaluated invocation). */
+export function JobEvents({ events }: { events: Json[] }) {
+  if (!events.length) return <div className="text-xs text-muted">No events yet.</div>;
+  return (
+    <div className="max-h-64 space-y-px overflow-auto font-mono text-[11px]" data-testid="job-events">
+      {events.slice(-200).map((e, i) => {
+        const st = pick(e, "status");
+        return (
+          <div key={i} className="flex gap-2">
+            <span className="text-muted-2">{String(pick(e, "event", "type") ?? "event")}</span>
+            <span className="min-w-0 flex-1 truncate">
+              {String(pick(e, "node_class", "node_path") ?? "")}
+            </span>
+            <span className={st === "error" ? "text-err" : "text-muted"}>{String(st ?? "")}</span>
+            <span className="text-muted">{fmtMs(num(pick(e, "latency_ms")))}</span>
+            <span className="text-muted">{fmtUsd(num(pick(e, "cost_microusd")))}</span>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+const num = (v: Json | undefined) => (typeof v === "number" ? v : null);
+
+/** Multi-picker over stored runs; each run can be assigned to one of `slots` (e.g. train / val). */
+export function RunPicker<S extends string>({
+  slots,
+  value,
+  onChange,
+  filter,
+}: {
+  slots: S[];
+  value: Record<string, S>;
+  onChange: (v: Record<string, S>) => void;
+  filter?: (r: { run_id: string; digest: string; name: string }) => boolean;
+}) {
+  const runs = useQuery({ queryKey: ["runs"], queryFn: api.runs });
+  const rows = (runs.data ?? []).filter((r) => TERMINAL.has(r.status) && (!filter || filter(r)));
+  const toggle = (id: string, s: S) => {
+    const { [id]: cur, ...rest } = value;
+    onChange(cur === s ? rest : { ...rest, [id]: s });
+  };
+  if (runs.error) return <ErrorBox error={runs.error} />;
+  if (!rows.length) return <div className="text-xs text-muted">No finished runs to pick from.</div>;
+  return (
+    <div
+      className="max-h-56 space-y-px overflow-auto rounded border border-border p-1"
+      data-testid="run-picker"
+    >
+      {rows.map((r) => (
+        <div key={r.run_id} className="flex items-center gap-2 px-1 text-[11px]">
+          {slots.map((s) => (
+            <button
+              key={s}
+              type="button"
+              onClick={() => toggle(r.run_id, s)}
+              className={cx(
+                "rounded border px-1 font-mono",
+                value[r.run_id] === s
+                  ? "border-accent bg-accent-dim text-accent"
+                  : "border-border text-muted-2",
+              )}
+            >
+              {s}
+            </button>
+          ))}
+          <span className="font-mono">{short(r.run_id, 10)}</span>
+          <span className="truncate text-muted">
+            {r.name} · {fmtTime(r.started_at)}
+          </span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+const idsIn = <S extends string>(v: Record<string, S>, s: S) =>
+  Object.entries(v)
+    .filter(([, x]) => x === s)
+    .map(([id]) => id);
+
+/** Line diff of one rewrite: removed lines red, added green, shared lines muted. */
+function RewriteDiff({ path, old, next }: { path: string; old: Json; next: Json }) {
+  const lines = (v: Json) => (typeof v === "string" ? v : JSON.stringify(v, null, 2)).split("\n");
+  const [a, b] = [lines(old), lines(next)];
+  const sa = new Set(a);
+  const sb = new Set(b);
+  return (
+    <div data-testid="repair-diff">
+      <div className="mb-1 font-mono text-[11px] text-accent">{path}</div>
+      <pre className="max-h-72 overflow-auto rounded border border-border bg-bg p-2 font-mono text-[11px] leading-snug">
+        {a
+          .filter((l) => !sb.has(l))
+          .map((l, i) => (
+            <div key={`a${i}`} className="bg-err-dim/50 text-err">
+              - {l}
+            </div>
+          ))}
+        {b.map((l, i) => (
+          <div key={`b${i}`} className={sa.has(l) ? "text-muted" : "bg-ok-dim/50 text-ok"}>
+            {sa.has(l) ? " " : "+"} {l}
+          </div>
+        ))}
+      </pre>
+    </div>
+  );
+}
+
+function Verdict({ v }: { v: BlameVerdict }) {
+  return (
+    <div className="space-y-2" data-testid="blame-verdict">
+      {v.kind === "node" ? (
+        <div className="flex flex-wrap items-center gap-1 text-xs">
+          Blamed{" "}
+          {v.target_paths.map((p) => (
+            <Pill key={p} tone="err">
+              {p || "(root)"}
+            </Pill>
+          ))}
+          {v.failure_tag && <Pill>{v.failure_tag}</Pill>}
+        </div>
+      ) : (
+        <div className="rounded border border-warn/50 bg-warn-dim/40 p-2 text-xs text-warn">
+          Blamer abstained: <b>{v.kind.toUpperCase()}</b>: no single trainable node is at fault.
+        </div>
+      )}
+      <div className="flex items-center gap-2 text-[11px] text-muted">
+        severity
+        <span className="inline-block h-1.5 w-24 rounded bg-bg-3">
+          <span className="block h-1.5 rounded bg-err" style={{ width: `${v.severity * 100}%` }} />
+        </span>
+        <span className="font-mono">{v.severity.toFixed(2)}</span>
+      </div>
+      {v.rationale && <div className="whitespace-pre-wrap text-xs">{v.rationale}</div>}
+      {Object.entries(v.targeted_critiques).map(([p, c]) => (
+        <div key={p} className="text-[11px]">
+          <span className="font-mono text-accent">{p}</span>: {c}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function RepairResult({ result }: { result: Json }) {
+  const diff = pick(result, "diff");
+  const rewrites = Array.isArray(diff) ? diff : [];
+  const mean = pick(pick(result, "canary", "canary_scorecard"), "mean");
+  const digest = pick(result, "digest");
+  const io = (k: string) => pick(pick(result, k), "predicted");
+  return (
+    <div className="space-y-2">
+      <div className="flex flex-wrap gap-1">
+        {pick(result, "abstained") === true && <Pill tone="warn">abstained</Pill>}
+        <Pill tone={rewrites.length ? "ok" : "neutral"}>
+          {rewrites.length ? `${rewrites.length} rewrite(s) promoted` : "no patch promoted"}
+        </Pill>
+        {typeof mean === "number" && <Pill tone="accent">canary mean {mean.toFixed(3)}</Pill>}
+        {typeof digest === "string" && (
+          <Link to={`/workflows/${digest}`} className="font-mono text-[11px] text-accent hover:underline">
+            patched @repair {short(digest, 12)}
+          </Link>
+        )}
+      </div>
+      {rewrites.map((r, i) => (
+        <RewriteDiff
+          key={i}
+          path={String(pick(r, "path") ?? "")}
+          old={pick(r, "old") ?? null}
+          next={pick(r, "new") ?? null}
+        />
+      ))}
+      {io("after") !== undefined && (
+        <div className="grid grid-cols-2 gap-2">
+          <JsonView value={io("before") ?? null} className="max-h-40" />
+          <JsonView value={io("after") ?? null} className="max-h-40" />
+        </div>
+      )}
+      <details>
+        <summary className="cursor-pointer text-[11px] text-muted">RepairReport JSON</summary>
+        <JsonView value={result} />
+      </details>
+    </div>
+  );
+}
+
+/** Blame → Fix → Verify against the real `operad.train.repair` / `Blamer`. */
 export function RepairDrawer({
   runId,
   onBlamed,
   onClose,
-}: { runId: string; onBlamed: (path: string | null) => void; onClose: () => void }) {
-  const blame = useMutation({ mutationFn: () => api.blame(runId) });
-  const repair = useMutation({ mutationFn: () => api.repair(runId) });
+}: { runId: string; onBlamed: (paths: string[]) => void; onClose: () => void }) {
+  const [critique, setCritique] = useState("");
+  const [expected, setExpected] = useState("");
+  const [canary, setCanary] = useState<Record<string, "canary">>({});
+  const body = (): RepairBody => {
+    const ids = idsIn(canary, "canary");
+    return {
+      critique,
+      ...(expected.trim() ? { expected } : {}),
+      ...(ids.length ? { canary_run_ids: ids } : {}),
+    };
+  };
+  const blame = useMutation({ mutationFn: () => api.blame(runId, body()) });
+  const repair = useMutation({ mutationFn: () => api.repair(runId, body()) });
   const job = useQuery(jobQuery(repair.data?.job_id));
 
   const v = blame.data;
-  const kind = String(pick(v, "kind", "verdict", "category") ?? "");
-  const path = pick(v, "node_path", "blamed_path", "path");
-  useEffect(() => onBlamed(typeof path === "string" ? path : null), [path, onBlamed]);
-  const seen = new Set((job.data?.events ?? []).map(stageOf));
+  const reportBlame = pick(job.data?.result, "blame") as BlameVerdict | undefined;
+  const targets = (reportBlame ?? v)?.target_paths;
+  useEffect(() => onBlamed(targets ?? []), [targets, onBlamed]);
+  const events = job.data?.events ?? [];
+  const abstained = v !== undefined && v.kind !== "node";
 
   return (
     <Drawer title="Blame → Fix → Verify" onClose={onClose}>
+      <Card title="Critique">
+        <div className="space-y-2">
+          <textarea
+            className={cx(field, "h-16 resize-y")}
+            placeholder="What is wrong with this run's output?"
+            value={critique}
+            onChange={(e) => setCritique(e.target.value)}
+          />
+          <input
+            className={field}
+            placeholder="expected answer (optional)"
+            value={expected}
+            onChange={(e) => setExpected(e.target.value)}
+          />
+          <div className="text-[11px] text-muted">Canary runs (must not regress):</div>
+          <RunPicker
+            slots={["canary"]}
+            value={canary}
+            onChange={setCanary}
+            filter={(r) => r.run_id !== runId}
+          />
+        </div>
+      </Card>
       <Card
         title="1 · Blame"
         actions={
-          <Button variant="primary" disabled={blame.isPending} onClick={() => blame.mutate()}>
+          <Button
+            variant="primary"
+            disabled={!critique.trim() || blame.isPending}
+            onClick={() => blame.mutate()}
+          >
             {blame.isPending && <Loader2 size={12} className="animate-spin" />} Blame
           </Button>
         }
@@ -47,23 +290,11 @@ export function RepairDrawer({
           <ErrorBox error={blame.error} />
         ) : v === undefined ? (
           <div className="text-xs text-muted">
-            Attribute this run's failure to a single node (or abstain honestly).
+            Attribute this run's failure to a node (or abstain honestly). The blamed node is ringed on the
+            graph.
           </div>
         ) : (
-          <div className="space-y-2">
-            {ABSTAIN.has(kind) ? (
-              <div className="rounded border border-warn/50 bg-warn-dim/40 p-2 text-xs text-warn">
-                Blamer abstained: <b>{kind}</b> — no single trainable node is at fault.
-              </div>
-            ) : (
-              typeof path === "string" && (
-                <div className="text-xs">
-                  Blamed node <Pill tone="err">{path || "(root)"}</Pill> {kind && <Pill>{kind}</Pill>}
-                </div>
-              )
-            )}
-            <JsonView value={v} />
-          </div>
+          <Verdict v={v} />
         )}
       </Card>
 
@@ -72,7 +303,7 @@ export function RepairDrawer({
         actions={
           <Button
             variant="primary"
-            disabled={repair.isPending || !!repair.data || (v !== undefined && ABSTAIN.has(kind))}
+            disabled={!critique.trim() || repair.isPending || !!repair.data || abstained}
             onClick={() => repair.mutate()}
           >
             {repair.isPending && <Loader2 size={12} className="animate-spin" />} Repair
@@ -83,40 +314,99 @@ export function RepairDrawer({
           <ErrorBox error={repair.error} />
         ) : !repair.data ? (
           <div className="text-xs text-muted">
-            Propose a patch to the blamed node (pinned rules stay immutable), replay upstream from cassette at
-            $0.
+            Patch only the blamed node (pinned rules stay immutable), re-score the sample and gate on the
+            canary.
           </div>
         ) : (
-          <ol className="space-y-1 text-xs">
-            {STAGES.map((s) => (
-              <li key={s} className="flex items-center gap-2">
-                {seen.has(s) ? (
-                  <CheckCircle2 size={12} className="text-ok" />
-                ) : (
-                  <Circle size={12} className="text-muted-2" />
-                )}
-                <span className={seen.has(s) ? "" : "text-muted"}>{s.replaceAll("_", " ")}</span>
-              </li>
-            ))}
-            <li className="pt-1">
+          <div className="space-y-1 text-xs">
+            <div>
               job <span className="font-mono">{repair.data.job_id}</span>{" "}
-              <StatusPill status={job.data?.status} />
-            </li>
-          </ol>
+              <StatusPill status={job.data?.status} />{" "}
+              <span className="text-muted">{events.length} events</span>
+            </div>
+            <JobEvents events={events} />
+          </div>
         )}
       </Card>
 
       <Card title="3 · Verify">
         {job.error ? (
           <ErrorBox error={job.error} />
+        ) : job.data?.status === "error" ? (
+          <ErrorBox error={job.data.error ?? "repair failed"} />
         ) : job.data?.result != null ? (
-          <JsonView value={job.data.result} />
+          <RepairResult result={job.data.result} />
         ) : (
-          <div className="text-xs text-muted">
-            The canary verdict and RepairReport appear here when the job finishes.
-          </div>
+          <div className="text-xs text-muted">The canary verdict and RepairReport diff appear here.</div>
         )}
       </Card>
+    </Drawer>
+  );
+}
+
+/** `wf.fit()`: pick train / val runs, mode, steps and budget; opens `/fit/:jobId`. */
+export function FitDrawer({ digest, name, onClose }: { digest: string; name: string; onClose: () => void }) {
+  const nav = useNavigate();
+  const [split, setSplit] = useState<Record<string, "train" | "val">>({});
+  const [mode, setMode] = useState<FitBody["mode"]>("quality");
+  const [steps, setSteps] = useState("4");
+  const [cap, setCap] = useState("");
+  const body: FitBody = {
+    train_run_ids: idsIn(split, "train"),
+    val_run_ids: idsIn(split, "val"),
+    mode,
+    steps: Number(steps) || 1,
+    ...capBody(cap),
+  };
+  const fit = useMutation({
+    mutationFn: () => api.startFit(digest, body),
+    onSuccess: (r) => nav(`/fit/${r.job_id}`),
+  });
+  return (
+    <Drawer title={`Fit · ${name}`} onClose={onClose}>
+      <Card title="Runs → samples">
+        <div className="mb-1 text-[11px] text-muted">
+          Assign finished runs of this workflow to <b>train</b> or <b>val</b> (disjoint).
+        </div>
+        <RunPicker
+          slots={["train", "val"]}
+          value={split}
+          onChange={setSplit}
+          filter={(r) => r.digest === digest || r.name === name}
+        />
+      </Card>
+      <Card title="Settings">
+        <div className="grid grid-cols-3 gap-2">
+          <select className={field} value={mode} onChange={(e) => setMode(e.target.value as FitBody["mode"])}>
+            <option value="quality">quality</option>
+            <option value="pareto">pareto</option>
+          </select>
+          <input
+            className={field}
+            inputMode="numeric"
+            title="steps"
+            value={steps}
+            onChange={(e) => setSteps(e.target.value.replace(/\D/g, ""))}
+          />
+          <input
+            className={field}
+            inputMode="numeric"
+            placeholder="max µUSD"
+            value={cap}
+            onChange={(e) => setCap(e.target.value)}
+          />
+        </div>
+        {capHint(cap) && <div className="mt-1 text-[11px] text-warn">{capHint(cap)}</div>}
+      </Card>
+      <Button
+        variant="primary"
+        disabled={!body.train_run_ids.length || !body.val_run_ids.length || fit.isPending}
+        onClick={() => fit.mutate()}
+      >
+        {fit.isPending ? <Loader2 size={12} className="animate-spin" /> : <TrendingUp size={12} />} Start fit
+        ({body.train_run_ids.length} train / {body.val_run_ids.length} val)
+      </Button>
+      {fit.error && <ErrorBox error={fit.error} />}
     </Drawer>
   );
 }

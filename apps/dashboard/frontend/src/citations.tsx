@@ -8,7 +8,8 @@ export type Verdict = "verified" | "conflict" | "unverified";
 export function verdict(alias: string, citations: Citation[], audit: Audit | undefined): Verdict {
   const c = citations.find((x) => x.alias === alias);
   if (!c || audit?.unverified_markers.includes(alias)) return "unverified";
-  if (c.quote_verified === false || audit?.quote_mismatches.some((m) => m.alias === alias)) return "unverified";
+  if (c.quote_verified === false || audit?.quote_mismatches.some((m) => m.alias === alias))
+    return "unverified";
   if (c.conflict) return "conflict";
   return "verified";
 }

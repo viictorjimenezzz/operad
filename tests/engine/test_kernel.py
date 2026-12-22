@@ -218,6 +218,13 @@ async def test_fieldmap_multi_ancestor_wiring_runs_in_parallel():
     assert out.trace.frames[0].node_path == "" and len(out.trace.by_path("join")) == 1
 
 
+def test_single_consumer_steps_share_one_task_chain():
+    chains = lambda wf: [[s.id for s in c] for c in wf.build()._chains]  # noqa: E731
+    assert chains(Diamond()) == [["up"], ["low"], ["join"]]  # fan-out/fan-in: one task per step
+    assert chains(Big()) == [["diamond", "par", "loop", "guard"], ["many"]]
+    assert chains(from_spec(Big().to_spec())) == chains(Big())
+
+
 def _if(self, x):
     if x.text:
         return self.up(x)

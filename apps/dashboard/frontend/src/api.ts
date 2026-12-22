@@ -14,6 +14,22 @@ export interface TraceStats {
   cached_input_tokens: number;
   citations_minted: number;
   fired_branches: string[];
+  decision?: DecisionStats | null;
+}
+
+export interface LabelP {
+  label: string;
+  mean_p: number;
+}
+
+/** `trace_stats.decision`: calibrated label probabilities aggregated over a decision leaf's frames. */
+export interface DecisionStats {
+  n: number;
+  escalations: number;
+  mean_confidence: number;
+  mean_entropy: number;
+  labels: LabelP[];
+  axes?: { axis: string; labels: LabelP[]; escalations: number }[];
 }
 
 export interface GraphNode {
@@ -165,6 +181,60 @@ export interface Job {
   status: string;
   events: Json[];
   result: Json;
+  error?: string | null;
+}
+
+export interface KnowledgeDb {
+  id: string;
+  tables: string[];
+}
+
+export interface BenchArm {
+  arm: string;
+  n: number;
+  primary_mean: number | null;
+  by_stratum: Record<string, number>;
+  citation_grounding_rate: number | null;
+  mean_cost_microusd: number | null;
+  p50_latency_ms: number | null;
+  p95_latency_ms: number | null;
+  source: string;
+}
+
+export interface BenchSuite {
+  suite: string;
+  split: string;
+  primary_metric: string | null;
+  arms: BenchArm[];
+}
+
+export interface Benchmarks {
+  suites: BenchSuite[];
+  errors?: { file: string; error: string }[];
+}
+
+/** `operad.optim.blamer.BlameVerdict`; every kind but `node` is an honest abstention. */
+export interface BlameVerdict {
+  kind: "node" | "data_gap" | "control_flow" | "external_service" | "no_fault";
+  target_paths: string[];
+  targeted_critiques: Record<string, string>;
+  failure_tag: string;
+  rationale: string;
+  severity: number;
+}
+
+export interface RepairBody {
+  critique: string;
+  expected?: string;
+  canary_run_ids?: string[];
+}
+
+export interface FitBody {
+  train_run_ids: string[];
+  val_run_ids: string[];
+  mode: "quality" | "pareto";
+  steps: number;
+  max_cost_microusd?: number;
 }
 
 export interface Health {
@@ -180,7 +250,7 @@ export interface CassetteEntry {
   response_preview: string;
 }
 
-/** Non-2xx response; `status === 501` means the optional optimizer stack is absent. */
+/** Non-2xx response (`detail` is the backend's error message). */
 export class ApiError extends Error {
   constructor(
     readonly status: number,
@@ -215,14 +285,17 @@ export const api = {
     req<{ name: string; digest: string; graph: IoGraph }>("/workflows/from_intent", body),
   startRun: (digest: string, body: { input: Json; max_cost_microusd?: number }) =>
     req<{ run_id: string }>(`/workflows/${q(digest)}/runs`, body),
-  startFit: (digest: string) => req<{ job_id: string }>(`/workflows/${q(digest)}/fit`, {}),
+  startFit: (digest: string, body: FitBody) => req<{ job_id: string }>(`/workflows/${q(digest)}/fit`, body),
   runs: () => req<RunSummary[]>("/runs"),
   run: (id: string) => req<RunDetail>(`/runs/${q(id)}`),
   trace: (id: string) => req<RunTrace>(`/runs/${q(id)}/trace`),
-  blame: (id: string) => req<Json>(`/runs/${q(id)}/blame`, {}),
-  repair: (id: string) => req<{ job_id: string }>(`/runs/${q(id)}/repair`, {}),
+  framePrompt: (id: string, index: number) =>
+    req<{ full_prompt: string | null }>(`/runs/${q(id)}/frames/${index}/prompt`),
+  blame: (id: string, body: RepairBody) => req<BlameVerdict>(`/runs/${q(id)}/blame`, body),
+  repair: (id: string, body: RepairBody) => req<{ job_id: string }>(`/runs/${q(id)}/repair`, body),
   job: (id: string) => req<Job>(`/jobs/${q(id)}`),
-  benchmarks: () => req<Json>("/benchmarks"),
+  benchmarks: () => req<Benchmarks>("/benchmarks"),
+  knowledgeDatabases: () => req<KnowledgeDb[]>("/knowledge/databases"),
   cassettes: () => req<Json>("/cassettes"),
   cassette: (name: string) => req<CassetteEntry[] | { entries: CassetteEntry[] }>(`/cassettes/${q(name)}`),
 };

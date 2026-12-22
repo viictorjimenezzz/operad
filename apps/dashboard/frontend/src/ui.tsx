@@ -208,16 +208,6 @@ export const Empty = ({ children }: { children: ReactNode }) => (
 
 export function ErrorBox({ error }: { error: unknown }) {
   const e = error instanceof ApiError ? error : null;
-  if (e?.status === 501)
-    return (
-      <div className="rounded-md border border-algo/40 bg-algo-dim/40 p-3 text-xs text-algo">
-        <div className="font-semibold">Optimizer not installed on this branch</div>
-        <div className="mt-1 text-muted">
-          The backend answered 501 ({e.detail}). Blame, repair and fit delegate to <code>operad.train</code> /{" "}
-          <code>operad.optim</code>, which ship with the optimizer stack.
-        </div>
-      </div>
-    );
   return (
     <div className="rounded-md border border-err/40 bg-err-dim/40 p-3 font-mono text-xs text-err">
       {e ? `${e.status} · ${e.detail}` : String(error)}

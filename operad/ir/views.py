@@ -57,6 +57,39 @@ def _value(n: NodeSpec, name: str) -> Any:
     return (n.params.get(name) or {}).get("value")
 
 
+def _calibration(outs: list[dict[str, Any]]) -> dict[str, Any]:
+    """Mean confidence / entropy / per-label probability over `DecisionOut` dumps."""
+    n, labels = len(outs), dict.fromkeys(k for d in outs for k in d.get("probabilities") or {})
+    return {
+        "n": n,
+        "escalations": sum(bool(d.get("needs_escalation")) for d in outs),
+        "mean_confidence": sum(d.get("confidence") or 0.0 for d in outs) / n,
+        "mean_entropy": sum(d.get("entropy") or 0.0 for d in outs) / n,
+        "labels": [{"label": k, "mean_p": sum((d.get("probabilities") or {}).get(k, 0.0) for d in outs) / n} for k in labels],
+    }
+
+
+def _decision(mine: list[TraceFrame]) -> dict[str, Any] | None:
+    """`trace_stats.decision` from `DecisionOut` or `ScoredBatchOut` (per-axis) frame dumps.
+
+    With axes, the top-level stats are the first (relevance) axis's: labels are never pooled across axes.
+    """
+    outs: list[dict[str, Any]] = []
+    axes: dict[str, list[dict[str, Any]]] = {}
+    for f in mine:
+        d = f.output_dump if isinstance(f.output_dump, dict) else {}
+        if "probabilities" in d:
+            outs.append(d)
+        for item in d.get("items") or ():
+            for axis, score in (item.get("scores") or {}).items() if isinstance(item, dict) else ():
+                axes.setdefault(axis, []).append(score)
+    if axes:
+        stats = _calibration(next(iter(axes.values())))
+        stats["axes"] = [{"axis": a, "labels": (c := _calibration(ds))["labels"], "escalations": c["escalations"]} for a, ds in axes.items()]
+        return stats
+    return _calibration(outs) if outs else None
+
+
 def _node(spec: WorkflowSpec, n: NodeSpec, kids: list[str], mine: list[TraceFrame]) -> dict[str, Any]:
     cfg = _value(n, "config") or n.attrs.get("config") or {}
     model = cfg.get("model") if isinstance(cfg, dict) else None
@@ -77,6 +110,7 @@ def _node(spec: WorkflowSpec, n: NodeSpec, kids: list[str], mine: list[TraceFram
             "cached_input_tokens": sum(f.cached_input_tokens for f in mine),
             "citations_minted": sum(len(f.minted_citations) for f in mine),
             "fired_branches": list(dict.fromkeys(b for f in mine for b in f.fired_branches)),
+            "decision": _decision(mine) if is_decision else None,
         }
     return {
         "path": n.path,

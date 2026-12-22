@@ -70,7 +70,7 @@ out.response, out.cost_microusd, out.cached_input_tokens, out.citations, out.tra
 | `operad/runtime` | `ExecutionContext`, `WorkflowTrace`, effects + cassettes, model-lane slots, budgets |
 | `operad/platform` | `GatewaysAI`, Knowledge client + nodes, `ArtifactSidecar` (`[C#]` citations), registry |
 | `operad/agents` | Cognitive leaves and lifted patterns (`SelfRefine`, `BestOfN`, `VerifiedSynthesizer`, `Debate`, `ReAct`, `SearchScreenRead`, `HybridTabularRetrieve`) |
-| `operad/tools` | `Tool`, `@tool`, `ToolNode` |
+| `operad/tools` | `Tool`, `@tool`, `ToolNode`; `calc.NumericCalcTool` ($0 exact Decimal arithmetic) |
 
 `wf.evaluate()`, `wf.repair()` and `wf.fit()` dispatch lazily to `operad.eval` / `operad.train`.
 

@@ -109,6 +109,9 @@ async def test_read_is_sidecar_only_and_retrieve_returns_windows(kn):
         got = await KnowledgeRetrieve(DB).invoke(KnowledgeQuery(query="notice period"))
         n = kn.calls.call_count
         read = await KnowledgeRead(DB).invoke(ReadRequest(aliases=["C2", "C2", "C9"], focus="30 days"))
+        handle = ctx.sidecar.get("C1").handle  # only aliases of this database are readable
+        assert not (await KnowledgeRead(DB).invoke(ReadRequest(aliases=[handle]))).response.windows
+        assert not (await KnowledgeRead("other-db").invoke(ReadRequest(aliases=["C1"]))).response.windows
     assert [w.alias for w in got.response.windows] == ["C1", "C2"]
     assert kn.calls.call_count == n  # bound aliases: zero network
     (w,) = read.response.windows

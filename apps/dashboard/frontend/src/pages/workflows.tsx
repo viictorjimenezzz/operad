@@ -1,9 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Loader2, Play, Sparkles, TrendingUp } from "lucide-react";
+import { Database, Loader2, Play, Sparkles, TrendingUp } from "lucide-react";
 import { type KeyboardEvent, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { type GraphNode, type Json, api } from "../api";
 import { WorkflowGraph } from "../graph";
+import { FitDrawer, capBody, capHint, field as input } from "../repair";
 import {
   Button,
   Card,
@@ -17,9 +18,6 @@ import {
   fmtTime,
   short,
 } from "../ui";
-
-const input =
-  "w-full rounded border border-border-strong bg-bg px-2 py-1.5 text-xs outline-none focus:border-accent";
 
 function TagInput({ value, onChange }: { value: string[]; onChange: (v: string[]) => void }) {
   const [draft, setDraft] = useState("");
@@ -53,6 +51,49 @@ function TagInput({ value, onChange }: { value: string[]; onChange: (v: string[]
   );
 }
 
+/** Foundry databases from `GET /api/knowledge/databases` as toggle chips; free-text when none are discoverable. */
+function KnowledgePicker({ value, onChange }: { value: string[]; onChange: (v: string[]) => void }) {
+  const dbs = useQuery({ queryKey: ["knowledge-dbs"], queryFn: api.knowledgeDatabases, retry: false });
+  const rows = dbs.data ?? [];
+  if (dbs.isLoading) return <div className="text-[11px] text-muted">Discovering knowledge databases…</div>;
+  if (!rows.length)
+    return (
+      <div className="space-y-1">
+        <div className="text-[11px] text-muted" data-testid="knowledge-offline">
+          No knowledge databases discovered (service offline?). Enter ids manually:
+        </div>
+        <TagInput value={value} onChange={onChange} />
+      </div>
+    );
+  const toggle = (id: string) =>
+    onChange(value.includes(id) ? value.filter((x) => x !== id) : [...value, id]);
+  return (
+    <div className="flex flex-wrap gap-1.5" data-testid="knowledge-chips">
+      {rows.map((db) => {
+        const on = value.includes(db.id);
+        return (
+          <button
+            key={db.id}
+            type="button"
+            aria-pressed={on}
+            onClick={() => toggle(db.id)}
+            title={db.tables.length ? `DuckDB tables:\n${db.tables.join("\n")}` : "no tabular tables"}
+            className={cx(
+              "flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs",
+              on
+                ? "border-accent bg-accent-dim text-accent"
+                : "border-border-strong text-muted hover:text-text",
+            )}
+          >
+            <Database size={11} /> {db.id}
+            {db.tables.length > 0 && <Pill tone={on ? "accent" : "neutral"}>▦ {db.tables.length}</Pill>}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
 function BuildPanel() {
   const qc = useQueryClient();
   const [goal, setGoal] = useState("");
@@ -71,7 +112,7 @@ function BuildPanel() {
           value={goal}
           onChange={(e) => setGoal(e.target.value)}
         />
-        <TagInput value={knowledge} onChange={setKnowledge} />
+        <KnowledgePicker value={knowledge} onChange={setKnowledge} />
         <div className="flex gap-2">
           <input
             className={input}
@@ -143,7 +184,7 @@ export function WorkflowsPage() {
   );
 }
 
-function RunForm({ digest }: { digest: string }) {
+function RunForm({ digest, name }: { digest: string; name: string }) {
   const nav = useNavigate();
   const [text, setText] = useState("{\n  \n}");
   const [cap, setCap] = useState("");
@@ -152,15 +193,12 @@ function RunForm({ digest }: { digest: string }) {
     mutationFn: (body: { input: Json; max_cost_microusd?: number }) => api.startRun(digest, body),
     onSuccess: (r) => nav(`/runs/${r.run_id}`),
   });
-  const fit = useMutation({
-    mutationFn: () => api.startFit(digest),
-    onSuccess: (r) => nav(`/fit/${r.job_id}`),
-  });
+  const [fit, setFit] = useState(false);
   const submit = () => {
     try {
       const parsed = JSON.parse(text) as Json;
       setParseError(null);
-      run.mutate({ input: parsed, ...(cap ? { max_cost_microusd: Number(cap) } : {}) });
+      run.mutate({ input: parsed, ...capBody(cap) });
     } catch (e) {
       setParseError(String(e));
     }
@@ -180,23 +218,20 @@ function RunForm({ digest }: { digest: string }) {
             inputMode="numeric"
             placeholder="budget cap (µUSD, optional)"
             value={cap}
-            onChange={(e) => setCap(e.target.value.replace(/\D/g, ""))}
+            onChange={(e) => setCap(e.target.value)}
           />
           <Button variant="primary" disabled={run.isPending} onClick={submit}>
             <Play size={12} /> Run
           </Button>
-          <Button
-            disabled={fit.isPending}
-            onClick={() => fit.mutate()}
-            title="wf.fit(): cost vs quality frontier"
-          >
+          <Button onClick={() => setFit(true)} title="wf.fit(): cost vs quality frontier">
             <TrendingUp size={12} /> Fit
           </Button>
         </div>
+        {capHint(cap) && <div className="text-[11px] text-warn">{capHint(cap)}</div>}
         {parseError && <ErrorBox error={`Invalid JSON input: ${parseError}`} />}
         {run.error && <ErrorBox error={run.error} />}
-        {fit.error && <ErrorBox error={fit.error} />}
       </div>
+      {fit && <FitDrawer digest={digest} name={name} onClose={() => setFit(false)} />}
     </Card>
   );
 }
@@ -227,7 +262,7 @@ export function WorkflowPage() {
               {tab === "mermaid" && <JsonView value={wf.mermaid} className="max-h-[640px]" />}
             </div>
             <div className="space-y-3">
-              <RunForm digest={digest} />
+              <RunForm digest={digest} name={wf.graph.root} />
               {sel && (
                 <Card title={`Node · ${sel.path || "(root)"}`}>
                   <JsonView value={sel} />

@@ -46,7 +46,7 @@ from operad.tools import Tool, ToolNode
 
 __all__ = [
     "Audit", "BestOfN", "Debate", "DraftAuditor", "HybridTabularRetrieve", "PatchIn", "ReAct", "SQLPlanner",
-    "SearchScreenRead", "SelfRefine", "Step", "VerifiedSynthesizer",
+    "SCREEN_AXES", "SearchScreenRead", "SelfRefine", "Step", "VerifiedSynthesizer",
 ]  # fmt: skip
 
 I = TypeVar("I")  # noqa: E741
@@ -461,25 +461,65 @@ class Screened(BaseModel):
     scores: list[ScoredItem]
 
 
-def approve(x: Screened) -> ReadRequest:
-    """$0: aliases the screen judged relevant, most probable first (<= 8; the top 2 when none passes)."""
-    rel = {s.index: s.scores["relevance"] for s in x.scores}
-    ranked = sorted(rel, key=lambda i: -rel[i].probabilities.get("relevant", 0.0))
-    keep = [i for i in ranked if rel[i].choice == "relevant"] or ranked[:2]
-    return ReadRequest(aliases=[x.evidence[i].alias for i in keep[:8]], focus=x.query)
+SCREEN_AXES: dict[str, dict[str, Any]] = {
+    "relevance": DecisionBatchScorer.axes["relevance"],
+    "authority_or_exception": {
+        "instructions": "Does the item state the governing rule, or an exception that changes it?",
+        "criteria": {"exception": "States an exception, proviso, amendment, override, supersession, retraction or conflict.",
+                     "governing": "States the governing rule, policy, clause or obligation itself.",
+                     "neither": "Background or unrelated."},
+    },
+}  # fmt: skip
+
+
+def approve(x: Screened, keep_k: int = 8) -> ReadRequest:
+    """$0: relevant aliases, most probable first (<= keep_k; the top 2 when none passes).
+
+    With an `authority_or_exception` axis, exceptions rank ahead and a borderline one (p >= 0.3) is kept:
+    a proviso or supersession changes the answer even when it reads as tangential.
+    """
+
+    def p(s: ScoredItem) -> float:
+        return s.scores["relevance"].probabilities.get("relevant", 0.0)
+
+    def exception(s: ScoredItem) -> bool:
+        a = s.scores.get("authority_or_exception")
+        return a is not None and a.choice == "exception"
+
+    ranked = sorted(x.scores, key=lambda s: -(p(s) + 0.5 * exception(s)))
+    keep = [s for s in ranked if s.scores["relevance"].choice == "relevant" or (exception(s) and p(s) >= 0.3)] or ranked[:2]
+    return ReadRequest(aliases=[x.evidence[s.index].alias for s in keep[:keep_k]], focus=x.query)
+
+
+class _Approve(Module):
+    """$0 transform `Screened -> ReadRequest` (`approve`) with a trainable `keep_k`."""
+
+    input, output = Screened, ReadRequest
+    keep_k = hyper(8, (4, 8, 12, 16))
+
+    def __init__(self, keep_k: int = 8) -> None:
+        super().__init__(keep_k=keep_k)
+
+    async def forward(self, x: Screened) -> ReadRequest:
+        return approve(x, self.keep_k)
 
 
 class SearchScreenRead(_Pattern):
-    """16 Tier-1 receipts -> one s1-decision relevance screen -> verbatim windows of approved [C#] only."""
+    """top_k Tier-1 receipts -> one s1-decision screen (relevance [+ authority_or_exception]) -> keep_k focused windows.
+
+    `exceptions=True` adds the authority axis (policy/legal/conflict goals). Search keeps `KnowledgeSearch`'s
+    mode (`hybrid`, lexical fallback on timeout/503); windows are token-density focused on the query.
+    The knobs live once, on the children: `search.top_k` and `approve.keep_k` (the constructor args set them).
+    """
 
     input, output = KnowledgeQuery, VerbatimSet
 
-    def __init__(self, database: str, *, top_k: int = 16) -> None:
+    def __init__(self, database: str, *, top_k: int = 16, keep_k: int = 8, exceptions: bool = False) -> None:
         super().__init__()
-        self.database = database
+        self.database, self.exceptions = database, exceptions
         self.search = KnowledgeSearch(database, top_k=top_k)
-        self.screen = DecisionBatchScorer()
-        self.approve = Fn(approve, input=Screened, output=ReadRequest)
+        self.screen = DecisionBatchScorer(axes=SCREEN_AXES if exceptions else {"relevance": SCREEN_AXES["relevance"]})
+        self.approve = _Approve(keep_k)
         self.read = KnowledgeRead(database)
 
     def forward(self, x):
@@ -488,7 +528,7 @@ class SearchScreenRead(_Pattern):
         return self.read(self.approve(query=x.query, evidence=hits.items, scores=scores.items))
 
     def _spec_attrs(self) -> dict[str, Any]:
-        return {"database": self.database}
+        return {"database": self.database, "exceptions": self.exceptions}
 
 
 class SQLPlan(BaseModel):

@@ -259,13 +259,34 @@ def test_macro_archetypes_build_round_trip_and_approve():
         assert type(back) is type(m) and back.spec_digest == m.spec_digest and back.database == "db"
     assert back.planner.context == "table t: a, b" and SearchScreenRead("db").search.top_k == 16
 
-    def scored(i: int, choice: str, p: float) -> ScoredItem:
-        d = DecisionOut(choice=choice, confidence=p, probabilities={"relevant": p}, entropy=0.0, needs_escalation=False)
-        return ScoredItem(index=i, scores={"relevance": d})
+    def scored(i: int, choice: str, p: float, authority: str | None = None) -> ScoredItem:
+        def d(c: str, probs: dict[str, float]) -> DecisionOut:
+            return DecisionOut(choice=c, confidence=p, probabilities=probs, entropy=0.0, needs_escalation=False)
 
-    ev = [Evidence(alias=f"C{i + 1}", handle="h", title="", receipt="") for i in range(3)]
+        axes = {"relevance": d(choice, {"relevant": p})}
+        return ScoredItem(index=i, scores=axes if authority is None else {**axes, "authority_or_exception": d(authority, {})})
+
+    ev = [Evidence(alias=f"C{i + 1}", handle="h", title="", receipt="") for i in range(4)]
     picks = approve(Screened(query="q", evidence=ev, scores=[scored(0, "irrelevant", 0.1), scored(1, "relevant", 0.6),
                                                              scored(2, "relevant", 0.9)]))  # fmt: skip
     assert picks.aliases == ["C3", "C2"] and picks.focus == "q"
     none = approve(Screened(query="q", evidence=ev, scores=[scored(i, "irrelevant", i / 10) for i in range(3)]))
     assert none.aliases == ["C3", "C2"]
+    # authority axis: exceptions get a +0.5 rank boost, a borderline one is rescued, `neither` is not; keep_k caps
+    two = [scored(0, "relevant", 0.9, "governing"), scored(1, "relevant", 0.7, "exception"),
+           scored(2, "irrelevant", 0.35, "exception"), scored(3, "irrelevant", 0.35, "neither")]  # fmt: skip
+    assert approve(Screened(query="q", evidence=ev, scores=two)).aliases == ["C2", "C1", "C3"]
+    assert approve(Screened(query="q", evidence=ev, scores=two), keep_k=1).aliases == ["C2"]
+
+
+def test_search_screen_read_axes_hypers_round_trip():
+    plain, legal = SearchScreenRead("db"), SearchScreenRead("db", exceptions=True)
+    assert list(plain.screen.axes) == ["relevance"] and list(legal.screen.axes) == ["relevance", "authority_or_exception"]
+    assert plain.search.mode == "hybrid"  # never hard-locked lexical (the client falls back on timeout/503)
+    assert {p for p, _ in legal.named_parameters()} >= {"search.top_k", "approve.keep_k"}  # one home per knob
+    assert not any(p in ("top_k", "keep_k") for p, _ in legal.named_parameters())
+    legal.search.top_k, legal.approve.keep_k = 32, 4
+    back = Workflow.from_spec(legal.to_spec())
+    assert back.spec_digest == legal.spec_digest and back.exceptions and list(back.screen.axes) == list(legal.screen.axes)
+    assert (back.search.top_k, back.approve.keep_k) == (32, 4)
+    assert SearchScreenRead("db", top_k=32, keep_k=4, exceptions=True).spec_digest == legal.spec_digest  # ctor args set the same knobs
