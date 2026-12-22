@@ -15,8 +15,11 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import time
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
+from itertools import zip_longest
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
@@ -67,6 +70,18 @@ class SuiteCriterion:
             message=f"{scorers.PRIMARY[self.suite]}={primary:.3f}", severity=1.0 - primary))
 
 
+def _ms(v: float) -> int | None:
+    return None if math.isnan(v) else round(v)
+
+
+def _interleave(samples: list[Sample]) -> list[Sample]:
+    """Round-robin across strata so `limit=N` covers every stratum (loaders return stratum-sorted rows)."""
+    by: dict[str, list[Sample]] = {}
+    for s in samples:
+        by.setdefault(s.stratum, []).append(s)
+    return [s for row in zip_longest(*by.values()) for s in row if s is not None]
+
+
 def summary(sc: Scorecard, crit: SuiteCriterion, *, suite: str, split: str, name: str, wall_s: float) -> dict[str, Any]:
     keys = sorted({k for d in crit.details.values() for k, v in d["score"].items() if isinstance(v, (int, float))})
     secondary = {k: round(sum(vs) / len(vs), 4) for k in keys if (vs := [d["score"][k] for d in crit.details.values()
@@ -78,7 +93,7 @@ def summary(sc: Scorecard, crit: SuiteCriterion, *, suite: str, split: str, name
         "errors": sum("error" in o.tags for o in sc.outcomes.values()),
         "cost_microusd_mean": round(sc.cost_microusd_mean, 1), "cost_microusd_total": sc.cost_microusd_total,
         "judge_cost_microusd": crit.judge_usage.cost_microusd,
-        "latency_p50_ms": round(sc.latency_p50_ms), "latency_p95_ms": round(sc.latency_p95_ms),
+        "latency_p50_ms": _ms(sc.latency_p50_ms), "latency_p95_ms": _ms(sc.latency_p95_ms),
         "vs_baseline": None if sc.vs_baseline is None else sc.vs_baseline.model_dump(), "wall_s": round(wall_s, 1),
         "scores": sc.scores, "tags": {i: o.tags for i, o in sc.outcomes.items() if o.tags},
     }
@@ -97,7 +112,7 @@ async def run(
     mode: str = "record_missing",
 ) -> Scorecard:
     """Evaluate `wf` on `split` under the suite cassette and write `results/<name>.<suite>.<split>.json`."""
-    samples = datasets.load(suite, split)[:limit]
+    samples = _interleave(datasets.load(suite, split))[:limit]
     await wf.abuild()
     judge_cache = CassetteSession(CASSETTES / "judge.jsonl")  # plain session: must not shadow the suite cassette
     try:
@@ -113,6 +128,18 @@ async def run(
     out = summary(sc, crit, suite=suite, split=split, name=name, wall_s=time.monotonic() - t0)
     (RESULTS / f"{name}.{suite}.{split}{'' if limit is None else f'.limit{limit}'}.json").write_text(json.dumps(out, indent=1))
     return sc
+
+
+@asynccontextmanager
+async def criterion(suite: str, to_record: ToRecord) -> AsyncIterator[CompositeCriterion]:
+    """`run()`'s criterion (suite scorer + `CitationGroundingLoss`) for callers that drive `evaluate`
+    themselves, e.g. `operad.train.fit(..., cassette_path=CASSETTES / f"{suite}.jsonl")`."""
+    judge_cache = CassetteSession(CASSETTES / "judge.jsonl")
+    try:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(150.0)) as http:
+            yield CompositeCriterion([SuiteCriterion(suite, to_record, Bridge(http), judge_cache), CitationGroundingLoss()])
+    finally:
+        judge_cache.close()
 
 
 def baseline_a_scores(suite: str, split: str = "val") -> dict[str, float]:
