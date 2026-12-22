@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import json
 import sys
@@ -41,6 +42,7 @@ JUDGE_SCHEMA = {
         "abstains": {"type": "boolean"},
     },
 }
+JUDGE_CACHE_KEY = "operad:EnterpriseJudge:" + hashlib.sha256((JUDGE_PROMPT + json.dumps(JUDGE_SCHEMA, sort_keys=True)).encode()).hexdigest()[:16]
 
 
 @cache
@@ -110,6 +112,8 @@ async def judge_enterprise(respond: Any, sample: Sample, answer: str) -> dict[st
     facts = "\n".join(f"{i}. {f}" for i, f in enumerate(sample.expected["answer_facts"], 1))
     body = {
         "model": "gpt-6-luna",
+        "store": False,
+        "prompt_cache_key": JUDGE_CACHE_KEY,
         "instructions": JUDGE_PROMPT,
         "input": f"Question:\n{sample.input['question']}\n\nCandidate answer:\n{answer}\n\nRequired facts:\n{facts}",
         "text": {"format": {"type": "json_schema", "name": "verdict", "schema": JUDGE_SCHEMA, "strict": True}},
