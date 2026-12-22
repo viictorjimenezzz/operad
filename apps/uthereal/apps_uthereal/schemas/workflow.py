@@ -84,7 +84,7 @@ class ArtemisFinalAnswer(BaseModel):
 
     utterance: str = Field(default="", description="Final answer text.")
     references: dict[str, JsonValue] | None = Field(default=None, description="Opaque RAG references.")
-    intent_decision: Literal["DIRECT_ANSWER", "RAG_NEEDED", "SAFEGUARD_REJECTED"] = Field(
+    intent_decision: Literal["DIRECT_ANSWER", "RAG_NEEDED", "SAFEGUARD_REJECTED", "CHAR_LIMIT_REJECTED"] = Field(
         default="DIRECT_ANSWER",
         description="Final route that produced this answer.",
     )
