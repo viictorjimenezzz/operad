@@ -7,7 +7,8 @@ Protocol: `fit` learns from `train` only and gates on `val`; each final candidat
 (`holdout-*` refuses to re-run an existing holdout result). Phases hand state over through
 `results/fit_quality.<suite>.json` and `results/pareto_fit.<suite>.json` (final param values + spec digest).
 
-Everything runs in the suite cassette (`record_missing`; `replay` for the parity check), with Knowledge
+Everything runs in the suite's own cassette (`SUITES[...]["cassette"]`; `record_missing`, `replay` for the
+parity check; workflows are built inside it too, so live catalog lookups replay), with Knowledge
 search capped at `--search-concurrency` lanes. Replayed effects keep their recorded cost but take ~0 ms,
 so wall-clock latency is only comparable between runs that replay the same effects; every holdout/val
 run here also reports `model_latency_ms`: per sample, the sum of the recorded gateway `latency_ms` of its
@@ -21,6 +22,7 @@ import asyncio
 import importlib
 import json
 import math
+import inspect
 import time
 from collections import Counter
 from pathlib import Path
@@ -33,18 +35,25 @@ from benchmarks.foundry_workflows import datasets, harness
 from benchmarks.foundry_workflows.bridge import HEADERS, KNOWLEDGE
 from operad import Configuration
 from operad.core.config import resolve_model
-from operad.eval.evaluate import Scorecard
+from operad.eval.evaluate import Scorecard, evaluate
 from operad.eval.stats import paired_bootstrap, quantile
 from operad.optim.blamer import Blamer, BlamerAgent
 from operad.optim.rewrite import LeakageGuard, RewriteAgent, _violations
 from operad.runtime.slots import SLOTS
 from operad.train import fit
 from operad.train.repair import grounding_vetoes
-from operad.utils.cassette import current_cassette
+from operad.utils.cassette import cassette_context, current_cassette
 from operad.utils.hashing import sha256_hex
 
-SUITES = {"t2-ragbench": ("benchmarks.foundry_workflows.workflows.t2", "T2FinancialWorkflow")}
+# module, workflow factory (class or async fn), optional async scorer prep, Knowledge database, cassette file
+SUITES = {
+    "t2-ragbench": {"module": "benchmarks.foundry_workflows.workflows.t2", "factory": "T2FinancialWorkflow",
+                    "db": "t2-ragbench", "cassette": "t2-ragbench.jsonl"},
+    "enterpriserag": {"module": "benchmarks.foundry_workflows.workflows.enterprise", "factory": "make",
+                      "prep": "load_doc_ids", "db": "enterpriserag", "cassette": "fit.enterpriserag.jsonl"},
+}  # fmt: skip
 TRAINABLE = ("*.task", "*.rules", "*.examples", "*.axes", "*.criteria", "*.top_k")
+PARETO_TRAINABLE = ("*.config", "*.examples", "*.top_k", "*.confidence_threshold")  # pareto moves only trainable params
 HELPER = Configuration(model="gpt-6.1-terra", reasoning_effort="medium")  # blamer + rewriter
 TEACHER = "gpt-6.1-terra"
 PRICED = ("llm", "decision")
@@ -54,16 +63,26 @@ VOLATILE = {"name", "wall_s", "latency_p50_ms", "latency_p95_ms"}  # wall-time f
 
 # -- workflows ----------------------------------------------------------------------------------
 def _module(suite: str) -> Any:
-    return importlib.import_module(SUITES[suite][0])  # never `__main__`: tool cassette keys use `__module__`
+    return importlib.import_module(SUITES[suite]["module"])  # never `__main__`: tool cassette keys use `__module__`
 
 
-def seed(suite: str) -> Any:
-    return getattr(_module(suite), SUITES[suite][1])()
+async def prep(suite: str, mode: str = "record_missing") -> None:
+    """The suite's scorer prep (e.g. enterprise doc-id map), inside its cassette."""
+    if name := SUITES[suite].get("prep"):
+        with cassette_context(_cassette(suite), mode):
+            await getattr(_module(suite), name)()
 
 
-def teacher(suite: str) -> Any:
+async def seed(suite: str) -> Any:
+    """Fresh seed workflow, built inside the suite cassette (call with no cassette context open)."""
+    with cassette_context(_cassette(suite), "record_missing"):
+        wf = getattr(_module(suite), SUITES[suite]["factory"])()
+        return await wf if inspect.isawaitable(wf) else wf
+
+
+async def teacher(suite: str) -> Any:
     """The seed with every LLM leaf on `TEACHER`; `s1-decision` leaves stay."""
-    wf = seed(suite)
+    wf = await seed(suite)
     for _, q in wf.named_parameters():
         if q.kind == "config" and resolve_model(q.read().model) != "s1-decision":
             q.write(q.read().model_copy(update={"model": TEACHER}))
@@ -97,7 +116,7 @@ def leak_check(wf: Any, train: list) -> dict[str, list[str]]:
 
 # -- measurement --------------------------------------------------------------------------------
 def _cassette(suite: str) -> Path:
-    return harness.CASSETTES / f"{suite}.jsonl"
+    return harness.CASSETTES / SUITES[suite]["cassette"]
 
 
 def _lines(path: Path) -> int:
@@ -119,7 +138,7 @@ def tap(to_record: Any, sink: dict[str, Any]) -> Any:
         lat = sum(float(r.get("latency_ms") or 0) for f in ctx.trace.frames for k in f.effect_keys
                   if cs is not None and (r := cs.get(k)) is not None)  # fmt: skip
         sink[ctx.sample_id] = {"spec_digest": ctx.trace.spec_digest, "model_latency_ms": round(lat, 1),
-                               "hash_content": sha256_hex(ctx.predicted.model_dump(mode="json"))}  # fmt: skip
+                               "hash_content": None if ctx.predicted is None else sha256_hex(ctx.predicted.model_dump(mode="json"))}  # fmt: skip
         return to_record(ctx)
 
     return record
@@ -146,19 +165,26 @@ def boot(a: dict[str, float], b: dict[str, float]) -> dict[str, Any]:
 
 async def split_run(wf: Any, suite: str, split: str, name: str, *, baseline: Scorecard | None = None,
                     concurrency: int = 2, mode: str = "record_missing") -> tuple[Scorecard, dict[str, Any]]:  # fmt: skip
-    """`harness.run` + a `<name>.<suite>.<split>.traces.json` sidecar (digests, model latency, live spend, scorecard)."""
+    """`harness.run`'s evaluation and `results/<name>.<suite>.<split>.json` summary, but in the suite's own cassette,
+    plus a `.traces.json` sidecar (digests, model latency, live spend, scorecard)."""
     if split == "holdout" and mode != "replay" and (RESULTS / f"{name}.{suite}.holdout.json").exists():
         raise SystemExit(f"{name}: holdout already evaluated once; refusing to re-run")
     sink: dict[str, Any] = {}
-    start = _lines(_cassette(suite))
-    sc = await harness.run(wf, suite, split, to_record=tap(_module(suite).to_record, sink), name=name,
-                           concurrency=concurrency, baseline=baseline, mode=mode)  # fmt: skip
+    start, samples = _lines(_cassette(suite)), datasets.load(suite, split)
+    await wf.abuild()
+    async with harness.criterion(suite, tap(_module(suite).to_record, sink)) as crit:
+        with cassette_context(_cassette(suite), mode):
+            t0 = time.monotonic()
+            sc = await evaluate(wf, samples, crit, concurrency=concurrency, baseline=baseline)
+        out = harness.summary(sc, crit.criteria[0], suite=suite, split=split, name=name, wall_s=time.monotonic() - t0)
+    (RESULTS / f"{name}.{suite}.{split}.json").write_text(json.dumps(out, indent=1))
     side = {"name": name, "spec_digest": wf._digest(), "card": card(sc), "live_spend": live_spend(suite, start),
+            "judge_cost_microusd": out["judge_cost_microusd"],
             "model_latency_ms": _q([t["model_latency_ms"] for t in sink.values()]),
             "traces": dict(sorted(sink.items())), "scorecard": sc.model_dump(mode="json")}  # fmt: skip
     (RESULTS / f"{name}.{suite}.{split}.traces.json").write_text(json.dumps(side, indent=1))
     print(json.dumps({"run": name, **side["card"], "model_latency_ms": side["model_latency_ms"],
-                      "live_spend": side["live_spend"]}), flush=True)  # fmt: skip
+                      "live_spend": side["live_spend"], "judge_cost_microusd": out["judge_cost_microusd"]}), flush=True)  # fmt: skip
     return sc, side
 
 
@@ -184,12 +210,13 @@ def _read(name: str) -> dict[str, Any]:
 
 # -- Knowledge search probe ---------------------------------------------------------------------
 async def wait_for_search(suite: str, *, tries: int = 11, delay_s: float = 240.0) -> None:
-    """One cheap lexical search; proceed only on 200, else retry every `delay_s` (<= ~45 min)."""
-    db = getattr(_module(suite), "DB", suite)
+    """One cheap lexical search with a fresh query (no bridge cache hit); proceed only on 200, else retry
+    every `delay_s` (<= ~45 min)."""
     for i in range(tries):
         try:
             async with httpx.AsyncClient(timeout=30.0) as http:
-                body = {"database_id": db, "query": "total revenue", "mode": "lexical", "limit": 1}
+                body = {"database_id": SUITES[suite]["db"], "query": f"approval policy owner {time.time_ns()}",
+                        "mode": "lexical", "limit": 1}  # fmt: skip
                 status = (await http.post(f"{KNOWLEDGE}/knowledge/search", json=body, headers=HEADERS)).status_code
         except httpx.HTTPError as e:
             status = f"{type(e).__name__}"
@@ -204,13 +231,15 @@ async def wait_for_search(suite: str, *, tries: int = 11, delay_s: float = 240.0
 # -- phases -------------------------------------------------------------------------------------
 async def quality(suite: str, a: argparse.Namespace) -> None:
     train, val, start = datasets.load(suite, "train"), datasets.load(suite, "val"), _lines(_cassette(suite))
-    seed_sc, _ = await split_run(seed(suite), suite, "val", "fit_seed", concurrency=2)  # fit replays it at $0
-    wf = seed(suite).mark_trainable(*TRAINABLE)
+    await prep(suite)
+    seed_sc, _ = await split_run(await seed(suite), suite, "val", "fit_seed", concurrency=2)  # fit replays it at $0
+    wf = (await seed(suite)).mark_trainable(*TRAINABLE)
     events: list[dict[str, Any]] = []
     async with harness.criterion(suite, _module(suite).to_record) as crit:
         rep = await fit(wf, train, val, crit, mode="quality", steps=a.steps, blamer=Blamer(llm=BlamerAgent(config=HELPER)),
                         rewriter=RewriteAgent(config=HELPER), minibatch=8, seed=0, max_cost_microusd=a.budget,
-                        cassette_path=_cassette(suite), on_event=_logger(events))  # fmt: skip
+                        cassette_path=_cassette(suite), on_event=_logger(events), concurrency=a.fit_concurrency)  # fmt: skip
+        fit_judge = crit.criteria[0].judge_usage.cost_microusd
     best = {d.path: d.new for d in rep.diffs}
     best_sc = next(c.scorecard for c in rep.pareto_front if c.assignment == best)
     check, _ = await split_run(wf, suite, "val", "fit_quality_best", baseline=seed_sc, concurrency=8)
@@ -228,7 +257,7 @@ async def quality(suite: str, a: argparse.Namespace) -> None:
         "diffs": [{"path": d.path, "old": d.old, "new": d.new} for d in rep.diffs], "final_values": best,
         "bootstrapped_examples_count": rep.bootstrapped_examples_count, "data_gaps": rep.data_gaps,
         "fit_spent_microusd_incl_replayed": rep.spent_microusd, "live_spend": live_spend(suite, start),
-        "leak_check": leak_check(wf, train), "spec_digest": wf._digest(),
+        "fit_judge_cost_microusd": fit_judge, "leak_check": leak_check(wf, train), "spec_digest": wf._digest(),
         "archive": [{"paths": sorted(c.assignment), **card(c.scorecard)} for c in rep.pareto_front], "events": events,
     })  # fmt: skip
 
@@ -236,12 +265,14 @@ async def quality(suite: str, a: argparse.Namespace) -> None:
 async def holdout_quality(suite: str, a: argparse.Namespace) -> None:
     st, holdout = _read(f"fit_quality.{suite}.json"), datasets.load(suite, "holdout")
     await wait_for_search(suite)
-    seed_h, s_side = await split_run(seed(suite), suite, "holdout", "holdout_seed", concurrency=2)
-    best = with_values(seed(suite), st["final_values"], st["spec_digest"])
+    await prep(suite)
+    seed_h, s_side = await split_run(await seed(suite), suite, "holdout", "holdout_seed", concurrency=2)
+    best = with_values(await seed(suite), st["final_values"], st["spec_digest"])
     fit_h, f_side = await split_run(best, suite, "holdout", "holdout_fit_quality", baseline=seed_h, concurrency=a.concurrency)
     _write(f"holdout_gate4.{suite}.json", {
         "suite": suite, "n": len(holdout), "seed": s_side["card"], "fit_quality": f_side["card"],
         "fit_vs_seed": boot(fit_h.scores, seed_h.scores), "live_spend": {"seed": s_side["live_spend"], "fit": f_side["live_spend"]},
+        "judge_cost_microusd": {"seed": s_side["judge_cost_microusd"], "fit": f_side["judge_cost_microusd"]},
         "model_latency_ms": {"seed": s_side["model_latency_ms"], "fit": f_side["model_latency_ms"]},
     })  # fmt: skip
 
@@ -249,14 +280,17 @@ async def holdout_quality(suite: str, a: argparse.Namespace) -> None:
 async def pareto(suite: str, a: argparse.Namespace) -> None:
     await wait_for_search(suite)  # the `top_k` downshift searches anew
     train, val, start = datasets.load(suite, "train"), datasets.load(suite, "val"), _lines(_cassette(suite))
-    t_sc, t_side = await split_run(teacher(suite), suite, "val", "pareto_teacher", concurrency=8)
-    wf, events = teacher(suite), []
+    await prep(suite)
+    t_sc, t_side = await split_run(await teacher(suite), suite, "val", "pareto_teacher", concurrency=8)
+    wf, events = (await teacher(suite)).mark_trainable(*PARETO_TRAINABLE), []
+    blamer = Blamer(llm=BlamerAgent(config=HELPER)) if a.pareto_blamer == "llm" else Blamer()  # heuristic: $0 blame counts
     async with harness.criterion(suite, _module(suite).to_record) as crit:
-        rep = await fit(wf, train, val, crit, mode="pareto", steps=a.steps, blamer=Blamer(llm=BlamerAgent(config=HELPER)),
-                        seed=0, max_cost_microusd=a.budget, cassette_path=_cassette(suite), on_event=_logger(events))  # fmt: skip
+        rep = await fit(wf, train, val, crit, mode="pareto", steps=a.steps, blamer=blamer, seed=0, max_cost_microusd=a.budget,
+                        cassette_path=_cassette(suite), on_event=_logger(events), concurrency=a.fit_concurrency)  # fmt: skip
+        fit_judge = crit.criteria[0].judge_usage.cost_microusd
     front = []
     for i, c in enumerate(rep.pareto_front):  # $0 replay: replay-invariant model latency of each front member
-        _, side = await split_run(with_values(teacher(suite), _json(c.assignment)), suite, "val", f"pareto_front{i}",
+        _, side = await split_run(with_values(await teacher(suite), _json(c.assignment)), suite, "val", f"pareto_front{i}",
                                   concurrency=8, mode="replay")  # fmt: skip
         front.append({"values": c.assignment, **card(c.scorecard), "model_latency_ms": side["model_latency_ms"],
                       "replay_mean": side["card"]["mean"], "delta_vs_teacher": round(c.scorecard.mean - t_sc.mean, 4)})  # fmt: skip
@@ -264,13 +298,14 @@ async def pareto(suite: str, a: argparse.Namespace) -> None:
     chosen = min(ok, key=lambda f: f["cost_microusd_mean"]) if ok else None
     _write(f"pareto_fit.{suite}.json", {
         "suite": suite, "mode": "pareto", "steps": a.steps, "max_cost_microusd": a.budget, "teacher_model": TEACHER,
+        "blamer": a.pareto_blamer, "trainable": [p for p, q in wf.named_parameters() if q.requires_grad],
         "teacher_val": {**t_side["card"], "model_latency_ms": t_side["model_latency_ms"]},
         "val_history": rep.val_history, "event_counts": _counts(events), "fit_final_values": {d.path: d.new for d in rep.diffs},
         "front": front, "chosen": chosen, "chosen_rule": "cheapest front member with val mean >= teacher - 0.010",
         "chosen_vs_teacher_val": None if chosen is None else boot(
             next(c.scorecard for c in rep.pareto_front if _json(c.assignment) == _json(chosen["values"])).scores, t_sc.scores),
-        "chosen_spec_digest": None if chosen is None else with_values(teacher(suite), _json(chosen["values"]))._digest(),
-        "fit_spent_microusd_incl_replayed": rep.spent_microusd, "live_spend": live_spend(suite, start),
+        "chosen_spec_digest": None if chosen is None else with_values(await teacher(suite), _json(chosen["values"]))._digest(),
+        "fit_spent_microusd_incl_replayed": rep.spent_microusd, "live_spend": live_spend(suite, start), "fit_judge_cost_microusd": fit_judge,
         "leak_check": leak_check(wf, train), "events": events,
     })  # fmt: skip
 
@@ -280,8 +315,9 @@ async def holdout_pareto(suite: str, a: argparse.Namespace) -> None:
     if not st["chosen"] or not st["chosen"]["values"]:
         raise SystemExit("no compressed candidate within -1.0 pp of the teacher on val: nothing to hold out")
     await wait_for_search(suite)
-    t_h, t_side = await split_run(teacher(suite), suite, "holdout", "holdout_pareto_teacher", concurrency=a.concurrency)
-    cand = with_values(teacher(suite), st["chosen"]["values"], st["chosen_spec_digest"])
+    await prep(suite)
+    t_h, t_side = await split_run(await teacher(suite), suite, "holdout", "holdout_pareto_teacher", concurrency=a.concurrency)
+    cand = with_values(await teacher(suite), st["chosen"]["values"], st["chosen_spec_digest"])
     c_h, c_side = await split_run(cand, suite, "holdout", "holdout_pareto_candidate", baseline=t_h, concurrency=a.concurrency)
     cut = lambda k: round(1 - c_side["card"][k] / t_side["card"][k], 4) if t_side["card"][k] else None  # noqa: E731
     lat = lambda s, q: s["model_latency_ms"][q]  # noqa: E731
@@ -292,20 +328,19 @@ async def holdout_pareto(suite: str, a: argparse.Namespace) -> None:
         "wall_p95_cut": cut("latency_p95_ms"), "model_latency_p95_cut": round(1 - lat(c_side, "p95") / lat(t_side, "p95"), 4),
         "model_latency_p50_cut": round(1 - lat(c_side, "p50") / lat(t_side, "p50"), 4),
         "live_spend": {"teacher": t_side["live_spend"], "candidate": c_side["live_spend"]},
+        "judge_cost_microusd": {"teacher": t_side["judge_cost_microusd"], "candidate": c_side["judge_cost_microusd"]},
     })  # fmt: skip
 
 
 async def replay(suite: str, a: argparse.Namespace) -> None:
     """Re-run one finished holdout evaluation with `mode="replay"`; compare scorecard + per-trace digests."""
     orig = _read(f"{a.name}.{suite}.holdout.traces.json")
-    builders = {
-        "holdout_seed": lambda: (seed(suite), None),
-        "holdout_fit_quality": lambda: (with_values(seed(suite), _read(f"fit_quality.{suite}.json")["final_values"]), "holdout_seed"),
-        "holdout_pareto_teacher": lambda: (teacher(suite), None),
-        "holdout_pareto_candidate": lambda: (with_values(teacher(suite), _read(f"pareto_fit.{suite}.json")["chosen"]["values"]),
-                                             "holdout_pareto_teacher"),
-    }  # fmt: skip
-    wf, base = builders[a.name]()
+    await prep(suite, "replay")
+    seeded = await (teacher if "pareto" in a.name else seed)(suite)
+    values = {"holdout_fit_quality": lambda: _read(f"fit_quality.{suite}.json")["final_values"],
+              "holdout_pareto_candidate": lambda: _read(f"pareto_fit.{suite}.json")["chosen"]["values"]}  # fmt: skip
+    wf = with_values(seeded, values[a.name]()) if a.name in values else seeded
+    base = {"holdout_fit_quality": "holdout_seed", "holdout_pareto_candidate": "holdout_pareto_teacher"}.get(a.name)
     baseline = None if base is None else Scorecard.model_validate(_read(f"{base}.{suite}.holdout.traces.json")["scorecard"])
     sc, side = await split_run(wf, suite, "holdout", f"replay_{a.name}", baseline=baseline, concurrency=8, mode="replay")
     strip = lambda d: {k: v for k, v in d.items() if k not in VOLATILE}  # noqa: E731
@@ -339,6 +374,8 @@ if __name__ == "__main__":
     ap.add_argument("--budget", type=int, default=600_000, help="fit max_cost_microusd (counts replayed cost too)")
     ap.add_argument("--concurrency", type=int, default=4, help="evaluate concurrency once retrieval is cached")
     ap.add_argument("--search-concurrency", type=int, default=2)
+    ap.add_argument("--fit-concurrency", type=int, default=8, help="fit(concurrency=...): every fit evaluation")
+    ap.add_argument("--pareto-blamer", choices=("llm", "heuristic"), default="llm")
     ap.add_argument("--name", default="holdout_fit_quality", help="replay: which holdout run to re-run")
     args = ap.parse_args()
     SLOTS.limits["knowledge"] = args.search_concurrency  # Knowledge search lane (gateway lanes keep their limits)
