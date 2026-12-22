@@ -28,7 +28,7 @@ from operad.eval import Sample, Scorecard, assert_disjoint
 from operad.eval.seam import Leaf, Workflow
 from operad.optim.blamer import Blamer, passed
 from operad.optim.bootstrap import BootstrapExampleMiner
-from operad.optim.parameter import TextualGradient
+from operad.optim.gradient import TextualGradient
 from operad.optim.pullback import pullback
 from operad.optim.rewrite import LeakageGuard, PinnedLock, Rewrite, RewriteRejected, propose
 
@@ -82,7 +82,7 @@ def non_dominated[T](cands: Sequence[T], key: Callable[[T], tuple[float, ...]]) 
 
 
 def _node(path: str) -> str:
-    return path.rsplit(".", 1)[0]
+    return path.rpartition(".")[0]
 
 
 def crossover(a: Assignment, b: Assignment) -> Assignment:
@@ -201,11 +201,14 @@ async def fit(
             grads = _merge(pullback(v, c.trace, params) for _, c, v in hit) if rewriter is not None else {}
             for path, grad in grads.items():
                 try:
-                    edits[path] = await propose(rewriter, params[path], grad, failures=failures, anchors=anchors)
+                    edits[path] = await propose(rewriter, params[path], grad, failures=failures, anchors=anchors, path=path)
                 except RewriteRejected:  # non-textual kind
                     continue
-            if f"{node}.examples" in params and (demos := BootstrapExampleMiner().mine(node, wins.values(), train_ids=ids)):
-                edits[f"{node}.examples"] = demos
+            ex = f"{node}.examples" if node else "examples"
+            if ex in params and params[ex].requires_grad and (
+                demos := BootstrapExampleMiner().mine(node, wins.values(), train_ids=ids)
+            ):
+                edits[ex] = demos
             cands = [{**parent.assignment, **edits}]
             if len(archive) >= 2:
                 cands.append(crossover(archive[0].assignment, archive[1].assignment))

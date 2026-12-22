@@ -9,7 +9,7 @@ from typing import Any
 
 from pydantic import BaseModel
 
-from ..runtime.trace import Trace
+from ..runtime.trace import WorkflowTrace
 
 
 # Live `127.0.0.1:18443` GlobalStandard rates, USD per 1M tokens (input, cached input, output).
@@ -50,30 +50,28 @@ def _default_tokenizer(text: str) -> int:
 
 
 def cost_estimate(
-    trace: Trace,
+    trace: WorkflowTrace,
     *,
     pricing: dict[str, Pricing] | None = None,
     tokenizer: Callable[[str], int] = _default_tokenizer,
 ) -> CostReport:
-    """Estimate total tokens and USD spend for a completed `Trace`."""
+    """Estimate total tokens and USD spend for a completed `WorkflowTrace`."""
     prompt_total = 0
     cached_total = 0
     completion_total = 0
     cost_total = 0
     per_step: list[dict[str, float | int | str]] = []
 
-    for step in trace.steps:
-        out = step.output
-        p_toks = out.prompt_tokens
-        c_toks = out.completion_tokens
-        if p_toks is None:
-            p_toks = tokenizer("")
-        if c_toks is None:
-            c_toks = 0
-        cached = getattr(out, "cached_input_tokens", None) or 0
-        cost = getattr(out, "cost_microusd", None)
-        if cost is None:
-            cost = _price_microusd(_lookup_rate(pricing, _pricing_key_for_step(out)), p_toks, cached, c_toks)
+    for frame in trace.frames:
+        if frame.node_kind == "composite":
+            continue
+        p_toks = frame.input_tokens
+        c_toks = frame.output_tokens
+        cached = frame.cached_input_tokens
+        cost = frame.cost_microusd
+        if cost == 0 and (p_toks or c_toks):
+            key = f"gateways_ai:{frame.model or 'unknown'}"
+            cost = _price_microusd(_lookup_rate(pricing, key), p_toks, cached, c_toks)
 
         prompt_total += p_toks
         cached_total += cached
@@ -82,7 +80,7 @@ def cost_estimate(
 
         per_step.append(
             {
-                "agent_path": step.agent_path,
+                "agent_path": frame.node_path,
                 "prompt_tokens": int(p_toks),
                 "cached_input_tokens": int(cached),
                 "completion_tokens": int(c_toks),

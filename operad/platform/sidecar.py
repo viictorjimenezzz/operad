@@ -16,6 +16,7 @@ from typing import Any, TypeVar
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from operad.eval.grounding import matches_quote
 from operad.utils.hashing import sha256_hex
 
 T = TypeVar("T")
@@ -53,32 +54,6 @@ def citation_handle(revision: str, source_snapshot_sha256: str, reference: dict[
 def normalize_text(text: str) -> str:
     """NFKC, ascii quotes/dashes, collapsed whitespace, casefolded (cached: sources are re-checked often)."""
     return " ".join(unicodedata.normalize("NFKC", text).translate(_ASCII).split()).casefold()
-
-
-def _numeric_edge(s: str, i: int, step: int) -> bool:
-    """True if `s[i]` continues a number: a digit, or `.`/`,` followed (in `step` direction) by a digit."""
-    if not 0 <= i < len(s):
-        return False
-    if s[i].isdigit():
-        return True
-    j = i + step
-    return s[i] in ".," and 0 <= j < len(s) and s[j].isdigit()
-
-
-def matches_quote(quote: str, source_text: str) -> bool:
-    """Normalized substring match that never lets a number match inside a longer number."""
-    q, s = normalize_text(quote), normalize_text(source_text)
-    if not q:
-        return False
-    i = s.find(q)
-    while i >= 0:
-        end = i + len(q)
-        head_ok = not (q[0].isdigit() and _numeric_edge(s, i - 1, -1))
-        tail_ok = not (q[-1].isdigit() and _numeric_edge(s, end, 1))
-        if head_ok and tail_ok:
-            return True
-        i = s.find(q, i + 1)
-    return False
 
 
 def typed_conflict(data: dict[str, Any] | list[dict[str, Any]] | None) -> str | None:

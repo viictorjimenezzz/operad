@@ -127,7 +127,7 @@ async def repair(
         for path, grad in grads.items():
             node = grad.target_paths[0]
             try:
-                new = await propose(rewriter, params[path], grad, failures=node_views(before, node), anchors=[])
+                new = await propose(rewriter, params[path], grad, failures=node_views(before, node), anchors=[], path=path)
                 diff.append(apply_rewrite(wf, path, new, guard=guard, lock=lock))
             except RewriteRejected:  # non-textual kind, or leaking / over-long proposal
                 continue

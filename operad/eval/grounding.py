@@ -6,20 +6,29 @@ Stdlib-only on purpose so platform code can import it without pulling in the opt
 from __future__ import annotations
 
 import re
+import unicodedata
+from functools import lru_cache
 
 FABRICATED_CITATION = "fabricated_citation"
 QUOTE_MISMATCH = "quote_mismatch"
 GROUNDING_TAGS = frozenset({FABRICATED_CITATION, QUOTE_MISMATCH})
 
-_CHARS = str.maketrans({"“": '"', "”": '"', "„": '"', "‘": "'", "’": "'",
-                        "–": "-", "—": "-", "−": "-", "‐": "-", "‑": "-", "…": "..."})  # fmt: skip
+_CHARS = str.maketrans(
+    {
+        **dict.fromkeys("‘’‚‛′", "'"),
+        **dict.fromkeys("“”„‟″", '"'),
+        **dict.fromkeys("‐‑‒–—―−", "-"),
+        "…": "...",
+    }
+)
 _NUMBER = re.compile(r"\d+(?:,\d{3}(?!\d))*(?:\.\d+)?")
 
 
+@lru_cache(maxsize=4096)
 def _canon(text: str) -> str:
-    # Case/whitespace/quote-char folding; each number becomes "\0<digits>\0" (thousands
+    # NFKC + case/whitespace/quote-char folding; each number becomes "\0<digits>\0" (thousands
     # separators dropped) so substring tests only match whole numbers: "$10" never hits "$100".
-    folded = " ".join(text.translate(_CHARS).casefold().split())
+    folded = " ".join(unicodedata.normalize("NFKC", text).translate(_CHARS).casefold().split())
     return _NUMBER.sub(lambda m: "\0" + m.group().replace(",", "") + "\0", folded)
 
 

@@ -24,10 +24,15 @@ class JudgeInput(BaseModel):
     trace: str = Field(default="", description="One line per node: 'path: truncated output'.")
 
 
+class FieldCritique(BaseModel):
+    field: str = Field(description="Answer field name.")
+    critique: str = Field(description="Critique for this field.")
+
+
 class JudgeOutput(BaseModel):
     score: float = Field(description="0..1, higher is better.")
     critique: str = Field(default="", description="What is wrong and how to fix it.")
-    by_field: dict[str, str] = Field(default_factory=dict, description="Critique per answer field.")
+    by_field: list[FieldCritique] = Field(default_factory=list, description="Critique per answer field.")
     tags: list[str] = Field(default_factory=list, description="Short failure labels.")
 
 
@@ -90,7 +95,7 @@ class RubricJudgeLoss:
             input=_dump(ctx.input),
             predicted=_dump(ctx.predicted),
             expected="" if ctx.expected is None else _dump(ctx.expected),
-            evidence=[f"[{c.marker}] {c.text}" for c in ctx.citations],
+            evidence=[f"[{c.alias}] {c.text}" for c in ctx.citations],
             trace=_trace_summary(ctx.trace),
         )
         out: JudgeOutput = (await self.judge(x)).response
@@ -98,7 +103,8 @@ class RubricJudgeLoss:
         if score >= self.pass_threshold:
             gradient = TextualGradient.null_gradient()
         else:
-            gradient = TextualGradient(message=out.critique, by_field=dict(out.by_field), severity=1.0 - score)
+            by_field = {fc.field: fc.critique for fc in out.by_field}
+            gradient = TextualGradient(message=out.critique, by_field=by_field, severity=1.0 - score)
         return EvalOutcome(score=score, gradient=gradient, tags=list(out.tags))
 
 

@@ -1,9 +1,4 @@
-"""Prompt-level training and optimization package.
-
-Exports resolve lazily: `operad.core.agent` imports `operad.optim.gradmode` at
-load time, so eagerly importing modules that depend on `operad.core.agent` here
-would create an import cycle.
-"""
+"""Prompt-level training and optimization package."""
 
 from __future__ import annotations
 
@@ -27,6 +22,7 @@ _EXPORTS = {
     "RewriteInput": "rewrite",
     "RewriteOutput": "rewrite",
     "RewriteRejected": "rewrite",
+    "TextualGradient": "gradient",
     "apply_rewrite": "rewrite",
     "propose": "rewrite",
     "pullback": "pullback",

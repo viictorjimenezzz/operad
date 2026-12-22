@@ -147,6 +147,13 @@ def upstream(path: str, trace: WorkflowTrace, kinds: Iterable[str]) -> str | Non
     return None
 
 
+def _clip(text: str, limit: int = _CLIP) -> str:
+    if len(text) <= limit:
+        return text
+    half = (limit - 5) // 2
+    return f"{text[:half]} ... {text[-half:]}"
+
+
 def credit_path(path: str, trace: WorkflowTrace) -> str | None:
     """Map a blamed path to the executed node that owns the fix, or None if invalid."""
     first = _first_frames(trace)
@@ -154,7 +161,7 @@ def credit_path(path: str, trace: WorkflowTrace) -> str | None:
     if router is None and path in first and first[path].composite_kind == "router":
         router = path
     if router is not None:
-        path = f"{router}.selector"
+        path = f"{router}.selector" if router else "selector"
     frame = first.get(path)
     if frame is None or frame.node_kind == "composite":
         return None
@@ -241,8 +248,13 @@ def _resolve(path: str | None, trace: WorkflowTrace, tag: str) -> str | None:
 
 
 def _stopped(f: TraceFrame) -> bool:
-    out = f.output_dump or {}
-    return (f.composite_kind == "loop" and out.get("converged") is False) or out.get("stopped_by") in ("guard", "budget")
+    out = f.output_dump if isinstance(f.output_dump, dict) else {}
+    return (
+        getattr(f, "converged", None) is False
+        or (f.composite_kind == "loop" and out.get("converged") is False)
+        or out.get("stopped_by") in ("guard", "budget")
+        or bool(f.error and "BudgetExceeded" in f.error)
+    )
 
 
 def _evidence_lacks(expected: Any, platform: list[TraceFrame]) -> bool:
@@ -262,7 +274,7 @@ def _named_or_last(frames: list[TraceFrame], text: str) -> str | None:
     leaves = [f for f in frames if f.node_kind != "composite"]
     for f in leaves:
         name = f.node_path.rsplit(".", 1)[-1].lower()
-        if re.search(rf"\b{re.escape(name)}\b", text.lower()):
+        if name and re.search(rf"\b{re.escape(name)}\b", text.lower()):
             return f.node_path
     cognitive = [f.node_path for f in leaves if f.node_kind == "cognitive"]
     return cognitive[-1] if cognitive else None
@@ -279,8 +291,8 @@ def _cone(trace: WorkflowTrace) -> list[NodeView]:
                 path=f.node_path,
                 kind=kind,
                 frames=counts[f.node_path],
-                input=as_text(f.input_dump)[:_CLIP],
-                output=as_text(f.output_dump)[:_CLIP],
+                input=_clip(as_text(f.input_dump)),
+                output=_clip(as_text(f.output_dump)),
             )
         )
         views += [

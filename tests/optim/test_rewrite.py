@@ -7,7 +7,7 @@ import pytest
 from operad.eval.seam import Sample
 from operad.optim import LeakageGuard, PinnedLock, RewriteRejected, apply_rewrite, propose
 from operad.optim.rewrite import _violations
-from operad.optim.parameter import TextualGradient
+from operad.optim.gradient import TextualGradient
 from tests.optim.fakes import FakeWorkflow, Out, Param, ScriptedLeaf, Trace
 
 TRAIN = [

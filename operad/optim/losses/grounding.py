@@ -57,7 +57,7 @@ class CitationGroundingLoss:
 
     async def __call__(self, ctx: EvalContext) -> EvalOutcome:
         text = self.text_of(ctx.predicted)
-        sources = {c.marker.strip("[]").upper(): c.text for c in ctx.citations}
+        sources = {c.alias.strip("[]").upper(): c.text for c in ctx.citations}
         refs = [m for g in _BRACKET_RE.findall(text) for m in _split(g)]
         quotes = _QUOTED_RE.findall(text)
         fabricated = list(dict.fromkeys(m for m in refs if m not in sources))

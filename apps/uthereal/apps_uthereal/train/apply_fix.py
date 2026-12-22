@@ -14,7 +14,7 @@ from typing import Any
 from operad import Agent
 from operad.eval.seam import Leaf
 from operad.optim import LeakageGuard, PinnedLock, RewriteAgent, apply_rewrite, propose
-from operad.optim.parameter import Parameter
+from operad.core.parameters import Parameter
 from operad.utils.cassette import cassette_context
 from pydantic import BaseModel, ConfigDict
 from ruamel.yaml import YAML
@@ -204,7 +204,7 @@ class _TargetWorkflow:
             if field in TRAINABLE_FIELDS:
                 yield f"{self._path}.{field}", parameter
 
-    def pinned_rules(self) -> Mapping[str, tuple[str, ...]]:
+    def all_pinned_rules(self) -> Mapping[str, tuple[str, ...]]:
         return {}
 
 

@@ -94,7 +94,7 @@ def test_pullback_is_sparse_and_config_needs_capacity_tag() -> None:
         p: Param(p, k, v)
         for p, k, v in [
             ("planner.task", "task", "t"),
-            ("planner.config", "configuration", None),
+            ("planner.config", "config", None),
             ("answer.rules", "rules", []),
             ("search.top_k", "top_k", 8),
         ]

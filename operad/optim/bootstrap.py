@@ -11,8 +11,9 @@ an example. Path conventions are documented in `operad.optim.blamer`.
 from __future__ import annotations
 
 import json
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
+from functools import cached_property
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict
@@ -29,7 +30,7 @@ class Demo(BaseModel):
     output: dict[str, Any]
     tags: tuple[str, ...] = ()
 
-    @property
+    @cached_property
     def tokens(self) -> int:
         return len(json.dumps({"input": self.input, "output": self.output}, default=str)) // 4
 
@@ -55,6 +56,8 @@ class BootstrapExampleMiner:
                 continue
             for f in trace.frames:
                 if f.node_path != node_path or f.error:
+                    continue
+                if not isinstance(f.input_dump, Mapping) or not isinstance(f.output_dump, Mapping):
                     continue
                 demo = Demo(sample_id=sample.id, input=dict(f.input_dump), output=dict(f.output_dump), tags=sample.tags)
                 key = json.dumps(demo.input, sort_keys=True, default=str)

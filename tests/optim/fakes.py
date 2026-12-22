@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
-from operad.optim.parameter import TextualGradient
+from operad.optim.gradient import TextualGradient
 
 
 @dataclass
@@ -34,7 +34,7 @@ class Trace:
 
 @dataclass
 class Cite:
-    marker: str
+    alias: str
     handle: str
     text: str
 
@@ -86,7 +86,7 @@ class FakeWorkflow:
     def named_parameters(self):
         return iter(self.params.items())
 
-    def pinned_rules(self) -> dict[str, tuple[str, ...]]:
+    def all_pinned_rules(self) -> dict[str, tuple[str, ...]]:
         return self.pinned
 
 

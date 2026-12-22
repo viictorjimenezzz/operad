@@ -9,6 +9,8 @@ from collections.abc import Awaitable, Callable, Iterable
 
 from pydantic import BaseModel, ConfigDict, computed_field
 
+from operad.runtime.context import current_context, run_context
+
 from .grounding import GROUNDING_TAGS
 from .seam import EvalContext, EvalOutcome, Sample, TextualGradient, Workflow
 from .stats import Bootstrap, Verdict, paired_bootstrap, quantile
@@ -67,7 +69,16 @@ async def evaluate(
         async with gate:
             ctx = None
             try:
-                out = await wf(s.input)
+                parent = current_context()
+                if parent is not None:
+                    async with run_context(
+                        budget=parent.budget,
+                        observers=parent.bus.observers,
+                        cassette=parent.cassette,
+                    ):
+                        out = await wf(s.input)
+                else:
+                    out = await wf(s.input)
                 ctx = EvalContext(sample_id=s.id, input=s.input, predicted=out.response, expected=s.expected,
                                   trace=out.trace, citations=tuple(out.citations),
                                   cost_microusd=out.cost_microusd, latency_ms=out.latency_ms)  # fmt: skip

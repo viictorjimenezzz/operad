@@ -7,7 +7,7 @@ Tests for human-feedback loss.
 
 import pytest
 
-from operad.optim.parameter import TextualGradient
+from operad.optim.gradient import TextualGradient
 
 from apps_uthereal.feedback.loss import HumanFeedbackLoss, UnactionableFeedback
 from apps_uthereal.feedback.schema import HumanFeedback

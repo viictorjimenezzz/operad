@@ -9,7 +9,7 @@ from pydantic import BaseModel
 
 from operad.eval.seam import EvalContext, EvalOutcome, Sample
 from operad.optim import Blamer, LeakageGuard
-from operad.optim.parameter import TextualGradient
+from operad.optim.gradient import TextualGradient
 from operad.train import fit, repair
 from operad.train.fit import _top, crossover, non_dominated
 from operad.train.pareto import _objectives

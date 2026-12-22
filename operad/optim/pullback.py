@@ -17,7 +17,7 @@ from collections.abc import Mapping
 
 from operad.eval.seam import Param, WorkflowTrace
 from operad.optim.blamer import BlameVerdict, credit_path
-from operad.optim.parameter import TextualGradient
+from operad.optim.gradient import TextualGradient
 
 CAPACITY_TAGS = frozenset({"capacity", "reasoning_depth"})
 
@@ -45,10 +45,11 @@ def pullback(verdict: BlameVerdict, trace: WorkflowTrace, params: Mapping[str, P
             target_paths=[node],
         )
         for path, p in params.items():
+            owner = path.rpartition(".")[0]
             if (
                 p.requires_grad
-                and path.startswith(node + ".")
-                and (p.kind != "configuration" or verdict.failure_tag in CAPACITY_TAGS)
+                and owner == node
+                and (p.kind != "config" or verdict.failure_tag in CAPACITY_TAGS)
             ):
                 grads[path] = grad
     return grads

@@ -26,10 +26,11 @@ from typing import Any
 from pydantic import BaseModel, Field
 
 from operad.core.agent import Agent
+from operad.core.parameters import ListConstraint, TextConstraint
 from operad.eval.seam import Leaf, Param, Sample, Workflow
 from operad.optim.blamer import STOPWORDS, as_text, numbers
+from operad.optim.gradient import TextualGradient
 from operad.optim.losses.grounding import _strings
-from operad.optim.parameter import ListConstraint, TextConstraint, TextualGradient
 
 RULES_CONSTRAINT = ListConstraint(max_count=8, item=TextConstraint(max_length=160))
 _RULES_HINT = "At most 8 rules, each at most 160 characters; general instructions only."
@@ -95,7 +96,7 @@ class LeakageGuard:
 
 
 def _digest(wf: Workflow) -> str:
-    pinned = {k: list(v) for k, v in sorted(wf.pinned_rules().items())}
+    pinned = {k: list(v) for k, v in sorted(wf.all_pinned_rules().items())}
     return hashlib.sha256(json.dumps(pinned, ensure_ascii=False).encode()).hexdigest()
 
 
@@ -126,14 +127,18 @@ def _violations(param: Param, value: Any, guard: LeakageGuard) -> list[str]:
             for d in value
             if getattr(d, "sample_id", None) not in guard.train_ids
         ]
-    value = list(value) if isinstance(value, tuple) else value
-    out = [v for t in _strings(value) for v in guard.check(t)]
+    out: list[str] = []
+    if param.kind not in ("config", "float", "hyper"):
+        out.extend(v for t in _strings(value) for v in guard.check(t))
+    check_val = tuple(value) if isinstance(value, list) else value
     for c in (param.constraint, RULES_CONSTRAINT if param.kind == "rules" else None):
         if c is None:
             continue
         try:
-            if c.validate(value) != value:
-                out.append(f"exceeds {c.kind} constraint")
+            if hasattr(c, "check"):
+                c.check(check_val)
+            elif c.validate(value) != value:
+                out.append(f"exceeds {getattr(c, 'kind', type(c).__name__)} constraint")
         except ValueError as e:
             out.append(str(e))
     return out
@@ -188,13 +193,20 @@ class RewriteAgent(Agent[RewriteInput, RewriteOutput]):
 
 
 async def propose(
-    rewriter: Leaf, param: Param, gradient: TextualGradient, *, failures: Sequence[Any], anchors: Sequence[Any]
+    rewriter: Leaf,
+    param: Param,
+    gradient: TextualGradient,
+    *,
+    failures: Sequence[Any],
+    anchors: Sequence[Any],
+    path: str | None = None,
 ) -> Any:
     current, is_rules = param.read(), param.kind == "rules"
+    param_path = path or getattr(param, "path", getattr(param, "name", ""))
     if not is_rules and not isinstance(current, str):
-        raise RewriteRejected(f"{param.path}: no textual rewrite for kind {param.kind!r}")
+        raise RewriteRejected(f"{param_path}: no textual rewrite for kind {param.kind!r}")
     x = RewriteInput(
-        parameter=param.path,
+        parameter=param_path,
         kind=param.kind,
         current_value=as_text(current),
         critique=gradient.message,

@@ -7,7 +7,7 @@ Human-feedback loss for leaf-targeted textual gradients.
 
 from dataclasses import dataclass
 
-from operad.optim.parameter import TextualGradient
+from operad.optim.gradient import TextualGradient
 
 from apps_uthereal.feedback.schema import HumanFeedback
 from apps_uthereal.schemas.workflow import ArtemisFinalAnswer

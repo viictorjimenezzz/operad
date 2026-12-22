@@ -17,6 +17,7 @@ from math import inf, isnan
 from collections.abc import Callable, Sequence
 from typing import Any
 
+from operad.core.config import resolve_model
 from operad.eval import EvalContext, Sample, Scorecard
 from operad.eval.seam import Workflow
 from operad.optim.bootstrap import BootstrapExampleMiner
@@ -32,11 +33,14 @@ MAX_QUALITY_DROP, MIN_COST_CUT, DISTILL_FLOOR = 0.010, 0.15, 0.040
 def default_downshift(node: str, config: Any) -> Any | None:
     """One step down `TIER_LATTICE` via `config.model_copy(update={"model": ...})`.
 
-    None at the floor or for a model off the lattice (aliases are not resolved). `s1-decision`
-    is a classification API, so only router selectors (`*.selector`) step into it; inject a
-    node-aware `downshift` for other classifier leaves or for effort/top_k knobs.
+    Resolves engine aliases (e.g. `frontier` -> `gpt-6.1-sol`, `balanced` -> `gpt-6-luna`).
+    `s1-decision` uses `/v1/decisions` (`DecisionAgent`), so generative `Agent` leaves stop at
+    `gpt-6-luna` unless a node-aware `downshift` is injected.
     """
-    model = getattr(config, "model", None)
+    raw = getattr(config, "model", None)
+    if not raw:
+        return None
+    model = resolve_model(raw)
     if model not in TIER_LATTICE[:-1]:
         return None
     nxt = TIER_LATTICE[TIER_LATTICE.index(model) + 1]
@@ -94,15 +98,20 @@ async def compress(
     try:  # exceptions propagate, but the live workflow always ends on `current`
         for _ in range(steps):
             live = {**base, **current.assignment}
-            moves = [(n, downshift(n, live[f"{n}.config"])) for n in _by_cost(ctxs) if f"{n}.config" in params]
+            moves = [
+                (n, downshift(n, live[p]))
+                for n in _by_cost(ctxs)
+                if (p := f"{n}.config" if n else "config") in params
+            ]
             node, cfg = next(((n, c) for n, c in moves if c is not None and n not in blocked), (None, None))
             if node is None or not budget.affords(len(val)):
                 break
-            cand, cand_ctxs = await run({**current.assignment, f"{node}.config": cfg}, val, teacher.scorecard)
+            cfg_path = f"{node}.config" if node else "config"
+            cand, cand_ctxs = await run({**current.assignment, cfg_path: cfg}, val, teacher.scorecard)
             delta, cut, vetoed = gate(cand)
             seen += [cand] if not vetoed else []
             history.append(cand.scorecard.mean)
-            ex = f"{node}.examples"
+            ex = f"{node}.examples" if node else "examples"
             if not vetoed and cut >= MIN_COST_CUT and -DISTILL_FLOOR <= delta < -MAX_QUALITY_DROP and ex in params:
                 if teacher_runs is None and budget.affords(len(train) + len(val)):
                     t, tctx = await run({}, train)

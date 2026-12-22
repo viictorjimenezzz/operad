@@ -16,10 +16,10 @@ from typing import Any, Literal, Protocol, TypeVar, runtime_checkable
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from operad.optim.parameter import TextualGradient
+from operad.optim.gradient import TextualGradient
 
 NodeKind = Literal["cognitive", "platform", "transform", "composite"]
-CompositeKind = Literal["sequential", "parallel", "router", "map", "loop", "pattern"]
+CompositeKind = Literal["sequential", "parallel", "router", "map", "loop", "pattern", "graph"]
 
 In_co = TypeVar("In_co", contravariant=True)
 Out_co = TypeVar("Out_co", covariant=True)
@@ -33,8 +33,8 @@ class TraceFrame(Protocol):
     node_kind: NodeKind
     composite_kind: CompositeKind | None
     iteration_or_item_index: int | None
-    input_dump: Mapping[str, Any]
-    output_dump: Mapping[str, Any]
+    input_dump: Any
+    output_dump: Any
     rendered_prompt: str | None
     tool_calls: Sequence[Mapping[str, Any]]
     minted_citations: Sequence[str]
@@ -59,9 +59,9 @@ class WorkflowTrace(Protocol):
 class Citation(Protocol):
     """`VerifiedCitationBinding` as seen by graders (C3.4)."""
 
-    marker: str  # proposed: compact alias, e.g. "C1"
+    alias: str  # compact alias, e.g. "C1"
     handle: str  # "knowledge-cite-<24hex>"
-    text: str  # proposed: verbatim source text the binding resolves to
+    text: str  # verbatim source text the binding resolves to
 
 
 @runtime_checkable
@@ -94,8 +94,7 @@ class Workflow(Protocol[In_co, Out_co]):
 
     async def __call__(self, x: In_co) -> WorkflowOutput[Out_co]: ...
     def named_parameters(self) -> Iterable[tuple[str, Param]]: ...
-    # proposed: node_path -> immutable pinned_rules, for the SHA-256 lock.
-    def pinned_rules(self) -> Mapping[str, tuple[str, ...]]: ...
+    def all_pinned_rules(self) -> Mapping[str, tuple[str, ...]]: ...
 
 
 class Leaf(Protocol[In_co, Out_co]):
