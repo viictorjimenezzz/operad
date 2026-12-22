@@ -44,7 +44,7 @@ CALC_RULE = ("Compute every number with the `calculate` tool (one expression per
              "amount is negative unless the question asks for its magnitude; ratios and rates keep their natural sign. "
              "Report final values rounded as asked, else percentages and ratios to 2 decimals (wrap the last expression "
              "in round(x, 2)); when the answer is a single value, end with 'Final answer: <value>' copied from the "
-             "last `calculate` result.")  # fmt: skip
+             "last `calculate` result plus its unit (a percentage keeps its % sign).")  # fmt: skip
 ANSWER_RULE = ("Answer every part of the question directly from the evidence that addresses it, even partially: never "
                "write that the documents do not identify, state or specify something any given evidence addresses, and "
                "never hedge between alternatives. Say the documents lack the information only for a part no given "

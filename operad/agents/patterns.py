@@ -391,7 +391,7 @@ class DraftAuditor(Module):
     """$0 grounding audit of a draft against the run's evidence ledger (`ctx.sidecar`).
 
     Errors: fabricated `[C#]`/`[T#]` markers, no citation while evidence exists, quoted spans
-    (>= 20 chars, `...` splits fragments) found verbatim in no cited source. Warnings: typed
+    (>= 20 chars, `...` splits fragments) found verbatim in no cited source (passages or table rows). Warnings: typed
     conflicts (retracted / superseded / amended) on cited bindings.
     """
 
@@ -406,7 +406,8 @@ class DraftAuditor(Module):
         errors = [f"unknown citation {m}: cite only aliases present in the evidence" for m in unknown]
         if not cited and (sc.citations() or sc.tables()):
             errors.append("no [C#]/[T#] citation: cite the evidence behind every claim")
-        sources = [b.text for b in bound or sc.citations()]
+        tables = [t for t in sc.tables() if f"[{t.alias}]" in text] or sc.tables()
+        sources = [b.text for b in bound or sc.citations()] + [" | ".join(map(str, r)) for t in tables for r in t.rows]
         for q in _QUOTE.findall(text):
             frags = [f for f in _ELLIPSIS.split(_MARKER.sub("", q)) if len(f) >= 12]
             if sources and not all(any(matches_quote(f, s) for s in sources) for f in frags):

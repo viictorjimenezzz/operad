@@ -211,6 +211,7 @@ SOURCE = "Either party may terminate this Agreement for convenience upon thirty 
 def _bind(ctx: Any) -> None:
     ctx.sidecar.bind(PIN, {"id": 1}, text=SOURCE)
     ctx.sidecar.bind(PIN, {"id": 2}, text="Old policy.", metadata={"is_retracted": True})
+    ctx.sidecar.add_table(PIN, "SELECT *", [["Preferred regimen for stage II disease", 2021]], ["text", "year"])
 
 
 @pytest.mark.parametrize(("text", "ok", "error", "warning"), [
@@ -219,6 +220,7 @@ def _bind(ctx: Any) -> None:
     ("Terminable on notice.", False, "no [C#]/[T#] citation", None),
     ("Old guidance [C2].", True, None, "[C2] retracted"),
     ('It says "upon ninety days written notice" [C1].', False, "quote not verbatim", None),
+    ('Listed as "Preferred regimen for stage II disease" [T1].', True, None, None),
 ])  # fmt: skip
 async def test_draft_auditor(text, ok, error, warning):
     async with run_context() as ctx:
