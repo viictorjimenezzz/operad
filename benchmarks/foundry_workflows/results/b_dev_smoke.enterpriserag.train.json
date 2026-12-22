@@ -1,0 +1,38 @@
+{
+ "name": "b_dev_smoke",
+ "suite": "enterpriserag",
+ "split": "train",
+ "n": 2,
+ "primary_metric": "fact_score",
+ "primary_mean": 1.0,
+ "per_stratum": {
+  "basic": 1.0,
+  "semantic": 1.0
+ },
+ "secondary": {
+  "abstained": 0.0,
+  "all_facts": 1.0,
+  "cited_recall": 1.0,
+  "fact_coverage": 1.0,
+  "fact_score": 1.0,
+  "false_abstention": 0.0,
+  "judged": 1.0,
+  "primary": 1.0,
+  "zero_extra": 1.0
+ },
+ "citation_grounding_rate": 1.0,
+ "veto_rate": 0.0,
+ "errors": 0,
+ "cost_microusd_mean": 736.0,
+ "cost_microusd_total": 1472,
+ "judge_cost_microusd": 89,
+ "latency_p50_ms": 78310,
+ "latency_p95_ms": 80366,
+ "vs_baseline": null,
+ "wall_s": 81.7,
+ "scores": {
+  "qst_0024": 1.0,
+  "qst_0188": 1.0
+ },
+ "tags": {}
+}
