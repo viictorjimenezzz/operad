@@ -1,46 +1,78 @@
-"""operad: a typed, composable agent library built on top of strands."""
+"""operad: typed, compiled, self-improving cognitive workflows over Uthereal Knowledge."""
 
-from __future__ import annotations
-
-from .core import (
+from operad.agents import DecisionAgent, DecisionBatchScorer
+from operad.core import (
     Agent,
-    AgentDiff,
-    AgentGraph,
-    AgentState,
-    Backend,
-    Change,
     Configuration,
     Example,
+    Fn,
+    Guard,
+    Loop,
+    Map,
+    Module,
     OperadOutput,
-    abuild_agent,
-    build_agent,
+    Parallel,
+    Router,
+    Select,
+    Sequential,
+    Workflow,
+    WorkflowOutput,
 )
-from .agents import Parallel, Sequential
-from .benchmark import Dataset, evaluate
-from .metrics import Metric
-from .runtime.trace import Trace
-from .utils.errors import BuildError, BuildReason
-from . import tracing
+from operad.ir import WorkflowBundle, WorkflowSpec, from_spec, to_spec
+from operad.platform import (
+    ArtifactSidecar,
+    KnowledgeAsk,
+    KnowledgeRead,
+    KnowledgeRetrieve,
+    KnowledgeSearch,
+    KnowledgeTabular,
+    VerifiedCitationBinding,
+    WorkflowRegistry,
+    matches_quote,
+)
+from operad.runtime import WorkflowTrace, run_context
+from operad.tools import Tool, ToolNode, tool
+from operad.utils.cassette import cassette_context
+from operad.utils.errors import BudgetExceeded, BuildError, CassetteMiss
 
 __all__ = [
     "Agent",
-    "AgentDiff",
-    "AgentGraph",
-    "AgentState",
-    "Backend",
+    "ArtifactSidecar",
+    "BudgetExceeded",
     "BuildError",
-    "BuildReason",
-    "Change",
+    "CassetteMiss",
     "Configuration",
-    "Dataset",
+    "DecisionAgent",
+    "DecisionBatchScorer",
     "Example",
-    "Metric",
+    "Fn",
+    "Guard",
+    "KnowledgeAsk",
+    "KnowledgeRead",
+    "KnowledgeRetrieve",
+    "KnowledgeSearch",
+    "KnowledgeTabular",
+    "Loop",
+    "Map",
+    "Module",
     "OperadOutput",
     "Parallel",
+    "Router",
+    "Select",
     "Sequential",
-    "Trace",
-    "abuild_agent",
-    "build_agent",
-    "evaluate",
-    "tracing",
+    "Tool",
+    "ToolNode",
+    "VerifiedCitationBinding",
+    "Workflow",
+    "WorkflowBundle",
+    "WorkflowOutput",
+    "WorkflowRegistry",
+    "WorkflowSpec",
+    "WorkflowTrace",
+    "cassette_context",
+    "from_spec",
+    "matches_quote",
+    "run_context",
+    "to_spec",
+    "tool",
 ]

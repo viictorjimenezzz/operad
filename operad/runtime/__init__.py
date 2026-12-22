@@ -1,20 +1,33 @@
-"""Runtime primitives: concurrency slots, streaming, traces, observers.
+"""Execution runtime: scoped context, trace, effects, slots."""
 
-Names like ``Trace``, ``ChunkEvent``, ``trace_diff`` are reachable via
-their submodules (``operad.runtime.trace``, ``operad.runtime.streaming``,
-``operad.runtime.trace_diff``). They are deliberately not re-exported
-here to keep this package lazy — eager loading pulls in ``core``, which
-would produce a circular import during ``operad.core.agent`` init.
-"""
-
-from __future__ import annotations
-
-from .slots import SlotOccupancy, SlotRegistry, acquire, registry, set_limit
+from operad.runtime.context import (
+    BudgetMeter,
+    ExecutionContext,
+    ObserverBus,
+    current_context,
+    current_frame,
+    node_frame,
+    run_context,
+)
+from operad.runtime.effects import EffectKind, effect
+from operad.runtime.slots import DEFAULT_LIMITS, SLOTS, SlotRegistry
+from operad.runtime.trace import CompositeKind, NodeKind, TraceFrame, WorkflowTrace
 
 __all__ = [
-    "SlotOccupancy",
+    "DEFAULT_LIMITS",
+    "SLOTS",
+    "BudgetMeter",
+    "CompositeKind",
+    "EffectKind",
+    "ExecutionContext",
+    "NodeKind",
+    "ObserverBus",
     "SlotRegistry",
-    "acquire",
-    "registry",
-    "set_limit",
+    "TraceFrame",
+    "WorkflowTrace",
+    "current_context",
+    "current_frame",
+    "effect",
+    "node_frame",
+    "run_context",
 ]

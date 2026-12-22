@@ -1,0 +1,290 @@
+"""`Module[In, Out]`: the universal node (child registry, parameter store, build, invoke, spec)."""
+
+from __future__ import annotations
+
+import time
+from collections.abc import Iterator
+from contextvars import ContextVar
+from fnmatch import fnmatch
+from typing import TYPE_CHECKING, Any, ClassVar, Generic, Self, TypeVar, get_args, get_origin
+
+from pydantic import BaseModel, Field
+
+from operad.core.parameters import Parameter, ParamField, bump_epoch, param_epoch
+from operad.ir.expr import PredicateExpr
+from operad.runtime.context import current_context, node_frame, run_context, trace_sink
+from operad.runtime.trace import CompositeKind, NodeKind, WorkflowTrace
+from operad.utils.errors import BuildError
+from operad.utils.hashing import sha256_hex
+
+if TYPE_CHECKING:
+    from operad.ir.spec import EdgeSpec, NodeSpec, WorkflowSpec
+
+__all__ = ["CompositeKind", "Module", "NodeKind", "OperadOutput", "WorkflowOutput"]
+
+In = TypeVar("In", bound=BaseModel)
+Out = TypeVar("Out")
+
+# Active graph tracer (set by `operad.core.build` while tracing a Workflow.forward).
+TRACER: ContextVar[Any] = ContextVar("operad_tracer", default=None)
+
+
+class WorkflowOutput(BaseModel, Generic[Out]):
+    response: Out
+    run_id: str
+    spec_digest: str
+    hash_content: str
+    latency_ms: float
+    input_tokens: int = 0
+    cached_input_tokens: int = 0
+    output_tokens: int = 0
+    cost_microusd: int = 0
+    citations: list[Any] = Field(default_factory=list)
+    artifacts: dict[str, Any] = Field(default_factory=dict)
+    trace: WorkflowTrace
+
+    @property
+    def output(self) -> Out:
+        return self.response
+
+
+OperadOutput = WorkflowOutput
+
+
+class Module(Generic[In, Out]):
+    input: type[BaseModel]
+    output: type[BaseModel]
+    node_kind: ClassVar[NodeKind] = "transform"
+    composite_kind: ClassVar[CompositeKind | None] = None
+    _param_fields: ClassVar[dict[str, ParamField]] = {}
+    _back_edges: ClassVar[tuple[str, ...]] = ()
+    _predicate: PredicateExpr | None = None
+
+    def __init_subclass__(cls, **kw: Any) -> None:
+        super().__init_subclass__(**kw)
+        inherited = dict(cls._param_fields)
+        for name, v in list(vars(cls).items()):
+            if isinstance(v, ParamField):
+                inherited[name] = v
+            elif name in inherited:  # plain `task = "..."` overriding a declared ParamField
+                f = inherited[name].with_default(v)
+                f.__set_name__(cls, name)
+                setattr(cls, name, f)
+                inherited[name] = f
+        cls._param_fields = inherited
+        for base in getattr(cls, "__orig_bases__", ()):  # `class X(Workflow[Q, A])` -> input/output
+            origin, args = get_origin(base), get_args(base)
+            if isinstance(origin, type) and issubclass(origin, Module) and len(args) == 2:
+                for attr, tp in zip(("input", "output"), args):
+                    if isinstance(tp, type) and issubclass(tp, BaseModel) and attr not in vars(cls):
+                        setattr(cls, attr, tp)
+
+    def __init__(self, **param_overrides: Any) -> None:
+        d = self.__dict__
+        d["_children"] = {}
+        d["_built"] = False
+        d["_spec_cache"] = None
+        unknown = set(param_overrides) - set(self._param_fields)
+        if unknown:
+            raise TypeError(f"{type(self).__name__}: unknown parameters {sorted(unknown)}")
+        d["_params"] = {n: f.make(self, *([param_overrides[n]] if n in param_overrides else [])) for n, f in self._param_fields.items()}
+
+    # -- child registry -------------------------------------------------------------------
+    def __setattr__(self, name: str, value: Any) -> None:
+        children = self.__dict__.get("_children")
+        if children is not None and not name.startswith("_"):
+            if isinstance(value, Module):
+                self.__dict__.pop(name, None)
+                children[name] = value
+                self.__dict__["_built"] = False
+                bump_epoch()
+                return
+            if children.pop(name, None) is not None:
+                self.__dict__["_built"] = False
+        if not name.startswith("_"):
+            bump_epoch()
+        object.__setattr__(self, name, value)
+
+    def __getattr__(self, name: str) -> Any:
+        children = self.__dict__.get("_children")
+        if children is not None and name in children:
+            return children[name]
+        raise AttributeError(f"{type(self).__name__!r} has no attribute {name!r}")
+
+    def named_children(self) -> Iterator[tuple[str, Module]]:
+        yield from self._children.items()
+
+    def named_modules(self, prefix: str = "") -> Iterator[tuple[str, Module]]:
+        yield prefix, self
+        for n, c in self._children.items():
+            yield from c.named_modules(f"{prefix}.{n}" if prefix else n)
+
+    def named_parameters(self, prefix: str = "") -> Iterator[tuple[str, Parameter]]:
+        for path, m in self.named_modules(prefix):
+            for n, p in m._params.items():
+                yield (f"{path}.{n}" if path else n), p
+
+    def parameters(self) -> list[Parameter]:
+        return [p for _, p in self.named_parameters()]
+
+    def mark_trainable(self, *patterns: str) -> Self:
+        return self._set_grad(True, patterns)
+
+    def freeze_parameters(self, *patterns: str) -> Self:
+        return self._set_grad(False, patterns)
+
+    def _set_grad(self, flag: bool, patterns: tuple[str, ...]) -> Self:
+        for path, p in self.named_parameters():
+            if not patterns or any(fnmatch(path, pat) for pat in patterns):
+                p.requires_grad = flag
+        return self
+
+    def _on_param_write(self, name: str) -> None:
+        """Owner hook called by `Parameter.set`."""
+
+    # -- build ------------------------------------------------------------------------------
+    def build(self) -> Self:
+        """Recursive, idempotent zero-token checks; composites trace/verify ports here."""
+        for c in self._children.values():
+            c.build()
+        if not self._built:
+            self._build()
+            self.__dict__["_built"] = True
+        return self
+
+    async def abuild(self) -> Self:
+        return self.build()
+
+    def _build(self) -> None:
+        """Per-class build hook (children are already built)."""
+
+    # -- execution --------------------------------------------------------------------------
+    def __call__(self, x: Any = None, /, **fields: Any) -> Any:
+        tracer = TRACER.get()
+        if tracer is not None:
+            return tracer.call(self, x, fields)
+        return self.invoke(self.input(**fields) if fields else x)
+
+    async def invoke(self, x: Any) -> WorkflowOutput:
+        self.build()
+        if not isinstance(x, self.input):
+            x = self.input.model_validate(x)
+        ctx = current_context()
+        if ctx is None:
+            async with run_context() as ctx:
+                return await self._invoke(ctx, x)
+        return await self._invoke(ctx, x)
+
+    async def _invoke(self, ctx: Any, x: BaseModel) -> WorkflowOutput:
+        t0 = time.perf_counter()
+        with trace_sink() as frames:  # this invoke's own frames, even when sharing a run with others
+            y = await self._run(x, "")
+        digest = self._digest()
+        ctx.trace.spec_digest = digest
+        trace = WorkflowTrace(run_id=ctx.run_id, spec_digest=digest, frames=frames)
+        sidecar = getattr(ctx, "_sidecar", None)
+        return WorkflowOutput(
+            response=y,
+            run_id=ctx.run_id,
+            spec_digest=digest,
+            hash_content=sha256_hex(y.model_dump(mode="json")),
+            latency_ms=(time.perf_counter() - t0) * 1000,
+            input_tokens=trace.input_tokens,
+            cached_input_tokens=trace.cached_input_tokens,
+            output_tokens=trace.output_tokens,
+            cost_microusd=trace.cost_microusd,
+            citations=list(sidecar.citations()) if sidecar is not None else [],
+            trace=trace,
+        )
+
+    async def _run(self, x: Any, path: str, index: int | None = None) -> Any:
+        with node_frame(path, self, x, index=index) as frame:
+            y = await self._forward(x, path)
+            frame.output_dump = y.model_dump(mode="json")
+        return y
+
+    async def _forward(self, x: Any, path: str) -> Any:
+        """Composites override this (they need `path` to address children); leaves use `forward`."""
+        return await self.forward(x)
+
+    async def forward(self, x: Any) -> Any:
+        raise NotImplementedError(f"{type(self).__name__}.forward")
+
+    # -- spec ---------------------------------------------------------------------------------
+    def to_spec(self) -> WorkflowSpec:
+        """Cached per `param_epoch()`; a `not_serializable` failure is cached (and re-raised) too."""
+        epoch, cached = self._spec_cache or (None, None)
+        if epoch != param_epoch():
+            from operad.ir.spec import to_spec
+
+            try:
+                cached = to_spec(self)
+            except BuildError as e:
+                if e.reason != "not_serializable":
+                    raise
+                cached = e
+            self.__dict__["_spec_cache"] = (param_epoch(), cached)
+        if isinstance(cached, BuildError):
+            raise cached.with_traceback(None)
+        return cached  # type: ignore[return-value]
+
+    @property
+    def spec_digest(self) -> str:
+        return self.to_spec().spec_digest
+
+    def _digest(self) -> str:
+        """Spec digest, or "" when the tree holds non-serializable callables (they still run)."""
+        try:
+            return self.spec_digest
+        except BuildError as e:
+            if e.reason != "not_serializable":
+                raise
+            return ""
+
+    def to_mermaid(self) -> str:
+        from operad.ir.views import to_mermaid
+
+        return to_mermaid(self.to_spec())
+
+    def to_io_graph(self) -> dict[str, Any]:
+        from operad.ir.views import to_io_graph
+
+        return to_io_graph(self.to_spec())
+
+    def _spec_attrs(self) -> dict[str, Any]:
+        """JSON constructor state (not params, not children)."""
+        return {}
+
+    def _spec_edges(self, path: str) -> list[EdgeSpec]:
+        return []
+
+    def _load_edges(self, edges: list[EdgeSpec]) -> None:
+        raise BuildError("invalid_spec", f"{type(self).__name__} has no graph edges")
+
+    @classmethod
+    def _from_spec(cls, node: NodeSpec, children: dict[str, Module]) -> Self:
+        m = cls(**node.attrs)
+        for n, c in children.items():
+            setattr(m, n, c)
+        return m
+
+    def __rshift__(self, other: Module) -> Module:
+        from operad.core.operators import Sequential
+
+        return Sequential(self, other)
+
+    # -- optimizer seam (C1): resolved lazily, never imported at module import time ---------
+    async def evaluate(self, *a: Any, **kw: Any) -> Any:
+        from operad.eval import evaluate
+
+        return await evaluate(self, *a, **kw)
+
+    async def repair(self, *a: Any, **kw: Any) -> Any:
+        from operad.train import repair
+
+        return await repair(self, *a, **kw)
+
+    async def fit(self, *a: Any, **kw: Any) -> Any:
+        from operad.train import fit
+
+        return await fit(self, *a, **kw)

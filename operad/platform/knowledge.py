@@ -1,0 +1,485 @@
+"""Knowledge + Harness HTTP client over the loopback bridge (`KNOWLEDGE_QUERY_URL`, `KNOWLEDGE_HARNESS_URL`).
+
+Every call is one `effect` (cassette-replayable; keys carry the pinned publication, never the token) and
+holds a `knowledge` lane slot only while a request is on the wire. Cold publications answer 503 while
+hydrating: retried with 2s -> 5s -> 10s -> 10s... backoff for up to 60s, slot released while sleeping.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import itertools
+import os
+import re
+import time
+import uuid
+from typing import Any, Literal
+
+import httpx
+from pydantic import BaseModel, Field
+
+from operad.core.module import Module
+from operad.core.parameters import hyper
+from operad.platform._http import DEFAULT_TENANT, PLACEHOLDER_TOKEN, Secret, pool
+from operad.platform.sidecar import (
+    ArtifactSidecar,
+    BindTicket,
+    FocusedVerbatimWindow,
+    Pin,
+    VerifiedCitationBinding,
+)
+from operad.runtime.context import current_context, current_frame
+from operad.runtime.effects import effect
+from operad.runtime.slots import SLOTS
+from operad.utils.errors import KnowledgeError
+from operad.utils.hashing import canonical_json, sha256_hex
+
+SearchMode = Literal["hybrid", "lexical", "dense"]
+
+DEFAULT_URL = "http://127.0.0.1:18500"
+TIMEOUT_S = float(os.environ.get("KNOWLEDGE_TIMEOUT_S", "120"))  # live hybrid search under load takes 10-60 s
+POLL_S = 0.5
+COLD_START_DELAYS = (2.0, 5.0, 10.0)  # last delay repeats
+COLD_START_BUDGET_S = 60.0
+_LIMITS = httpx.Limits(max_connections=64, max_keepalive_connections=32, keepalive_expiry=60.0)
+
+
+class KnowledgeObject(BaseModel):
+    """One Knowledge object: `reference` is the citation identity, `content` its verbatim text."""
+
+    reference: dict[str, Any]
+    record_kind: str | None = None
+    content: str = ""
+    title: str = ""  # nearest `ancestor_header` context, when the service supplies one
+    section_path: str | None = None
+    context: str | None = None  # surrounding verbatim rendition (`source_context.renditions[0]`)
+    metadata: dict[str, Any] = Field(default_factory=dict)
+    serialized: dict[str, Any] = Field(default_factory=dict)
+
+    @classmethod
+    def from_wire(cls, obj: dict[str, Any]) -> KnowledgeObject:
+        ser = obj.get("serialized") or {}
+        src = ser.get("source_context") or {}
+        headers = [c["content"] for c in src.get("context") or () if c.get("relation") == "ancestor_header"]
+        return cls(
+            reference=obj["reference"],
+            record_kind=obj.get("record_kind"),
+            content=obj.get("content") or ser.get("content") or "",
+            title=ser.get("title") or (headers[0] if headers else ""),
+            section_path=ser.get("section_path"),
+            context=next(iter(src.get("renditions") or ()), None),
+            metadata=ser.get("metadata") or {},
+            serialized=ser,
+        )
+
+
+class KnowledgeHits(BaseModel):
+    """Objects from search / read-objects / read-source, stamped with the snapshot that produced them."""
+
+    revision: str
+    source_snapshot_sha256: str
+    objects: list[KnowledgeObject]
+    truncated: bool = False
+    warnings: list[Any] = Field(default_factory=list)
+    missing_references: list[dict[str, Any]] = Field(default_factory=list)
+
+    @classmethod
+    def from_wire(cls, data: dict[str, Any]) -> KnowledgeHits:
+        return cls(
+            revision=data["revision"],
+            source_snapshot_sha256=data["source_snapshot_sha256"],
+            objects=[KnowledgeObject.from_wire(o) for o in data.get("objects") or ()],
+            truncated=bool(data.get("truncated")),
+            warnings=data.get("warnings") or [],
+            missing_references=data.get("missing_references") or [],
+        )
+
+
+class TableResult(BaseModel):
+    sql: str
+    columns: list[str]
+    rows: list[list[Any]]
+    truncated: bool = False
+    snapshot_sha256: str | None = None
+
+
+class AskResult(BaseModel):
+    """Harness answer; `resolutions` items: `{marker, status, binding: {handle, revision,
+    source_snapshot_sha256, reference}, source: {title, excerpt}}`."""
+
+    run_id: str
+    text: str
+    resolutions: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class KnowledgeClient:
+    """Construction is offline; pooled transports open on first call."""
+
+    def __init__(self, base_url: str | None = None, *, token: str | None = None, tenant: str | None = None) -> None:
+        self.base_url = (base_url or os.environ.get("KNOWLEDGE_QUERY_URL") or DEFAULT_URL).rstrip("/")
+        self.harness_url = (os.environ.get("KNOWLEDGE_HARNESS_URL") or DEFAULT_URL).rstrip("/")
+        self._token = Secret(token or os.environ.get("KNOWLEDGE_TOKEN") or PLACEHOLDER_TOKEN)
+        self._tenant = tenant or os.environ.get("UTHEREAL_TENANT") or DEFAULT_TENANT
+
+    def __repr__(self) -> str:
+        return f"KnowledgeClient({self.base_url!r})"
+
+    async def head(self, database: str) -> Pin:
+        """Current publication pin; `database_id` is kept as requested (slug or UUID) for sidecar lookup."""
+        data = await self._query("GET", f"/knowledge/databases/{database}/head", database)
+        pub = data["scope"]["publication"]
+        release = pub["release"]
+        return Pin(
+            database_id=database,
+            publication_id=pub["publication_id"],
+            revision=release["revision"],
+            source_snapshot_sha256=release["source_snapshot_sha256"],
+        )
+
+    async def search(
+        self,
+        database: str,
+        query: str,
+        *,
+        mode: SearchMode = "hybrid",
+        limit: int = 8,
+        publication_id: str | None = None,
+        **filters: Any,
+    ) -> KnowledgeHits:
+        body = {"query": query, "mode": mode, "limit": limit, **filters}
+        return KnowledgeHits.from_wire(await self._db_post("/knowledge/search", database, publication_id, body))
+
+    async def read(self, database: str, request: dict[str, Any], *, publication_id: str | None = None) -> dict:
+        """Raw `/knowledge/read` (`request.operation` in object/provenance/relationships/hierarchy/...)."""
+        return await self._db_post("/knowledge/read", database, publication_id, {"request": request})
+
+    async def read_objects(
+        self, database: str, references: list[dict[str, Any]], *, publication_id: str | None = None
+    ) -> KnowledgeHits:
+        body = {"references": references}
+        return KnowledgeHits.from_wire(await self._db_post("/knowledge/read-objects", database, publication_id, body))
+
+    async def read_source(
+        self,
+        database: str,
+        source: dict[str, Any],
+        start_order: int = 0,
+        limit: int = 20,
+        *,
+        publication_id: str | None = None,
+    ) -> KnowledgeHits:
+        body = {"source": source, "start_order": start_order, "limit": limit}
+        return KnowledgeHits.from_wire(await self._db_post("/knowledge/read-source", database, publication_id, body))
+
+    async def tabular_overview(self, database: str) -> dict:
+        """`{tables: [{name, row_count, column_count, grain, description}], snapshot_sha256, ...}`."""
+        return await self._query("GET", "/knowledge/tabular/overview", database, params={"database_id": database})
+
+    async def tabular_schema(self, database: str) -> dict:
+        """`{tables: [{name, columns: [{name, data_type, nullable, description}]}], snapshot_sha256, ...}`."""
+        return await self._query("GET", "/knowledge/tabular/schema", database, params={"database_id": database})
+
+    async def tabular_query(
+        self,
+        database: str,
+        sql: str,
+        *,
+        parameters: tuple[Any, ...] | list[Any] = (),
+        max_rows: int = 200,
+        publication_id: str | None = None,
+    ) -> TableResult:
+        body = {"sql": sql, "parameters": list(parameters), "max_rows": max_rows}
+        data = await self._db_post("/knowledge/tabular/query", database, publication_id, body)
+        return TableResult(
+            sql=data.get("sql", sql),
+            columns=[c["name"] for c in data["columns"]],
+            rows=data["rows"],
+            truncated=bool(data.get("truncated")),
+            snapshot_sha256=data.get("snapshot_sha256"),
+        )
+
+    async def ask(
+        self,
+        database: str,
+        question: str,
+        *,
+        depth: str = "quick",
+        timeout_s: float = 180.0,
+        publication_id: str | None = None,
+    ) -> AskResult:
+        """One grounded Harness turn: session -> run -> poll -> result, recorded as a single effect."""
+        session = {"database_id": database, "tier": depth}
+        if publication_id is not None:
+            session["publication"] = {"database_id": database, "publication_id": publication_id}
+        request = {"session": session, "text": question, "grounded": True}
+
+        async def call() -> dict[str, Any]:
+            base, deadline = self.harness_url, time.monotonic() + timeout_s
+            sid = (await self._send("POST", base, "/harness/sessions", json=session))["session_id"]
+            run_id = uuid.uuid4().hex
+            run = {"run_id": run_id, "session_id": sid, "text": question, "grounded": True}
+            status = (await self._send("POST", base, "/harness/runs", json=run))["status"]
+            while status in ("queued", "running"):
+                if time.monotonic() > deadline:
+                    raise KnowledgeError(504, f"harness run {run_id} still {status} after {timeout_s}s")
+                await asyncio.sleep(POLL_S)
+                status = (await self._send("GET", base, f"/harness/runs/{run_id}"))["status"]
+            if status != "completed":
+                raise KnowledgeError(502, f"harness run {run_id} ended {status}")
+            result = await self._send("GET", base, f"/harness/runs/{run_id}/result")
+            return {"run_id": run_id, "text": result["text"], "resolutions": result["citations"]["resolutions"]}
+
+        key = self._key("/harness/runs", database, publication_id, request)
+        return AskResult.model_validate(await effect("knowledge_ask", request, call, key=key))
+
+    async def _db_post(self, path: str, database: str, publication_id: str | None, body: dict) -> dict:
+        body = {"database_id": database, **({"publication_id": publication_id} if publication_id else {}), **body}
+        return await self._query("POST", path, database, publication_id, json=body)
+
+    async def _query(
+        self,
+        method: str,
+        path: str,
+        database: str,
+        publication_id: str | None = None,
+        *,
+        json: dict | None = None,
+        params: dict | None = None,
+    ) -> dict:
+        request = {"method": method, "path": path, "params": params, "json": json}
+        key = self._key(path, database, publication_id, {"params": params, "json": json})
+
+        async def call() -> dict[str, Any]:
+            return await self._send(method, self.base_url, path, json=json, params=params)
+
+        return await effect("knowledge_query", request, call, key=key)
+
+    @staticmethod
+    def _key(route: str, database: str, publication_id: str | None, material: Any) -> dict[str, Any]:
+        return {
+            "route": route,
+            "database": database,
+            "publication_or_snapshot": publication_id,
+            "input_hash": sha256_hex(material),
+        }
+
+    async def _send(
+        self, method: str, base: str, path: str, *, json: dict | None = None, params: dict | None = None
+    ) -> dict[str, Any]:
+        """One request; 503 retried (slot released before each sleep), other >= 400 -> KnowledgeError."""
+        headers = {"Authorization": f"Bearer {self._token.get()}", "X-Uthereal-Tenant": self._tenant}
+        deadline = time.monotonic() + COLD_START_BUDGET_S
+        delays = itertools.chain(COLD_START_DELAYS, itertools.repeat(COLD_START_DELAYS[-1]))
+        while True:
+            async with SLOTS.acquire("knowledge", base, "knowledge"):
+                try:
+                    resp = await pool(base, _LIMITS).request(
+                        method, path, json=json, params=params, headers=headers, timeout=TIMEOUT_S
+                    )
+                except httpx.TransportError as exc:
+                    raise KnowledgeError(0, f"{type(exc).__name__}: {exc}") from exc
+            if resp.status_code < 400:
+                return resp.json()
+            delay = next(delays)
+            if resp.status_code != 503 or time.monotonic() + delay > deadline:
+                raise KnowledgeError(resp.status_code, resp.text[:500])
+            await asyncio.sleep(delay)
+
+
+# -- platform modules ------------------------------------------------------------------------
+class KnowledgeQuery(BaseModel):
+    query: str
+
+
+class Evidence(BaseModel):
+    """Tier-1 view of one bound object: alias + compact receipt, never the full text."""
+
+    alias: str
+    handle: str
+    title: str
+    receipt: str
+
+
+class EvidenceSet(BaseModel):
+    """`receipts` mirrors `items[i].receipt` as `list[str]` (wires into `DecisionBatchScorer(items=...)`);
+    it is excluded from dumps so prompts carry each receipt once."""
+
+    items: list[Evidence]
+    receipts: list[str] = Field(default_factory=list, exclude=True)
+
+
+class ReadRequest(BaseModel):
+    aliases: list[str]
+    focus: str | None = None
+
+
+class VerbatimSet(BaseModel):
+    windows: list[FocusedVerbatimWindow]
+
+
+class TabularQuery(BaseModel):
+    sql: str
+
+
+class TableOut(BaseModel):
+    alias: str
+    columns: list[str]
+    rows: list[list[str | float | int | None]]
+    truncated: bool
+
+
+class AskQuery(BaseModel):
+    question: str
+
+
+class AskOut(BaseModel):
+    text: str
+    aliases: list[str]
+
+
+_CLIENTS: dict[str, KnowledgeClient] = {}
+_BRACKETS = re.compile(r"\[([^\[\]]+)\]")
+
+
+def knowledge_client(base_url: str | None = None) -> KnowledgeClient:
+    """One process-wide client per base URL (env `KNOWLEDGE_QUERY_URL` by default)."""
+    url = (base_url or os.environ.get("KNOWLEDGE_QUERY_URL") or DEFAULT_URL).rstrip("/")
+    return _CLIENTS.get(url) or _CLIENTS.setdefault(url, KnowledgeClient(url))
+
+
+def _sidecar() -> ArtifactSidecar:
+    return current_context().sidecar  # type: ignore[union-attr]  # nodes always run inside invoke()
+
+
+class _KnowledgeNode(Module):
+    """Platform node over one database: `hyper` knobs only, offline constructor, run-pinned publication.
+
+    Binding subclasses implement `_answer`; their binds wait for the ticket taken at call start.
+    """
+
+    node_kind = "platform"
+
+    def __init__(self, database: str, **hypers: Any) -> None:
+        super().__init__(**hypers)
+        self.database = database
+
+    def _spec_attrs(self) -> dict[str, Any]:
+        return {"database": self.database}
+
+    async def _pin(self, sc: ArtifactSidecar) -> Pin:
+        """Head pin, fetched once per run per database (concurrent first calls share one request)."""
+        db = self.database
+        return sc.pin(db) or sc.set_pin(await sc.coalesce(("head", db), lambda: knowledge_client().head(db)))
+
+    async def forward(self, x: BaseModel) -> BaseModel:
+        sc = _sidecar()
+        ticket = sc.ticket()
+        try:
+            return await self._answer(sc, ticket, x)
+        finally:
+            ticket.release()
+
+    async def _answer(self, sc: ArtifactSidecar, ticket: BindTicket, x: Any) -> BaseModel:
+        raise NotImplementedError
+
+    async def _bind(
+        self, ticket: BindTicket, sc: ArtifactSidecar, pin: Pin, objects: list[KnowledgeObject]
+    ) -> list[VerifiedCitationBinding]:
+        await ticket.turn()
+        bound = [
+            sc.bind(pin, o.reference, text=o.content, title=o.title, section_path=o.section_path, metadata=o.metadata)
+            for o in objects
+        ]
+        frame = current_frame()
+        if frame is not None:
+            frame.minted_citations.extend(b.handle for b in bound)
+        return bound
+
+
+class _SearchNode(_KnowledgeNode):
+    top_k = hyper(8, (4, 8, 16, 32))
+    mode = hyper("hybrid", ("hybrid", "lexical", "dense"))
+
+    async def _search(self, sc: ArtifactSidecar, ticket: BindTicket, query: str) -> list[VerifiedCitationBinding]:
+        pin = await self._pin(sc)
+        hits = await knowledge_client().search(
+            self.database, query, mode=self.mode, limit=self.top_k, publication_id=pin.publication_id
+        )
+        return await self._bind(ticket, sc, pin, hits.objects)
+
+
+class KnowledgeSearch(_SearchNode):
+    """Query -> Tier-1 receipts; every hit's verbatim text is bound in the sidecar, not returned."""
+
+    input, output = KnowledgeQuery, EvidenceSet
+
+    async def _answer(self, sc: ArtifactSidecar, ticket: BindTicket, x: KnowledgeQuery) -> EvidenceSet:
+        items = [Evidence(alias=b.alias, handle=b.handle, title=b.title, receipt=sc.receipt(b.alias))
+                 for b in await self._search(sc, ticket, x.query)]  # fmt: skip
+        return EvidenceSet(items=items, receipts=[e.receipt for e in items])
+
+
+class KnowledgeRetrieve(_SearchNode):
+    """Query -> Tier-2 windows of the top hits in one call (search objects already carry verbatim text)."""
+
+    input, output = KnowledgeQuery, VerbatimSet
+    top_k = 4
+
+    async def _answer(self, sc: ArtifactSidecar, ticket: BindTicket, x: KnowledgeQuery) -> VerbatimSet:
+        return VerbatimSet(windows=[sc.window(b.alias, x.query) for b in await self._search(sc, ticket, x.query)])
+
+
+class KnowledgeRead(_KnowledgeNode):
+    """Approved aliases -> Tier-2 verbatim windows from the sidecar (no network; unknown aliases dropped)."""
+
+    input, output = ReadRequest, VerbatimSet
+
+    async def forward(self, x: ReadRequest) -> VerbatimSet:
+        sc = _sidecar()
+        known = {b.alias for b in sc.citations() if b.database_id == self.database}
+        return VerbatimSet(windows=[sc.window(a, x.focus) for a in dict.fromkeys(x.aliases) if a in known])
+
+
+class KnowledgeTabular(_KnowledgeNode):
+    """SQL over the database's tables -> `T#` alias + rows (registered in the sidecar)."""
+
+    input, output = TabularQuery, TableOut
+    max_rows = hyper(200, (50, 200, 1000))
+
+    async def _answer(self, sc: ArtifactSidecar, ticket: BindTicket, x: TabularQuery) -> TableOut:
+        pin = await self._pin(sc)
+        res = await knowledge_client().tabular_query(self.database, x.sql, max_rows=self.max_rows)
+        await ticket.turn()
+        ref = sc.add_table(pin, res.sql, res.rows, res.columns)
+        return TableOut(alias=ref.alias, columns=res.columns, rows=res.rows, truncated=res.truncated)
+
+
+class KnowledgeAsk(_KnowledgeNode):
+    """Grounded Harness answer; cited objects are hydrated (one batched read) and bound, markers -> `[C#]`."""
+
+    input, output = AskQuery, AskOut
+    depth = hyper("quick", ("quick", "standard"))
+
+    async def _answer(self, sc: ArtifactSidecar, ticket: BindTicket, x: AskQuery) -> AskOut:
+        client = knowledge_client()
+        pin = await self._pin(sc)
+        ans = await client.ask(self.database, x.question, depth=self.depth, publication_id=pin.publication_id)
+        refs = [r["binding"]["reference"] for r in ans.resolutions if r.get("status") == "resolved"]
+        key = ("read-objects", self.database, canonical_json(refs))
+        read = lambda: client.read_objects(self.database, refs, publication_id=pin.publication_id)
+        objects = (await sc.coalesce(key, read)).objects if refs else []
+        by_ref = {canonical_json(o.reference): b for o, b in zip(objects, await self._bind(ticket, sc, pin, objects))}
+        mapping: dict[str, str | None] = {}  # harness marker -> our alias (None: unverified, dropped)
+        for r in ans.resolutions:
+            b = by_ref.get(canonical_json(r["binding"]["reference"])) if r.get("status") == "resolved" else None
+            mapping[r["marker"].strip("[]")] = b.alias if b is not None else None
+
+        def remap(m: re.Match[str]) -> str:
+            parts = [p.strip() for p in m.group(1).split(",")]
+            if not any(p in mapping for p in parts):
+                return m.group(0)
+            kept = [a for a in (mapping.get(p, p) for p in parts) if a]
+            return f"[{', '.join(kept)}]" if kept else ""
+
+        aliases = [a for a in dict.fromkeys(mapping.values()) if a]
+        return AskOut(text=_BRACKETS.sub(remap, ans.text), aliases=aliases)
