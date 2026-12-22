@@ -45,7 +45,6 @@ def add_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) 
     parser.add_argument("--target")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--selfserve-root")
-    parser.add_argument("--lr", type=float, default=1.0)
     parser.set_defaults(func=run)
 
 
@@ -87,7 +86,6 @@ async def run(args: argparse.Namespace) -> int:
             target_path=target_path,
             yaml_root=selfserve_root,
             dry_run=bool(args.dry_run),
-            lr=float(args.lr),
             llm_cassette_path=_llm_cassette_path(run_dir),
         )
 

@@ -34,7 +34,7 @@ apps/uthereal/apps_uthereal/
   schemas/              # vendored DatasetEntry / ArtemisInput / ArtemisFinalAnswer / Retrieval*
   retrieval/client.py   # RetrievalClient protocol + RetrievalError
   feedback/             # Blamer, HumanFeedbackLoss, HumanFeedback schema
-  train/apply_fix.py    # tape().backward() + TextualGradientDescent driver
+  train/apply_fix.py    # blamed leaf -> operad.optim propose/apply_rewrite driver
   tiers.py              # llm_tier -> operad Configuration
   paths.py              # .uthereal-runs/ layout
   errors.py             # LoaderError / RetrievalError / TraceError
@@ -70,7 +70,7 @@ keeps the loop hermetic from the live RAG service.
 | `apps-uthereal show --trace-id ID` | Pretty-print the stored trace and final answer for a run. |
 | `apps-uthereal feedback --trace-id ID [--no-editor]` | Open `$EDITOR` on a structured `feedback.json` template. With `--no-editor`, just create the template (or validate an already-edited one). |
 | `apps-uthereal blame --trace-id ID [--target STEP] [--no-confirm] [--feedback PATH]` | Localize blame to one leaf step. With `--target`, bypass the LLM blamer; otherwise, the Blamer agent decides. |
-| `apps-uthereal fix --trace-id ID [--dry-run] [--target STEP] [--lr 1.0]` | Run targeted backward propagation, rewrite the leaf's `role`/`task`/`rules`, and (unless `--dry-run`) write back to YAML. |
+| `apps-uthereal fix --trace-id ID [--dry-run] [--target STEP]` | Rewrite the leaf's `role`/`task`/`rules`, and (unless `--dry-run`) write back to YAML. |
 | `apps-uthereal verify --trace-id ID [--rag-base-url URL] [--selfserve-root PATH]` | Re-run the same entry against the patched YAMLs and write `verify.json` with a before/after diff. |
 
 ## Run-directory layout

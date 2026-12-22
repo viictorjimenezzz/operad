@@ -7,14 +7,13 @@ Owner: 4-2-apply-fix.
 
 import contextlib
 import difflib
-from collections.abc import Iterable
+from collections.abc import Iterator, Mapping
 from pathlib import Path
 from typing import Any
 
 from operad import Agent
-import operad.optim.backprop
-from operad.optim.backprop.grad import BackpropAgent, ParameterGradAgent
-from operad.optim.optimizers.tgd import TextualGradientDescent
+from operad.eval.seam import Leaf
+from operad.optim import LeakageGuard, PinnedLock, RewriteAgent, apply_rewrite, propose
 from operad.optim.parameter import Parameter
 from operad.utils.cassette import cassette_context
 from pydantic import BaseModel, ConfigDict
@@ -58,20 +57,21 @@ async def apply_fix(
     target_path: str,
     yaml_root: Path,
     dry_run: bool = False,
-    lr: float = 1.0,
     llm_cassette_path: Path | None = None,
-    gradient_agents: tuple[BackpropAgent, ParameterGradAgent] | None = None,
+    rewriter: Leaf | None = None,
 ) -> FixReport:
-    """Run targeted backward propagation, rewrite one leaf, and dump YAML.
+    """Rewrite one leaf's ``role``/``task``/``rules`` from human feedback and dump YAML.
 
-    The caller owns building ``runner`` before calling this function.
+    The caller owns building ``runner`` before calling this function. The
+    feedback's ``target_path`` leaf and critique (already chosen by the blamer)
+    become a textual gradient; ``operad.optim.propose`` / ``apply_rewrite``
+    produce and guard each new value. No train samples exist here, so the
+    ``LeakageGuard`` is empty.
 
     ``llm_cassette_path`` scopes a replay-mode cassette around the runner pass
-    only. The gradient-propagation and rewriter LLM calls run live, since the
-    original cassette only contains the leaf calls.
+    only; the rewriter LLM calls run live.
 
-    ``gradient_agents`` lets callers (mostly tests) inject pre-built propagator
-    / parameter-grad agents instead of constructing live Gemini-backed ones.
+    ``rewriter`` lets callers (mostly tests) inject a pre-built rewrite agent.
     """
 
     if target_path in SPECIAL_TARGETS:
@@ -88,43 +88,35 @@ async def apply_fix(
 
     before_runner_state = _flatten_state(runner.state())
     before_leaf_state = _state_dict(target_leaf)
-    override_snapshot = _snapshot_requires_grad_overrides(runner)
 
     try:
-        parameters = _scope_target_parameters(
-            runner,
-            target_leaf=target_leaf,
-            target_path=target_path,
-        )
-
         runner_cassette = (
             cassette_context(llm_cassette_path, mode="replay")
             if llm_cassette_path is not None
             else contextlib.nullcontext()
         )
-        async with operad.optim.backprop.tape() as taped:
-            with runner_cassette:
-                answer, _trace = await runner.run_with_trace(artemis_input)
+        with runner_cassette:
+            answer, _trace = await runner.run_with_trace(artemis_input)
 
         feedback_for_loss = feedback.model_copy(update={"target_path": target_path})
         _score, grad = await HumanFeedbackLoss().compute(answer, feedback_for_loss)
-        gradient_config = tier_to_config(
-            TIER_THINKING_LOW,
-            overrides={"sampling.max_tokens": 8192},
-        )
-        if gradient_agents is None:
-            propagator = await BackpropAgent(config=gradient_config).abuild()
-            param_grad = await ParameterGradAgent(config=gradient_config).abuild()
-        else:
-            propagator, param_grad = gradient_agents
+        if rewriter is None:
+            rewriter = await RewriteAgent(
+                config=tier_to_config(
+                    TIER_THINKING_LOW,
+                    overrides={"sampling.max_tokens": 8192},
+                )
+            ).abuild()
 
-        await taped.backward(
-            grad,
-            parameters=parameters,
-            propagator_factory=lambda: propagator,
-            parameter_grad_factory=lambda _kind: param_grad,
-        )
-        await TextualGradientDescent(parameters, lr=lr, config=gradient_config).step()
+        workflow = _TargetWorkflow(target_leaf, target_path)
+        guard = LeakageGuard.from_samples([])
+        lock = PinnedLock.capture(workflow)
+        failure = f"{artemis_input.entry.user_message}\n-> {answer.utterance}"
+        for path, parameter in workflow.named_parameters():
+            new_value = await propose(
+                rewriter, parameter, grad, failures=[failure], anchors=[]
+            )
+            apply_rewrite(workflow, path, new_value, guard=guard, lock=lock)
 
         _assert_only_target_changed(
             runner,
@@ -163,7 +155,6 @@ async def apply_fix(
     finally:
         if dry_run:
             _restore_trainable_fields(target_leaf, before_leaf_state)
-        _restore_requires_grad_overrides(override_snapshot)
 
 
 def _assert_only_target_changed(
@@ -201,76 +192,20 @@ def _get_submodule(root: Agent[Any, Any], path: str) -> Agent[Any, Any]:
     return current
 
 
-def _scope_target_parameters(
-    runner: Agent[Any, Any],
-    *,
-    target_leaf: Agent[Any, Any],
-    target_path: str,
-) -> list[Parameter[Any]]:
-    _freeze_all_parameter_overrides(runner)
-    runner.unfreeze_parameters(
-        **{f"{target_path}.{field}": True for field in TRAINABLE_FIELDS}
-    )
+class _TargetWorkflow:
+    """Minimal ``operad.eval.seam.Workflow`` view over one leaf's trainable fields."""
 
-    allowed_paths = {f"{target_path}.{field}" for field in TRAINABLE_FIELDS}
-    unexpected = [
-        path
-        for path, parameter in runner.named_parameters()
-        if parameter.requires_grad and path not in allowed_paths
-    ]
-    assert not unexpected, f"unexpected trainable parameters: {unexpected}"
+    def __init__(self, leaf: Agent[Any, Any], path: str) -> None:
+        self._leaf = leaf
+        self._path = path
 
-    parameters = [
-        parameter
-        for path, parameter in target_leaf.named_parameters(recurse=False)
-        if path in TRAINABLE_FIELDS and parameter.requires_grad
-    ]
-    assert len(parameters) == len(TRAINABLE_FIELDS), (
-        "target leaf did not expose all trainable fields: "
-        f"{[parameter.path for parameter in parameters]}"
-    )
-    return parameters
+    def named_parameters(self) -> Iterator[tuple[str, Parameter[Any]]]:
+        for field, parameter in self._leaf.named_parameters(recurse=False):
+            if field in TRAINABLE_FIELDS:
+                yield f"{self._path}.{field}", parameter
 
-
-def _freeze_all_parameter_overrides(root: Agent[Any, Any]) -> None:
-    for path, _parameter in root.named_parameters():
-        owner, local_path = _parameter_owner(root, path)
-        getattr(owner, "_requires_grad_overrides")[local_path] = False
-
-
-def _parameter_owner(
-    root: Agent[Any, Any],
-    parameter_path: str,
-) -> tuple[Agent[Any, Any], str]:
-    current = root
-    segments = parameter_path.split(".")
-    while segments and isinstance(getattr(current, segments[0], None), Agent):
-        current = getattr(current, segments.pop(0))
-    return current, ".".join(segments)
-
-
-def _snapshot_requires_grad_overrides(
-    root: Agent[Any, Any],
-) -> list[tuple[Agent[Any, Any], dict[str, bool]]]:
-    return [
-        (agent, dict(getattr(agent, "_requires_grad_overrides")))
-        for agent in _iter_agents(root)
-    ]
-
-
-def _restore_requires_grad_overrides(
-    snapshot: Iterable[tuple[Agent[Any, Any], dict[str, bool]]],
-) -> None:
-    for agent, overrides in snapshot:
-        current = getattr(agent, "_requires_grad_overrides")
-        current.clear()
-        current.update(overrides)
-
-
-def _iter_agents(root: Agent[Any, Any]) -> Iterable[Agent[Any, Any]]:
-    yield root
-    for child in getattr(root, "_children", {}).values():
-        yield from _iter_agents(child)
+    def pinned_rules(self) -> Mapping[str, tuple[str, ...]]:
+        return {}
 
 
 def _state_dict(agent: Agent[Any, Any]) -> dict[str, Any]:

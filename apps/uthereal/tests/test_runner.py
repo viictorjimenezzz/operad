@@ -12,7 +12,6 @@ from typing import Any
 
 import pytest
 from operad import Agent
-from operad.optim.backprop import tape
 from operad.runtime.observers.base import registry
 from pydantic import BaseModel
 
@@ -295,20 +294,6 @@ async def test_trace_step_names_match_registry(selfserve_root: Path) -> None:
     _answer, trace = await runner.run_with_trace(_input_from_fixture("rag_needed"))
 
     assert {frame.step_name for frame in trace.frames} <= set(LEAF_STEP_NAMES.values())
-
-
-@pytest.mark.asyncio
-async def test_runner_under_tape_records_entries(selfserve_root: Path) -> None:
-    runner, _retrieval, _leaves = await _built_runner(selfserve_root, route="RAG_NEEDED")
-
-    async with tape() as t:
-        _answer, trace = await runner.run_with_trace(_input_from_fixture("rag_needed"))
-
-    leaf_entries = [entry for entry in t.entries if entry.is_leaf]
-    composite_entries = [entry for entry in t.entries if not entry.is_leaf]
-    assert len(leaf_entries) == len(trace.frames)
-    assert len(composite_entries) == 1
-    assert composite_entries[0].agent_path == runner.name
 
 
 def test_render_each_leaf_input_is_pure_function() -> None:
