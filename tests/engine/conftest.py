@@ -8,6 +8,7 @@ from typing import Any
 
 from operad.core.agent import Agent
 from operad.core.build import coerce
+from operad.ir.spec import allow_imports
 
 
 class FakeLeaf(Agent):
@@ -29,3 +30,5 @@ class FakeLeaf(Agent):
         if self.delay:
             await asyncio.sleep(self.delay)
         return coerce(self.output, self.fn(x))
+
+allow_imports("tests")  # test-local classes round-trip through `from_spec`

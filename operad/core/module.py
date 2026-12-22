@@ -315,18 +315,23 @@ class Module(Generic[In, Out]):
             trainable, total = trainable + on, total + len(n["trainable_params"])
             cells = [n["path"] or "(root)", n["class"], n["composite_kind"] or n["node_kind"], n["model"] or "-"]
             cells += [f"{on}/{len(n['trainable_params'])}", str(len(n["pinned_rules"]))]
-            rows.append(f"| {' | '.join(cells)} |")
+            rows.append("| " + " | ".join(c.replace("|", "\\|") for c in cells) + " |")  # `|` would split a cell
         head = f"**{g['root']}** · {len(rows)} nodes · {trainable}/{total} trainable params · spec_digest `{g['spec_digest'][:12]}`"
         return "\n".join([head, "", "| path | class | kind | model | trainable | pinned |", "|---|---|---|---|---|---|", *rows])
 
     def save(self, path: str | Path, **metadata: Any) -> Path:
-        """Write a zero-pickle `WorkflowBundle` JSON atomically; `metadata` extends operad_version/created_at."""
+        """Write a zero-pickle `WorkflowBundle` JSON atomically; `metadata` extends (never overrides)
+        operad_version/created_at."""
         from datetime import UTC, datetime
-        from importlib.metadata import version
+        from importlib.metadata import PackageNotFoundError, version
 
         from operad.ir.spec import WorkflowBundle
 
-        meta = {"operad_version": version("operad"), "created_at": datetime.now(UTC).isoformat(), **metadata}
+        try:
+            operad_version = version("operad")
+        except PackageNotFoundError:  # running from a source tree without installed metadata
+            operad_version = "unknown"
+        meta = {**metadata, "operad_version": operad_version, "created_at": datetime.now(UTC).isoformat()}
         return WorkflowBundle(spec=self.to_spec(), metadata=meta).save(path)
 
     @staticmethod

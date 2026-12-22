@@ -18,8 +18,9 @@ operad-dashboard --host 127.0.0.1 --port 7860 --data-dir .operad-studio
 | `cli.py` | `operad-dashboard --host --port --data-dir` |
 
 Runs execute in-process (`asyncio.create_task` inside `run_context(observers=[...])`, optionally under
-`cassette_context`). Blame/repair/fit delegate to `operad.train` and answer `501` while it is unavailable.
+`cassette_context`). Blame/repair/fit delegate to `operad.train` (default $2 spend cap, one running job per kind).
 Environment: `OPERAD_DATA_DIR`, `OPERAD_BENCHMARKS_DIR` (default `benchmarks/foundry_workflows`),
-`OPERAD_CASSETTE_DIR` (default `<data-dir>/cassettes`), `GATEWAYS_AI_URL`, `KNOWLEDGE_QUERY_URL`.
+`OPERAD_CASSETTE_DIR` (default `<data-dir>/cassettes`), `GATEWAYS_AI_URL`, `KNOWLEDGE_QUERY_URL`, and
+`OPERAD_TRUSTED_IMPORTS` (comma-separated packages whose classes/functions specs may import; `operad` is always trusted).
 
 Tests (offline): `uv run --no-sync pytest apps/dashboard/tests -q` from the repo root.

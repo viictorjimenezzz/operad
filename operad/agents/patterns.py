@@ -482,16 +482,17 @@ SCREEN_AXES: dict[str, dict[str, Any]] = {
 
 
 DOC_EVIDENCE = 1.0  # summed hit score at which a document's hits are approved together (`approve(docs=...)`)
+PAD_P = 0.3  # min relevance of a document's best hit for it to pad up to `min_docs` (noise never pads)
 
 
-def approve(x: Screened, keep_k: int = 8, docs: Mapping[str, Any] | None = None, min_docs: int = 2) -> ReadRequest:
+def approve(x: Screened, keep_k: int = 8, docs: Mapping[str, Any] | None = None, min_docs: int = 1) -> ReadRequest:
     """$0: relevant aliases, most probable first (<= keep_k; the top 2 when none passes).
 
     With an `authority_or_exception` axis, exceptions rank ahead and a borderline one (p >= 0.3) is kept:
     a proviso or supersession changes the answer even when it reads as tangential.
     With `docs` (alias -> source document), documents rank by their hits' summed score: a document reaching
     `DOC_EVIDENCE` has its hits kept even when none passes alone (receipts are fragments of it); when fewer
-    than `min_docs` documents pass, the best hit of each next-ranked document is added. The kept aliases
+    than `min_docs` documents pass, the best hit of each next-ranked document is added if its p >= `PAD_P`. The kept aliases
     interleave documents best-first, so a reader of the first documents gets the best-supported ones.
     """
 
@@ -522,7 +523,7 @@ def approve(x: Screened, keep_k: int = 8, docs: Mapping[str, Any] | None = None,
     for s in ranked if docs is not None else ():  # pad to `min_docs` documents with their best hit
         if len(have) >= min_docs:
             break
-        if doc(s) not in have:
+        if doc(s) not in have and p(s) >= PAD_P:
             have.add(doc(s))
             pad.add(s.index)
     keep = [s for s in ranked if passes(s) or s.index in pad] or ranked[:2]
@@ -549,7 +550,7 @@ class _ApproveDocuments(_Approve):
     """`_Approve` ranking hits by their source document's summed score (documents from the run's sidecar
     bindings), padded to >= `min_docs` documents; the reader's `max_docs` caps how many are read."""
 
-    min_docs = hyper(2, (1, 2, 3))
+    min_docs = hyper(1, (1, 2, 3))
 
     async def forward(self, x: Screened) -> ReadRequest:
         sc = current_context().sidecar
@@ -559,34 +560,36 @@ class _ApproveDocuments(_Approve):
 
 class Queries(BaseModel):
     lexical: str = Field(description="The question's key terms (names, identifiers, distinctive words) as one query.")
-    conceptual: list[str] = Field(description="1-2 queries for the same need in the documents' likely conceptual "
-                                              "or operational vocabulary (synonyms, formal or procedural terms).")
+    conceptual: str = Field(description="One query for the same need in the documents' likely conceptual or "
+                                        "operational vocabulary (synonyms, formal or procedural terms).")
 
 
 class QueryPlanner(Agent):
-    """Question -> 1 lexical key-terms query + 1-2 conceptual/operational synonym queries (<= MAX_QUERIES)."""
+    """Question -> 1 lexical key-terms query + 1 conceptual/operational synonym query (searched beside the question)."""
 
     input, output = KnowledgeQuery, Queries
     role = "You write search queries for a private document collection."
-    task = ("Write one lexical query of the question's key terms, then 1-2 queries that find the same evidence in "
-            "the documents' likely wording: one per distinct sub-question, or synonym, formal, policy or procedural terms.")
+    task = ("Write one lexical query of the question's key terms, then one query that finds the same evidence in "
+            "the documents' likely wording: synonym, formal, policy or procedural terms.")
     pinned_rules = ("Never answer the question; each query is a short, keyword-rich phrase.",)
     config = Configuration(model="fast")
 
 
-class Expansion(BaseModel):
+class Expansion(Queries):
     query: str
-    lexical: str
-    conceptual: list[str]
 
 
 MAX_QUERIES = 3
 
 
 def fan_out(x: Expansion) -> dict[str, Any]:
-    """$0: the planner's lexical then conceptual queries (deduped, <= MAX_QUERIES); the question when it gave none."""
-    qs = dict.fromkeys(q.strip() for q in [x.lexical, *x.conceptual] if q.strip()) or {x.query: None}
-    return {"items": [{"query": q} for q in list(qs)[:MAX_QUERIES]]}
+    """$0: the question (it carries the dense-retrieval semantics), then the planner's lexical and conceptual
+    queries; deduped case/whitespace-insensitively, <= MAX_QUERIES."""
+    qs: dict[str, str] = {}
+    for q in (x.query, x.lexical, x.conceptual):
+        if q.strip():
+            qs.setdefault(" ".join(q.lower().split()), q.strip())
+    return {"items": [{"query": q} for q in list(qs.values())[:MAX_QUERIES]]}
 
 
 def merge_hits(m: MapOut) -> EvidenceSet:
@@ -599,7 +602,7 @@ class SearchScreenRead(_Pattern):
     """top_k Tier-1 receipts -> one s1-decision screen (relevance [+ authority_or_exception]) -> keep_k focused windows.
 
     `exceptions=True` adds the authority axis (policy/legal/conflict goals). `expand=True` (multi-part/policy goals)
-    searches <= 3 `QueryPlanner` queries (1 lexical + 1-2 conceptual) concurrently and screens the merged hits.
+    searches the question plus 2 `QueryPlanner` queries (lexical + conceptual) concurrently and screens the merged hits.
     `deep=True` (document/policy/procedure goals) reads around the approved hits (`KnowledgeExpand`: one
     source-scoped search per document, bounded windows in reading order) instead of windowing the hits alone
     (`KnowledgeRead`); it reads as many documents as pass the screen, clamped to [`approve.min_docs`, `read.max_docs`].
@@ -660,7 +663,8 @@ class SQLPlanner(Agent):
         "Use only tables and columns listed in <context>; copy filter literals exactly from its enum values.",
         "Filter broadly: by entity name (ILIKE '%...%') and period columns, or by listed enum values; never filter "
         "free-text label or description columns by a phrase (an exact wording that misses returns no rows).",
-        "Select identifying columns plus every value you filter or compute on; never SELECT *; end with LIMIT 25 to 40.",
+        "Select identifying columns plus every value you filter or compute on; never SELECT *; ORDER BY the "
+        "identifying columns; end with LIMIT 25 to 40 (up to LIMIT 200 when filtering only by entity and period).",
     )
 
 

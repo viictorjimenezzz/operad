@@ -1,7 +1,10 @@
 """Zero-pickle JSON IR: `WorkflowSpec` <-> `Module` trees, addressed by SHA-256 `spec_digest`.
 
-Specs are trusted code references, not data: `from_spec` imports every `class_path` (and `Fn`/tool
-import paths), which executes those modules' import-time code. Only load specs you would `import`.
+Specs are code references, not data: `from_spec` imports every `class_path` (and `Fn`/tool import paths),
+which executes those modules' import-time code, so `load` only imports modules under trusted prefixes:
+`operad.`, those passed to `allow_imports`, and the comma-separated `OPERAD_TRUSTED_IMPORTS` env var
+(`Module`/`BaseModel` classes of an already-imported module are also allowed: no new code runs).
+`spec_digest` is an integrity check (content matches the digest), not authentication of its author.
 """
 
 from __future__ import annotations
@@ -9,6 +12,7 @@ from __future__ import annotations
 import functools
 import importlib
 import inspect
+import os
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -25,6 +29,8 @@ if TYPE_CHECKING:
 
 VERSION = "operad.workflow.v1"
 OUTPUT_STEP = "__output__"
+TRUSTED_IMPORTS_ENV = "OPERAD_TRUSTED_IMPORTS"
+_TRUSTED = {"operad"}
 
 
 class TypeSpec(BaseModel):
@@ -96,7 +102,7 @@ def import_path(obj: Any) -> str:
         return f"{import_path(meta['origin'])}[{','.join(import_path(a) for a in meta['args'])}]"
     path = f"{obj.__module__}:{obj.__qualname__}"
     try:
-        found = load(path)
+        found = load(path, check=False)  # the object is already imported: nothing new executes
     except (ImportError, AttributeError):
         found = None
     if found is not obj:
@@ -104,7 +110,19 @@ def import_path(obj: Any) -> str:
     return path
 
 
-def load(path: str) -> Any:
+def allow_imports(*prefixes: str) -> None:
+    """Trust `load`/`from_spec` imports of these packages (e.g. "myproject") for this process."""
+    _TRUSTED.update(p.rstrip(".") for p in prefixes)
+
+
+def _trusted(mod: str) -> bool:
+    env = os.environ.get(TRUSTED_IMPORTS_ENV, "").split(",")
+    return any(f"{mod}.".startswith(f"{p}.") for p in (*_TRUSTED, *(e.strip().rstrip(".") for e in env)) if p)
+
+
+def load(path: str, *, check: bool = True) -> Any:
+    """`module:Qualname` (or generic `origin[arg,...]`) -> object; BuildError("invalid_spec") before importing
+    or resolving anything outside the trusted prefixes (`allow_imports` / OPERAD_TRUSTED_IMPORTS)."""
     head, generic, args = path.partition("[")
     if generic:
         parts, depth, start = [], 0, 0
@@ -113,8 +131,12 @@ def load(path: str) -> Any:
             if ch == "," and not depth:
                 parts.append(args[start:i])
                 start = i + 1
-        return load(head)[tuple(load(a) for a in [*parts, args[start:-1]])]
+        return load(head, check=check)[tuple(load(a, check=check) for a in [*parts, args[start:-1]])]
     mod, _, qual = path.partition(":")
+    if check and not _trusted(mod):
+        raise BuildError(
+            "invalid_spec", f"untrusted import path {path!r}: register its package with allow_imports() or {TRUSTED_IMPORTS_ENV}"
+        )
     obj: Any = importlib.import_module(mod)
     for part in qual.split("."):
         obj = getattr(obj, part)

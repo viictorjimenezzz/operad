@@ -292,10 +292,12 @@ def test_macro_archetypes_build_round_trip_and_approve():
     frags = Screened(query="q", evidence=ev, scores=[scored(0, "irrelevant", 0.45), scored(1, "irrelevant", 0.6),
                                                      scored(2, "relevant", 0.9), scored(3, "irrelevant", 0.3)])  # fmt: skip
     assert approve(frags).aliases == ["C3"] and approve(frags, docs={"C1": "a", "C2": "a", "C3": "b"}).aliases == ["C2", "C3", "C1"]
-    # one passing document: padded to min_docs with the next document's best hit (C4); min_docs=1 reads it alone
+    # one passing document: min_docs=2 pads with the next document's best hit (C4, p >= PAD_P); default reads it alone
     one = {"C1": "a", "C2": "a", "C3": "a", "C4": "b"}
-    assert approve(frags, docs=one).aliases == ["C3", "C4", "C2", "C1"]
-    assert approve(frags, docs=one, min_docs=1).aliases == ["C3", "C2", "C1"]
+    assert approve(frags, docs=one, min_docs=2).aliases == ["C3", "C4", "C2", "C1"]
+    assert approve(frags, docs=one).aliases == ["C3", "C2", "C1"]
+    frags.scores[3] = scored(3, "irrelevant", 0.02)  # a noise document never pads
+    assert approve(frags, docs=one, min_docs=3).aliases == ["C3", "C2", "C1"]
 
 
 def test_search_screen_read_axes_hypers_round_trip():
@@ -315,8 +317,8 @@ async def test_search_screen_read_expand_searches_planned_queries_concurrently(m
     monkeypatch.setenv("KNOWLEDGE_QUERY_URL", URL)
     monkeypatch.setattr(knowledge, "_CLIENTS", {})
 
-    async def plan(self, req):  # blank and duplicate queries drop; <= 3 are searched (lexical first)
-        queries = {"lexical": "q", "conceptual": ["notice period", " ", "q", "termination notice", "extra"]}
+    async def plan(self, req):  # the question is always searched; case/whitespace duplicates drop
+        queries = {"lexical": " Q ", "conceptual": "Notice  period"}
         return LLMResponse(text=json.dumps(queries), model="f")
 
     async def screen(self, x):
@@ -325,7 +327,7 @@ async def test_search_screen_read_expand_searches_planned_queries_concurrently(m
 
     monkeypatch.setattr(Agent, "_generate", plan)
     monkeypatch.setattr(DecisionBatchScorer, "forward", screen)
-    by_query = {"q": hits(0, 1), "notice period": hits(1, 2), "termination notice": hits(3)}
+    by_query = {"q": hits(0, 1), "Notice  period": hits(1, 2, 3)}
     m = SearchScreenRead(DB, expand=True)
     with respx.mock(base_url=URL) as kn:
         kn.get(f"/knowledge/databases/{DB}/head").respond(200, json=HEAD)
@@ -333,11 +335,11 @@ async def test_search_screen_read_expand_searches_planned_queries_concurrently(m
             side_effect=lambda r: respx.MockResponse(200, json=by_query[json.loads(r.content)["query"]])
         )
         out = await m.invoke(KnowledgeQuery(query="q"))
-    assert search.call_count == 3 and [w.alias for w in out.response.windows] == ["C1", "C2", "C3", "C4"]  # merged, deduped
+    assert search.call_count == 2 and [w.alias for w in out.response.windows] == ["C1", "C2", "C3", "C4"]  # merged, deduped
     back = Workflow.from_spec(m.to_spec())
     assert back.expand and back.spec_digest == m.spec_digest and back.search.body.top_k == 16
     assert not SearchScreenRead(DB).expand
     deep = Workflow.from_spec(SearchScreenRead(DB, deep=True).to_spec())
     assert deep.deep and isinstance(deep.read, KnowledgeExpand) and isinstance(SearchScreenRead(DB).read, KnowledgeRead)
-    assert (deep.approve.min_docs, deep.read.max_docs, deep.read.window_chars) == (2, 6, 2400)
+    assert (deep.approve.min_docs, deep.read.max_docs, deep.read.window_chars) == (1, 6, 2400)
     assert not any(p.endswith("min_docs") for p, _ in SearchScreenRead(DB).named_parameters())  # deep-only knob

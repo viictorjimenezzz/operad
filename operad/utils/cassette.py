@@ -23,29 +23,43 @@ _PREFIX = b'{"key":"'  # `canonical_json` sorts keys, so every line `put` writes
 class CassetteSession:
     """Indexes the file once (a line is parsed on its first `get`); `put` appends one line and flushes.
 
-    Later lines win on reload. Lines split on b"\\n" only: raw U+2028/U+0085 inside JSON strings are data.
+    Later lines win on reload; a torn line (crash mid-write) falls back to that key's previous line, else a
+    miss. Lines split on b"\\n" only: raw U+2028/U+0085 inside JSON strings are data.
     """
 
     def __init__(self, path: str | Path, mode: CassetteMode = "record_missing") -> None:
         self.path = Path(path)
         self.mode: CassetteMode = mode
         self._lock = threading.Lock()
-        self._entries: dict[str, dict[str, Any] | bytes] = {}  # bytes: the not-yet-parsed line
+        self._entries: dict[str, dict[str, Any] | list[bytes]] = {}  # list: not-yet-parsed lines, latest last
         self._fh: Any = None
+        self._sep = ""  # "\n" when the file ends mid-line: the next `put` must not extend a torn line
         if self.path.exists():
-            for line in self.path.read_bytes().split(b"\n"):
+            data = self.path.read_bytes()
+            self._sep = "\n" if data and not data.endswith(b"\n") else ""
+            for line in data.split(b"\n"):
                 end = line.find(b'"', 8) if line.startswith(_PREFIX) else -1
                 if end > 0 and b"\\" not in line[8:end]:
-                    self._entries[line[8:end].decode()] = line
+                    self._entries.setdefault(line[8:end].decode(), []).append(line)  # type: ignore[union-attr]
                 elif line.strip():
-                    row = json.loads(line)
-                    self._entries[row["key"]] = row["response"]
+                    try:
+                        self._entries.setdefault(json.loads(line)["key"], []).append(line)  # type: ignore[union-attr]
+                    except ValueError:
+                        continue  # torn line without a readable key
 
     def get(self, key: str) -> dict[str, Any] | None:
-        hit = self._entries.get(key)
-        if isinstance(hit, bytes):
-            hit = self._entries[key] = json.loads(hit)["response"]
-        return hit
+        with self._lock:  # a concurrent `put` of the same key must not be overwritten by the parsed older line
+            hit = self._entries.get(key)
+            if not isinstance(hit, list):
+                return hit
+            for line in reversed(hit):
+                try:
+                    response = self._entries[key] = json.loads(line)["response"]
+                    return response
+                except ValueError:
+                    continue
+            del self._entries[key]
+            return None
 
     def put(self, key: str, kind: str, response: dict[str, Any]) -> None:
         line = canonical_json({"key": key, "kind": kind, "response": response}) + "\n"
@@ -54,8 +68,9 @@ class CassetteSession:
             if self._fh is None:
                 self.path.parent.mkdir(parents=True, exist_ok=True)
                 self._fh = self.path.open("a", encoding="utf-8")
-            self._fh.write(line)
+            self._fh.write(self._sep + line)
             self._fh.flush()
+            self._sep = ""
 
     def close(self) -> None:
         with self._lock:

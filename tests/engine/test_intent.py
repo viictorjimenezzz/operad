@@ -77,13 +77,15 @@ def test_compile_macro_archetypes_verified_round_trip():
         _step("answer", "Agent", [("windows", "screen.windows"), ("table", "hybrid.table")], task="x" * 400,
               outputs=["answer"]),
     )  # fmt: skip
-    wf = compile_plan(plan, {DB: "", FIN: "  table t2_ragbench_financials: company"}, goal="Which policy applies?")
+    tables = {DB: "", FIN: "  table t2_ragbench_financials: company"}
+    wf = compile_plan(plan, tables, goal="Which policy applies?")
     assert isinstance(wf.screen, SearchScreenRead) and isinstance(wf.hybrid, HybridTabularRetrieve)
     assert isinstance(wf.answer, VerifiedSynthesizer) and len(wf.answer.loop.body.writer.task) == TASK_MAX
     assert wf.hybrid.planner.context.startswith("  table t2_ragbench_financials")
     back = from_spec(wf.to_spec())
     assert back.spec_digest == wf.spec_digest and isinstance(back.answer, VerifiedSynthesizer)
-    assert not wf.answer.loop.body.writer.tools and list(wf.screen.screen.axes) == ["relevance"]  # tabular flags
+    assert not wf.answer.loop.body.writer.tools and list(wf.screen.screen.axes) == ["relevance", "authority_or_exception"]
+    assert list(compile_plan(plan, tables, goal="Which regulation applies?").screen.screen.axes) == ["relevance"]  # tabular flags
     assert wf.screen.expand and back.answer.loop.body.writer.config.reasoning_effort == "low"
     with pytest.raises(BuildError, match="has no tables"):
         compile_plan(_plan(_step("t", "HybridTabularRetrieve", [("query", "input.question")], database=DB), output="t"), {DB: ""})

@@ -40,10 +40,11 @@ _PRIMITIVES: dict[str, type] = {"str": str, "int": int, "float": float, "bool": 
 TASK_MAX = 300  # compact goal charters (law 4); longer plan tasks are clipped at compile
 PROCEDURE_MAX = 3  # a task with more numbered/bulleted lines is a procedure, not a goal charter
 CALC_RULE = ("Compute every number with the `calculate` tool (one expression per step, operands copied from the "
-             "evidence, intermediates unrounded); never do arithmetic yourself. A stated decrease, decline or loss is "
-             "negative unless the question asks for its magnitude. Report final values rounded as asked, else "
-             "percentages and ratios to 2 decimals (wrap the last expression in round(x, 2)); end with "
-             "'Final answer: <value>' copied from the last `calculate` result.")  # fmt: skip
+             "evidence, intermediates unrounded); never do arithmetic yourself. A stated decrease, decline or loss in an "
+             "amount is negative unless the question asks for its magnitude; ratios and rates keep their natural sign. "
+             "Report final values rounded as asked, else percentages and ratios to 2 decimals (wrap the last expression "
+             "in round(x, 2)); when the answer is a single value, end with 'Final answer: <value>' copied from the "
+             "last `calculate` result.")  # fmt: skip
 ANSWER_RULE = ("Answer every part of the question directly from the evidence that addresses it, even partially: never "
                "write that the documents do not identify, state or specify something any given evidence addresses, and "
                "never hedge between alternatives. Say the documents lack the information only for a part no given "
@@ -69,6 +70,7 @@ _KEYWORDS = {  # $0 goal/plan heuristics; shared vocabulary is written once abov
     "shallow": (_AMOUNTS, r"clauses?|spans?|verbatim|extract\w*"),
 }  # fmt: skip
 _CALC, _TABULAR, _EXCEPTIONS, _MULTI, _DEEP, _SHALLOW = (re.compile(r"\b(?:" + "|".join(a) + r")\b", re.I) for a in _KEYWORDS.values())
+_AUTHORITY = re.compile(r"\b(?:" + _CONFLICT + r"|polic(?:y|ies))\b", re.I)  # keeps the axis beside tabular rows
 _PROCEDURE = re.compile(r"^\s*(?:\d+[.)]|[-*•]|step\s*\d+)", re.I | re.M)
 
 
@@ -275,14 +277,15 @@ def compile_plan(plan: WorkflowPlanSpec, tables: Mapping[str, str], *, goal: str
 
     The output Agent of a Knowledge-backed plan always compiles to a `VerifiedSynthesizer`; it gets the
     `calculate` tool when `needs_calc`, and `reasoning_effort="low"` (`SYNTHESIS_CONFIG`); `SearchScreenRead`
-    screens policy/legal/conflict goals on an extra `authority_or_exception` axis (relevance only beside a
-    `HybridTabularRetrieve`, whose rows carry the status/policy flags) and, for those and multi-part goals, searches
+    screens policy/legal/conflict goals on an extra `authority_or_exception` axis (beside a `HybridTabularRetrieve`,
+    whose rows carry the status flags, only for policy/conflict wording) and, for those and multi-part goals, searches
     <= 3 planned queries; for document/policy/procedure goals (not span extraction or numeric ones) it reads around
     approved hits (`deep`). Every defect is a `BuildError` whose text is fed back for repair.
     """
     grounded = any(s.archetype in _DATABASE for s in plan.steps)
     calc, policy = needs_calc(plan, goal), bool(_EXCEPTIONS.search(goal))
-    exceptions = policy and not any(s.archetype == "HybridTabularRetrieve" for s in plan.steps)
+    hybrid = any(s.archetype == "HybridTabularRetrieve" for s in plan.steps)
+    exceptions = policy and (not hybrid or bool(_AUTHORITY.search(goal)))
     expand = policy or bool(_MULTI.search(goal))
     deep = bool(_DEEP.search(goal)) and not _SHALLOW.search(goal)
     inputs = [(_ident(f.name, "input"), f.type, f.description) for f in plan.input_fields]

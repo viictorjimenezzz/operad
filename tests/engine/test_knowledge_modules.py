@@ -125,7 +125,7 @@ def element(doc: str, i: int, order: int | None, model: str = knowledge.ELEMENT_
     return {"reference": {"model": model, "identity": ident}, "content": text, "serialized": {"reading_order": order}}
 
 
-async def test_expand_reads_around_approved_hits_per_document(kn):
+async def test_expand_reads_around_approved_hits_per_document(kn, monkeypatch):
     seed = [element("d1", 0, 5), element("d2", 0, 1), element("d3", 0, 1)]
     by_doc = {"d1": [element("d1", 1, 9), element("d1", 0, 5), element("d1", 2, 2)], "d2": [element("d2", 1, 0), element("d2", 0, 1)]}
     record = element("d2", 9, None, model="m.Email", filler=600)  # d2 has FEW_ELEMENTS: a record source, re-read unfiltered
@@ -134,7 +134,7 @@ async def test_expand_reads_around_approved_hits_per_document(kn):
         body = json.loads(request.content)
         if "source" not in body:
             return respx.MockResponse(200, json={**RELEASE, "objects": seed})
-        objects = by_doc[body["source"]["id_datasource"]] + ([] if body.get("model") else [record])
+        objects = by_doc[body["source"]["id_datasource"]] if body.get("model") else [record]  # merged, not replaced
         return respx.MockResponse(200, json={**RELEASE, "objects": objects})
 
     search = kn.post("/knowledge/search").mock(side_effect=answer)
@@ -151,6 +151,11 @@ async def test_expand_reads_around_approved_hits_per_document(kn):
     ]  # fmt: skip
     assert all(w.text == ctx.sidecar.get(w.alias).text[:2400] for w in out.response.windows)  # whole, <= window_chars
     assert len(out.response.windows[5].text) == 2400 < out.response.windows[5].total_chars
+    monkeypatch.setattr(knowledge, "TOTAL_CHARS", 2500)  # the budget spans documents: d1 spends it, d2 gets none
+    async with run_context():
+        await KnowledgeSearch(DB).invoke(KnowledgeQuery(query="q"))
+        capped = (await KnowledgeExpand(DB, max_docs=2).invoke(ReadRequest(aliases=["C1", "C2", "C3"], focus="part"))).response
+    assert sum(len(w.text) for w in capped.windows[:-1]) <= 2500 and [w.text[:2] for w in capped.windows] == ["d1"] * 3 + ["d3"]
 
 
 async def test_ask_hydrates_once_and_remaps_markers(kn, monkeypatch):
@@ -178,7 +183,9 @@ async def test_tabular_registers_table(kn):
     payload = {"sql": "SELECT 1", "columns": [{"name": "x"}], "rows": [[1]], "truncated": False}
     kn.post("/knowledge/tabular/query").respond(200, json=payload)
     out = await KnowledgeTabular(DB, max_rows=50).invoke({"sql": "SELECT 1"})
-    assert out.response.alias == "T1" and out.response.rows == [[1]]
+    assert out.response.alias == "T1" and out.response.rows == [[1]] and not out.response.truncated
+    kn.post("/knowledge/tabular/query").respond(200, json={**payload, "sql": "SELECT x FROM t ORDER BY x LIMIT 1;"})
+    assert (await KnowledgeTabular(DB).invoke({"sql": "..."})).response.truncated  # LIMIT reached: rows may be missing
 
 
 def test_zero_prompt_params_and_spec_round_trip():

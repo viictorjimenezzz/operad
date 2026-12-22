@@ -12,8 +12,11 @@ from pydantic import BaseModel
 
 from operad import Agent, Sequential
 from operad.core.build import coerce
+from operad.ir.spec import allow_imports
 from operad.platform.sidecar import Pin
 from operad.runtime.context import current_context
+
+allow_imports(__name__)  # test-local workflow classes round-trip through the Studio registry
 
 QUOTE = "The notice period is thirty days"
 
