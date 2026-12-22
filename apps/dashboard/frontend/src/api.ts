@@ -178,10 +178,31 @@ export interface RunEvent {
 }
 
 export interface Job {
+  job_id: string;
+  kind: "repair" | "fit";
   status: string;
   events: Json[];
   result: Json;
   error?: string | null;
+}
+
+/** Facts every finished repair/fit job result carries (beside its RepairReport / FitReport fields). */
+export interface JobFacts {
+  pinned_rules: { intact: boolean; before: Record<string, string>; after: Record<string, string> };
+  delta: { metric: "canary" | "val"; before: number | null; after: number | null };
+  grounding_vetoes: number | null;
+  cost_spent_microusd: number;
+  cap_microusd: number;
+}
+
+/** `operad.eval.stats.Bootstrap` (paired bootstrap of a candidate vs a reference). */
+export interface Bootstrap {
+  mean_delta: number;
+  ci_low: number;
+  ci_high: number;
+  p_ge_zero: number;
+  n: number;
+  verdict: string;
 }
 
 export interface KnowledgeDb {
@@ -198,18 +219,43 @@ export interface BenchArm {
   mean_cost_microusd: number | null;
   p50_latency_ms: number | null;
   p95_latency_ms: number | null;
+  secondary: Record<string, number>;
+  errors: number | null;
   source: string;
+}
+
+/** One `fit_quality.<suite>.json` / `pareto_fit.<suite>.json` optimizer run. */
+export interface BenchFit {
+  mode: "quality" | "pareto";
+  steps: number | null;
+  source: string;
+  val_history: number[];
+  vs: Record<string, Bootstrap | null>;
+  live_spend_microusd: number | null;
+  leaks: number | null;
+  chosen?: string | null;
+  diffs?: string[];
 }
 
 export interface BenchSuite {
   suite: string;
   split: string;
   primary_metric: string | null;
+  gate_metric: string | null;
   arms: BenchArm[];
+  fits: BenchFit[];
+}
+
+export interface Gate {
+  gate: number;
+  target: string;
+  status: "pass" | "fail" | "pending";
+  checks: { label: string; value: Json; ok: boolean | null }[];
 }
 
 export interface Benchmarks {
   suites: BenchSuite[];
+  gates: Gate[];
   errors?: { file: string; error: string }[];
 }
 
@@ -301,6 +347,7 @@ export const api = {
 };
 
 export const runEventsUrl = (id: string) => `/api/runs/${q(id)}/events`;
+export const jobEventsUrl = (id: string) => `/api/jobs/${q(id)}/events`;
 
 /** Read a key from an untyped JSON object (job results, blame verdicts, scorecards). */
 export const pick = (o: Json | undefined, ...keys: string[]): Json | undefined => {

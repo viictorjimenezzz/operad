@@ -9,8 +9,6 @@ from __future__ import annotations
 import functools
 import importlib
 import inspect
-import os
-import uuid
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -19,6 +17,7 @@ from pydantic import BaseModel, Field
 from operad.ir.expr import FieldMap, PredicateExpr, RefExpr
 from operad.runtime.trace import CompositeKind, NodeKind
 from operad.utils.errors import BuildError
+from operad.utils.files import atomic_write
 from operad.utils.hashing import sha256_hex
 
 if TYPE_CHECKING:
@@ -79,12 +78,8 @@ class WorkflowBundle(BaseModel):
     metadata: dict[str, Any] = Field(default_factory=dict)
 
     def save(self, path: str | Path) -> Path:
-        """Atomic (temp file + `os.replace`): readers never see a partial bundle."""
-        path = Path(path)
-        tmp = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
-        tmp.write_text(self.model_dump_json(indent=2), encoding="utf-8")
-        os.replace(tmp, path)
-        return path
+        """Atomic: readers never see a partial bundle."""
+        return atomic_write(path, self.model_dump_json(indent=2))
 
     @classmethod
     def load(cls, path: str | Path) -> WorkflowBundle:

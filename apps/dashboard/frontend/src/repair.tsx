@@ -1,8 +1,18 @@
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Loader2, TrendingUp } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { type BlameVerdict, type FitBody, type Json, type RepairBody, TERMINAL, api, pick } from "./api";
+import {
+  type BlameVerdict,
+  type FitBody,
+  type JobFacts,
+  type Json,
+  type RepairBody,
+  TERMINAL,
+  api,
+  jobEventsUrl,
+  pick,
+} from "./api";
 import {
   Button,
   Card,
@@ -10,6 +20,7 @@ import {
   ErrorBox,
   JsonView,
   Pill,
+  Stat,
   StatusPill,
   cx,
   fmtMs,
@@ -21,13 +32,38 @@ import {
 export const field =
   "w-full rounded border border-border-strong bg-bg px-2 py-1.5 text-xs outline-none focus:border-accent";
 
-export const jobQuery = (jobId: string | undefined) => ({
-  queryKey: ["job", jobId],
-  queryFn: () => api.job(jobId ?? ""),
-  enabled: !!jobId,
-  refetchInterval: (q: { state: { data?: { status: string } | undefined; error: unknown } }) =>
-    q.state.error || (q.state.data && TERMINAL.has(q.state.data.status)) ? false : 1500,
-});
+/** A repair/fit job: fetched once, then followed over SSE (`/api/jobs/:id/events`) until `job_end` refetches it. */
+export function useJob(jobId: string | undefined) {
+  const qc = useQueryClient();
+  const q = useQuery({
+    queryKey: ["job", jobId],
+    queryFn: () => api.job(jobId ?? ""),
+    enabled: !!jobId,
+    retry: false,
+  });
+  const [live, setLive] = useState<Json[]>([]);
+  const running = q.data?.status === "running";
+  useEffect(() => {
+    if (!jobId || !running) return;
+    const es = new EventSource(jobEventsUrl(jobId));
+    let seen: Json[] = [];
+    es.onopen = () => {
+      seen = []; // every (re)connect replays the job's log from the start
+    };
+    const on = (ev: MessageEvent<string>) => {
+      seen = [...seen, JSON.parse(ev.data) as Json];
+      setLive(seen);
+    };
+    es.addEventListener("node_end", on);
+    es.addEventListener("optim", on);
+    es.addEventListener("job_end", () => {
+      es.close();
+      qc.invalidateQueries({ queryKey: ["job", jobId] });
+    });
+    return () => es.close();
+  }, [jobId, running, qc]);
+  return { q, events: running ? live : (q.data?.events ?? []) };
+}
 
 /** Budget cap field: "" omits it; anything but whole µUSD is also omitted, but flagged by `capHint`. */
 const WHOLE = /^\d+$/;
@@ -36,19 +72,39 @@ export const capBody = (cap: string): { max_cost_microusd?: number } =>
 export const capHint = (cap: string) =>
   cap.trim() && !WHOLE.test(cap.trim()) ? "Budget cap ignored: enter a whole number of µUSD." : null;
 
-/** Polled job event log (`{event, node_class, status, latency_ms, cost_microusd}` per evaluated invocation). */
+/** What an `optim` progress event is about (stage, edited paths, scores). */
+const about = (e: Json) => {
+  const paths = pick(e, "paths");
+  const parts = [
+    pick(e, "node_class", "stage", "node"),
+    pick(e, "path"),
+    Array.isArray(paths) && paths.join(", "),
+  ];
+  const m = num(pick(e, "mean", "canary_mean"));
+  const d = num(pick(e, "delta"));
+  return [
+    ...parts.filter((x) => typeof x === "string" && x),
+    m != null && `mean ${m.toFixed(3)}`,
+    d != null && `Δ ${d.toFixed(3)}`,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+};
+
+/** Live job event log: `node_end` per evaluated invocation, `optim` per optimizer step (blame, candidate, ...). */
 export function JobEvents({ events }: { events: Json[] }) {
   if (!events.length) return <div className="text-xs text-muted">No events yet.</div>;
   return (
     <div className="max-h-64 space-y-px overflow-auto font-mono text-[11px]" data-testid="job-events">
       {events.slice(-200).map((e, i) => {
         const st = pick(e, "status");
+        const t = String(pick(e, "type", "event") ?? "event");
         return (
           <div key={i} className="flex gap-2">
-            <span className="text-muted-2">{String(pick(e, "event", "type") ?? "event")}</span>
-            <span className="min-w-0 flex-1 truncate">
-              {String(pick(e, "node_class", "node_path") ?? "")}
+            <span className={t === "rejected" ? "text-warn" : t === "promoted" ? "text-ok" : "text-muted-2"}>
+              {t}
             </span>
+            <span className="min-w-0 flex-1 truncate">{about(e)}</span>
             <span className={st === "error" ? "text-err" : "text-muted"}>{String(st ?? "")}</span>
             <span className="text-muted">{fmtMs(num(pick(e, "latency_ms")))}</span>
             <span className="text-muted">{fmtUsd(num(pick(e, "cost_microusd")))}</span>
@@ -59,6 +115,71 @@ export function JobEvents({ events }: { events: Json[] }) {
   );
 }
 const num = (v: Json | undefined) => (typeof v === "number" ? v : null);
+
+/** Live counters over the job's events: evaluations, spend so far, optimizer candidates / rejections. */
+export function JobProgress({ events, cap }: { events: Json[]; cap?: number | null }) {
+  const n = (t: string) => events.filter((e) => pick(e, "type") === t).length;
+  const evals = events.filter((e) => pick(e, "event") === "node_end");
+  const spent = evals.reduce<number>((a, e) => a + (num(pick(e, "cost_microusd")) ?? 0), 0);
+  return (
+    <div className="grid grid-cols-4 gap-2" data-testid="job-progress">
+      <Stat label="evaluations" value={evals.length} />
+      <Stat label="spent" value={fmtUsd(spent)} sub={cap ? `cap ${fmtUsd(cap)}` : undefined} />
+      <Stat label="candidates" value={n("candidate")} sub={`${n("promoted")} promoted`} />
+      <Stat label="rejected" value={n("rejected")} />
+    </div>
+  );
+}
+
+const signed = (v: number) => `${v >= 0 ? "+" : ""}${v.toFixed(3)}`;
+
+/** Verify facts of a finished job: pinned_rules SHA-256 integrity, before → after mean, vetoes, spend, diffs. */
+export function JobFactsView({ result, diffKey }: { result: Json; diffKey: "diff" | "diffs" }) {
+  const f = result as unknown as Partial<JobFacts>;
+  const rewrites = pick(result, diffKey);
+  const pins = f.pinned_rules;
+  const nodes = Object.keys(pins?.before ?? {});
+  const d = f.delta;
+  return (
+    <div className="space-y-2" data-testid="job-facts">
+      <div className="flex flex-wrap gap-1">
+        {pins && (
+          <Pill
+            tone={pins.intact ? "ok" : "err"}
+            title={nodes
+              .map((p) => `${p || "(root)"}: ${short(pins.before[p], 12)} → ${short(pins.after[p], 12)}`)
+              .join("\n")}
+          >
+            <span data-testid="pinned-badge">
+              🔒 pinned_rules {pins.intact ? "SHA-256 intact" : "CHANGED"} · {nodes.length} node(s)
+            </span>
+          </Pill>
+        )}
+        {d && d.before != null && d.after != null && (
+          <Pill tone={d.after >= d.before ? "ok" : "err"}>
+            {d.metric} {d.before.toFixed(3)} → {d.after.toFixed(3)} ({signed(d.after - d.before)})
+          </Pill>
+        )}
+        {f.grounding_vetoes != null && (
+          <Pill tone={f.grounding_vetoes ? "err" : "ok"}>{f.grounding_vetoes} grounding veto(es)</Pill>
+        )}
+        {f.cost_spent_microusd != null && (
+          <Pill tone="accent">
+            spent {fmtUsd(f.cost_spent_microusd)} / {fmtUsd(f.cap_microusd)}
+          </Pill>
+        )}
+      </div>
+      {(Array.isArray(rewrites) ? rewrites : []).map((r, i) => (
+        <RewriteDiff
+          key={i}
+          path={String(pick(r, "path") ?? "")}
+          old={pick(r, "old") ?? null}
+          next={pick(r, "new") ?? null}
+        />
+      ))}
+    </div>
+  );
+}
 
 /** Multi-picker over stored runs; each run can be assigned to one of `slots` (e.g. train / val). */
 export function RunPicker<S extends string>({
@@ -125,7 +246,9 @@ function RewriteDiff({ path, old, next }: { path: string; old: Json; next: Json 
   const sb = new Set(b);
   return (
     <div data-testid="repair-diff">
-      <div className="mb-1 font-mono text-[11px] text-accent">{path}</div>
+      <div className="mb-1 font-mono text-[11px]">
+        <span className="text-accent">{path}</span> <span className="text-muted">old → new</span>
+      </div>
       <pre className="max-h-72 overflow-auto rounded border border-border bg-bg p-2 font-mono text-[11px] leading-snug">
         {a
           .filter((l) => !sb.has(l))
@@ -182,7 +305,6 @@ function Verdict({ v }: { v: BlameVerdict }) {
 function RepairResult({ result }: { result: Json }) {
   const diff = pick(result, "diff");
   const rewrites = Array.isArray(diff) ? diff : [];
-  const mean = pick(pick(result, "canary", "canary_scorecard"), "mean");
   const digest = pick(result, "digest");
   const io = (k: string) => pick(pick(result, k), "predicted");
   return (
@@ -192,21 +314,13 @@ function RepairResult({ result }: { result: Json }) {
         <Pill tone={rewrites.length ? "ok" : "neutral"}>
           {rewrites.length ? `${rewrites.length} rewrite(s) promoted` : "no patch promoted"}
         </Pill>
-        {typeof mean === "number" && <Pill tone="accent">canary mean {mean.toFixed(3)}</Pill>}
         {typeof digest === "string" && (
           <Link to={`/workflows/${digest}`} className="font-mono text-[11px] text-accent hover:underline">
             patched @repair {short(digest, 12)}
           </Link>
         )}
       </div>
-      {rewrites.map((r, i) => (
-        <RewriteDiff
-          key={i}
-          path={String(pick(r, "path") ?? "")}
-          old={pick(r, "old") ?? null}
-          next={pick(r, "new") ?? null}
-        />
-      ))}
+      <JobFactsView result={result} diffKey="diff" />
       {io("after") !== undefined && (
         <div className="grid grid-cols-2 gap-2">
           <JsonView value={io("before") ?? null} className="max-h-40" />
@@ -240,13 +354,12 @@ export function RepairDrawer({
   };
   const blame = useMutation({ mutationFn: () => api.blame(runId, body()) });
   const repair = useMutation({ mutationFn: () => api.repair(runId, body()) });
-  const job = useQuery(jobQuery(repair.data?.job_id));
+  const { q: job, events } = useJob(repair.data?.job_id);
 
   const v = blame.data;
   const reportBlame = pick(job.data?.result, "blame") as BlameVerdict | undefined;
   const targets = (reportBlame ?? v)?.target_paths;
   useEffect(() => onBlamed(targets ?? []), [targets, onBlamed]);
-  const events = job.data?.events ?? [];
   const abstained = v !== undefined && v.kind !== "node";
 
   return (
@@ -324,6 +437,7 @@ export function RepairDrawer({
               <StatusPill status={job.data?.status} />{" "}
               <span className="text-muted">{events.length} events</span>
             </div>
+            <JobProgress events={events} />
             <JobEvents events={events} />
           </div>
         )}

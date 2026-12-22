@@ -2,20 +2,12 @@
 
 from __future__ import annotations
 
-import os
 import re
-import uuid
 from pathlib import Path
 
 from operad.core.module import Module
 from operad.ir.spec import WorkflowBundle, WorkflowSpec, from_spec
-
-
-def _atomic_write(path: Path, text: str) -> None:
-    tmp = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
-    tmp.write_text(text, encoding="utf-8")
-    os.replace(tmp, path)
-
+from operad.utils.files import atomic_write
 
 _NAME = re.compile(r"[\w.-]+")
 _DIGEST = re.compile(r"[0-9a-f]{64}")
@@ -47,13 +39,13 @@ class WorkflowRegistry:
         folder.mkdir(parents=True, exist_ok=True)
         bundle = folder / f"{spec.spec_digest}.json"
         if not bundle.exists():
-            _atomic_write(bundle, WorkflowBundle(spec=spec).model_dump_json(indent=2))
-        _atomic_write(folder / f"@{_check('alias', alias)}", spec.spec_digest)
+            atomic_write(bundle, WorkflowBundle(spec=spec).model_dump_json(indent=2))
+        atomic_write(folder / f"@{_check('alias', alias)}", spec.spec_digest)
         return spec.spec_digest
 
     def promote(self, name: str, digest_or_alias: str = "draft", to: str = "stable") -> str:
         digest = self.resolve(name, digest_or_alias)
-        _atomic_write(self.root / name / f"@{_check('alias', to)}", digest)
+        atomic_write(self.root / name / f"@{_check('alias', to)}", digest)
         return digest
 
     def resolve(self, name: str, ref: str) -> str:

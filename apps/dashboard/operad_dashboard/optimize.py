@@ -7,6 +7,9 @@ runs under a hard spend cap (`max_cost_microusd`, else `DEFAULT_CAP`).
 
 from __future__ import annotations
 
+import inspect
+import statistics
+from collections import defaultdict
 from collections.abc import AsyncIterator, Callable, Iterable, Mapping
 from contextlib import asynccontextmanager
 from typing import Any, Literal
@@ -23,6 +26,8 @@ from operad.optim.rewrite import LeakageGuard, RewriteAgent
 from operad.platform.sidecar import VerifiedCitationBinding
 from operad.runtime.context import run_context
 from operad.train import fit, repair
+from operad.train.repair import grounding_vetoes
+from operad.utils.hashing import sha256_hex
 from operad_dashboard.store import jsonable
 
 EXPECTED_RUBRIC = "Score 1.0 only when the answer agrees with the expected answer; penalize unsupported claims."
@@ -64,13 +69,16 @@ class StudioCriterion:
     name, veto = "studio", True
 
     def __init__(self, critique: str | None) -> None:
+        self.seen: defaultdict[str, list[float]] = defaultdict(list)  # sample id -> scores, in call order
         grounding, judge = CitationGroundingLoss(), llm(RubricJudge)
         judged = lambda rubric: CompositeCriterion([grounding, RubricJudgeLoss(judge, rubric)])  # noqa: E731
         self.labeled = judged(" ".join(filter(None, (critique, EXPECTED_RUBRIC))))
         self.unlabeled = judged(critique) if critique else grounding
 
     async def __call__(self, ctx: EvalContext) -> EvalOutcome:
-        return await (self.unlabeled if ctx.expected is None else self.labeled)(ctx)
+        out = await (self.unlabeled if ctx.expected is None else self.labeled)(ctx)
+        self.seen[ctx.sample_id].append(0.0 if out.veto else out.score)
+        return out
 
 
 def sample(run_id: str, out: WorkflowOutput, expected: Any = None) -> Sample:
@@ -115,6 +123,26 @@ def _diff(diff: list[Any]) -> list[dict[str, Any]]:
     return [{"path": d.path, "old": d.old, "new": d.new} for d in diff]
 
 
+def _pins(wf: Module) -> dict[str, str]:
+    """node path -> SHA-256 of its `pinned_rules` (as `to_io_graph` badges them)."""
+    return {n.path: sha256_hex(list(n.pinned_rules)) for n in wf.to_spec().nodes if n.pinned_rules}
+
+
+def _verify(pins: dict[str, str], wf: Module, metric: str, before: Any, sc: Scorecard | None, ctx: Any, body: Any) -> dict[str, Any]:
+    """Drawer facts shared by repair and fit: pinned-rules integrity, before/after mean, vetoes, spend."""
+    after = _pins(wf)
+    return {
+        "pinned_rules": {"intact": after == pins, "before": pins, "after": after},
+        "delta": {"metric": metric, "before": before, "after": sc and sc.mean},
+        "grounding_vetoes": sc and grounding_vetoes(sc), "cost_spent_microusd": ctx.budget.spent_microusd, "cap_microusd": _cap(body),
+    }  # fmt: skip
+
+
+def _hooks(fn: Callable[..., Any], emit: Emit) -> dict[str, Any]:
+    """Live optimizer progress (`on_event`, `{"type": ...}` dicts) when the installed `operad.train` offers it."""
+    return {"on_event": lambda ev: emit({"event": "optim", **ev})} if "on_event" in inspect.signature(fn).parameters else {}
+
+
 async def blame(s: Sample, out: WorkflowOutput, body: RepairBody) -> dict[str, Any]:
     ctx = context(s, out)
     outcome = await StudioCriterion(body.critique)(ctx)
@@ -126,29 +154,34 @@ def _cap(body: RepairBody | FitBody) -> int:
 
 
 @asynccontextmanager
-async def _job(wf: Module, body: RepairBody | FitBody, emit: Emit) -> AsyncIterator[tuple[Blamer, Any]]:
-    """Unfreeze `body.trainable`, open a spend-capped, event-streaming run; yields (blamer, rewriter)."""
+async def _job(wf: Module, body: RepairBody | FitBody, emit: Emit) -> AsyncIterator[tuple[Blamer, Any, Any]]:
+    """Unfreeze `body.trainable`, open a spend-capped, event-streaming run; yields (blamer, rewriter, run ctx)."""
     if body.trainable:
         wf.mark_trainable(*body.trainable)
-    async with run_context(max_cost_microusd=_cap(body), observers=[_observe(emit)]):
-        yield Blamer(llm=llm(BlamerAgent)), llm(RewriteAgent)
+    async with run_context(max_cost_microusd=_cap(body), observers=[_observe(emit)]) as ctx:
+        yield Blamer(llm=llm(BlamerAgent)), llm(RewriteAgent), ctx
 
 
 async def repair_job(wf: Module, s: Sample, canary: list[Sample], body: RepairBody, emit: Emit, publish: Publish) -> Any:
-    async with _job(wf, body, emit) as (blamer, rewriter):
-        r = await repair(wf, s, criterion=StudioCriterion(body.critique), blamer=blamer, rewriter=rewriter,
-                         guard=LeakageGuard.from_samples([s, *canary]), canary=canary, critique=body.critique)  # fmt: skip
+    pins, crit = _pins(wf), StudioCriterion(body.critique)
+    async with _job(wf, body, emit) as (blamer, rewriter, ctx):
+        r = await repair(wf, s, criterion=crit, blamer=blamer, rewriter=rewriter, guard=LeakageGuard.from_samples([s, *canary]),
+                         canary=canary, critique=body.critique, **_hooks(repair, emit))  # fmt: skip
+    first = [crit.seen[c.id][0] for c in canary if crit.seen.get(c.id)]  # the pre-patch canary pass scores first
     return jsonable({
         "blame": r.blame, "abstained": r.abstained, "diff": _diff(r.diff), "digest": publish(r.patched_workflow) if r.diff else None,
         "before": _ctx(r.before_out), "after": _ctx(r.after_out), "canary": _card(r.canary_scorecard),
+        **_verify(pins, r.patched_workflow, "canary", statistics.fmean(first) if first else None, r.canary_scorecard, ctx, body),
     })  # fmt: skip
 
 
 async def fit_job(wf: Module, train: list[Sample], val: list[Sample], body: FitBody, emit: Emit, publish: Publish) -> Any:
-    async with _job(wf, body, emit) as (blamer, rewriter):
+    pins = _pins(wf)
+    async with _job(wf, body, emit) as (blamer, rewriter, ctx):
         r = await fit(wf, train, val, StudioCriterion(body.critique), mode=body.mode, steps=body.steps,
-                      blamer=blamer, rewriter=rewriter, max_cost_microusd=_cap(body))  # fmt: skip
+                      blamer=blamer, rewriter=rewriter, max_cost_microusd=_cap(body), **_hooks(fit, emit))  # fmt: skip
     best, digest = {d.path: d.new for d in r.diffs}, publish(r.best_workflow)
+    best_sc = next((c.scorecard for c in r.pareto_front if c.assignment == best), None)
     candidates = [{
         "digest": digest if c.assignment == best else None, "quality": c.scorecard.mean,
         "cost_microusd": c.scorecard.cost_microusd_mean, "p95_ms": c.scorecard.latency_p95_ms,
@@ -157,4 +190,5 @@ async def fit_job(wf: Module, train: list[Sample], val: list[Sample], body: FitB
     return jsonable({
         "digest": digest, "candidates": candidates, "val_history": r.val_history, "diffs": _diff(r.diffs),
         "bootstrapped_examples_count": r.bootstrapped_examples_count, "data_gaps": r.data_gaps, "spent_microusd": r.spent_microusd,
+        **_verify(pins, r.best_workflow, "val", r.val_history[0] if r.val_history else None, best_sc, ctx, body),
     })  # fmt: skip

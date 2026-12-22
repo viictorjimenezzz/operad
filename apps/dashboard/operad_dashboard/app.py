@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import os
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
 from importlib.metadata import version
 from pathlib import Path
 from typing import Any, Literal
@@ -99,6 +99,14 @@ def _row(line: str) -> dict[str, Any] | None:
     return row if isinstance(row, dict) and "key" in row else None
 
 
+def _sse(stream: AsyncIterator[dict[str, Any]]) -> StreamingResponse:
+    async def body() -> AsyncIterator[str]:
+        async for ev in stream:
+            yield f"event: {ev['event']}\ndata: {json.dumps(ev['data'], default=str)}\n\n"
+
+    return StreamingResponse(body(), media_type="text/event-stream", headers={"Cache-Control": "no-cache"})
+
+
 def create_app(data_dir: str | Path | None = None) -> FastAPI:
     store = Store(data_dir or os.environ.get("OPERAD_DATA_DIR", ".operad-studio"))
     app = FastAPI(title="operad studio")
@@ -188,12 +196,7 @@ def create_app(data_dir: str | Path | None = None) -> FastAPI:
     @app.get("/api/runs/{run_id}/events")
     def events(run_id: str) -> StreamingResponse:
         _get(lambda: store.run(run_id), "run")
-
-        async def sse() -> Any:
-            async for ev in store.events(run_id):
-                yield f"event: {ev['event']}\ndata: {json.dumps(ev['data'])}\n\n"
-
-        return StreamingResponse(sse(), media_type="text/event-stream", headers={"Cache-Control": "no-cache"})
+        return _sse(store.events(run_id))
 
     # -- blame / repair / fit (operad.optim + operad.train over stored runs; see optimize.py) ---
     def load(run_id: str) -> WorkflowOutput:
@@ -235,6 +238,12 @@ def create_app(data_dir: str | Path | None = None) -> FastAPI:
     @app.get("/api/jobs/{job_id}")
     def job(job_id: str) -> dict[str, Any]:
         return _get(lambda: store.jobs[job_id], "job")
+
+    @app.get("/api/jobs/{job_id}/events")
+    def job_events(job_id: str) -> StreamingResponse:
+        """Job events as they happen (`node_end` per evaluated invocation, `optim` progress), then `job_end`."""
+        _get(lambda: store.jobs[job_id], "job")
+        return _sse(store.follow(job_id))
 
     # -- read-only libraries ------------------------------------------------------------------
     @app.get("/api/benchmarks")

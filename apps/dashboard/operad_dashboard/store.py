@@ -13,16 +13,19 @@ from typing import Any
 
 from operad import WorkflowOutput, WorkflowRegistry, WorkflowSpec, cassette_context, from_spec, run_context
 from operad.ir.spec import WorkflowBundle
-from operad.platform.registry import _atomic_write, _check
+from operad.platform.registry import _check
+from operad.utils.files import atomic_write
 
 FINISHED_MAX = 256  # finished runs' SSE logs and finished jobs kept in memory
 
 
-def _retire(table: dict[str, Any], done: deque[str], key: str) -> None:
-    """Mark `key` finished; drop the oldest finished entry of `table` beyond `FINISHED_MAX` (live ones stay)."""
+def _retire(done: deque[str], key: str, *tables: dict[str, Any]) -> None:
+    """Mark `key` finished; drop the oldest finished entry of `tables` beyond `FINISHED_MAX` (live ones stay)."""
     done.append(key)
     if len(done) > FINISHED_MAX:
-        table.pop(done.popleft(), None)
+        old = done.popleft()
+        for table in tables:
+            table.pop(old, None)
 
 
 def _short(class_path: str) -> str:
@@ -97,7 +100,7 @@ class Store:
                 "citations": len(out.citations),
             }
         doc = {"summary": summary, "spec_digest": summary["digest"], "output": out and out.model_dump(mode="json")}
-        _atomic_write(self._run_path(summary["run_id"]), json.dumps(doc))
+        atomic_write(self._run_path(summary["run_id"]), json.dumps(doc))
 
     def publish(self, name: str, spec: WorkflowSpec, alias: str = "draft") -> str:
         """Registry publish; an empty `spec_digest` is computed, a forged one is a ValueError."""
@@ -154,7 +157,7 @@ class Store:
                     self.live.pop(run_id, None)
                     self.emit(run_id, "run_end", node_path="", node_kind=None, status=summary["status"],
                               latency_ms=summary["latency_ms"], cost_microusd=summary["cost_microusd"])  # fmt: skip
-                    _retire(self._events, self._done_runs, run_id)
+                    _retire(self._done_runs, run_id, self._events)
 
         self.spawn(execute())
         return run_id
@@ -164,12 +167,27 @@ class Store:
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
 
-    # -- SSE fan-out --------------------------------------------------------------------------
+    # -- SSE fan-out (runs and jobs: `{event, data}` logs keyed by run/job id) ----------------
+    def _push(self, key: str, event: str, data: dict[str, Any], end: bool = False) -> None:
+        self._events[key].append({"event": event, "data": data})
+        self._signal.pop(key).set()
+        if not end:
+            self._signal[key] = asyncio.Event()
+
     def emit(self, run_id: str, event: str, **data: Any) -> None:
-        self._events[run_id].append({"event": event, "data": {"run_id": run_id, **data}})
-        self._signal.pop(run_id).set()
-        if event != "run_end":
-            self._signal[run_id] = asyncio.Event()
+        self._push(run_id, event, {"run_id": run_id, **data}, end=event == "run_end")
+
+    async def follow(self, key: str) -> Any:
+        """Replay a live/recent log, then follow it until its terminal event (`run_end` / `job_end`)."""
+        i, log = 0, self._events[key]
+        while True:
+            signal = self._signal.get(key)  # None only once the terminal event is logged
+            while i < len(log):
+                i += 1
+                yield log[i - 1]
+            if signal is None:
+                return
+            await signal.wait()
 
     async def events(self, run_id: str) -> Any:
         """Replay this run's events, then follow live ones until `run_end`."""
@@ -178,29 +196,28 @@ class Store:
             yield {"event": "run_end", "data": {"run_id": run_id, "node_path": "", "node_kind": None, "status": s["status"],
                                                 "latency_ms": s["latency_ms"], "cost_microusd": s["cost_microusd"]}}  # fmt: skip
             return
-        i, log = 0, self._events[run_id]
-        while True:
-            signal = self._signal.get(run_id)  # None only once `run_end` is logged, which the drain returns on
-            while i < len(log):
-                i += 1
-                yield log[i - 1]
-                if log[i - 1]["event"] == "run_end":
-                    return
-            await signal.wait()  # type: ignore[union-attr]
+        async for ev in self.follow(run_id):
+            yield ev
 
     # -- jobs (repair / fit) ------------------------------------------------------------------
     def start_job(self, kind: str, work: Any) -> str:
         job_id = uuid.uuid4().hex
         job = self.jobs[job_id] = {"job_id": job_id, "kind": kind, "status": "running", "events": [], "result": None, "error": None}
+        self._events[job_id], self._signal[job_id] = [], asyncio.Event()
+
+        def emit(ev: dict[str, Any]) -> None:  # polled log + SSE (`GET /api/jobs/{id}/events`)
+            job["events"].append(ev)
+            self._push(job_id, str(ev.get("event", "event")), {"job_id": job_id, **ev})
 
         async def execute() -> None:
             try:
-                job["result"] = jsonable(await work(job["events"].append))
+                job["result"] = jsonable(await work(emit))
                 job["status"] = "ok"
             except Exception as e:  # noqa: BLE001 - the job fails, the server does not
                 job["status"], job["error"] = "error", f"{type(e).__name__}: {e}"
             finally:
-                _retire(self.jobs, self._done_jobs, job_id)
+                self._push(job_id, "job_end", {"job_id": job_id, "status": job["status"], "error": job["error"]}, end=True)
+                _retire(self._done_jobs, job_id, self.jobs, self._events)
 
         self.spawn(execute())
         return job_id

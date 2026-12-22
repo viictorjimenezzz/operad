@@ -12,8 +12,8 @@ operad-dashboard --host 127.0.0.1 --port 7860 --data-dir .operad-studio
 
 | Module | Role |
 | --- | --- |
-| `app.py` | Routes: workflows/build (`from_intent`), runs + SSE events, trace + evidence, repair/fit hooks, benchmarks, cassettes, health, SPA |
-| `store.py` | Data dir: `registry/` (`WorkflowRegistry`), `runs/<run_id>.json` (`{summary, spec_digest, output}`), in-memory jobs and per-run SSE logs |
+| `app.py` | Routes: workflows/build (`from_intent`), runs + SSE events, trace + evidence, repair/fit hooks + job SSE events, benchmarks + Vision gates, cassettes, health, SPA |
+| `store.py` | Data dir: `registry/` (`WorkflowRegistry`), `runs/<run_id>.json` (`{summary, spec_digest, output}`), in-memory jobs and per-run/per-job SSE logs |
 | `evidence.py` | `[C#]` citations (receipt, verbatim window, `quote_verified`, conflict) and the grounding audit |
 | `cli.py` | `operad-dashboard --host --port --data-dir` |
 
