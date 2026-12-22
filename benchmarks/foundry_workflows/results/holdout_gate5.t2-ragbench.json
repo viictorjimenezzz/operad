@@ -1,0 +1,130 @@
+{
+ "suite": "t2-ragbench",
+ "teacher": {
+  "n": 66,
+  "mean": 0.5606,
+  "per_stratum": {
+   "ConvFinQA": 0.1579,
+   "FinQA": 0.7391,
+   "TAT-DQA": 0.7083
+  },
+  "cost_microusd_mean": 4311.9,
+  "latency_p50_ms": 3850,
+  "latency_p95_ms": 5524,
+  "grounding_vetoes": 0,
+  "errors": 0,
+  "model_latency_ms": {
+   "p50": 4186,
+   "p95": 5840
+  }
+ },
+ "candidate": {
+  "n": 66,
+  "mean": 0.5455,
+  "per_stratum": {
+   "ConvFinQA": 0.1579,
+   "FinQA": 0.7391,
+   "TAT-DQA": 0.6667
+  },
+  "cost_microusd_mean": 3257.6,
+  "latency_p50_ms": 32650,
+  "latency_p95_ms": 45705,
+  "grounding_vetoes": 0,
+  "errors": 0,
+  "model_latency_ms": {
+   "p50": 4341,
+   "p95": 6682
+  }
+ },
+ "candidate_values": {
+  "retrieve.text.screen.confidence_threshold": 0.9,
+  "retrieve.table.planner.config": {
+   "backend": "gateways_ai",
+   "model": "gpt-6-luna",
+   "host": null,
+   "api": "responses",
+   "reasoning_effort": "none",
+   "temperature": null,
+   "max_output_tokens": null,
+   "timeout_s": 120.0
+  },
+  "retrieve.table.planner.examples": [
+   {
+    "sample_id": "t2conv_2184",
+    "input": {
+     "query": "What was the total net sales for Lockheed Martin's Aeronautics segment in 2010?"
+    },
+    "output": {
+     "rationale": "Retrieve 2010 Aeronautics net sales cells for Lockheed Martin, including their reported values and units.",
+     "sql": "SELECT company, line_item, fiscal_period, fiscal_year, filing_year, value_raw, value_numeric, unit_scale, metric_category FROM t2_ragbench_financials WHERE company ILIKE '%Lockheed Martin%' AND line_item ILIKE '%aeronautics%' AND fiscal_year = 2010 LIMIT 50"
+    },
+    "tags": [
+     "t2-ragbench",
+     "train"
+    ]
+   },
+   {
+    "sample_id": "t2test_1797",
+    "input": {
+     "query": "What was Spirent's free cash flow in 2019, as reported in their financial statements for that year?"
+    },
+    "output": {
+     "rationale": "Find Spirent's free cash flow for fiscal 2019 in its 2019 filing, retaining the reported value and unit.",
+     "sql": "SELECT company, line_item, fiscal_period, fiscal_year, filing_year, value_raw, value_numeric, unit_scale FROM t2_ragbench_financials WHERE company ILIKE '%Spirent%' AND line_item ILIKE '%free cash flow%' AND fiscal_year = 2019 AND filing_year = 2019 LIMIT 50"
+    },
+    "tags": [
+     "t2-ragbench",
+     "train"
+    ]
+   },
+   {
+    "sample_id": "t2td_03547",
+    "input": {
+     "query": "In JPMorgan Chase's 2013 annual report, what was the percentage increase in additional litigation reserves from 2011 to 2012?"
+    },
+    "output": {
+     "rationale": "Retrieve the 2011 and 2012 litigation reserve values from JPMorgan Chase's 2013 report for calculating the percentage increase.",
+     "sql": "SELECT company, line_item, fiscal_period, fiscal_year, filing_year, value_raw, value_numeric, unit_scale FROM t2_ragbench_financials WHERE company ILIKE '%JPMorgan Chase%' AND line_item ILIKE '%litigation%' AND filing_year = 2013 AND fiscal_year IN (2011, 2012) LIMIT 50"
+    },
+    "tags": [
+     "t2-ragbench",
+     "train"
+    ]
+   }
+  ],
+  "retrieve.text.search.top_k": 8
+ },
+ "candidate_vs_teacher": {
+  "mean_delta": -0.015151515151515152,
+  "ci_low": -0.045454545454545456,
+  "ci_high": 0.0,
+  "p_ge_zero": 0.18225,
+  "n": 66,
+  "verdict": "Yellow"
+ },
+ "cost_cut": 0.2445,
+ "wall_p95_cut": -7.2739,
+ "model_latency_p95_cut": -0.1442,
+ "model_latency_p50_cut": -0.037,
+ "live_spend": {
+  "teacher": {
+   "microusd": 278341,
+   "new_effects": {
+    "llm": 136,
+    "knowledge_query": 66,
+    "tool": 59
+   },
+   "search_lexical_fallbacks": 0
+  },
+  "candidate": {
+   "microusd": 153606,
+   "new_effects": {
+    "llm": 116,
+    "knowledge_query": 130,
+    "decision": 66,
+    "tool": 32
+   },
+   "search_lexical_fallbacks": 0
+  }
+ }
+}
