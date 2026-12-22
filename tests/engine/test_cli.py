@@ -54,3 +54,14 @@ def test_replay_and_miss(tmp_path, capsys):
     assert got["response"] == {"text": "HI"} and got["spec_digest"] == wf.spec_digest
     assert main(["replay", str(path), str(cas), "--input", '{"text": "other"}']) == 1
     assert "cassette miss" in capsys.readouterr().err
+
+
+def test_replay_bad_input_and_missing_files_exit_2(tmp_path, capsys):
+    path, cas = Fetch().save(tmp_path / "wf.json"), tmp_path / "c.jsonl"
+    cas.touch()
+    for args, err in (([str(path), str(cas), "--input", "{bad"], "not valid JSON"),
+                      ([str(path), str(tmp_path / "none.jsonl"), "--input", "{}"], "cassette file not found"),
+                      ([str(tmp_path / "none.json"), str(cas), "--input", "{}"], "No such file"),
+                      ([str(path), str(cas), "--input", '{"txt": 1}'], "validation error")):  # fmt: skip
+        assert main(["replay", *args]) == 2
+        assert err in capsys.readouterr().err

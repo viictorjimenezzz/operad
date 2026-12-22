@@ -10,6 +10,7 @@ import pytest
 import respx
 from pydantic import BaseModel
 
+from operad.agents import patterns
 from operad.agents.leaves import (
     DecisionAgent, DecisionBatchScorer, DecisionOut, HopAudit, HopAuditor, ScoredBatchOut, ScoredItem,
 )  # fmt: skip
@@ -39,6 +40,7 @@ from operad.platform.knowledge import Evidence, KnowledgeExpand, KnowledgeQuery,
 from operad.platform.sidecar import Pin
 from operad.runtime.context import run_context
 from operad.tools import tool
+from operad.utils.errors import BuildError
 from tests.engine.conftest import FakeLeaf
 from tests.engine.test_knowledge_modules import DB, HEAD, URL, hits
 
@@ -351,8 +353,9 @@ async def test_search_screen_read_expand_searches_planned_queries_concurrently(m
 
 
 # -- IterativeRetrieve + gated HybridTabularRetrieve (respx knowledge, patched decisions) ----------
-def _decision(choice: str) -> DecisionOut:
-    return DecisionOut(choice=choice, confidence=0.9, probabilities={choice: 0.9}, entropy=0.0, needs_escalation=False)
+def _decision(choice: str) -> DecisionOut:  # "label?" = an uncertain (needs_escalation) decision
+    c = choice.rstrip("?")
+    return DecisionOut(choice=c, confidence=0.9, probabilities={c: 0.9}, entropy=0.0, needs_escalation=c != choice)
 
 
 def _screen(monkeypatch, choice: str = "relevant") -> list[int]:
@@ -389,12 +392,14 @@ async def test_iterative_retrieve_stops_when_sufficient_dedups_round_trips(kn, m
     by_query = {"q": hits(0, 1), "q1": hits(1, 2), "q2": hits(2, 3)}  # each hop re-finds the last hop's handle
     search = lambda r: respx.MockResponse(200, json=by_query[json.loads(r.content)["query"]])  # noqa: E731
     kn.post("/knowledge/search").mock(side_effect=search)
+    monkeypatch.setattr(patterns, "TOTAL_CHARS", 1800)  # 3 windows of ~560 chars fit: the 4th is dropped
     m = IterativeRetrieve(DB)
     out = await m.invoke(KnowledgeQuery(query="q"))
-    assert [w.alias for w in out.response.evidence.windows] == ["C1", "C2", "C3", "C4"][: hops + 1]
+    assert [w.alias for w in out.response.evidence.windows] == ["C1", "C2", "C3"][: hops + 1]
     assert out.response.table.rows == []  # text-only database: the $0 empty table
     assert sizes == [2, 1, 1][:hops] and audits[-1].searched == ["q", "q1", "q2"][:hops]  # no handle re-screened
-    assert "[C1]" in audits[0].evidence and len(out.trace.by_path("loop.body")) == hops
+    assert "[C1] " in audits[0].evidence and ": Clause 0: notice" in audits[0].evidence  # unfocused: head digest
+    assert len(out.trace.by_path("loop.body")) == hops
     assert out.trace.by_path("loop")[0].converged is (None if hops == 1 else False)  # exhausted: converged=False
     knobs = {"max_hops", "loop.body.search.top_k", "loop.body.approve.keep_k", "loop.body.auditor.rules"}
     assert knobs <= dict(m.named_parameters()).keys()
@@ -402,11 +407,28 @@ async def test_iterative_retrieve_stops_when_sufficient_dedups_round_trips(kn, m
     back = Workflow.load(m.save(tmp_path / "it.json"))
     assert back.spec_digest == Workflow.from_spec(m.to_spec()).spec_digest == m.spec_digest
     assert (back.loop.max_iter, back.loop.body.approve.keep_k) == (2, 8)
+    m.loop.max_iter = 4  # writes through to the one source of truth
+    assert m.max_hops == 4 and Workflow.from_spec(m.to_spec()).loop.max_iter == 4
+
+
+async def test_iterative_retrieve_reads_no_rejected_hit_screens_once_stops_on_repeat(kn, monkeypatch):
+    sizes, queries = _screen(monkeypatch, "irrelevant"), iter(["b", " B "])
+
+    async def audit(self, x):
+        return HopAudit(missing_bridge="bridge", sufficient=False, next_query=next(queries))
+
+    monkeypatch.setattr(HopAuditor, "forward", audit)
+    kn.post("/knowledge/search").respond(200, json=hits(0, 1))  # every hop re-finds the same rejected hits
+    out = await IterativeRetrieve(DB, max_hops=4).invoke(KnowledgeQuery(query="q"))
+    assert out.response.evidence.windows == [] and sizes == [2, 0]  # no fallback read; rejected never re-screened
+    assert len(out.trace.by_path("loop.body")) == 2  # " B " repeats the searched "b": the loop stops
 
 
 @pytest.mark.parametrize(("mode", "label", "relevant", "fired", "sql"), [
     ("routed", "text", "relevant", "text", 0), ("routed", "tabular", "relevant", "tabular", 1),
+    ("routed", "text?", "relevant", "tabular", 1),  # uncertain route: run both
     ("fallback", None, "relevant", "then", 0), ("fallback", None, "irrelevant", "otherwise", 1),
+    ("fallback", None, "relevant?", "otherwise", 1),  # an uncertain relevant window does not skip the SQL
     ("always", None, "", None, 1),
 ])  # fmt: skip
 async def test_hybrid_tabular_modes_gate_the_sql_branch(kn, monkeypatch, mode, label, relevant, fired, sql):
@@ -435,3 +457,6 @@ async def test_hybrid_tabular_modes_gate_the_sql_branch(kn, monkeypatch, mode, l
     assert type(back.table) is {"routed": Router, "fallback": Guard}.get(mode, type(m.table))
     if mode == "routed":  # the router decides over the compact schema (table lines, no enum values)
         assert back.table.selector.decide.pinned_rules == ("The database's tables: table t (1 rows): a",)
+        back.table.selector.decide.criteria = {"table": "Rows.", "text": "Passages."}  # a trained-in key rename
+        with pytest.raises(BuildError, match="port_mismatch.*route labels"):
+            Workflow.from_spec(back.to_spec())

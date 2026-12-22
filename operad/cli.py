@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 
 
@@ -33,10 +34,16 @@ def _replay(a: argparse.Namespace) -> int:
     from operad.utils.cassette import cassette_context
     from operad.utils.errors import CassetteMiss
 
+    try:
+        payload = json.loads(a.input)  # before loading: a bad --input fails fast
+    except ValueError as e:
+        raise ValueError(f"--input is not valid JSON: {e}") from None
+    if not os.path.isfile(a.cassette):
+        raise FileNotFoundError(f"cassette file not found: {a.cassette}")
     wf = _load(a.bundle, a.trust)
     try:
         with cassette_context(a.cassette, "replay"):
-            out = asyncio.run(wf.invoke(json.loads(a.input)))
+            out = asyncio.run(wf.invoke(payload))
     except CassetteMiss as e:
         print(f"operad: cassette miss: no recorded {e.args[0]}", file=sys.stderr)
         return 1
@@ -48,10 +55,13 @@ def _replay(a: argparse.Namespace) -> int:
 def _studio(a: argparse.Namespace) -> int:
     try:
         from operad_dashboard.cli import main
-    except ImportError:
+    except ModuleNotFoundError as e:
+        if e.name != "operad_dashboard":  # a broken install, not a missing one
+            raise
         print("operad: Studio not installed; run `pip install 'operad[dashboard]'`", file=sys.stderr)
         return 2
-    main(["--host", a.host, "--port", str(a.port), "--data-dir", a.data_dir])
+    opts = {k: v for k, v in vars(a).items() if k in ("host", "port", "data_dir")}  # only the flags the user set
+    main([x for k, v in opts.items() for x in (f"--{k.replace('_', '-')}", v)])
     return 0
 
 
@@ -71,9 +81,8 @@ def main(argv: list[str] | None = None) -> int:
             s.add_argument("--json", action="store_true", help="compact single-line JSON")
     s = sub.add_parser("studio", help="serve the Studio API and SPA")
     s.set_defaults(fn=_studio)
-    s.add_argument("--host", default="127.0.0.1")
-    s.add_argument("--port", type=int, default=8420)
-    s.add_argument("--data-dir", default=".operad-studio")
+    for flag in ("--host", "--port", "--data-dir"):  # unset flags keep the dashboard launcher's own defaults
+        s.add_argument(flag, default=argparse.SUPPRESS)
     a = p.parse_args(argv)
     from operad.utils.errors import BuildError
 
@@ -83,6 +92,9 @@ def main(argv: list[str] | None = None) -> int:
         hint = "\nhint: pass --trust PREFIX or set OPERAD_TRUSTED_IMPORTS" if "untrusted import" in str(e) else ""
         print(f"operad: {e}{hint}", file=sys.stderr)
         return 1
+    except (OSError, ValueError) as e:  # missing/unreadable files, bad JSON, invalid input (ValidationError)
+        print(f"operad: {e}", file=sys.stderr)
+        return 2
 
 
 if __name__ == "__main__":

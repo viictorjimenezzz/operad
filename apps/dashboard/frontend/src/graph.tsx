@@ -228,9 +228,10 @@ function PinBadge({ n }: { n: GraphNode }) {
   );
 }
 
+const vNum = (v: Verdict) => (v.iteration == null ? "–" : v.iteration + 1); // 1-based, like the loop badge
 const vTitle = (v: Verdict) =>
   [
-    `iteration ${v.iteration ?? "–"}: ${v.ok ? "sufficient" : "not sufficient"}`,
+    `iteration ${vNum(v)}: ${v.ok ? "sufficient" : "not sufficient"}`,
     v.missing_bridge && `missing: ${v.missing_bridge}`,
     v.next_query && `next query: ${v.next_query}`,
   ]
@@ -242,7 +243,7 @@ export function VerdictChip({ v }: { v: Verdict }) {
   return (
     <Pill tone={v.ok ? "ok" : "err"} title={vTitle(v)}>
       <span data-testid="verdict" data-ok={v.ok}>
-        #{v.iteration ?? "–"} {v.ok ? "✓" : "✗"}
+        #{vNum(v)} {v.ok ? "✓" : "✗"}
       </span>
     </Pill>
   );

@@ -148,6 +148,10 @@ def test_multi_hop_goal_selects_iterative_retrieve_never_a_fixed_chain():
     assert not any("multi-hop" in e for e in lint_plan(chain, {DB: ""}, "Answer it"))
     single = _plan(_step("hop", "SearchScreenRead", q, database=DB), {**ans, "inputs": ans["inputs"][:1]})
     assert any("ONE IterativeRetrieve" in e for e in lint_plan(single, {DB: ""}, goal))
+    for multi_doc in ("Answer questions combining information from multiple documents", "Assess bridging loans",
+                      "Combine information from the tables and text of each 10-K filing",
+                      "Compare obligations across different articles of the GDPR"):  # multi-document, not multi-hop
+        assert not any("multi-hop" in e for e in lint_plan(single, {DB: ""}, multi_doc)), multi_doc
     plan = _plan(_step("hop", "IterativeRetrieve", q, database=DB), ans)
     assert lint_plan(plan, {DB: ""}, goal) == []
     wf = compile_plan(plan, {DB: ""}, goal=goal)

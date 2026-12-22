@@ -70,9 +70,8 @@ _KEYWORDS = {  # $0 goal/plan heuristics; shared vocabulary is written once abov
     "deep": (r"documents?|documentation|polic(?:y|ies)|procedur\w*|handbooks?|manuals?|guidelines?",),
     "shallow": (_AMOUNTS, r"clauses?|spans?|verbatim|extract\w*"),
     # lint + architect -> IterativeRetrieve (narrow: "multiple documents" alone is multi-document, not multi-hop)
-    "hops": (r"multi[- ]?hop|multi[- ]?step reasoning|chained|chain of (?:facts|reasoning|lookups)|bridging|"
-             r"bridge[- ]?entit\w*|cross[- ](?:article|page)s?|combin\w* (?:facts|information) from|"
-             r"(?:several|multiple|two or more|different) (?:wikipedia )?(?:articles|pages)",),
+    "hops": (r"multi[- ]?hop|bridge[- ]?entit(?:y|ies)|chained (?:facts|reasoning)|cross[- ]articles?|"
+             r"(?:several|multiple) wikipedia (?:articles|pages)",),
 }  # fmt: skip
 _CALC, _TABULAR, _EXCEPTIONS, _MULTI, _DEEP, _SHALLOW, _HOPS = (
     re.compile(r"\b(?:" + "|".join(a) + r")\b", re.I) for a in _KEYWORDS.values()

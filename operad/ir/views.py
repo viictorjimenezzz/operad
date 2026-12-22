@@ -215,12 +215,12 @@ def to_io_graph(spec: WorkflowSpec, trace: WorkflowTrace | None = None) -> dict[
     ran: dict[str, list[TraceFrame]] = {}
     for f in trace.frames if trace is not None else ():
         ran.setdefault(f.node_path, []).append(f)
-    kind = {n.path: n.composite_kind for n in spec.nodes}
+    composite = {n.path: n.composite_kind for n in spec.nodes}
 
     def in_body(path: str) -> bool:  # inside some Loop's `body` subtree
         child, p = path, parent.get(path)
         while p is not None:
-            if kind[p] == "loop" and child == join(p, "body"):
+            if composite[p] == "loop" and child == join(p, "body"):
                 return True
             child, p = p, parent.get(p)
         return False
