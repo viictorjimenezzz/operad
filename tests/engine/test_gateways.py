@@ -117,6 +117,8 @@ async def test_chat_api_tool_call_and_temperature(respx_mock):
     body = body_of(route)
     assert body["temperature"] == 0.2 and body["max_completion_tokens"] == 50 and body["model"] == "gpt-5.4-nano"
     assert out.tool_calls[0].arguments == {"a": 1} and out.cost_microusd == 3 and out.input_tokens == 9
+    await GatewaysAI(URL, api="chat").generate(req.model_copy(update={"model": "other-llm", "reasoning_effort": "low"}))
+    assert "reasoning_effort" not in body_of(route)  # only reasoning-capable models get the parameter
 
 
 @respx.mock(base_url=URL)

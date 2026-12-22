@@ -69,3 +69,25 @@ result), `/benchmarks` (scorecards table), `/cassettes` (list + entries). Data v
   operad/optim/blamer.py, operad/eval/seam.py); responses: blame → `BlameVerdict` JSON; repair/fit → `202 {job_id}` +
   `GET /api/jobs/{job_id}` `{status, events, result}` where fit `result.candidates: [{digest?, cost_microusd, quality, p95_ms, ci?}]`.
   One running job per kind (else `409`); each job runs under `max_cost_microusd` (default `optimize.DEFAULT_CAP` = $2).
+
+## Wave 4 additions (backend ⇄ frontend; authoritative)
+- `GET /api/jobs/{job_id}/events` (SSE): replays the job's log, then follows it live: `event: node_end` (one per evaluated
+  top-level invocation, `{job_id, event, node_class, status, latency_ms, cost_microusd}`), `event: optim` (operad.train
+  `on_event` progress `{type: blame|proposal|candidate|promoted|rejected|done, ...}`, passed only when the installed
+  `repair`/`fit` accepts `on_event`), terminal `event: job_end` `{job_id, status, error}`. 404 for unknown jobs.
+  The frontend `useJob` fetches the job once, follows SSE while `running`, refetches on `job_end` (no polling).
+- Repair and fit job `result` also carry `pinned_rules: {intact, before: {path: sha256}, after: {path: sha256}}` (SHA-256 of
+  each node's `pinned_rules`, from the specs before/after), `delta: {metric: "canary"|"val", before, after}` (repair: the
+  pre-patch canary pass vs the post-patch canary mean; fit: seed val mean vs best), `grounding_vetoes` (post-patch canary /
+  best val scorecard), `cost_spent_microusd` (job budget meter, helper LLMs included), `cap_microusd`.
+- `GET /api/benchmarks` → `{suites, gates, errors}`. Arms add `secondary: {metric: mean}` and `errors` (errored samples);
+  suites add `gate_metric` (`verified_acc` for `t2-ragbench` per 09 §1, else `primary_metric`) and `fits: [{mode, steps,
+  source, val_history, vs: {ref: Bootstrap}, live_spend_microusd, leaks, chosen? (pareto: `pareto_front<i>`), diffs? (quality)}]`
+  (val split only). Parsed: harness summaries `<name>.<suite>.<split>[.limitN].json` (`b_seed`, `baseline_c`, `pareto_front*`,
+  `fit_seed`, ...; arm = file stem's first segment), Baseline A, raw Scorecards, optimizer runs (`mode` in quality|pareto:
+  `fit_quality.<suite>.json`, `pareto_fit.<suite>.json`), `gate3_report.json`. Skipped: `*.traces.json`, other `gate3_*`,
+  `holdout_gate*`, `replay_*`; anything else → `errors`.
+- `gates: [{gate: 1..5, target, status: pass|fail|pending, checks: [{label, value, ok: bool|null}]}]` (fail if any check
+  fails, pass if all pass, else pending). Gate 1: per suite with `baseline_a`, the best complete (same n, 0 errors)
+  non-baseline arm, preferring arms that beat A on gate metric, mean cost and p50 latency. Gate 3: `gate3_report.json`
+  (>= 40 traces, top-1 >= 85%, DG/CF/NF abstention precision >= 90%, 0 collateral edits, pinned intact). Gates 2, 4, 5: pending.

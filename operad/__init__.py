@@ -35,6 +35,8 @@ from operad.tools import Tool, ToolNode, tool
 from operad.utils.cassette import cassette_context
 from operad.utils.errors import BudgetExceeded, BuildError, CassetteMiss
 
+load = Module.load  # `operad.load(path)`: a `Module.save`d bundle, digest-verified
+
 __all__ = [
     "Agent",
     "ArtifactSidecar",
@@ -71,6 +73,7 @@ __all__ = [
     "WorkflowTrace",
     "cassette_context",
     "from_spec",
+    "load",
     "matches_quote",
     "run_context",
     "to_spec",

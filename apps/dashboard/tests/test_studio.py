@@ -12,8 +12,11 @@ from pydantic import BaseModel
 
 from operad import Agent, Sequential
 from operad.core.build import coerce
+from operad.ir.spec import allow_imports
 from operad.platform.sidecar import Pin
 from operad.runtime.context import current_context
+
+allow_imports(__name__)  # test-local workflow classes round-trip through the Studio registry
 
 QUOTE = "The notice period is thirty days"
 
@@ -131,7 +134,8 @@ async def test_libraries_benchmarks_and_knowledge_databases(client, tmp_path, mo
     assert (suite["suite"], suite["split"], suite["primary_metric"]) == ("enterpriserag", "val", "fact_score")
     base, fitted = suite["arms"]
     assert base == {"arm": "baseline_a", "n": 2, "primary_mean": 0.7, "by_stratum": {"basic": 0.5}, "citation_grounding_rate": 1.0,
-                    "mean_cost_microusd": 650.0, "p50_latency_ms": 30, "p95_latency_ms": 40, "source": "baselines/day0_monolithic.json"}  # fmt: skip
+                    "mean_cost_microusd": 650.0, "p50_latency_ms": 30, "p95_latency_ms": 40, "source": "baselines/day0_monolithic.json",
+                    "secondary": {}, "errors": None}  # fmt: skip
     assert (fitted["arm"], fitted["primary_mean"], fitted["p95_latency_ms"]) == ("fit_quality", 0.9, 11.0)
     assert [e["file"] for e in b["errors"]] == ["results/junk.json"]
 
@@ -149,6 +153,41 @@ async def test_libraries_benchmarks_and_knowledge_databases(client, tmp_path, mo
     assert (await client.get("/api/cassettes")).json()[0]["name"] == "a.jsonl"
     assert (await client.get("/api/cassettes/a.jsonl")).json() == [{"key": "k1", "kind": "llm", "response_preview": '{"x": 1}'}]
     assert (await client.get("/api/health")).json()["knowledge_url"] == "http://127.0.0.1:9"
+
+
+async def test_benchmarks_harness_summaries_fit_runs_and_vision_gates(client, tmp_path, monkeypatch):
+    root = tmp_path / "b"
+    (root / "baselines").mkdir(parents=True)
+    (root / "results").mkdir()
+    put = lambda name, doc: (root / name).write_text(json.dumps(doc))  # noqa: E731
+    a = {"split": "val", "n": 3, "primary_metric": "numerical_accuracy_tol", "primary_mean": 0.7, "secondary": {"verified_acc": 0.9},
+         "by_stratum": {}, "mean_cost_microusd": 650.0, "p50_latency_ms": 30, "p95_latency_ms": 40, "errors": 0}  # fmt: skip
+    put("baselines/day0_monolithic.json", {"t2-ragbench": a})
+    summary = lambda name, **kw: {"name": name, "suite": "t2-ragbench", "split": "val", "n": 3, "primary_metric": "numerical_accuracy_tol",  # noqa: E731
+                                  "per_stratum": {}, "errors": 0, "latency_p50_ms": 20, "latency_p95_ms": 30, **kw}  # fmt: skip
+    put("results/b_seed.t2-ragbench.val.json", summary("b_seed", primary_mean=0.6, secondary={"verified_acc": 0.95}, cost_microusd_mean=500.0))
+    put("results/b_seed_infra.t2-ragbench.val.json", summary("b_seed", primary_mean=0.1, secondary={"verified_acc": 1.0}, errors=2))
+    put("results/pareto_front0.t2-ragbench.val.json", summary("pareto_front0", primary_mean=0.8, secondary={"verified_acc": 0.99}, cost_microusd_mean=4e3))
+    boot = {"mean_delta": 0.0, "ci_low": 0.0, "ci_high": 0.0, "p_ge_zero": 0.5, "n": 3, "verdict": "Yellow"}
+    put("results/pareto_fit.t2-ragbench.json", {"suite": "t2-ragbench", "mode": "pareto", "steps": 1, "front": [{"mean": 0.8}],
+                                                "chosen": {"mean": 0.8}, "chosen_vs_teacher_val": boot, "leak_check": {"x.task": []}})  # fmt: skip
+    put("results/gate3_report.json", {"all": {"n": 41, "top1_pct": 87.5, "gate_kinds_dg_cf_nf": {"precision_pct": 80.0}},
+                                      "repair": {"n": 0, "collateral_edits": 0, "pinned_intact": "0/0"}})  # fmt: skip
+    for skipped in ("b_seed.t2-ragbench.val.traces.json", "gate3_cases.json", "holdout_gate4.t2-ragbench.json"):
+        put(f"results/{skipped}", {"x": 1})
+    put("results/fit_quality.t2-ragbench.json", {"suite": "t2-ragbench", "mode": "quality"})  # truncated -> error
+    monkeypatch.setenv("OPERAD_BENCHMARKS_DIR", str(root))
+    b = (await client.get("/api/benchmarks")).json()
+    (suite,) = b["suites"]
+    assert suite["gate_metric"] == "verified_acc" and [x["arm"] for x in suite["arms"]] == ["baseline_a", "b_seed", "b_seed_infra", "pareto_front0"]
+    assert suite["arms"][1]["secondary"] == {"verified_acc": 0.95} and suite["arms"][2]["errors"] == 2
+    (fit,) = suite["fits"]
+    assert (fit["mode"], fit["chosen"], fit["leaks"], fit["vs"]["teacher"]["verdict"]) == ("pareto", "pareto_front0", 0, "Yellow")
+    assert [e["file"] for e in b["errors"]] == ["results/fit_quality.t2-ragbench.json"]
+    g1, g2, g3, g4, g5 = b["gates"]
+    assert [g["status"] for g in b["gates"]] == ["pass", "pending", "fail", "pending", "pending"] and not g2["checks"]
+    assert g1["checks"][0] == {"label": "t2-ragbench verified_acc (b_seed)", "value": "0.950 vs A 0.900", "ok": True}  # wins all 3; errored arm ignored
+    assert [c["ok"] for c in g3["checks"]] == [True, True, False, None, None]
 
 
 FIX = "Cite only provided markers."
@@ -192,7 +231,7 @@ async def test_blame_repair_fit_adapt_stored_runs_to_operad_train(client, monkey
     fakes = {BlamerAgent: Fake(BlameDecision(kind="node", node_path="1", critique="Use only real markers.")),
              RewriteAgent: Fake(RewriteOutput(text=FIX)), RubricJudge: Fake(JudgeOutput(score=0.2, critique="bad"))}  # fmt: skip
     monkeypatch.setattr(optimize, "llm", fakes.__getitem__)
-    wf = Sequential(Upper(), Fixable())
+    wf = Sequential(Upper(), Fixable(pinned_rules=["Never invent markers."]))
     spec = wf.to_spec().model_dump(mode="json")
     runs = []
     for text in ("lease?", "rent?"):
@@ -212,6 +251,10 @@ async def test_blame_repair_fit_adapt_stored_runs_to_operad_train(client, monkey
     assert res["blame"]["kind"] == "node" and not res["abstained"] and res["canary"]["mean"] == 1.0
     assert [(d["path"], d["new"]) for d in res["diff"]] == [("1.task", FIX)] and res["after"]["predicted"]["answer"].endswith("[C1].")
     assert {"event": "node_end", "node_class": "Sequential", "status": "ok"}.items() <= job["events"][0].items()
+    assert res["pinned_rules"]["intact"] and list(res["pinned_rules"]["after"]) == ["1"] and res["grounding_vetoes"] == 0
+    assert res["delta"] == {"metric": "canary", "before": 0.0, "after": 1.0} and res["cap_microusd"] == optimize.DEFAULT_CAP
+    sse = (await client.get(f"/api/jobs/{job['job_id']}/events")).text  # finished job: full replay, then `job_end`
+    assert sse.startswith("event: node_end\n") and sse.rstrip().endswith('"status": "ok", "error": null}')
     (row,) = [w for w in (await client.get("/api/workflows")).json() if w["digest"] == res["digest"]]
     assert row["aliases"] == {"repair": res["digest"]}
 
@@ -224,6 +267,7 @@ async def test_blame_repair_fit_adapt_stored_runs_to_operad_train(client, monkey
     assert res["val_history"] == [0.0, 1.0] and [d["path"] for d in res["diffs"]] == ["1.task"] and res["digest"] != digest
     best = next(c for c in res["candidates"] if c["digest"] == res["digest"])
     assert best["quality"] == 1.0 and best["cost_microusd"] == 0 and len(best["ci"]) == 2 and "p95_ms" in best
+    assert res["delta"] == {"metric": "val", "before": 0.0, "after": 1.0} and res["pinned_rules"]["intact"]
     assert (await client.post("/api/runs/x/blame", json={})).status_code == 404
 
 
@@ -283,13 +327,14 @@ async def test_jobs_are_spend_capped_bounded_one_per_kind_and_judged_per_sample(
     body = {"spec": wf.to_spec().model_dump(mode="json"), "output": (await wf.invoke(Q(text="q"))).model_dump(mode="json")}
     run = (await client.post("/api/runs", json=body)).json()["run_id"]
     job = (await client.post(f"/api/runs/{run}/repair", json={})).json()["job_id"]
+    live = asyncio.create_task(client.get(f"/api/jobs/{job}/events"))  # subscribed while the job is running
     assert (await client.post(f"/api/runs/{run}/repair", json={})).status_code == 409
     assert (await client.post(f"/api/runs/{run}/repair", json={"canary_run_ids": [run] * 17})).status_code == 422
     fit = {"train_run_ids": ["a"], "val_run_ids": ["b"], "steps": 21}
     assert (await client.post(f"/api/workflows/{body['spec']['spec_digest']}/fit", json=fit)).status_code == 422
     gate.set()
-    while (await client.get(f"/api/jobs/{job}")).json()["status"] == "running":
-        await asyncio.sleep(0.01)
+    assert (await asyncio.wait_for(live, 2)).text == f'event: job_end\ndata: {{"job_id": "{job}", "status": "error", "error": "RuntimeError: stop"}}\n\n'
+    assert (await client.get("/api/jobs/nope/events")).status_code == 404
     job = (await client.post(f"/api/runs/{run}/repair", json={"max_cost_microusd": 5})).json()["job_id"]
     while (await client.get(f"/api/jobs/{job}")).json()["status"] == "running":
         await asyncio.sleep(0.01)

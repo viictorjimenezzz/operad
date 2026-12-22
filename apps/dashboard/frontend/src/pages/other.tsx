@@ -1,9 +1,20 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { useParams } from "react-router-dom";
-import { type BenchArm, type BenchSuite, type CassetteEntry, type Json, TERMINAL, api, pick } from "../api";
+import {
+  type BenchArm,
+  type BenchFit,
+  type BenchSuite,
+  type Bootstrap,
+  type CassetteEntry,
+  type Gate,
+  type Json,
+  TERMINAL,
+  api,
+  pick,
+} from "../api";
 import { ParetoScatter, type Point, withFrontier } from "../charts";
-import { JobEvents, jobQuery } from "../repair";
+import { JobEvents, JobFactsView, JobProgress, useJob } from "../repair";
 import {
   AutoTable,
   Card,
@@ -12,6 +23,7 @@ import {
   Empty,
   ErrorBox,
   PageTitle,
+  Pill,
   Query,
   StatusPill,
   cell,
@@ -48,7 +60,7 @@ const toPoints = (rows: Record<string, unknown>[]): Point[] =>
 
 export function FitPage() {
   const { jobId = "" } = useParams();
-  const q = useQuery(jobQuery(jobId));
+  const { q, events } = useJob(jobId);
   return (
     <Query q={q}>
       {(job) => {
@@ -64,6 +76,12 @@ export function FitPage() {
             </PageTitle>
             <div className="space-y-4">
               {job.error && <ErrorBox error={job.error} />}
+              <Card title="Progress">
+                <div className="space-y-3">
+                  <JobProgress events={events} cap={num(pick(job.result, "cap_microusd"))} />
+                  {job.result != null && <JobFactsView result={job.result} diffKey="diffs" />}
+                </div>
+              </Card>
               <Card title="Cost vs quality · Pareto frontier">
                 {points.length ? (
                   <ParetoScatter points={points} />
@@ -78,8 +96,8 @@ export function FitPage() {
                   <AutoTable rows={rows} />
                 </Card>
               )}
-              <Card title={`Events (${job.events.length})`}>
-                <JobEvents events={job.events} />
+              <Card title={`Events (${events.length})`}>
+                <JobEvents events={events} />
               </Card>
             </div>
           </>
@@ -104,34 +122,77 @@ const delta = (v: number | null | undefined, base: number | null | undefined) =>
   );
 const f3 = (v: number | null | undefined) => (v == null ? "–" : v.toFixed(3));
 
+const boot = (b: Bootstrap | null) =>
+  b
+    ? `Δ ${b.mean_delta >= 0 ? "+" : ""}${b.mean_delta.toFixed(3)} [${b.ci_low.toFixed(3)}, ${b.ci_high.toFixed(3)}] ${b.verdict}`
+    : "–";
+
+/** One optimizer run (`fit_quality` / `pareto_fit`): paired-bootstrap verdicts vs its references, leaks, live spend. */
+function FitLine({ f }: { f: BenchFit }) {
+  return (
+    <div className="flex flex-wrap items-center gap-1 text-[11px]" data-testid="bench-fit" title={f.source}>
+      <Pill tone="algo">fit · {f.mode}</Pill>
+      <span className="text-muted">{f.steps ?? "?"} steps</span>
+      {f.chosen !== undefined && <Pill tone={f.chosen ? "accent" : "warn"}>chosen {f.chosen ?? "none"}</Pill>}
+      {f.diffs && <span className="text-muted">{f.diffs.length} param diff(s)</span>}
+      {Object.entries(f.vs).map(([k, b]) => (
+        <span key={k} className="font-mono">
+          vs {k}: {boot(b)}
+        </span>
+      ))}
+      {f.leaks != null && <Pill tone={f.leaks ? "err" : "ok"}>{f.leaks} leak(s)</Pill>}
+      <span className="text-muted">live {fmtUsd(f.live_spend_microusd)}</span>
+    </div>
+  );
+}
+
 function SuiteCard({ s }: { s: BenchSuite }) {
   const base = s.arms.find((a) => a.arm === BASE);
-  const best = Math.max(...s.arms.map((a) => a.primary_mean ?? Number.NEGATIVE_INFINITY));
   const metric = s.primary_metric ?? "primary";
+  const gm = s.gate_metric && s.gate_metric !== s.primary_metric ? s.gate_metric : null;
+  const gate = (a: BenchArm) => (gm ? (a.secondary[gm] ?? null) : a.primary_mean);
+  const best = Math.max(...s.arms.map((a) => (a.errors ? null : gate(a)) ?? Number.NEGATIVE_INFINITY)); // errored arms: partial means
+  const chosen = new Set(s.fits.map((f) => f.chosen));
   const strata = [...new Set(s.arms.flatMap((a) => Object.keys(a.by_stratum)))].sort();
   const points = withFrontier(
     s.arms.map((a) => ({
       id: a.arm,
       cost: a.mean_cost_microusd ?? Number.NaN,
-      quality: a.primary_mean ?? Number.NaN,
+      quality: gate(a) ?? Number.NaN,
       p95: a.p95_latency_ms,
       lo: null,
       hi: null,
     })),
   );
+  const score = (v: (a: BenchArm) => number | null, isGate: boolean) => (a: BenchArm) => (
+    <span className={cx("font-mono", isGate && v(a) === best && "font-bold text-accent")}>
+      {f3(v(a))}
+      {a !== base && base && delta(v(a), v(base))}
+    </span>
+  );
   const cols: Column<BenchArm>[] = [
-    { key: "arm", label: "Arm", render: (a) => <b title={a.source}>{a.arm}</b> },
-    { key: "n", label: "n" },
     {
-      key: "primary_mean",
-      label: metric,
+      key: "arm",
+      label: "Arm",
       render: (a) => (
-        <span className={cx("font-mono", a.primary_mean === best && "font-bold text-accent")}>
-          {f3(a.primary_mean)}
-          {a !== base && delta(a.primary_mean, base?.primary_mean)}
+        <span className="flex items-center gap-1">
+          <b title={a.source}>{a.arm}</b>
+          {chosen.has(a.arm) && <Pill tone="accent">chosen</Pill>}
         </span>
       ),
     },
+    {
+      key: "n",
+      label: "n",
+      render: (a) => (
+        <span className="whitespace-nowrap">
+          {a.n}
+          {!!a.errors && <span className="ml-1 text-[10px] text-err">{a.errors} err</span>}
+        </span>
+      ),
+    },
+    ...(gm ? [{ key: "gate", label: `${gm} (gate)`, render: score(gate, true) }] : []),
+    { key: "primary_mean", label: metric, render: score((a) => a.primary_mean, !gm) },
     ...strata.map((k) => ({
       key: `s:${k}`,
       label: k,
@@ -165,7 +226,42 @@ function SuiteCard({ s }: { s: BenchSuite }) {
     >
       <div className="space-y-3" data-testid="suite">
         <DataTable rows={s.arms} columns={cols} />
-        {points.length > 0 && <ParetoScatter points={points} yLabel={metric} />}
+        {s.fits.map((f) => (
+          <FitLine key={f.source} f={f} />
+        ))}
+        {points.length > 0 && <ParetoScatter points={points} yLabel={gm ?? metric} />}
+      </div>
+    </Card>
+  );
+}
+
+const MARK = { true: ["✓", "text-ok"], false: ["✗", "text-err"], null: ["…", "text-muted-2"] } as const;
+const GATE_TONE = { pass: "ok", fail: "err", pending: "neutral" } as const;
+
+/** 00-VISION §3 Gates 1–5, each derived server-side from the result files present (pending without evidence). */
+function GatesPanel({ gates }: { gates: Gate[] }) {
+  return (
+    <Card title="Vision gates">
+      <div className="space-y-2" data-testid="gates">
+        {gates.map((g) => (
+          <div key={g.gate} data-testid="gate" data-status={g.status} className="text-xs">
+            <div className="flex items-baseline gap-2">
+              <b className="shrink-0">Gate {g.gate}</b>
+              <Pill tone={GATE_TONE[g.status]}>{g.status}</Pill>
+              <span className="text-[11px] text-muted">{g.target}</span>
+            </div>
+            {g.checks.map((c) => {
+              const [m, tone] = MARK[String(c.ok) as "true" | "false" | "null"];
+              return (
+                <div key={c.label} className="ml-14 flex gap-2 font-mono text-[11px]">
+                  <span className={tone}>{m}</span>
+                  <span className="text-muted">{c.label}</span>
+                  <span>{String(c.value)}</span>
+                </div>
+              );
+            })}
+          </div>
+        ))}
       </div>
     </Card>
   );
@@ -179,6 +275,7 @@ export function BenchmarksPage() {
       <Query q={q}>
         {(data) => (
           <div className="space-y-4">
+            {data.gates.length > 0 && <GatesPanel gates={data.gates} />}
             {data.suites.length === 0 && <Empty>No scorecards found under $OPERAD_BENCHMARKS_DIR.</Empty>}
             {data.suites.map((s) => (
               <SuiteCard key={`${s.suite}/${s.split}`} s={s} />

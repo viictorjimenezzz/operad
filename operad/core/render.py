@@ -1,4 +1,9 @@
-"""Prefix-stable prompt rendering: static system prefix (cached) + mutable user message."""
+"""Prefix-stable prompt rendering: static system prefix (cached) + mutable user message.
+
+Provider prompt caches need a >= 1024-token identical prefix. Agent static prefixes are usually shorter, so a
+leaf's first call per input is uncached; its later calls on the same input (tool rounds, patch turns) reuse
+the whole earlier prompt, which `user_message` keeps byte-identical up to the per-turn fields.
+"""
 
 from __future__ import annotations
 
@@ -60,4 +65,9 @@ def prompt_cache_key(agent: Agent) -> str:
 
 
 def user_message(agent: Agent, x: BaseModel) -> str:
-    return _section("input", _json(x))
+    """Sorted input fields, except `type(x).render_last` (per-turn fields) at the end: turns that differ only
+    there share the cached prefix through every other field."""
+    last = getattr(x, "render_last", ())
+    data = x.model_dump(mode="json")
+    order = [*(k for k in sorted(data) if k not in last), *(k for k in last if k in data)]
+    return _section("input", "{" + ",".join(f"{_json(k)}:{_json(data[k])}" for k in order) + "}")

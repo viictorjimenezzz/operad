@@ -18,9 +18,9 @@ import re
 from collections import Counter
 from collections.abc import Iterator, Mapping, Sequence
 from operator import attrgetter
-from typing import Any, Generic, Self, TypeVar
+from typing import Any, ClassVar, Generic, Self, TypeVar
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from operad.agents.leaves import DecisionBatchScorer, ScoredItem
 from operad.core.agent import Agent
@@ -363,8 +363,12 @@ class DraftIn(BaseModel):
 
 
 class PatchIn(BaseModel, Generic[O]):
-    """Writer-input base for `VerifiedSynthesizer`: `draft` + `audit` are set only on a patch turn."""
+    """Writer-input base for `VerifiedSynthesizer`: `draft` + `audit` are set only on a patch turn.
 
+    They render last (`render_last`), so a patch turn reuses the draft turn's cached prompt prefix.
+    """
+
+    render_last: ClassVar[tuple[str, ...]] = ("draft", "audit")
     draft: O | None = None
     audit: Audit | None = None
 
@@ -387,7 +391,7 @@ class DraftAuditor(Module):
     """$0 grounding audit of a draft against the run's evidence ledger (`ctx.sidecar`).
 
     Errors: fabricated `[C#]`/`[T#]` markers, no citation while evidence exists, quoted spans
-    (>= 20 chars, `...` splits fragments) found verbatim in no cited source. Warnings: typed
+    (>= 20 chars, `...` splits fragments) found verbatim in no cited source (passages or table rows). Warnings: typed
     conflicts (retracted / superseded / amended) on cited bindings.
     """
 
@@ -402,7 +406,8 @@ class DraftAuditor(Module):
         errors = [f"unknown citation {m}: cite only aliases present in the evidence" for m in unknown]
         if not cited and (sc.citations() or sc.tables()):
             errors.append("no [C#]/[T#] citation: cite the evidence behind every claim")
-        sources = [b.text for b in bound or sc.citations()]
+        tables = [t for t in sc.tables() if f"[{t.alias}]" in text] or sc.tables()
+        sources = [b.text for b in bound or sc.citations()] + [" | ".join(map(str, r)) for t in tables for r in t.rows]
         for q in _QUOTE.findall(text):
             frags = [f for f in _ELLIPSIS.split(_MARKER.sub("", q)) if len(f) >= 12]
             if sources and not all(any(matches_quote(f, s) for s in sources) for f in frags):
@@ -478,16 +483,18 @@ SCREEN_AXES: dict[str, dict[str, Any]] = {
 
 
 DOC_EVIDENCE = 1.0  # summed hit score at which a document's hits are approved together (`approve(docs=...)`)
+PAD_P = 0.3  # min relevance of a document's best hit for it to pad up to `min_docs` (noise never pads)
 
 
-def approve(x: Screened, keep_k: int = 8, docs: Mapping[str, Any] | None = None) -> ReadRequest:
+def approve(x: Screened, keep_k: int = 8, docs: Mapping[str, Any] | None = None, min_docs: int = 1) -> ReadRequest:
     """$0: relevant aliases, most probable first (<= keep_k; the top 2 when none passes).
 
     With an `authority_or_exception` axis, exceptions rank ahead and a borderline one (p >= 0.3) is kept:
     a proviso or supersession changes the answer even when it reads as tangential.
     With `docs` (alias -> source document), documents rank by their hits' summed score: a document reaching
-    `DOC_EVIDENCE` has its hits kept even when none passes alone (receipts are fragments of it), and the kept
-    aliases interleave documents best-first, so a reader of the first documents gets the best-supported ones.
+    `DOC_EVIDENCE` has its hits kept even when none passes alone (receipts are fragments of it); when fewer
+    than `min_docs` documents pass, the best hit of each next-ranked document is added if its p >= `PAD_P`. The kept aliases
+    interleave documents best-first, so a reader of the first documents gets the best-supported ones.
     """
 
     def p(s: ScoredItem) -> float:
@@ -507,9 +514,20 @@ def approve(x: Screened, keep_k: int = 8, docs: Mapping[str, Any] | None = None)
     total: Counter[Any] = Counter()  # stays empty without `docs`: plain per-hit ranking
     for s in x.scores if docs is not None else ():
         total[doc(s)] += score(s)
+
+    def passes(s: ScoredItem) -> bool:
+        relevant = s.scores["relevance"].choice == "relevant"
+        return relevant or (exception(s) and p(s) >= 0.3) or total[doc(s)] >= DOC_EVIDENCE
+
     ranked = sorted(x.scores, key=lambda s: (-total[doc(s)], -score(s)))
-    keep = [s for s in ranked if s.scores["relevance"].choice == "relevant" or (exception(s) and p(s) >= 0.3)
-            or total[doc(s)] >= DOC_EVIDENCE] or ranked[:2]  # fmt: skip
+    pad, have = set(), {doc(s) for s in ranked if passes(s)}
+    for s in ranked if docs is not None else ():  # pad to `min_docs` documents with their best hit
+        if len(have) >= min_docs:
+            break
+        if doc(s) not in have and p(s) >= PAD_P:
+            have.add(doc(s))
+            pad.add(s.index)
+    keep = [s for s in ranked if passes(s) or s.index in pad] or ranked[:2]
     if docs is not None:  # round-robin over documents: stable sort on each hit's rank within its document
         seen: Counter[Any] = Counter()
         within = {}
@@ -520,52 +538,59 @@ def approve(x: Screened, keep_k: int = 8, docs: Mapping[str, Any] | None = None)
 
 
 class _Approve(Module):
-    """$0 transform `Screened -> ReadRequest` (`approve`) with a trainable `keep_k`; `by_document` ranks hits by
-    their source document's summed score (the documents come from the run's sidecar bindings)."""
+    """$0 transform `Screened -> ReadRequest` (`approve`) with a trainable `keep_k`."""
 
     input, output = Screened, ReadRequest
     keep_k = hyper(8, (4, 8, 12, 16))
 
-    def __init__(self, keep_k: int = 8, *, by_document: bool = False) -> None:
-        super().__init__(keep_k=keep_k)
-        self.by_document = by_document
+    async def forward(self, x: Screened) -> ReadRequest:
+        return approve(x, self.keep_k)
+
+
+class _ApproveDocuments(_Approve):
+    """`_Approve` ranking hits by their source document's summed score (documents from the run's sidecar
+    bindings), padded to >= `min_docs` documents; the reader's `max_docs` caps how many are read."""
+
+    min_docs = hyper(1, (1, 2, 3))
 
     async def forward(self, x: Screened) -> ReadRequest:
-        sc = current_context().sidecar if self.by_document else None
+        sc = current_context().sidecar
         docs = None if sc is None else {e.alias: source_of(sc.get(e.alias)) for e in x.evidence}
-        return approve(x, self.keep_k, docs)
-
-    def _spec_attrs(self) -> dict[str, Any]:
-        return {"by_document": self.by_document}
+        return approve(x, self.keep_k, docs, self.min_docs)
 
 
 class Queries(BaseModel):
-    queries: list[str]
+    lexical: str = Field(description="The question's key terms (names, identifiers, distinctive words) as one query.")
+    conceptual: str = Field(description="One query for the same need in the documents' likely conceptual or "
+                                        "operational vocabulary (synonyms, formal or procedural terms).")
 
 
 class QueryPlanner(Agent):
-    """Question -> <= 2 extra search queries (sub-questions or reworded terms); the original is always searched."""
+    """Question -> 1 lexical key-terms query + 1 conceptual/operational synonym query (searched beside the question)."""
 
     input, output = KnowledgeQuery, Queries
     role = "You write search queries for a private document collection."
-    task = ("Write up to 2 extra search queries that find evidence the question's own wording may miss: one per "
-            "distinct sub-question, or the same need in the documents' likely terms (formal, synonym, policy vocabulary).")
+    task = ("Write one lexical query of the question's key terms, then one query that finds the same evidence in "
+            "the documents' likely wording: synonym, formal, policy or procedural terms.")
     pinned_rules = ("Never answer the question; each query is a short, keyword-rich phrase.",)
     config = Configuration(model="fast")
 
 
-class Expansion(BaseModel):
+class Expansion(Queries):
     query: str
-    queries: list[str]
 
 
 MAX_QUERIES = 3
 
 
 def fan_out(x: Expansion) -> dict[str, Any]:
-    """$0: the original query first, then the planner's (deduped, <= MAX_QUERIES)."""
-    qs = dict.fromkeys(q.strip() for q in [x.query, *x.queries] if q.strip())
-    return {"items": [{"query": q} for q in list(qs)[:MAX_QUERIES]]}
+    """$0: the question (it carries the dense-retrieval semantics), then the planner's lexical and conceptual
+    queries; deduped case/whitespace-insensitively, <= MAX_QUERIES."""
+    qs: dict[str, str] = {}
+    for q in (x.query, x.lexical, x.conceptual):
+        if q.strip():
+            qs.setdefault(" ".join(q.lower().split()), q.strip())
+    return {"items": [{"query": q} for q in list(qs.values())[:MAX_QUERIES]]}
 
 
 def merge_hits(m: MapOut) -> EvidenceSet:
@@ -578,9 +603,10 @@ class SearchScreenRead(_Pattern):
     """top_k Tier-1 receipts -> one s1-decision screen (relevance [+ authority_or_exception]) -> keep_k focused windows.
 
     `exceptions=True` adds the authority axis (policy/legal/conflict goals). `expand=True` (multi-part/policy goals)
-    searches the query plus <= 2 `QueryPlanner` reformulations concurrently and screens the merged hits. `deep=True`
-    (document/policy/procedure goals) reads around the approved hits (`KnowledgeExpand`: one source-scoped search per
-    document, bounded windows in reading order) instead of windowing the hits alone (`KnowledgeRead`).
+    searches the question plus 2 `QueryPlanner` queries (lexical + conceptual) concurrently and screens the merged hits.
+    `deep=True` (document/policy/procedure goals) reads around the approved hits (`KnowledgeExpand`: one
+    source-scoped search per document, bounded windows in reading order) instead of windowing the hits alone
+    (`KnowledgeRead`); it reads as many documents as pass the screen, clamped to [`approve.min_docs`, `read.max_docs`].
     Search keeps `KnowledgeSearch`'s mode (`hybrid`, lexical fallback on timeout/503); windows are token-density
     focused on the query. The knobs live once, on the children: `search.top_k` (`search.body.top_k` when
     expanded) and `approve.keep_k` (the constructor args set them).
@@ -607,12 +633,13 @@ class SearchScreenRead(_Pattern):
             self.merge = Fn(merge_hits, input=MapOut[EvidenceSet], output=EvidenceSet)
         self.search = Map(search) if expand else search
         self.screen = DecisionBatchScorer(axes=SCREEN_AXES if exceptions else {"relevance": SCREEN_AXES["relevance"]})
-        self.approve = _Approve(keep_k, by_document=deep)
+        self.approve = (_ApproveDocuments if deep else _Approve)(keep_k=keep_k)
         self.read = KnowledgeExpand(database) if deep else KnowledgeRead(database)
 
     def forward(self, x):
         if self.expand:  # static (constructor) choice: the traced graph has one shape
-            hits = self.merge(self.search(self.fanout(query=x.query, queries=self.planner(x).queries)))
+            q = self.planner(x)
+            hits = self.merge(self.search(self.fanout(query=x.query, lexical=q.lexical, conceptual=q.conceptual)))
         else:
             hits = self.search(x)
         scores = self.screen(items=hits.receipts, context=x.query)
@@ -635,8 +662,10 @@ class SQLPlanner(Agent):
     task = "Write the single SELECT that returns the rows needed to answer the query."
     pinned_rules = (
         "Use only tables and columns listed in <context>; copy filter literals exactly from its enum values.",
-        "Match names and free text with ILIKE '%...%'; select identifying columns plus every value you filter or compute on.",
-        "Never SELECT *; end with LIMIT 50 or less.",
+        "Filter broadly: by entity name (ILIKE '%...%') and period columns, or by listed enum values; never filter "
+        "free-text label or description columns by a phrase (an exact wording that misses returns no rows).",
+        "Select identifying columns plus every value you filter or compute on; never SELECT *; ORDER BY the "
+        "identifying columns; end with LIMIT 25 to 40 (up to LIMIT 200 when filtering only by entity and period).",
     )
 
 

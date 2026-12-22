@@ -119,22 +119,23 @@ async def test_read_is_sidecar_only_and_retrieve_returns_windows(kn):
     assert w.text == ctx.sidecar.get("C2").text[w.offset : w.offset + len(w.text)] and "30 days" in w.text
 
 
-def element(doc: str, i: int, order: int) -> dict:
+def element(doc: str, i: int, order: int | None, model: str = knowledge.ELEMENT_MODEL, filler: int = 0) -> dict:
     ident = {"id_database": "db-1", "id_datasource": doc, "id": f"{doc}-{i}"}
-    text = f"{doc} part {order}." + " Filler." * (12 if doc == "d1" else 0)  # d2: a record-type source (no element text)
-    return {"reference": {"model": knowledge.ELEMENT_MODEL, "identity": ident}, "content": text,
-            "serialized": {"reading_order": order}}  # fmt: skip
+    text = f"{doc} part {order}." + " Filler." * (120 if doc == "d1" else filler)  # d1: > one window of element text
+    return {"reference": {"model": model, "identity": ident}, "content": text, "serialized": {"reading_order": order}}
 
 
-async def test_expand_reads_around_approved_hits_per_document(kn):
+async def test_expand_reads_around_approved_hits_per_document(kn, monkeypatch):
     seed = [element("d1", 0, 5), element("d2", 0, 1), element("d3", 0, 1)]
     by_doc = {"d1": [element("d1", 1, 9), element("d1", 0, 5), element("d1", 2, 2)], "d2": [element("d2", 1, 0), element("d2", 0, 1)]}
+    record = element("d2", 9, None, model="m.Email", filler=600)  # d2 has FEW_ELEMENTS: a record source, re-read unfiltered
 
     def answer(request):
         body = json.loads(request.content)
         if "source" not in body:
             return respx.MockResponse(200, json={**RELEASE, "objects": seed})
-        return respx.MockResponse(200, json={**RELEASE, "objects": by_doc[body["source"]["id_datasource"]]})
+        objects = by_doc[body["source"]["id_datasource"]] if body.get("model") else [record]  # merged, not replaced
+        return respx.MockResponse(200, json={**RELEASE, "objects": objects})
 
     search = kn.post("/knowledge/search").mock(side_effect=answer)
     async with run_context() as ctx:
@@ -146,9 +147,15 @@ async def test_expand_reads_around_approved_hits_per_document(kn):
     # new elements bound in document-then-rank order; windows per document in reading order; d3 (beyond max_docs) plain
     assert [(w.alias, w.text[:10]) for w in out.response.windows] == [
         ("C5", "d1 part 2."), ("C1", "d1 part 5."), ("C4", "d1 part 9."), ("C6", "d2 part 0."), ("C2", "d2 part 1."),
-        ("C3", "d3 part 1."),
+        ("C7", "d2 part No"), ("C3", "d3 part 1."),
     ]  # fmt: skip
-    assert all(w.text == ctx.sidecar.get(w.alias).text for w in out.response.windows)
+    assert all(w.text == ctx.sidecar.get(w.alias).text[:2400] for w in out.response.windows)  # whole, <= window_chars
+    assert len(out.response.windows[5].text) == 2400 < out.response.windows[5].total_chars
+    monkeypatch.setattr(knowledge, "TOTAL_CHARS", 2500)  # the budget spans documents: d1 spends it, d2 gets none
+    async with run_context():
+        await KnowledgeSearch(DB).invoke(KnowledgeQuery(query="q"))
+        capped = (await KnowledgeExpand(DB, max_docs=2).invoke(ReadRequest(aliases=["C1", "C2", "C3"], focus="part"))).response
+    assert sum(len(w.text) for w in capped.windows[:-1]) <= 2500 and [w.text[:2] for w in capped.windows] == ["d1"] * 3 + ["d3"]
 
 
 async def test_ask_hydrates_once_and_remaps_markers(kn, monkeypatch):
@@ -176,18 +183,20 @@ async def test_tabular_registers_table(kn):
     payload = {"sql": "SELECT 1", "columns": [{"name": "x"}], "rows": [[1]], "truncated": False}
     kn.post("/knowledge/tabular/query").respond(200, json=payload)
     out = await KnowledgeTabular(DB, max_rows=50).invoke({"sql": "SELECT 1"})
-    assert out.response.alias == "T1" and out.response.rows == [[1]]
+    assert out.response.alias == "T1" and out.response.rows == [[1]] and not out.response.truncated
+    kn.post("/knowledge/tabular/query").respond(200, json={**payload, "sql": "SELECT x FROM t ORDER BY x LIMIT 1;"})
+    assert (await KnowledgeTabular(DB).invoke({"sql": "..."})).response.truncated  # LIMIT reached: rows may be missing
 
 
 def test_zero_prompt_params_and_spec_round_trip():
     nodes = [KnowledgeSearch(DB, top_k=16, mode="lexical"), KnowledgeRetrieve(DB), KnowledgeRead(DB),
-             KnowledgeTabular(DB), KnowledgeAsk(DB, depth="standard"), KnowledgeExpand(DB, per_doc=6, max_docs=1)]  # fmt: skip
+             KnowledgeTabular(DB), KnowledgeAsk(DB, depth="standard"), KnowledgeExpand(DB, per_doc=6, max_docs=2)]  # fmt: skip
     for m in nodes:
         assert m.node_kind == "platform" and all(p.kind == "hyper" for p in m.parameters())
         back = from_spec(m.to_spec())
         assert type(back) is type(m) and back.database == DB and back.spec_digest == m.spec_digest
     assert KnowledgeRead(DB).parameters() == [] and from_spec(nodes[0].to_spec()).top_k == 16
-    assert (from_spec(nodes[-1].to_spec()).per_doc, from_spec(nodes[-1].to_spec()).max_docs) == (6, 1)
+    assert (from_spec(nodes[-1].to_spec()).per_doc, from_spec(nodes[-1].to_spec()).max_docs) == (6, 2)
 
 
 def test_registry_publish_promote_load(tmp_path):

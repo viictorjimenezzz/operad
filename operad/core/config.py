@@ -21,8 +21,16 @@ TIERS: dict[str, str] = {
 }
 
 
+REASONING_MODELS = ("gpt-6", "gpt-5.4")  # model-name prefixes that accept a reasoning effort
+
+
 def resolve_model(name: str) -> str:
     return TIERS.get(name, name)
+
+
+def supports_reasoning(model: str) -> bool:
+    """Whether a provider request for `model` (tier alias or name) may carry a reasoning effort."""
+    return resolve_model(model).startswith(REASONING_MODELS)
 
 
 class Configuration(BaseModel):

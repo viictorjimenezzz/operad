@@ -14,6 +14,7 @@ import time
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any, Literal, TypeVar
 
+from operad.core.config import supports_reasoning
 from operad.core.llm import DecisionResponse, LLMRequest, LLMResponse, ToolCall
 from operad.platform._http import credentials, pool
 from operad.runtime.context import current_slots
@@ -268,6 +269,8 @@ class GatewaysAI:
 
     async def generate(self, req: LLMRequest) -> LLMResponse:
         model = _resolve(req.model)
+        if req.reasoning_effort is not None and not supports_reasoning(model):  # others reject the parameter
+            req = req.model_copy(update={"reasoning_effort": None})
         temp = req.temperature if (req.temperature is not None and not model.startswith("gpt-6-luna")) else None
         key = {
             "model": model,

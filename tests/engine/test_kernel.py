@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import json
 import re
 import time
 from collections.abc import Sequence
@@ -18,10 +19,12 @@ from operad.core.build import compatible, field_type
 from operad.core.module import Module
 from operad.core.operators import MapIn
 from operad.core.render import static_prefix
-from operad.ir.spec import from_spec, type_spec
+from operad.ir.spec import WorkflowBundle, from_spec, load, type_spec
 from operad.runtime import run_context
 from operad.runtime.fanout import gather
+from operad.utils.cassette import CassetteSession
 from operad.utils.errors import BuildError
+from operad.utils.hashing import canonical_json
 from tests.engine.conftest import FakeLeaf
 
 
@@ -308,6 +311,33 @@ async def test_spec_json_round_trip_without_rerunning_forward(monkeypatch):
     assert o1.spec_digest == spec.spec_digest
 
 
+async def test_bundle_save_load_round_trip_and_tamper_is_schema_drift(tmp_path):
+    wf = Big()
+    wf.diamond.up.task, wf.diamond.up.rules = "Trained.", ["Cite receipts."]
+    wf.diamond.low.config = Configuration(model="fast", temperature=0.25)
+    wf.mark_trainable("diamond.*")
+    path = wf.save(tmp_path / "wf.json", run="t1", operad_version="spoof")
+    bundle = WorkflowBundle.load(path)
+    assert bundle.metadata["run"] == "t1" and bundle.metadata["operad_version"] != "spoof" and "created_at" in bundle.metadata
+    wf2 = operad.load(path)
+    assert type(wf2) is Big and wf2.to_spec().model_dump() == wf.to_spec().model_dump()  # values + requires_grad
+    o1, o2 = await wf(Q(text="Ab")), await wf2(Q(text="Ab"))
+    assert o1.response == o2.response and o1.hash_content == o2.hash_content and o2.spec_digest == wf.spec_digest
+    for old, new in (("Trained.", "Tampered."), (wf.spec_digest, "")):
+        path.write_text(path.read_text().replace(old, new, 1))
+        with pytest.raises(BuildError) as e:
+            Workflow.load(path)
+        assert e.value.reason == "schema_drift"
+
+
+def test_summary_rows_and_counts():
+    wf = Big().mark_trainable("diamond.*.task")
+    head, blank, cols, rule, *rows = wf.summary().splitlines()
+    assert head == f"**Big** · 17 nodes · 3/24 trainable params · spec_digest `{wf.spec_digest[:12]}`"
+    assert cols.split(" | ")[1:3] == ["class", "kind"] and len(rows) == len(wf.to_spec().nodes) == 17
+    assert "| diamond.up | Upper | cognitive | gpt-6-luna | 1/4 | 0 |" in rows and rows[0].startswith("| (root) | Big | graph |")
+
+
 def test_zero_pickle_and_lambdas_not_serializable():
     root = Path(operad.__file__).parent
     for pkg in ("core", "ir", "runtime", "platform", "utils"):
@@ -316,6 +346,27 @@ def test_zero_pickle_and_lambdas_not_serializable():
     with pytest.raises(BuildError) as e:
         Fn(lambda a: a, input=A, output=A).to_spec()
     assert e.value.reason == "not_serializable"
+
+
+def test_from_spec_rejects_untrusted_import_paths(monkeypatch):
+    spec = Fn(inc, input=A, output=A).to_spec().model_dump()
+    spec["nodes"][0]["attrs"]["func"], spec["spec_digest"] = "subprocess:getoutput", ""  # a callable, imported or not
+    with pytest.raises(BuildError, match="untrusted import path 'subprocess:getoutput'"):
+        from_spec(spec)
+    with pytest.raises(BuildError, match="untrusted"):  # rejected before the module is imported
+        load("operad_unregistered_pkg.mod:Thing")
+    monkeypatch.setenv("OPERAD_TRUSTED_IMPORTS", " os , json")
+    assert load("json:dumps") is json.dumps
+
+
+def test_cassette_survives_a_torn_tail(tmp_path):
+    path = tmp_path / "c.jsonl"
+    path.write_text(canonical_json({"key": "a", "kind": "llm", "response": {"v": 1}}) + '\n{"key":"a","kind":"llm","resp')
+    rec = CassetteSession(path)
+    rec.put("b", "llm", {"v": 2})  # the torn line must not swallow the new one
+    rec.close()
+    replay = CassetteSession(path)
+    assert (replay.get("a"), replay.get("b"), replay.get("zz")) == ({"v": 1}, {"v": 2}, None)  # torn duplicate falls back
 
 
 class NeedsArg(Module):
