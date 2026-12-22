@@ -10,7 +10,7 @@
 3. Greedy downshift: nodes rank by `cost_share / (1 + blame_count_on_train)` (cost summed over the
    current candidate's val traces, blame counted over the teacher's failing train runs, ties by
    latency), so expensive, rarely-blamed nodes compress first. Each node offers `downshift(path,
-   value)` moves for its params (default: model tier `sol -> terra -> luna`, then
+   value)` moves for its trainable (`requires_grad`) params (default: model tier `sol -> terra -> luna`, then
    `reasoning_effort` `high -> medium -> low`, and `top_k` halving down to 8); the first untried
    move is evaluated. A `.config` move immediately carries <= 3 tag-diverse demos mined from the
    teacher's passing train traces into `{node}.examples` (teacher-trace distillation).
@@ -114,13 +114,14 @@ async def compress(
     blamer: Blamer,
     downshift: Callable[[str, Any], list[Any]] | None = None,
     emit: OnEvent = lambda _: None,
+    concurrency: int = 8,
 ) -> FitReport:
     downshift = downshift or default_downshift
     base, params, ids, bar = snapshot(wf), dict(wf.named_parameters()), {s.id for s in train}, blamer.pass_threshold
     miner = BootstrapExampleMiner(pass_threshold=bar)
 
     async def run(samples: Sequence[Sample], baseline: Scorecard | None = None):
-        sc, ctxs = await scored(wf, samples, criterion, baseline=baseline, seed=seed)
+        sc, ctxs = await scored(wf, samples, criterion, baseline=baseline, seed=seed, concurrency=concurrency)
         budget.charge(sc)
         return sc, ctxs
 
@@ -147,14 +148,16 @@ async def compress(
     try:  # exceptions propagate, but the live workflow always ends on `current`
         for _ in range(steps):
             live = {**base, **current.assignment}
-            moves = ((p, v) for n in _ranked(ctxs, blamed) for p in params if _owner(p) == n for v in downshift(p, live[p]))
+            moves = ((p, v) for n in _ranked(ctxs, blamed) for p in params if _owner(p) == n and params[p].requires_grad
+                     for v in downshift(p, live[p]))  # fmt: skip
             path, value = next(((p, v) for p, v in moves if (p, repr(v)) not in tried), (None, None))
             if path is None or not budget.affords(len(val)):
                 break
             tried.add((path, repr(value)))
             cand, node = {**current.assignment, path: value}, _owner(path)
             ex = f"{node}.examples" if node else "examples"
-            if path.endswith("config") and ex in params and (demos := miner.mine(node, teacher_runs, train_ids=ids)):
+            if (path.endswith("config") and ex in params and params[ex].requires_grad
+                    and (demos := miner.mine(node, teacher_runs, train_ids=ids))):  # fmt: skip
                 cand[ex] = demos
             applied = load(wf, base, cand, guard=guard, lock=lock)
             if path not in applied:  # invalid move (constraint / guard): nothing to evaluate

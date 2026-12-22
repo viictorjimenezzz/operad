@@ -6,6 +6,7 @@
     ... repair --ids <case ids>   # wf.repair() on actionable cases    -> results/gate3_repair.json
     ... budget-repair --suites t2-ragbench   # repair() on a budget-exhausted run -> results/gate3_budget_repair.json
     ... report    # metrics                                              -> results/gate3_report.json
+    --tag after_fix   # any phase: read/write results/gate3_<name>.after_fix.json instead (originals kept)
 
 Only `train` samples are used, and only this script's cassette copies `cassettes/gate3.<suite>.jsonl` (everything
 recorded once replays at $0). Ground truth per case:
@@ -21,7 +22,7 @@ recorded once replays at $0). Ground truth per case:
   decision effects are forced live (and not recorded) because replayed effects are never budgeted.
 - `no_fault`: the seed's correct answer, rated 0.5 with a purely stylistic critique.
 
-Failed runs keep their partial trace (outer `run_context`), since `evaluate()` drops it.
+Failed runs keep their partial trace (outer `run_context`, as `evaluate()` does since the after_fix pass).
 """
 
 from __future__ import annotations
@@ -69,6 +70,14 @@ STYLE = {  # purely stylistic complaints for `no_fault` cases (the answers are c
     "t2-ragbench": "User: correct, but I would prefer the figure written out in words with a friendlier tone.",
     "enterpriserag": "User: right content, but please format it as a bulleted list with a bold headline next time.",
 }
+
+
+TAG = ""  # `--tag`: suffix of every results file this script reads or writes
+
+
+def res(name: str) -> str:
+    """`gate3_cases` -> `gate3_cases<.tag>.json`."""
+    return f"{name}{'.' + TAG if TAG else ''}.json"
 
 
 def cassette_path(suite: str) -> Path:
@@ -164,7 +173,7 @@ async def run_case(wf: Any, s: Sample, crit: Any, *, fault: dict | None = None, 
                 sc = getattr(rctx, "_sidecar", None)
                 ctx = EvalContext(sample_id=s.id, input=s.input, predicted=None, expected=s.expected, trace=trace,
                                   citations=tuple(sc.citations()) if sc else (), cost_microusd=trace.cost_microusd,
-                                  latency_ms=0.0)  # fmt: skip
+                                  latency_ms=0.0, error=f"{type(e).__name__}: {e}")  # fmt: skip
                 msg = f"{type(e).__name__}: {e}"
                 return ctx, EvalOutcome(score=0.0, tags=["error"], gradient=TextualGradient(message=msg, severity=0.0))
     finally:
@@ -412,7 +421,7 @@ async def _one(case: dict, wf: Any, base: dict, s: Sample, crit: Any, blamer: Bl
 
 
 async def run(a: argparse.Namespace) -> None:
-    out_path = RESULTS / "gate3_cases.json"
+    out_path = RESULTS / res("gate3_cases")
     done = json.loads(out_path.read_text()) if out_path.exists() else {}
     blamer = Blamer(llm=BlamerAgent(config=HELPER), pass_threshold=PASS)
     spend = {}
@@ -435,7 +444,7 @@ async def run(a: argparse.Namespace) -> None:
                     done[c["id"]] = {**c, **rec, "wall_s": round(time.monotonic() - t0, 1)}
                     print(json.dumps({k: done[c["id"]].get(k) for k in ("id", "score", "failing", "pred", "top1", "crash")}),
                           flush=True)  # fmt: skip
-                    _write("gate3_cases.json", done)
+                    _write(res("gate3_cases"), done)
             judge = crit.criteria[0].judge_usage.cost_microusd
         spend[suite] = {"cassette_microusd": spent(cassette_path(suite), start), "judge_microusd": judge}
         print(suite, "spend", spend[suite], flush=True)
@@ -444,8 +453,8 @@ async def run(a: argparse.Namespace) -> None:
 
 # -- phase: repair ----------------------------------------------------------------------------
 async def do_repair(a: argparse.Namespace) -> None:
-    cases = _read("gate3_cases.json")
-    out_path = RESULTS / "gate3_repair.json"
+    cases = _read(res("gate3_cases"))
+    out_path = RESULTS / res("gate3_repair")
     done = json.loads(out_path.read_text()) if out_path.exists() else {}
     blamer = Blamer(llm=BlamerAgent(config=HELPER), pass_threshold=PASS)
     rewriter = RewriteAgent(config=HELPER)
@@ -504,7 +513,7 @@ async def do_repair(a: argparse.Namespace) -> None:
                                  "wall_s": round(time.monotonic() - t0, 1)}  # fmt: skip
                 print(json.dumps({k: done[c["id"]].get(k) for k in ("case", "blamed_ok", "accepted", "fixed",
                                   "collateral", "canary_regressions", "crash")}), flush=True)  # fmt: skip
-                _write("gate3_repair.json", done)
+                _write(res("gate3_repair"), done)
             judge = crit.criteria[0].judge_usage.cost_microusd
         _write(f"gate3_spend_repair.{suite}.{int(time.time())}.json",
                {"cassette_microusd": spent(cassette_path(suite), start), "judge_microusd": judge})
@@ -512,10 +521,11 @@ async def do_repair(a: argparse.Namespace) -> None:
 
 async def budget_repair(a: argparse.Namespace) -> None:
     """Library path for a budget-exhausted run: `repair()` under a capped parent `run_context` (the control_flow
-    cases' setup). `evaluate` drops the raised run's trace, so `repair` never reaches `Blamer` and labels it."""
+    cases' setup). Before the after_fix pass `evaluate` dropped the raised run's trace, so `repair` never reached
+    `Blamer` and labelled it `external_service`."""
     out = {}
     for suite in a.suites:
-        case = next(c for c in _read("gate3_cases.json").values() if c["suite"] == suite and c["truth"] == "control_flow")
+        case = next(c for c in _read(res("gate3_cases")).values() if c["suite"] == suite and c["truth"] == "control_flow")
         train = datasets.load(suite, "train")
         s = next(x for x in train if x.id == case["sample"])
         wf = await seed_wf(suite)
@@ -527,7 +537,7 @@ async def budget_repair(a: argparse.Namespace) -> None:
         out[case["id"]] = {"truth": "control_flow", "repair_verdict": rep.blame.kind, "rationale": rep.blame.rationale[:200],
                            "blamer_reached": rep.before_out is not None}  # fmt: skip
         print(json.dumps(out[case["id"]]), flush=True)
-    _write("gate3_budget_repair.json", out)
+    _write(res("gate3_budget_repair"), out)
 
 
 def _perturbed_copy(wf: Any, snap: dict) -> Any:
@@ -575,7 +585,7 @@ def _alt(c: dict[str, Any], key: str) -> dict[str, Any]:
 
 
 def report(a: argparse.Namespace) -> None:
-    allc = list(_read("gate3_cases.json").values())
+    allc = list(_read(res("gate3_cases")).values())
     ran = [c for c in allc if "crash" not in c]
     blamed = [c for c in ran if c.get("failing")]
     benign = Counter(c["template"] for c in ran if c["truth"] == "node" and not c.get("failing"))
@@ -583,7 +593,7 @@ def report(a: argparse.Namespace) -> None:
                "target": (c["verdict"]["target_paths"] or [None])[0], "tag": c["verdict"]["failure_tag"],
                "evidence_lacks_gold": c["evidence_lacks_gold"], "why": c["verdict"]["rationale"][:220]}
               for c in blamed if (c["truth"] == "node" and not c["top1"]) or (c["truth"] != "node" and c["pred"] != c["truth"])]
-    rp = list(_read("gate3_repair.json").values()) if (RESULTS / "gate3_repair.json").exists() else []
+    rp = list(_read(res("gate3_repair")).values()) if (RESULTS / res("gate3_repair")).exists() else []
     rp_ok = [r for r in rp if "crash" not in r]
     # live spend = every LLM/decision effect recorded into the copies since `cp` (incl. seed warm-up and runs
     # that were interrupted) + enterpriserag judge calls logged by finished phases; budget runs are unrecorded
@@ -617,7 +627,7 @@ def report(a: argparse.Namespace) -> None:
         },
         "spend_microusd": dict(spend),
     }  # fmt: skip
-    _write("gate3_report.json", out)
+    _write(res("gate3_report"), out)
     print(json.dumps({k: v for k, v in out.items() if k != "misses"}, indent=1))
     for m in misses:
         print(json.dumps(m))
@@ -639,6 +649,8 @@ if __name__ == "__main__":
     ap.add_argument("--force", action="store_true")
     ap.add_argument("--only", nargs="*", default=[])
     ap.add_argument("--ids", nargs="*", default=[])
+    ap.add_argument("--tag", default="")
     args = ap.parse_args()
+    TAG = args.tag
     SLOTS.limits["knowledge"] = 2
     asyncio.run(PHASES[args.phase](args))

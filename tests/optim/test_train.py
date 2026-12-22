@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections import Counter
 from types import SimpleNamespace
 
@@ -15,7 +16,10 @@ from operad.optim.gradient import TextualGradient
 from operad.train import blame, calibrate, default_downshift, fit, repair
 from operad.train.fit import _top, crossover, non_dominated
 from operad.train.pareto import _objectives, _ranked
+from operad.runtime.context import current_context
+from operad.runtime.trace import TraceFrame
 from operad.utils.cassette import current_cassette
+from operad.utils.errors import BudgetExceeded
 from tests.optim.fakes import FakeWorkflow, Frame, Out, Param, ScriptedLeaf, Trace
 
 UPPER, YES = "Answer in uppercase.", "Always answer YES."
@@ -104,6 +108,25 @@ async def test_repair_rolls_back_on_exception_and_empty_canary() -> None:
     assert rep.diff == [] and wf.params["answer.rules"].value == []  # NaN canary never promotes
 
 
+@pytest.mark.parametrize(
+    ("exc", "kind", "target"),
+    [(BudgetExceeded("spent 5 >= max 1 micro-USD"), "control_flow", ""), (RuntimeError("HTTP 503"), "external_service", "search")],
+)
+async def test_repair_blames_raised_run_from_partial_trace(exc: Exception, kind: str, target: str) -> None:
+    def fn(x, v):  # records engine frames (parents first, error re-raised by the root), then raises
+        err = f"{type(exc).__name__}: {exc}"
+        current_context().trace.frames += [
+            TraceFrame(node_path="", node_kind="composite", composite_kind="sequential", node_class="Wf", error=err),
+            TraceFrame(node_path="search", node_kind="platform", node_class="Search", error=err),
+        ]
+        raise exc
+
+    wf, leaf = FakeWorkflow({"answer.rules": ("rules", [])}, fn), rewriter(UPPER)
+    rep = await repair(wf, TRAIN[0], criterion=Exact(), blamer=Blamer(), rewriter=leaf, guard=GUARD, canary=VAL)
+    assert (rep.blame.kind, rep.blame.target_paths, rep.abstained) == (kind, [target], True) and leaf.seen == []
+    assert rep.before_out.error.startswith(type(exc).__name__) and len(rep.before_out.trace.frames) == 2
+
+
 # --- fit(mode="quality") ----------------------------------------------------
 
 
@@ -138,6 +161,23 @@ async def test_fit_does_not_promote_regression() -> None:
     rep = await fit(wf, TRAIN, VAL, Exact(), steps=1, rewriter=rewriter(YES))
     assert rep.val_history == [0.5]  # fast-rejected on the canary: no full-val evaluation
     assert wf.params["answer.rules"].value == [] and rep.diffs == []
+
+
+@pytest.mark.parametrize(("mode", "concurrency"), [("quality", 1), ("quality", 8), ("pareto", 2)])
+async def test_fit_passes_concurrency_to_every_evaluation(mode: str, concurrency: int) -> None:
+    wf = qa_wf() if mode == "quality" else tier_wf(lambda x, v: False)
+    inner, live, peak = type(wf).__call__, [0], [0]
+
+    async def gauged(self, x):  # yields once, so concurrent runs overlap up to the semaphore
+        live[0] += 1
+        peak[0] = max(peak[0], live[0])
+        await asyncio.sleep(0)
+        live[0] -= 1
+        return await inner(self, x)
+
+    wf.__class__ = type("Gauged", (type(wf),), {"__call__": gauged})
+    await fit(wf, TRAIN, VAL, Exact(), mode=mode, steps=1, rewriter=rewriter(UPPER), concurrency=concurrency)
+    assert peak[0] == min(concurrency, len(VAL))
 
 
 def test_crossover_merges_nodes() -> None:
@@ -202,6 +242,18 @@ async def test_pareto_distills_teacher_demos_into_downshifted_student() -> None:
     assert wf.params["plan.config"].value.model == "gpt-6.1-terra" and rep.val_history == [1.0, 1.0]
     assert rep.bootstrapped_examples_count == 3
     assert {d.sample_id for d in wf.params["plan.examples"].value} <= {s.id for s in TRAIN}
+
+
+async def test_pareto_only_moves_and_distills_trainable_params() -> None:
+    wf = tier_wf(lambda x, v: False)
+    wf.params["plan.examples"].requires_grad = False
+    rep = await fit(wf, TRAIN, VAL, Exact(), mode="pareto", steps=1)
+    assert wf.params["plan.config"].value.model == "gpt-6.1-terra" and wf.params["plan.examples"].value == []
+    assert rep.bootstrapped_examples_count == 0
+    wf = tier_wf(lambda x, v: False)
+    wf.params["plan.config"].requires_grad = False
+    await fit(wf, TRAIN, VAL, Exact(), mode="pareto", steps=3)
+    assert wf.params["plan.config"].value.model == "gpt-6.1-sol"
 
 
 def test_front_is_non_dominated() -> None:

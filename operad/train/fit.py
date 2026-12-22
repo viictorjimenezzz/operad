@@ -171,20 +171,23 @@ async def fit(
     pass_threshold: float | None = None,
     cassette_path: str | Path | None = None,
     on_event: OnEvent | None = None,
+    concurrency: int = 8,
 ) -> FitReport:
     """`blamer`/`rewriter` drive quality mode (no `rewriter`: example mining only); `downshift`
     is pareto-only (default `operad.train.pareto.default_downshift`). `pass_threshold` resolves
-    as in `repair.calibrated`; `cassette_path` / `on_event` as documented in `operad.train.repair`."""
+    as in `repair.calibrated`; `cassette_path` / `on_event` as documented in `operad.train.repair`;
+    `concurrency` bounds every workflow evaluation (`evaluate`'s semaphore)."""
     emit = on_event or (lambda _: None)
     with cassette(cassette_path):
         rep = await _fit(wf, list(train), list(val), criterion, mode, steps, calibrated(blamer or Blamer(), criterion, pass_threshold),
-                         rewriter, minibatch, seed, max_cost_microusd, downshift, emit)  # fmt: skip
+                         rewriter, minibatch, seed, max_cost_microusd, downshift, emit, concurrency)  # fmt: skip
     emit({"type": "done", "val_history": rep.val_history, "spent_microusd": rep.spent_microusd,
           "diffs": [d.path for d in rep.diffs]})  # fmt: skip
     return rep
 
 
-async def _fit(wf, train, val, criterion, mode, steps, blamer, rewriter, minibatch, seed, cap, downshift, emit) -> FitReport:
+async def _fit(wf, train, val, criterion, mode, steps, blamer, rewriter, minibatch, seed, cap, downshift, emit,
+               concurrency) -> FitReport:  # fmt: skip
     assert_disjoint(train=[s.id for s in train], val=[s.id for s in val])
     guard, lock, budget = LeakageGuard.from_samples(train), PinnedLock.capture(wf), Budget(cap)
     if cap is not None and cap <= 0:  # nothing affordable: not even the seed eval
@@ -195,7 +198,7 @@ async def _fit(wf, train, val, criterion, mode, steps, blamer, rewriter, minibat
 
         return await compress(
             wf, train, val, criterion, steps=steps, seed=seed, guard=guard, lock=lock, budget=budget,
-            downshift=downshift, blamer=blamer, emit=emit,
+            downshift=downshift, blamer=blamer, emit=emit, concurrency=concurrency,
         )  # fmt: skip
     rng, base, params, ids = random.Random(seed), snapshot(wf), dict(wf.named_parameters()), {s.id for s in train}
     canary = _stratified(val, CANARY, random.Random(seed))
@@ -203,7 +206,7 @@ async def _fit(wf, train, val, criterion, mode, steps, blamer, rewriter, minibat
     rest = [s for s in val if s.id not in cids]
 
     async def run(samples: Sequence[Sample], baseline: Scorecard | None = None):
-        sc, ctxs = await scored(wf, samples, criterion, baseline=baseline, seed=seed)
+        sc, ctxs = await scored(wf, samples, criterion, baseline=baseline, seed=seed, concurrency=concurrency)
         budget.charge(sc)
         return sc, ctxs
 

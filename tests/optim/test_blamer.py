@@ -6,6 +6,7 @@ import math
 
 from operad.eval.seam import EvalContext, EvalOutcome
 from operad.optim import Blamer, BlameVerdict, pullback
+from operad.optim.blamer import gold_answer_text
 from tests.optim.fakes import Frame, Param, ScriptedLeaf, Trace
 
 FAIL = EvalOutcome(score=0.0, tags=["wrong_answer"])
@@ -32,7 +33,9 @@ def llm(**decision) -> ScriptedLeaf:
 
 
 async def test_external_service_screen() -> None:
-    trace = Trace(frames=[Frame("planner", error="HTTP 503 Service Unavailable"), Frame("answer")])
+    err = "HTTP 503 Service Unavailable"  # parents-first: the root composite re-raised the leaf's error
+    root = Frame("", node_kind="composite", composite_kind="sequential", error=err)
+    trace = Trace(frames=[root, Frame("planner", error=err), Frame("answer")])
     v = await Blamer(llm(node_path="answer")).blame(ctx(trace), FAIL)
     assert (v.kind, v.target_paths) == ("external_service", ["planner"])
 
@@ -47,6 +50,11 @@ async def test_data_gap_abstains_and_pullback_empty() -> None:
     v = await Blamer().blame(ctx(trace), FAIL)
     assert (v.kind, v.target_paths) == ("data_gap", ["search"])
     assert pullback(v, trace, {"planner.task": Param("planner.task", "task", "t")}) == {}
+    # gold content = answer-bearing fields only: record ids/metadata numbers never count as key content
+    row = {"id": "q_0042", "gold_answer": "30 days", "gold_doc_ids": "['d17', 'd18']", "page": "120", "year": "2015"}
+    assert gold_answer_text(row) == "30 days" and gold_answer_text({"doc_id": "d1", "note": "x"}) == "x"
+    assert (await Blamer().blame(ctx(rag_trace(), expected=row), FAIL)).kind != "data_gap"
+    assert (await Blamer().blame(ctx(trace, expected=row), FAIL)).kind == "data_gap"
 
 
 async def test_unrated_outcome_is_no_fault_and_numeric_evidence() -> None:

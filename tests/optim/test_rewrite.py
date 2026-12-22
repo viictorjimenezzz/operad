@@ -41,6 +41,13 @@ def test_guard_allows_generic_rule(text: str) -> None:
     assert GUARD.check(text) == []
 
 
+def test_guard_gold_numbers_come_from_answer_fields_only() -> None:
+    row = {"id": "t2_0029", "gold_answer": "3315.0 (100% of 12 months)", "page": "page_120", "year": "2015"}
+    guard = LeakageGuard.from_samples([Sample(id="t", input={"question": "q"}, expected=row)])
+    assert guard.gold_numbers == {"3315"}  # 100 / 12 are generic; page/year metadata is not the answer
+    assert guard.check("Multiply ratios by 100 and report 2015 figures.") == []
+
+
 def wf(**pinned) -> FakeWorkflow:
     return FakeWorkflow(
         {"planner.rules": ("rules", ["Be brief."]), "planner.task": ("task", "Plan.")},

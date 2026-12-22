@@ -13,8 +13,12 @@ Conventions (shared with `pullback`, `rewrite`, `bootstrap`):
 - Frames are in execution order, which is a topological order of the DAG.
 - Control flow: a frame with `composite_kind == "loop"` whose `output_dump` has
   `converged: False`, or any frame whose `output_dump["stopped_by"]` is `"guard"`
-  or `"budget"` (proposed fields). External: `frame.error` matching
-  503/429/timeout/connection.
+  or `"budget"` (proposed fields), or a `BudgetExceeded` frame (or run) error. External:
+  `frame.error` (or, for a frame-less run, `ctx.error`) matching 503/429/timeout/connection;
+  the verdict targets the first failing leaf (frames are parents-first, so the root
+  composite that re-raised it comes earlier).
+- Gold key content comes from `gold_answer_text(expected)` only (answer-bearing fields,
+  never ids/metadata).
 - Node verdicts carry a closed `FailureTag`; `pullback.TAG_KINDS` maps it to the param
   kinds it may edit (`retrieval_miss` keeps blame on a platform node's knobs,
   `decision_boundary` -> criteria/axes/threshold, `capacity` -> `.config`, else prompt).
@@ -25,8 +29,8 @@ Conventions (shared with `pullback`, `rewrite`, `bootstrap`):
   text to head(220) + " ... " + tail(220) so tail exception clauses stay visible.
 
 Decision (deterministic first, LLM second):
-1. passing outcome -> `no_fault`; `error` frame -> `external_service`; loop or
-   guard stop -> `control_flow`; gold key content (numbers, else salient tokens)
+1. passing outcome -> `no_fault`; `error` frame -> `external_service`; loop,
+   guard or budget stop -> `control_flow`; gold key content (numbers, else salient tokens)
    < 50% covered by all platform outputs -> `data_gap` unless the LLM disagrees.
 2. LLM names the earliest defective node (or `no_fault` for purely stylistic
    critiques); the answer is validated against the trace, routers/unfired branches
@@ -43,7 +47,7 @@ import json
 import math
 import re
 from collections import Counter
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any, Literal
@@ -71,6 +75,9 @@ _EXTERNAL = re.compile(r"\b(?:503|429)\b|time[d ]?\s?out|connection", re.I)
 _NUMBER = re.compile(r"\d[\d,]*(?:\.\d+)?")
 _WORD = re.compile(r"[a-z][a-z0-9-]*")
 _HEAD = 220
+# Answer-bearing keys of a gold record, in priority order (`gold_answer_text`).
+ANSWER_KEYS = ("answer", "gold_answer", "answers", "answer_facts", "expected_answer", "final_answer")
+_ID_KEY = re.compile(r"(?:^|_)ids?(?:_|$)|^(?:doc|source)", re.I)  # id, *_id(s), id_*, doc*, source*
 
 
 class BlameVerdict(BaseModel):
@@ -148,6 +155,23 @@ def as_text(x: Any) -> str:
     return json.dumps(x, default=str, sort_keys=True, ensure_ascii=False)
 
 
+def gold_answer_text(expected: Any) -> str:
+    """Answer-bearing text of a gold record (shared by the data-gap screen and `LeakageGuard` gold numbers).
+
+    A str is itself; a mapping (a BaseModel via `model_dump`) yields its first non-empty `ANSWER_KEYS` value
+    (non-str values as JSON), else the string leaves of every value whose key is not id-like (`id`, `*_id`,
+    `*_ids`, `id_*`, `doc*`, `source*`); anything else is `as_text`.
+    """
+    if isinstance(expected, BaseModel):
+        expected = expected.model_dump(mode="json")
+    if isinstance(expected, Mapping):
+        key = next((k for k in ANSWER_KEYS if expected.get(k) not in (None, "", [], {})), None)
+        if key is not None:
+            return as_text(expected[key])
+        return all_text([v for k, v in expected.items() if not _ID_KEY.search(str(k))])
+    return as_text(expected)
+
+
 def numbers(text: str) -> set[str]:
     return {format(Decimal(m.replace(",", "")).normalize(), "f") for m in _NUMBER.findall(text)}
 
@@ -205,12 +229,17 @@ class Blamer:
             return abstain("no_fault", why="outcome passed")
         if math.isnan(outcome.score) and not outcome.veto:
             return abstain("no_fault", why="unrated outcome: no rating, no blame")
-        for f in frames:
-            if f.error and _EXTERNAL.search(f.error):
-                return abstain("external_service", [f.node_path], f.error)
+        hits = [f for f in frames if f.error and _EXTERNAL.search(f.error)]
+        if hits:
+            f = next((h for h in hits if h.node_kind != "composite"), hits[-1])
+            return abstain("external_service", [f.node_path], f.error)
         for f in frames:
             if _stopped(f):
                 return abstain("control_flow", [f.node_path], as_text(f.output_dump))
+        if ctx.error and _EXTERNAL.search(ctx.error):  # raised before any frame recorded it
+            return abstain("external_service", why=ctx.error)
+        if ctx.error and "BudgetExceeded" in ctx.error:
+            return abstain("control_flow", why=ctx.error)
 
         platform = [f for f in frames if f.node_kind == "platform"]
         gap = _evidence_lacks(ctx.expected, platform)
@@ -278,9 +307,8 @@ def _stopped(f: TraceFrame) -> bool:
 def _evidence_lacks(expected: Any, platform: list[TraceFrame]) -> bool:
     if expected is None or not platform:
         return False
-    key = numbers(as_text(expected)) or {
-        w for w in _WORD.findall(all_text(expected).lower()) if len(w) > 3 and w not in STOPWORDS
-    }
+    gold = gold_answer_text(expected)
+    key = numbers(gold) or {w for w in _WORD.findall(gold.lower()) if len(w) > 3 and w not in STOPWORDS}
     if not key:
         return False
     have = {n for f in platform for n in numbers(as_text(f.output_dump))}
@@ -333,5 +361,6 @@ __all__ = [
     "NodeView",
     "PASS_THRESHOLD",
     "credit_path",
+    "gold_answer_text",
     "passed",
 ]

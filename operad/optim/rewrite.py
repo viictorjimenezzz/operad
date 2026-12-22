@@ -12,7 +12,8 @@ documented in `operad.optim.blamer`.
 
 `LeakageGuard` flags: multi-token proper-noun spans from train inputs/expected
 (leading/trailing function words stripped), hex/UUID-like IDs anywhere plus any other ID-like token seen in train,
-gold numbers of >= 2 digits (single digits are too generic to signal leakage), and
+gold numbers (from `blamer.gold_answer_text` only: never ids/metadata; integers 0-12 and
+powers of ten such as 10, 100 (percent scale) and 1000 are too generic to signal leakage), and
 any 5-word n-gram of a train input; it runs on every string leaf of every kind but
 `config` (model names are not leakage). `examples` values skip text checks but every
 item must carry a `sample_id` from the train split (see `bootstrap.Demo`).
@@ -33,7 +34,7 @@ from pydantic import BaseModel, Field
 from operad.core.agent import Agent
 from operad.core.parameters import ListConstraint, TextConstraint
 from operad.eval.seam import Leaf, Param, Sample, Workflow
-from operad.optim.blamer import STOPWORDS, as_text, numbers
+from operad.optim.blamer import STOPWORDS, as_text, gold_answer_text, numbers
 from operad.optim.gradient import TextualGradient
 from operad.optim.losses.grounding import _strings
 
@@ -52,6 +53,11 @@ _HEX = re.compile(r"(?=[0-9a-f]*\d)[0-9a-f]{8,}")
 
 class RewriteRejected(Exception):
     pass
+
+
+def _generic(n: str) -> bool:
+    """Integers 0-12 (counts, months) and powers of ten (10, 100 = percent scale, 1000, ...)."""
+    return n.isdigit() and (int(n) <= 12 or re.fullmatch(r"10+", n) is not None)
 
 
 def _norm(text: str) -> str:
@@ -86,7 +92,8 @@ class LeakageGuard:
                     for j in range(i + 2, len(words) + 1):
                         if words[i].lower() not in _WEAK and words[j - 1].lower() not in _WEAK:
                             ents.add(_norm(" ".join(words[i:j])))
-            nums |= {n for n in numbers(gold) if len(n.replace(".", "")) >= 2}
+            if s.expected is not None:
+                nums |= {n for n in numbers(gold_answer_text(s.expected)) if not _generic(n)}
             grams |= _grams(question)
         return cls(frozenset(ids), frozenset(toks), frozenset(ents), frozenset(nums), frozenset(grams))
 

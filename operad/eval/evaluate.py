@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import asyncio
 import math
+import time
 from collections import defaultdict
 from collections.abc import Awaitable, Callable, Iterable, Sequence
 
 from pydantic import BaseModel, ConfigDict, computed_field
 
 from operad.runtime.context import current_context, run_context
+from operad.runtime.trace import WorkflowTrace
 
 from .grounding import GROUNDING_TAGS
 from .seam import EvalContext, EvalOutcome, Sample, TextualGradient, Workflow
@@ -21,7 +23,8 @@ class Scorecard(BaseModel):
 
     `scores` holds rated samples only: vetoed samples score 0.0 (lexicographic), errored
     samples score 0.0 (tag `error`), and NaN-scored samples (tag `unrated`) are left out of
-    `scores` and every mean but stay in `outcomes`. Cost/latency cover every run whose workflow finished.
+    `scores` and every mean but stay in `outcomes`. Cost/latency cover every run whose workflow finished
+    (ctx without `error`).
     """
 
     model_config = ConfigDict(frozen=True)
@@ -61,35 +64,59 @@ async def evaluate(
     seed: int = 0,
 ) -> Scorecard:
     samples = list(samples)
+    results = await run_samples(wf, samples, criterion, concurrency=concurrency)
+    return scorecard(samples, results, baseline=baseline, B=B, seed=seed)
+
+
+async def run_samples(
+    wf: Workflow,
+    samples: Sequence[Sample],
+    criterion: Callable[[EvalContext], Awaitable[EvalOutcome]],
+    *,
+    concurrency: int = 8,
+) -> list[tuple[EvalContext, EvalOutcome]]:
+    """Per-sample `(ctx, outcome)` aligned with `samples`; feed them to `scorecard`.
+
+    Each sample runs in its own `run_context` (sharing an enclosing run's budget, observers and
+    cassette), so a run that raises still yields a ctx with `error` set and the partial `trace`
+    recorded before the exception (score 0, tag `error`).
+    """
     if len({s.id for s in samples}) != len(samples):
         raise ValueError("evaluate: duplicate sample ids")
     gate = asyncio.Semaphore(concurrency)
 
-    async def run(s: Sample) -> tuple[EvalContext | None, EvalOutcome]:
+    def failed(e: Exception) -> EvalOutcome:
+        # severity 0.0: the error text is diagnostic, not a parameter critique.
+        msg = f"{type(e).__name__}: {e}"
+        return EvalOutcome(score=0.0, tags=["error"], gradient=TextualGradient(message=msg, severity=0.0))
+
+    async def run(s: Sample) -> tuple[EvalContext, EvalOutcome]:
         async with gate:
-            ctx = None
-            try:
-                parent = current_context()
-                if parent is not None:
-                    async with run_context(
-                        budget=parent.budget,
-                        observers=parent.bus.observers,
-                        cassette=parent.cassette,
-                    ):
-                        out = await wf(s.input)
-                else:
+            parent = current_context()
+            kw = {} if parent is None else {"budget": parent.budget, "observers": parent.bus.observers,
+                                            "cassette": parent.cassette}  # fmt: skip
+            async with run_context(**kw) as rc:
+                t0 = time.perf_counter()
+                try:
                     out = await wf(s.input)
+                except Exception as e:  # external failure (503, timeout, budget): score 0, never crash the run
+                    outcome = failed(e)
+                    graph = getattr(wf, "_trace_graph", None)  # engine `Module`: static dataflow edges
+                    trace = WorkflowTrace(run_id=rc.run_id, frames=list(rc.trace.frames),
+                                          edges=graph("")[2] if graph else [], prompt_registry=rc.trace.prompt_registry)  # fmt: skip
+                    ctx = EvalContext(sample_id=s.id, input=s.input, predicted=None, expected=s.expected, trace=trace,
+                                      cost_microusd=trace.cost_microusd, latency_ms=(time.perf_counter() - t0) * 1000,
+                                      error=outcome.gradient.message)  # fmt: skip
+                    return ctx, outcome
                 ctx = EvalContext(sample_id=s.id, input=s.input, predicted=out.response, expected=s.expected,
                                   trace=out.trace, citations=tuple(out.citations),
                                   cost_microusd=out.cost_microusd, latency_ms=out.latency_ms)  # fmt: skip
-                return ctx, await criterion(ctx)
-            except Exception as e:  # external failure (503, timeout, judge crash): score 0, never crash the run
-                # severity 0.0: the error text is diagnostic, not a parameter critique.
-                # ctx survives a criterion crash so the finished run's cost/latency still count.
-                msg = f"{type(e).__name__}: {e}"
-                return ctx, EvalOutcome(score=0.0, tags=["error"], gradient=TextualGradient(message=msg, severity=0.0))
+                try:
+                    return ctx, await criterion(ctx)
+                except Exception as e:  # judge crash: ctx survives so the finished run's cost/latency still count
+                    return ctx, failed(e)
 
-    return scorecard(samples, await asyncio.gather(*(run(s) for s in samples)), baseline=baseline, B=B, seed=seed)
+    return list(await asyncio.gather(*(run(s) for s in samples)))
 
 
 def scorecard(
@@ -110,7 +137,7 @@ def scorecard(
     for s in samples:
         if s.id in scores:
             strata[s.stratum].append(scores[s.id])
-    ran = [(c, o) for c, o in results if c is not None]
+    ran = [(c, o) for c, o in results if c is not None and c.error is None]
     costs = [c.cost_microusd for c, _ in ran]
     lat = [c.latency_ms for c, _ in ran]
     return Scorecard(
@@ -129,4 +156,4 @@ def scorecard(
     )
 
 
-__all__ = ["Scorecard", "evaluate", "scorecard"]
+__all__ = ["Scorecard", "evaluate", "run_samples", "scorecard"]

@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Any
 
 from operad.eval import EvalContext, EvalOutcome, Sample, Scorecard, evaluate
+from operad.eval.evaluate import run_samples, scorecard
 from operad.eval.grounding import GROUNDING_TAGS
 from operad.eval.seam import Leaf, Workflow
 from operad.optim.blamer import Blamer, BlameVerdict
@@ -71,16 +72,14 @@ def load(wf: Workflow, base: Assignment, assign: Assignment, *, guard: LeakageGu
 
 
 async def scored(
-    wf: Workflow, samples: Sequence[Sample], criterion: CriterionFn, **kw: Any
+    wf: Workflow, samples: Sequence[Sample], criterion: CriterionFn, *, concurrency: int = 8, **kw: Any
 ) -> tuple[Scorecard, dict[str, EvalContext]]:
-    """`evaluate` that also keeps every non-errored run's `EvalContext` (trace, citations, cost)."""
-    ctxs: dict[str, EvalContext] = {}
-
-    async def keep(ctx: EvalContext) -> EvalOutcome:
-        ctxs[ctx.sample_id] = ctx
-        return await criterion(ctx)
-
-    return await evaluate(wf, samples, keep, **kw), ctxs
+    """`evaluate` that also keeps every run's `EvalContext` (trace, citations, cost; a raised run's
+    partial trace with `error` set)."""
+    samples = list(samples)
+    results = await run_samples(wf, samples, criterion, concurrency=concurrency)
+    ctxs = {s.id: c for s, (c, _) in zip(samples, results)}
+    return scorecard(samples, results, **kw), ctxs
 
 
 def grounding_vetoes(sc: Scorecard, ids: Collection[str] | None = None) -> int:
@@ -103,7 +102,7 @@ class RepairReport:
     patched_workflow: Workflow  # the input workflow, patched in place (or rolled back)
     blame: BlameVerdict
     diff: list[Rewrite]  # applied edits; [] on abstention, no viable edit, or rollback
-    before_out: EvalContext | None  # full-context view of the run; None if it raised
+    before_out: EvalContext | None  # full-context view of the run (partial trace + `error` if it raised)
     after_out: EvalContext | None  # None when no patch was tried
     canary_scorecard: Scorecard | None  # canary after the patch; None when not reached
     abstained: bool  # structural verdict (data_gap/control_flow/external_service/no_fault)
@@ -173,11 +172,8 @@ async def repair(
 async def _repair(wf, sample, criterion, blamer, rewriter, guard, canary, critique, emit) -> RepairReport:
     lock, snap = PinnedLock.capture(wf), snapshot(wf)
     sc, ctxs = await scored(wf, [sample], criterion)
-    before, outcome = ctxs.get(sample.id), sc.outcomes[sample.id]
-    if before is None:  # the run raised before producing a trace
-        verdict = BlameVerdict(kind="external_service", rationale=outcome.gradient.message, severity=1.0)
-    else:
-        verdict = await blamer.blame(before, outcome, critique=critique)
+    before, outcome = ctxs[sample.id], sc.outcomes[sample.id]
+    verdict = await blamer.blame(before, outcome, critique=critique)  # a raised run blames from its partial trace
     emit({"type": "blame", "verdict": verdict.model_dump(mode="json")})
     if verdict.kind != "node":
         return RepairReport(wf, verdict, [], before, None, None, abstained=True)
