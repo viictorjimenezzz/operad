@@ -15,6 +15,7 @@ Leaf contracts (FieldMaps, so any input model with exactly these fields fits):
 from __future__ import annotations
 
 import re
+from collections import Counter
 from collections.abc import Iterator, Mapping, Sequence
 from operator import attrgetter
 from typing import Any, Generic, Self, TypeVar
@@ -33,6 +34,7 @@ from operad.ir.spec import NodeSpec, import_path, load
 from operad.platform.knowledge import (
     Evidence,
     EvidenceSet,
+    KnowledgeExpand,
     KnowledgeQuery,
     KnowledgeRead,
     KnowledgeRetrieve,
@@ -41,6 +43,7 @@ from operad.platform.knowledge import (
     ReadRequest,
     TableOut,
     VerbatimSet,
+    source_of,
 )
 from operad.platform.sidecar import ArtifactSidecar, matches_quote
 from operad.runtime.context import current_context
@@ -474,11 +477,17 @@ SCREEN_AXES: dict[str, dict[str, Any]] = {
 }  # fmt: skip
 
 
-def approve(x: Screened, keep_k: int = 8) -> ReadRequest:
+DOC_EVIDENCE = 1.0  # summed hit score at which a document's hits are approved together (`approve(docs=...)`)
+
+
+def approve(x: Screened, keep_k: int = 8, docs: Mapping[str, Any] | None = None) -> ReadRequest:
     """$0: relevant aliases, most probable first (<= keep_k; the top 2 when none passes).
 
     With an `authority_or_exception` axis, exceptions rank ahead and a borderline one (p >= 0.3) is kept:
     a proviso or supersession changes the answer even when it reads as tangential.
+    With `docs` (alias -> source document), documents rank by their hits' summed score: a document reaching
+    `DOC_EVIDENCE` has its hits kept even when none passes alone (receipts are fragments of it), and the kept
+    aliases interleave documents best-first, so a reader of the first documents gets the best-supported ones.
     """
 
     def p(s: ScoredItem) -> float:
@@ -488,22 +497,46 @@ def approve(x: Screened, keep_k: int = 8) -> ReadRequest:
         a = s.scores.get("authority_or_exception")
         return a is not None and a.choice == "exception"
 
-    ranked = sorted(x.scores, key=lambda s: -(p(s) + 0.5 * exception(s)))
-    keep = [s for s in ranked if s.scores["relevance"].choice == "relevant" or (exception(s) and p(s) >= 0.3)] or ranked[:2]
+    def score(s: ScoredItem) -> float:
+        return p(s) + 0.5 * exception(s)
+
+    def doc(s: ScoredItem) -> Any:
+        alias = x.evidence[s.index].alias
+        return alias if docs is None else docs.get(alias) or alias
+
+    total: Counter[Any] = Counter()  # stays empty without `docs`: plain per-hit ranking
+    for s in x.scores if docs is not None else ():
+        total[doc(s)] += score(s)
+    ranked = sorted(x.scores, key=lambda s: (-total[doc(s)], -score(s)))
+    keep = [s for s in ranked if s.scores["relevance"].choice == "relevant" or (exception(s) and p(s) >= 0.3)
+            or total[doc(s)] >= DOC_EVIDENCE] or ranked[:2]  # fmt: skip
+    if docs is not None:  # round-robin over documents: stable sort on each hit's rank within its document
+        seen: Counter[Any] = Counter()
+        within = {}
+        for s in keep:
+            within[s.index], seen[doc(s)] = seen[doc(s)], seen[doc(s)] + 1
+        keep.sort(key=lambda s: within[s.index])
     return ReadRequest(aliases=[x.evidence[s.index].alias for s in keep[:keep_k]], focus=x.query)
 
 
 class _Approve(Module):
-    """$0 transform `Screened -> ReadRequest` (`approve`) with a trainable `keep_k`."""
+    """$0 transform `Screened -> ReadRequest` (`approve`) with a trainable `keep_k`; `by_document` ranks hits by
+    their source document's summed score (the documents come from the run's sidecar bindings)."""
 
     input, output = Screened, ReadRequest
     keep_k = hyper(8, (4, 8, 12, 16))
 
-    def __init__(self, keep_k: int = 8) -> None:
+    def __init__(self, keep_k: int = 8, *, by_document: bool = False) -> None:
         super().__init__(keep_k=keep_k)
+        self.by_document = by_document
 
     async def forward(self, x: Screened) -> ReadRequest:
-        return approve(x, self.keep_k)
+        sc = current_context().sidecar if self.by_document else None
+        docs = None if sc is None else {e.alias: source_of(sc.get(e.alias)) for e in x.evidence}
+        return approve(x, self.keep_k, docs)
+
+    def _spec_attrs(self) -> dict[str, Any]:
+        return {"by_document": self.by_document}
 
 
 class Queries(BaseModel):
@@ -545,7 +578,9 @@ class SearchScreenRead(_Pattern):
     """top_k Tier-1 receipts -> one s1-decision screen (relevance [+ authority_or_exception]) -> keep_k focused windows.
 
     `exceptions=True` adds the authority axis (policy/legal/conflict goals). `expand=True` (multi-part/policy goals)
-    searches the query plus <= 2 `QueryPlanner` reformulations concurrently and screens the merged hits.
+    searches the query plus <= 2 `QueryPlanner` reformulations concurrently and screens the merged hits. `deep=True`
+    (document/policy/procedure goals) reads around the approved hits (`KnowledgeExpand`: one source-scoped search per
+    document, bounded windows in reading order) instead of windowing the hits alone (`KnowledgeRead`).
     Search keeps `KnowledgeSearch`'s mode (`hybrid`, lexical fallback on timeout/503); windows are token-density
     focused on the query. The knobs live once, on the children: `search.top_k` (`search.body.top_k` when
     expanded) and `approve.keep_k` (the constructor args set them).
@@ -554,10 +589,17 @@ class SearchScreenRead(_Pattern):
     input, output = KnowledgeQuery, VerbatimSet
 
     def __init__(
-        self, database: str, *, top_k: int = 16, keep_k: int = 8, exceptions: bool = False, expand: bool = False
+        self,
+        database: str,
+        *,
+        top_k: int = 16,
+        keep_k: int = 8,
+        exceptions: bool = False,
+        expand: bool = False,
+        deep: bool = False,
     ) -> None:
         super().__init__()
-        self.database, self.exceptions, self.expand = database, exceptions, expand
+        self.database, self.exceptions, self.expand, self.deep = database, exceptions, expand, deep
         search = KnowledgeSearch(database, top_k=top_k)
         if expand:
             self.planner = QueryPlanner()
@@ -565,8 +607,8 @@ class SearchScreenRead(_Pattern):
             self.merge = Fn(merge_hits, input=MapOut[EvidenceSet], output=EvidenceSet)
         self.search = Map(search) if expand else search
         self.screen = DecisionBatchScorer(axes=SCREEN_AXES if exceptions else {"relevance": SCREEN_AXES["relevance"]})
-        self.approve = _Approve(keep_k)
-        self.read = KnowledgeRead(database)
+        self.approve = _Approve(keep_k, by_document=deep)
+        self.read = KnowledgeExpand(database) if deep else KnowledgeRead(database)
 
     def forward(self, x):
         if self.expand:  # static (constructor) choice: the traced graph has one shape
@@ -577,7 +619,7 @@ class SearchScreenRead(_Pattern):
         return self.read(self.approve(query=x.query, evidence=hits.items, scores=scores.items))
 
     def _spec_attrs(self) -> dict[str, Any]:
-        return {"database": self.database, "exceptions": self.exceptions, "expand": self.expand}
+        return {"database": self.database, "exceptions": self.exceptions, "expand": self.expand, "deep": self.deep}
 
 
 class SQLPlan(BaseModel):

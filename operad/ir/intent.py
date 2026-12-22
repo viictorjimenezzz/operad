@@ -42,8 +42,10 @@ PROCEDURE_MAX = 3  # a task with more numbered/bulleted lines is a procedure, no
 CALC_RULE = ("Compute every number with the `calculate` tool (one expression per step, operands copied from the "
              "evidence, intermediates unrounded); never do arithmetic yourself. Report final values rounded as asked, "
              "else percentages and ratios to 2 decimals (wrap the last expression in round(x, 2)).")  # fmt: skip
-ANSWER_RULE = ("Answer every part the evidence supports; say information is missing only for a part no given evidence "
-               "covers, never instead of an answer the evidence contains.")  # fmt: skip
+ANSWER_RULE = ("Answer every part plainly from the evidence that addresses it: no remarks on what the evidence does not "
+               "state, specify or make explicit, no hedging between alternatives. Say the documents lack the information "
+               "only when no given evidence is relevant to the question. When sources conflict, follow the governing, "
+               "latest or exception-stating one.")  # fmt: skip
 _AMOUNTS = r"number of|how many|totals?|sum of|average|per year|year[- ]over[- ]year|growth|ratios?"
 _COMPARE = r"compare[ds]?|comparison"
 _CONFLICT = r"conflict\w*|contradict\w*|supersed\w*|retract\w*|clauses?"
@@ -59,8 +61,11 @@ _KEYWORDS = {  # $0 goal/plan heuristics; shared vocabulary is written once abov
                    r"precedence|governing"),
     "multi": (_COMPARE, _CONFLICT, r"across|each|both|multiple|several|inconsisten\w*|extract\w*|spans?|verbatim|"
               r"list (?:all|every)"),
+    # SearchScreenRead reads around approved hits (`deep`), except for span-extraction or numeric goals (`shallow`)
+    "deep": (r"documents?|documentation|polic(?:y|ies)|procedur\w*|handbooks?|manuals?|guidelines?",),
+    "shallow": (_AMOUNTS, r"clauses?|spans?|verbatim|extract\w*"),
 }  # fmt: skip
-_CALC, _TABULAR, _EXCEPTIONS, _MULTI = (re.compile(r"\b(?:" + "|".join(a) + r")\b", re.I) for a in _KEYWORDS.values())
+_CALC, _TABULAR, _EXCEPTIONS, _MULTI, _DEEP, _SHALLOW = (re.compile(r"\b(?:" + "|".join(a) + r")\b", re.I) for a in _KEYWORDS.values())
 _PROCEDURE = re.compile(r"^\s*(?:\d+[.)]|[-*•]|step\s*\d+)", re.I | re.M)
 
 
@@ -214,7 +219,15 @@ def _ident(name: str, where: str) -> str:
 
 
 def _node(
-    s: PlanStep, env: dict[str, Any], tables: Mapping[str, str], *, verify: bool, calc: bool, exceptions: bool, expand: bool
+    s: PlanStep,
+    env: dict[str, Any],
+    tables: Mapping[str, str],
+    *,
+    verify: bool,
+    calc: bool,
+    exceptions: bool,
+    expand: bool,
+    deep: bool,
 ) -> Module:
     if s.archetype in ("Agent", "VerifiedSynthesizer"):
         inputs = [(_ident(b.field, s.id), _encode(_source(env, b.source, s.id)._type, s.id), "") for b in s.inputs]
@@ -237,7 +250,7 @@ def _node(
             raise BuildError("invalid_spec", f"{s.database} has no tables: use SearchScreenRead", path=s.id)
         return HybridTabularRetrieve(s.database, catalog=tables[s.database])
     if s.archetype == "SearchScreenRead":
-        return SearchScreenRead(s.database, exceptions=exceptions, expand=expand)
+        return SearchScreenRead(s.database, exceptions=exceptions, expand=expand, deep=deep)
     return getattr(kn, s.archetype)(s.database)
 
 
@@ -257,11 +270,14 @@ def compile_plan(plan: WorkflowPlanSpec, tables: Mapping[str, str], *, goal: str
 
     The output Agent of a Knowledge-backed plan always compiles to a `VerifiedSynthesizer`; it gets the
     `calculate` tool when `needs_calc`; `SearchScreenRead` screens policy/legal/conflict goals on an extra
-    `authority_or_exception` axis and, for those and multi-part goals, also searches <= 2 planned reformulations. Every defect is a `BuildError` whose text is fed back for repair.
+    `authority_or_exception` axis and, for those and multi-part goals, also searches <= 2 planned reformulations;
+    for document/policy/procedure goals (not span extraction or numeric ones) it reads around approved hits
+    (`deep`). Every defect is a `BuildError` whose text is fed back for repair.
     """
     grounded = any(s.archetype in _DATABASE for s in plan.steps)
     calc, exceptions = needs_calc(plan, goal), bool(_EXCEPTIONS.search(goal))
     expand = exceptions or bool(_MULTI.search(goal))
+    deep = bool(_DEEP.search(goal)) and not _SHALLOW.search(goal)
     inputs = [(_ident(f.name, "input"), f.type, f.description) for f in plan.input_fields]
     steps = [(s.id, {b.field: b.source for b in s.inputs}) for s in plan.steps]
     wf = PlannedWorkflow(input_fields=inputs, steps=steps, output_step=plan.output_step)
@@ -270,7 +286,9 @@ def compile_plan(plan: WorkflowPlanSpec, tables: Mapping[str, str], *, goal: str
         if s.id in env or hasattr(PlannedWorkflow, _ident(s.id, "steps")):
             raise BuildError("invalid_spec", f"step id {s.id!r} is duplicated or reserved", path=s.id)
         last = s.id == plan.output_step
-        node = _node(s, env, tables, verify=grounded and last, calc=calc and last, exceptions=exceptions, expand=expand)
+        node = _node(
+            s, env, tables, verify=grounded and last, calc=calc and last, exceptions=exceptions, expand=expand, deep=deep
+        )
         setattr(wf, s.id, node)
         env[s.id] = PortProxy(RefExpr(source="step", step=s.id), wf._children[s.id].output)
     if plan.output_step not in wf._children:

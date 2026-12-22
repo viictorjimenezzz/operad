@@ -608,6 +608,75 @@ class KnowledgeRead(_KnowledgeNode):
         return VerbatimSet(windows=[sc.window(a, x.focus) for a in known])
 
 
+ELEMENT_MODEL = "uth.src.dbelement.document.element.DocumentElement"
+DOC_CHARS, ELEMENT_CHARS = 6000, 2000  # verbatim budget per expanded document / per element window
+RECORD_CHARS = 200  # element text below this: a record-type source (ticket, issue), read without the element filter
+
+
+def source_of(b: VerifiedCitationBinding) -> tuple[str, str] | None:
+    """The bound object's source document (`identity` id_database, id_datasource), when it has one."""
+    ident = b.reference.get("identity") or {}
+    doc = (ident.get("id_database"), ident.get("id_datasource"))
+    return doc if all(doc) else None  # type: ignore[return-value]
+
+
+def _reading_key(reading: dict[str, int | None], alias: str) -> tuple[bool, int]:
+    """Approved hits the document search did not return lead, then reading order; unordered objects trail."""
+    order = reading.get(alias)
+    return alias in reading and order is None, -1 if order is None else order
+
+
+class KnowledgeExpand(_KnowledgeNode):
+    """Approved aliases -> verbatim windows read around them: one source-scoped element search per document.
+
+    The first `max_docs` distinct source documents of the approved aliases (`source_of`) each get ONE
+    focus-ranked `DocumentElement` search (concurrent; pinned, so coalesced and cached by the client); a
+    record-type source with no element text is searched once more without the element filter. Hits bind as
+    new `[C#]`s (documents in approval order, elements by search rank); each document returns <= `DOC_CHARS`
+    of windows (its approved aliases first, then elements by rank), emitted in reading order. Approved aliases
+    without a source identity, or beyond `max_docs`, return their plain focused window (as `KnowledgeRead`).
+    """
+
+    input, output = ReadRequest, VerbatimSet
+    per_doc = hyper(12, (6, 12, 20))
+    max_docs = hyper(3, (1, 2, 3, 5))
+
+    async def _answer(self, sc: ArtifactSidecar, ticket: BindTicket, x: ReadRequest) -> VerbatimSet:
+        cites, db, query = sc._citations, self.database, x.focus or "*"
+        approved = [b for a in dict.fromkeys(x.aliases) if (b := cites.get(a)) is not None and b.alias == a and b.database_id == db]
+        docs: dict[tuple[str, str], list[str]] = {}
+        for b in approved:
+            if (doc := source_of(b)) is not None and (doc in docs or len(docs) < self.max_docs):
+                docs.setdefault(doc, []).append(b.alias)
+        pin = await self._pin(sc) if docs else None
+        client = knowledge_client()
+
+        async def read(doc: tuple[str, str]) -> list[KnowledgeObject]:  # pinned: the client shares and caches it
+            kw = {"limit": self.per_doc, "publication_id": pin.publication_id, "source": dict(zip(("id_database", "id_datasource"), doc))}
+            hits = await client.search(db, query, model=ELEMENT_MODEL, **kw)
+            if sum(len(o.content) for o in hits.objects) < RECORD_CHARS:
+                hits = await client.search(db, query, **kw)
+            return hits.objects
+
+        found = await asyncio.gather(*(read(d) for d in docs))
+        objs = [o for h in found for o in h]
+        bound = iter(await self._bind(ticket, sc, pin, objs) if docs else ())
+        reading: dict[str, int | None] = {}
+        windows = []
+        for mine, hits in zip(docs.values(), found):
+            ranked = [b.alias for b in itertools.islice(bound, len(hits))]
+            reading.update((a, o.serialized.get("reading_order")) for a, o in zip(ranked, hits))
+            budget, kept = DOC_CHARS, []
+            for a in dict.fromkeys([*mine, *ranked]):  # approved first, then by search rank, until the budget is spent
+                if budget <= 0:
+                    break
+                kept.append(w := sc.window(a, x.focus, max_chars=min(budget, ELEMENT_CHARS)))
+                budget -= len(w.text)
+            windows += sorted(kept, key=lambda w: _reading_key(reading, w.alias))
+        grouped = {a for m in docs.values() for a in m}
+        return VerbatimSet(windows=[*windows, *(sc.window(b.alias, x.focus) for b in approved if b.alias not in grouped)])
+
+
 class KnowledgeTabular(_KnowledgeNode):
     """SQL over the database's tables -> `T#` alias + rows (registered in the sidecar)."""
 

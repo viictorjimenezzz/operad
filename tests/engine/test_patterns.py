@@ -30,7 +30,7 @@ from operad.core import Workflow
 from operad.core.agent import Agent
 from operad.core.llm import LLMResponse
 from operad.platform import knowledge
-from operad.platform.knowledge import Evidence, KnowledgeQuery, KnowledgeRetrieve
+from operad.platform.knowledge import Evidence, KnowledgeExpand, KnowledgeQuery, KnowledgeRead, KnowledgeRetrieve
 from operad.platform.sidecar import Pin
 from operad.runtime.context import run_context
 from operad.tools import tool
@@ -284,6 +284,10 @@ def test_macro_archetypes_build_round_trip_and_approve():
            scored(2, "irrelevant", 0.35, "exception"), scored(3, "irrelevant", 0.35, "neither")]  # fmt: skip
     assert approve(Screened(query="q", evidence=ev, scores=two)).aliases == ["C2", "C1", "C3"]
     assert approve(Screened(query="q", evidence=ev, scores=two), keep_k=1).aliases == ["C2"]
+    # by document: fragments of one document add up (0.45 + 0.6 >= DOC_EVIDENCE); kept hits interleave documents
+    frags = Screened(query="q", evidence=ev, scores=[scored(0, "irrelevant", 0.45), scored(1, "irrelevant", 0.6),
+                                                     scored(2, "relevant", 0.9), scored(3, "irrelevant", 0.3)])  # fmt: skip
+    assert approve(frags).aliases == ["C3"] and approve(frags, docs={"C1": "a", "C2": "a", "C3": "b"}).aliases == ["C2", "C3", "C1"]
 
 
 def test_search_screen_read_axes_hypers_round_trip():
@@ -324,3 +328,6 @@ async def test_search_screen_read_expand_searches_planned_queries_concurrently(m
     back = Workflow.from_spec(m.to_spec())
     assert back.expand and back.spec_digest == m.spec_digest and back.search.body.top_k == 16
     assert not SearchScreenRead(DB).expand
+    deep = Workflow.from_spec(SearchScreenRead(DB, deep=True).to_spec())
+    assert deep.deep and isinstance(deep.read, KnowledgeExpand) and isinstance(SearchScreenRead(DB).read, KnowledgeRead)
+    assert deep.approve.by_document and not SearchScreenRead(DB).approve.by_document

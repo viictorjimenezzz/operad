@@ -101,6 +101,8 @@ def test_compile_attaches_calc_tool_and_exception_axis(goal, calc):
     legal = compile_plan(plan, {DB: ""}, goal="Which policy applies when two policies conflict?")
     assert legal.screen.exceptions and "authority_or_exception" in from_spec(legal.to_spec()).screen.screen.axes
     assert legal.screen.expand and from_spec(legal.to_spec()).screen.expand and not wf.screen.expand
+    assert legal.screen.deep and from_spec(legal.to_spec()).screen.deep and not wf.screen.deep  # reads around hits
+    assert not compile_plan(plan, {DB: ""}, goal="Extract the policy clause verbatim").screen.deep  # spans stay hit-level
 
 
 def test_lint_flags_each_violation():
