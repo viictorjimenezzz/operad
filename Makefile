@@ -1,7 +1,7 @@
 # operad — common workflows.
 #
 # Shorthand for the everyday tasks: bring up the docker stack, run the
-# apps locally, run the demo with observability wired, run tests.
+# apps locally, run tests.
 # Most targets read `.env` if present so secrets and Langfuse keys
 # stay out of the shell.
 
@@ -13,7 +13,7 @@ ENV_FILE  := .env
 ENV_LOAD  := if [ -f $(ENV_FILE) ]; then set -a; . ./$(ENV_FILE); set +a; fi
 
 # Browser-facing defaults match docker-compose. Override at the CLI:
-#   make demo LANGFUSE_PUBLIC_URL=http://my-host:3000
+#   make up LANGFUSE_PUBLIC_URL=http://my-host:3000
 LANGFUSE_PUBLIC_URL ?= http://localhost:3000
 DASHBOARD_PORT      ?= 7860
 STUDIO_PORT         ?= 7870
@@ -22,9 +22,8 @@ DASHBOARD_HOST      ?= 127.0.0.1
 .PHONY: help \
         up down restart rebuild logs ps clean \
         env header \
-        ensure-docker-dashboard \
-        dashboard studio demo demo-script demo-triage example-observed \
-        test test-otel test-dashboard \
+        dashboard studio \
+        test test-dashboard \
         verify \
         cassettes-refresh cassettes-check \
         frontend-install frontend-typecheck frontend-test frontend-build \
@@ -52,10 +51,6 @@ help:
 	@printf '    make dashboard    operad-dashboard on :$(DASHBOARD_PORT) (--langfuse-url from .env)\n'
 	@printf '    make studio       operad-studio on :$(STUDIO_PORT) (data-dir=./.studio-data)\n\n'
 	@printf '  Demos:\n'
-	@printf '    make demo         agent_evolution offline + dashboard attach + Langfuse OTel\n\n'
-	@printf '    make demo-script  demo.py live run + dashboard attach + Langfuse OTel\n'
-	@printf '    make demo-triage  triage_reply demo + dashboard attach + Langfuse OTel\n'
-	@printf '    make example-observed EXAMPLE=01_agent.py  run one examples/* script with dashboard attach + Langfuse OTel\n\n'
 	@printf '  Frontend (apps/frontend/):\n'
 	@printf '    make build-frontend     Build dashboard + studio bundles, copy into both apps\n'
 	@printf '    make dev-frontend       Vite dev server for dashboard (:5173, proxies to :$(DASHBOARD_PORT))\n'
@@ -64,9 +59,8 @@ help:
 	@printf '    make frontend-typecheck pnpm tsc --noEmit in apps/frontend/\n\n'
 	@printf '  Tests:\n'
 	@printf '    make test               Full offline suite\n'
-	@printf '    make test-otel          Just the OtelObserver tests\n'
 	@printf '    make test-dashboard     Just the dashboard tests\n'
-	@printf '    make verify             scripts/verify.sh — tests + every offline example + demo.py --offline\n'
+	@printf '    make verify             scripts/verify.sh — tests + app test suites\n'
 	@printf '    make cassettes-refresh  Re-record all offline cassettes (needs a live backend)\n'
 	@printf '    make cassettes-check    Report cassettes older than their agent source files\n\n'
 
@@ -152,52 +146,11 @@ studio: ensure-bundles
 		--dashboard-port $(DASHBOARD_PORT)
 
 # ------------------------------------------------------------------
-# Demo: end-to-end with dashboard attach + Langfuse OTel export.
-# docker-first: always rebuild/start dashboard service before running.
-# OPERAD_OTEL=1 makes operad.tracing auto-register OtelObserver at import.
-# ------------------------------------------------------------------
-
-ensure-docker-dashboard:
-	docker compose up -d operad-dashboard
-
-demo: ensure-docker-dashboard
-	@$(ENV_LOAD); \
-	bash scripts/check_dashboard_contract.sh "$(DASHBOARD_HOST)" "$(DASHBOARD_PORT)" && \
-	OPERAD_OTEL=1 \
-	OTEL_EXPORTER_OTLP_ENDPOINT="$${OTEL_EXPORTER_OTLP_ENDPOINT:-$${LANGFUSE_PUBLIC_URL:-$(LANGFUSE_PUBLIC_URL)}/api/public/otel}" \
-	uv run --extra otel python apps/demos/agent_evolution/run.py --offline --dashboard
-
-demo-script: ensure-docker-dashboard
-	@$(ENV_LOAD); \
-	bash scripts/check_dashboard_contract.sh "$(DASHBOARD_HOST)" "$(DASHBOARD_PORT)" && \
-	OPERAD_OTEL=1 \
-	OTEL_EXPORTER_OTLP_ENDPOINT="$${OTEL_EXPORTER_OTLP_ENDPOINT:-$${LANGFUSE_PUBLIC_URL:-$(LANGFUSE_PUBLIC_URL)}/api/public/otel}" \
-	uv run --extra observers --extra otel python demo.py --dashboard
-
-demo-triage: ensure-docker-dashboard
-	@$(ENV_LOAD); \
-	bash scripts/check_dashboard_contract.sh "$(DASHBOARD_HOST)" "$(DASHBOARD_PORT)" && \
-	OPERAD_OTEL=1 \
-	OTEL_EXPORTER_OTLP_ENDPOINT="$${OTEL_EXPORTER_OTLP_ENDPOINT:-$${LANGFUSE_PUBLIC_URL:-$(LANGFUSE_PUBLIC_URL)}/api/public/otel}" \
-	uv run --extra otel python apps/demos/triage_reply/run.py --dashboard
-
-EXAMPLE ?= 01_agent.py
-example-observed: ensure-bundles ensure-docker-dashboard
-	@$(ENV_LOAD); \
-	bash scripts/check_dashboard_contract.sh "$(DASHBOARD_HOST)" "$(DASHBOARD_PORT)" && \
-	OPERAD_OTEL=1 \
-	OTEL_EXPORTER_OTLP_ENDPOINT="$${OTEL_EXPORTER_OTLP_ENDPOINT:-$${LANGFUSE_PUBLIC_URL:-$(LANGFUSE_PUBLIC_URL)}/api/public/otel}" \
-	uv run --extra gemini --extra otel python "examples/$(EXAMPLE)" --dashboard
-
-# ------------------------------------------------------------------
 # Tests
 # ------------------------------------------------------------------
 
 test:
 	uv run pytest tests/ -q
-
-test-otel:
-	uv run pytest tests/runtime/test_observer_otel.py -v
 
 test-dashboard:
 	cd apps/dashboard && uv run pytest tests/ -q

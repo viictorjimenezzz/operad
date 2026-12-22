@@ -22,8 +22,6 @@ first, then the app consumes it.
   layouts under `src/layouts/` resolved at runtime via a
   `<DashboardRenderer>` wrapper around `@json-render/react`'s
   `<Renderer>`.
-- **[`demos/`](demos/)** — runnable showcases (currently
-  `agent_evolution/`).
 
 ## Run individually
 
