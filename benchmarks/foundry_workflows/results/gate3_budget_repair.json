@@ -1,0 +1,8 @@
+{
+ "t2-ragbench:control_flow:t2conv_1817": {
+  "truth": "control_flow",
+  "repair_verdict": "external_service",
+  "rationale": "BudgetExceeded: spent 187 >= max 150 micro-USD",
+  "blamer_reached": false
+ }
+}

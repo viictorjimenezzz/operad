@@ -1,0 +1,10 @@
+{
+ "t2-ragbench": {
+  "cassette_microusd": 193500,
+  "judge_microusd": 0
+ },
+ "enterpriserag": {
+  "cassette_microusd": 212268,
+  "judge_microusd": 2241
+ }
+}

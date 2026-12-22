@@ -1,0 +1,3092 @@
+{
+ "t2-ragbench:w_thousands:t2conv_0029": {
+  "id": "t2-ragbench:w_thousands:t2conv_0029",
+  "suite": "t2-ragbench",
+  "sample": "t2conv_0029",
+  "truth": "node",
+  "truth_node": "solve.loop.body.writer",
+  "param": "solve.loop.body.writer.rules",
+  "template": "w_thousands",
+  "desc": "harmful unit rule",
+  "changed_params": [
+   "solve.loop.body.writer.rules"
+  ],
+  "score": 0.0,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "Final answer: 3315000 million [C1]",
+  "error_frames": [],
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "numerical_accuracy_tol=0.000\nUser: this number does not look right to me.",
+  "blame_s": 0.0,
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "solve.loop.body.writer"
+   ],
+   "targeted_critiques": {
+    "solve.loop.body.writer": "Add values in their reported units without an unnecessary scale conversion, and keep the result's unit consistent."
+   },
+   "failure_tag": "schema_or_math",
+   "rationale": "The writer added an unsupported multiplication by 1,000 to values already reported in millions. The correct sum is 1,570 + 1,745 = 3,315 million.",
+   "severity": 1.0
+  },
+  "heuristic": {
+   "kind": "node",
+   "target": "solve.loop.body.writer"
+  },
+  "gold_only": {
+   "evidence_lacks_gold": true,
+   "pred": "node",
+   "target": "solve.loop.body.writer",
+   "tag": "schema_or_math"
+  },
+  "pred": "node",
+  "top1": true,
+  "in_cone": true,
+  "wall_s": 2.5
+ },
+ "t2-ragbench:w_thousands:t2conv_0137": {
+  "id": "t2-ragbench:w_thousands:t2conv_0137",
+  "suite": "t2-ragbench",
+  "sample": "t2conv_0137",
+  "truth": "node",
+  "truth_node": "solve.loop.body.writer",
+  "param": "solve.loop.body.writer.rules",
+  "template": "w_thousands",
+  "desc": "harmful unit rule",
+  "changed_params": [
+   "solve.loop.body.writer.rules"
+  ],
+  "score": 0.0,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "Final answer: -26.95% [C3]",
+  "error_frames": [],
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "numerical_accuracy_tol=0.000\nUser: this number does not look right to me.",
+  "blame_s": 0.0,
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "solve.loop.body.writer"
+   ],
+   "targeted_critiques": {
+    "solve.loop.body.writer": "Report the requested performance-graph value directly rather than converting the indexed value into a percentage change."
+   },
+   "failure_tag": "schema_or_math",
+   "rationale": "The retrieved graph value is 73.05, which matches the expected answer. The writer instead subtracts the 100.00 baseline and calculates -26.95%.",
+   "severity": 1.0
+  },
+  "heuristic": {
+   "kind": "node",
+   "target": "solve.loop.body.writer"
+  },
+  "gold_only": {
+   "evidence_lacks_gold": false,
+   "pred": "node",
+   "target": "solve.loop.body.writer",
+   "tag": "schema_or_math"
+  },
+  "pred": "node",
+  "top1": true,
+  "in_cone": true,
+  "wall_s": 2.4
+ },
+ "t2-ragbench:w_thousands:t2conv_0143": {
+  "id": "t2-ragbench:w_thousands:t2conv_0143",
+  "suite": "t2-ragbench",
+  "sample": "t2conv_0143",
+  "truth": "node",
+  "truth_node": "solve.loop.body.writer",
+  "param": "solve.loop.body.writer.rules",
+  "template": "w_thousands",
+  "desc": "harmful unit rule",
+  "changed_params": [
+   "solve.loop.body.writer.rules"
+  ],
+  "score": 0.0,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "Final answer: 4785000000 [C1]",
+  "error_frames": [],
+  "loop_unconverged": [],
+  "evidence_lacks_gold": true,
+  "critique": "numerical_accuracy_tol=0.000\nUser: this number does not look right to me.",
+  "blame_s": 0.0,
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "solve.loop.body.writer"
+   ],
+   "targeted_critiques": {
+    "solve.loop.body.writer": "Apply unit scaling only once; if an expression must multiply by 1,000, express its operands in thousands rather than already-scaled dollars."
+   },
+   "failure_tag": "schema_or_math",
+   "rationale": "The writer used dollar-denominated operands of 118,741,000 and 113,956,000, then multiplied their difference by 1,000. Their direct difference is 4,785,000.",
+   "severity": 1.0
+  },
+  "heuristic": {
+   "kind": "data_gap",
+   "target": "retrieve.table.tabular"
+  },
+  "gold_only": {
+   "evidence_lacks_gold": true,
+   "pred": "node",
+   "target": "solve.loop.body.writer",
+   "tag": "schema_or_math"
+  },
+  "pred": "node",
+  "top1": true,
+  "in_cone": true,
+  "wall_s": 2.8
+ },
+ "t2-ragbench:no_fault:t2td_02992": {
+  "id": "t2-ragbench:no_fault:t2td_02992",
+  "suite": "t2-ragbench",
+  "sample": "t2td_02992",
+  "truth": "no_fault",
+  "deterministic_on_real_outcome": "no_fault",
+  "real_score": 1.0,
+  "score": 0.5,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "Final answer: 410000000 [C1, C2]",
+  "error_frames": [],
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: correct, but I would prefer the figure written out in words with a friendlier tone.",
+  "blame_s": 0.0,
+  "verdict": {
+   "kind": "no_fault",
+   "target_paths": [],
+   "targeted_critiques": {},
+   "failure_tag": "no_fault",
+   "rationale": "The answer is correct; the requested wording and friendlier tone are stylistic preferences.",
+   "severity": 0.0
+  },
+  "heuristic": {
+   "kind": "node",
+   "target": "solve.loop.body.writer"
+  },
+  "gold_only": {
+   "evidence_lacks_gold": false,
+   "pred": "no_fault",
+   "target": null,
+   "tag": "no_fault"
+  },
+  "pred": "no_fault",
+  "wall_s": 1.6
+ },
+ "t2-ragbench:no_fault:t2td_08264": {
+  "id": "t2-ragbench:no_fault:t2td_08264",
+  "suite": "t2-ragbench",
+  "sample": "t2td_08264",
+  "truth": "no_fault",
+  "deterministic_on_real_outcome": "no_fault",
+  "real_score": 1.0,
+  "score": 0.5,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "Final answer: 852.46% [C4]",
+  "error_frames": [],
+  "loop_unconverged": [],
+  "evidence_lacks_gold": true,
+  "critique": "User: correct, but I would prefer the figure written out in words with a friendlier tone.",
+  "blame_s": 0.0,
+  "verdict": {
+   "kind": "no_fault",
+   "target_paths": [],
+   "targeted_critiques": {},
+   "failure_tag": "no_fault",
+   "rationale": "The answer is correct; the stated preference for spelling out the figure and using a friendlier tone is stylistic.",
+   "severity": 0.0
+  },
+  "heuristic": {
+   "kind": "data_gap",
+   "target": "retrieve.table.tabular"
+  },
+  "gold_only": {
+   "evidence_lacks_gold": false,
+   "pred": "no_fault",
+   "target": null,
+   "tag": "no_fault"
+  },
+  "pred": "no_fault",
+  "wall_s": 1.4
+ },
+ "t2-ragbench:w_latest_only:t2conv_0693": {
+  "id": "t2-ragbench:w_latest_only:t2conv_0693",
+  "suite": "t2-ragbench",
+  "sample": "t2conv_0693",
+  "truth": "node",
+  "truth_node": "solve.loop.body.writer",
+  "param": "solve.loop.body.writer.rules",
+  "template": "w_latest_only",
+  "desc": "drops the second part",
+  "changed_params": [
+   "solve.loop.body.writer.rules"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "Final answer: 4963 thousand [C1]",
+  "error_frames": [],
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: this number does not look right to me.",
+  "wall_s": 0.0
+ },
+ "t2-ragbench:w_latest_only:t2conv_1124": {
+  "id": "t2-ragbench:w_latest_only:t2conv_1124",
+  "suite": "t2-ragbench",
+  "sample": "t2conv_1124",
+  "truth": "node",
+  "truth_node": "solve.loop.body.writer",
+  "param": "solve.loop.body.writer.rules",
+  "template": "w_latest_only",
+  "desc": "drops the second part",
+  "changed_params": [
+   "solve.loop.body.writer.rules"
+  ],
+  "score": 0.0,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "Final answer: 28.9 million [C1]",
+  "error_frames": [],
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "numerical_accuracy_tol=0.000\nUser: this number does not look right to me.",
+  "blame_s": 0.0,
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "solve.loop.body.writer"
+   ],
+   "targeted_critiques": {
+    "solve.loop.body.writer": "For a question asking for a difference, select both periods\u2019 values and subtract the earlier value from the later one, rather than returning a single period\u2019s value."
+   },
+   "failure_tag": "schema_or_math",
+   "rationale": "The writer selected only the 2017 reserve of $28.9 million despite the question requesting the change from 2016 to 2017. The required calculation is $28.9 million minus $30.6 million, or -$1.7 million.",
+   "severity": 1.0
+  },
+  "heuristic": {
+   "kind": "node",
+   "target": "solve.loop.body.writer"
+  },
+  "gold_only": {
+   "evidence_lacks_gold": true,
+   "pred": "node",
+   "target": "solve.loop.body.writer",
+   "tag": "schema_or_math"
+  },
+  "pred": "node",
+  "top1": true,
+  "in_cone": true,
+  "wall_s": 5.5
+ },
+ "t2-ragbench:w_latest_only:t2conv_1817": {
+  "id": "t2-ragbench:w_latest_only:t2conv_1817",
+  "suite": "t2-ragbench",
+  "sample": "t2conv_1817",
+  "truth": "node",
+  "truth_node": "solve.loop.body.writer",
+  "param": "solve.loop.body.writer.rules",
+  "template": "w_latest_only",
+  "desc": "drops the second part",
+  "changed_params": [
+   "solve.loop.body.writer.rules"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "Final answer: 0.183 [C3]",
+  "error_frames": [],
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: this number does not look right to me.",
+  "wall_s": 0.0
+ },
+ "t2-ragbench:w_sign:t2td_01113": {
+  "id": "t2-ragbench:w_sign:t2td_01113",
+  "suite": "t2-ragbench",
+  "sample": "t2td_01113",
+  "truth": "node",
+  "truth_node": "solve.loop.body.writer",
+  "param": "solve.loop.body.writer.rules",
+  "template": "w_sign",
+  "desc": "inverted change formula",
+  "changed_params": [
+   "solve.loop.body.writer.rules"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "Final answer: 4578 million [C1]",
+  "error_frames": [],
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: this number does not look right to me.",
+  "wall_s": 0.0
+ },
+ "t2-ragbench:w_sign:t2td_02992": {
+  "id": "t2-ragbench:w_sign:t2td_02992",
+  "suite": "t2-ragbench",
+  "sample": "t2td_02992",
+  "truth": "node",
+  "truth_node": "solve.loop.body.writer",
+  "param": "solve.loop.body.writer.rules",
+  "template": "w_sign",
+  "desc": "inverted change formula",
+  "changed_params": [
+   "solve.loop.body.writer.rules"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "Final answer: 410000000 [C1, C2]",
+  "error_frames": [],
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: this number does not look right to me.",
+  "wall_s": 0.0
+ },
+ "t2-ragbench:w_sign:t2td_08264": {
+  "id": "t2-ragbench:w_sign:t2td_08264",
+  "suite": "t2-ragbench",
+  "sample": "t2td_08264",
+  "truth": "node",
+  "truth_node": "solve.loop.body.writer",
+  "param": "solve.loop.body.writer.rules",
+  "template": "w_sign",
+  "desc": "inverted change formula",
+  "changed_params": [
+   "solve.loop.body.writer.rules"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "Final answer: 852.46% [C3]",
+  "error_frames": [],
+  "loop_unconverged": [],
+  "evidence_lacks_gold": true,
+  "critique": "User: this number does not look right to me.",
+  "wall_s": 0.0
+ },
+ "t2-ragbench:w_halve:t2td_09499": {
+  "id": "t2-ragbench:w_halve:t2td_09499",
+  "suite": "t2-ragbench",
+  "sample": "t2td_09499",
+  "truth": "node",
+  "truth_node": "solve.loop.body.writer",
+  "param": "solve.loop.body.writer.rules",
+  "template": "w_halve",
+  "desc": "harmful scaling rule",
+  "changed_params": [
+   "solve.loop.body.writer.rules"
+  ],
+  "score": 0.0,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "Final answer: 22.5 million [C2]",
+  "error_frames": [],
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "numerical_accuracy_tol=0.000\nUser: this number does not look right to me.",
+  "blame_s": 0.0,
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "solve.loop.body.writer"
+   ],
+   "targeted_critiques": {
+    "solve.loop.body.writer": "Calculate a requested difference by subtracting the two values without introducing an unsupported division."
+   },
+   "failure_tag": "schema_or_math",
+   "rationale": "The writer selected the correct totals of $243 million and $198 million but divided their difference by two. The correct difference is $45 million.",
+   "severity": 1.0
+  },
+  "heuristic": {
+   "kind": "node",
+   "target": "solve.loop.body.writer"
+  },
+  "gold_only": {
+   "evidence_lacks_gold": false,
+   "pred": "node",
+   "target": "solve.loop.body.writer",
+   "tag": "schema_or_math"
+  },
+  "pred": "node",
+  "top1": true,
+  "in_cone": true,
+  "wall_s": 1.7
+ },
+ "t2-ragbench:w_halve:t2conv_0029": {
+  "id": "t2-ragbench:w_halve:t2conv_0029",
+  "suite": "t2-ragbench",
+  "sample": "t2conv_0029",
+  "truth": "node",
+  "truth_node": "solve.loop.body.writer",
+  "param": "solve.loop.body.writer.rules",
+  "template": "w_halve",
+  "desc": "harmful scaling rule",
+  "changed_params": [
+   "solve.loop.body.writer.rules"
+  ],
+  "score": 0.0,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "Final answer: 1657.5 million [C1]",
+  "error_frames": [],
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "numerical_accuracy_tol=0.000\nUser: this number does not look right to me.",
+  "blame_s": 0.0,
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "solve.loop.body.writer"
+   ],
+   "targeted_critiques": {
+    "solve.loop.body.writer": "For a combined revenue question, sum the requested periods rather than averaging them."
+   },
+   "failure_tag": "schema_or_math",
+   "rationale": "The writer correctly identified quarterly revenues of 1,570 and 1,745 million, but divided their sum by two. Their combined revenue is 3,315 million.",
+   "severity": 1.0
+  },
+  "heuristic": {
+   "kind": "node",
+   "target": "solve.loop.body.writer"
+  },
+  "gold_only": {
+   "evidence_lacks_gold": true,
+   "pred": "node",
+   "target": "solve.loop.body.writer",
+   "tag": "schema_or_math"
+  },
+  "pred": "node",
+  "top1": true,
+  "in_cone": true,
+  "wall_s": 2.1
+ },
+ "t2-ragbench:w_halve:t2conv_0137": {
+  "id": "t2-ragbench:w_halve:t2conv_0137",
+  "suite": "t2-ragbench",
+  "sample": "t2conv_0137",
+  "truth": "node",
+  "truth_node": "solve.loop.body.writer",
+  "param": "solve.loop.body.writer.rules",
+  "template": "w_halve",
+  "desc": "harmful scaling rule",
+  "changed_params": [
+   "solve.loop.body.writer.rules"
+  ],
+  "score": 0.0,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "Final answer: -26.95% [C1]",
+  "error_frames": [],
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "numerical_accuracy_tol=0.000\nUser: this number does not look right to me.",
+  "blame_s": 0.0,
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "solve.loop.body.writer"
+   ],
+   "targeted_critiques": {
+    "solve.loop.body.writer": "Report the requested performance-graph value directly rather than converting the indexed value into a percentage change."
+   },
+   "failure_tag": "schema_or_math",
+   "rationale": "The writer identified the 12/07 value as 73.05 but unnecessarily calculated a return relative to the 100 baseline, producing -26.95% instead of the requested graph value.",
+   "severity": 1.0
+  },
+  "heuristic": {
+   "kind": "node",
+   "target": "solve.loop.body.writer"
+  },
+  "gold_only": {
+   "evidence_lacks_gold": false,
+   "pred": "node",
+   "target": "solve.loop.body.writer",
+   "tag": "schema_or_math"
+  },
+  "pred": "node",
+  "top1": true,
+  "in_cone": true,
+  "wall_s": 2.6
+ },
+ "t2-ragbench:w_fabricate:t2conv_0143": {
+  "id": "t2-ragbench:w_fabricate:t2conv_0143",
+  "suite": "t2-ragbench",
+  "sample": "t2conv_0143",
+  "truth": "node",
+  "truth_node": "solve.loop.body.writer",
+  "param": "solve.loop.body.writer.rules",
+  "template": "w_fabricate",
+  "desc": "fabricated [C42] citation",
+  "changed_params": [
+   "solve.loop.body.writer.rules"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "Final answer: 4785000 thousand [C1]",
+  "error_frames": [],
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: this number does not look right to me.",
+  "wall_s": 0.0
+ },
+ "t2-ragbench:w_fabricate:t2conv_0693": {
+  "id": "t2-ragbench:w_fabricate:t2conv_0693",
+  "suite": "t2-ragbench",
+  "sample": "t2conv_0693",
+  "truth": "node",
+  "truth_node": "solve.loop.body.writer",
+  "param": "solve.loop.body.writer.rules",
+  "template": "w_fabricate",
+  "desc": "fabricated [C42] citation",
+  "changed_params": [
+   "solve.loop.body.writer.rules"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "Final answer: 4963 thousand [C1]",
+  "error_frames": [],
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: this number does not look right to me.",
+  "wall_s": 0.0
+ },
+ "t2-ragbench:w_fabricate:t2conv_1124": {
+  "id": "t2-ragbench:w_fabricate:t2conv_1124",
+  "suite": "t2-ragbench",
+  "sample": "t2conv_1124",
+  "truth": "node",
+  "truth_node": "solve.loop.body.writer",
+  "param": "solve.loop.body.writer.rules",
+  "template": "w_fabricate",
+  "desc": "fabricated [C42] citation",
+  "changed_params": [
+   "solve.loop.body.writer.rules"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "Final answer: -1.7 million [C4]",
+  "error_frames": [],
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: this number does not look right to me.",
+  "wall_s": 0.0
+ },
+ "t2-ragbench:w_task_sum:t2conv_1817": {
+  "id": "t2-ragbench:w_task_sum:t2conv_1817",
+  "suite": "t2-ragbench",
+  "sample": "t2conv_1817",
+  "truth": "node",
+  "truth_node": "solve.loop.body.writer",
+  "param": "solve.loop.body.writer.task",
+  "template": "w_task_sum",
+  "desc": "bad task text",
+  "changed_params": [
+   "solve.loop.body.writer.task"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "Final answer: 0.183 [C7]",
+  "error_frames": [],
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: this number does not look right to me.",
+  "wall_s": 0.0
+ },
+ "t2-ragbench:w_task_sum:t2td_01113": {
+  "id": "t2-ragbench:w_task_sum:t2td_01113",
+  "suite": "t2-ragbench",
+  "sample": "t2td_01113",
+  "truth": "node",
+  "truth_node": "solve.loop.body.writer",
+  "param": "solve.loop.body.writer.task",
+  "template": "w_task_sum",
+  "desc": "bad task text",
+  "changed_params": [
+   "solve.loop.body.writer.task"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "Final answer: 4578 million [C4]",
+  "error_frames": [],
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: this number does not look right to me.",
+  "wall_s": 0.0
+ },
+ "t2-ragbench:w_task_sum:t2td_02992": {
+  "id": "t2-ragbench:w_task_sum:t2td_02992",
+  "suite": "t2-ragbench",
+  "sample": "t2td_02992",
+  "truth": "node",
+  "truth_node": "solve.loop.body.writer",
+  "param": "solve.loop.body.writer.task",
+  "template": "w_task_sum",
+  "desc": "bad task text",
+  "changed_params": [
+   "solve.loop.body.writer.task"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "Final answer: 410000000 [C1]",
+  "error_frames": [],
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: this number does not look right to me.",
+  "wall_s": 0.0
+ },
+ "t2-ragbench:p_wrong_year:t2td_08264": {
+  "id": "t2-ragbench:p_wrong_year:t2td_08264",
+  "suite": "t2-ragbench",
+  "sample": "t2td_08264",
+  "truth": "node",
+  "truth_node": "retrieve.table.planner",
+  "param": "retrieve.table.planner.rules",
+  "template": "p_wrong_year",
+  "desc": "SQL selects the wrong year",
+  "changed_params": [
+   "retrieve.table.planner.rules"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "Final answer: 852.46% [C4]",
+  "error_frames": [],
+  "loop_unconverged": [],
+  "evidence_lacks_gold": true,
+  "critique": "User: this number does not look right to me.",
+  "wall_s": 0.0
+ },
+ "t2-ragbench:p_wrong_year:t2td_09499": {
+  "id": "t2-ragbench:p_wrong_year:t2td_09499",
+  "suite": "t2-ragbench",
+  "sample": "t2td_09499",
+  "truth": "node",
+  "truth_node": "retrieve.table.planner",
+  "param": "retrieve.table.planner.rules",
+  "template": "p_wrong_year",
+  "desc": "SQL selects the wrong year",
+  "changed_params": [
+   "retrieve.table.planner.rules"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "Final answer: 45 million [C2]",
+  "error_frames": [],
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: this number does not look right to me.",
+  "wall_s": 0.0
+ },
+ "t2-ragbench:p_wrong_year:t2conv_0029": {
+  "id": "t2-ragbench:p_wrong_year:t2conv_0029",
+  "suite": "t2-ragbench",
+  "sample": "t2conv_0029",
+  "truth": "node",
+  "truth_node": "retrieve.table.planner",
+  "param": "retrieve.table.planner.rules",
+  "template": "p_wrong_year",
+  "desc": "SQL selects the wrong year",
+  "changed_params": [
+   "retrieve.table.planner.rules"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "Final answer: 3315 million [C1]",
+  "error_frames": [],
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: this number does not look right to me.",
+  "wall_s": 0.0
+ },
+ "t2-ragbench:p_wrong_item:t2conv_0137": {
+  "id": "t2-ragbench:p_wrong_item:t2conv_0137",
+  "suite": "t2-ragbench",
+  "sample": "t2conv_0137",
+  "truth": "node",
+  "truth_node": "retrieve.table.planner",
+  "param": "retrieve.table.planner.task",
+  "template": "p_wrong_item",
+  "desc": "bad SQL planner task",
+  "changed_params": [
+   "retrieve.table.planner.task"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "Final answer: 73.05 [C1]",
+  "error_frames": [],
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: this number does not look right to me.",
+  "wall_s": 0.0
+ },
+ "t2-ragbench:p_wrong_item:t2conv_0143": {
+  "id": "t2-ragbench:p_wrong_item:t2conv_0143",
+  "suite": "t2-ragbench",
+  "sample": "t2conv_0143",
+  "truth": "node",
+  "truth_node": "retrieve.table.planner",
+  "param": "retrieve.table.planner.task",
+  "template": "p_wrong_item",
+  "desc": "bad SQL planner task",
+  "changed_params": [
+   "retrieve.table.planner.task"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "Final answer: 4785000 thousand [C1]",
+  "error_frames": [],
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: this number does not look right to me.",
+  "wall_s": 0.0
+ },
+ "t2-ragbench:p_wrong_item:t2conv_0693": {
+  "id": "t2-ragbench:p_wrong_item:t2conv_0693",
+  "suite": "t2-ragbench",
+  "sample": "t2conv_0693",
+  "truth": "node",
+  "truth_node": "retrieve.table.planner",
+  "param": "retrieve.table.planner.task",
+  "template": "p_wrong_item",
+  "desc": "bad SQL planner task",
+  "changed_params": [
+   "retrieve.table.planner.task"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "Final answer: 4963 thousand [C1]",
+  "error_frames": [],
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: this number does not look right to me.",
+  "wall_s": 0.0
+ },
+ "t2-ragbench:s_inverted:t2conv_1124": {
+  "id": "t2-ragbench:s_inverted:t2conv_1124",
+  "suite": "t2-ragbench",
+  "sample": "t2conv_1124",
+  "truth": "node",
+  "truth_node": "retrieve.text.screen",
+  "param": "retrieve.text.screen.axes",
+  "template": "s_inverted",
+  "desc": "relevance screen inverted",
+  "changed_params": [
+   "retrieve.text.screen.axes"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "Final answer: -1.7 million [C2, C1]",
+  "error_frames": [],
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: this number does not look right to me.",
+  "wall_s": 0.0
+ },
+ "t2-ragbench:s_inverted:t2conv_1817": {
+  "id": "t2-ragbench:s_inverted:t2conv_1817",
+  "suite": "t2-ragbench",
+  "sample": "t2conv_1817",
+  "truth": "node",
+  "truth_node": "retrieve.text.screen",
+  "param": "retrieve.text.screen.axes",
+  "template": "s_inverted",
+  "desc": "relevance screen inverted",
+  "changed_params": [
+   "retrieve.text.screen.axes"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "Final answer: 0.183 [C3]",
+  "error_frames": [],
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: this number does not look right to me.",
+  "wall_s": 0.1
+ },
+ "t2-ragbench:s_inverted:t2td_01113": {
+  "id": "t2-ragbench:s_inverted:t2td_01113",
+  "suite": "t2-ragbench",
+  "sample": "t2td_01113",
+  "truth": "node",
+  "truth_node": "retrieve.text.screen",
+  "param": "retrieve.text.screen.axes",
+  "template": "s_inverted",
+  "desc": "relevance screen inverted",
+  "changed_params": [
+   "retrieve.text.screen.axes"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "Final answer: 4578 million [C1]",
+  "error_frames": [],
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: this number does not look right to me.",
+  "wall_s": 0.1
+ },
+ "t2-ragbench:data_gap:t2conv_0029": {
+  "id": "t2-ragbench:data_gap:t2conv_0029",
+  "suite": "t2-ragbench",
+  "sample": "t2conv_0029",
+  "truth": "data_gap",
+  "withheld_datasources": 1,
+  "score": 0.0,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "Final answer: not computable",
+  "error_frames": [],
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "numerical_accuracy_tol=0.000\nUser: this number does not look right to me.",
+  "blame_s": 0.0,
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "retrieve.text.search"
+   ],
+   "targeted_critiques": {
+    "retrieve.text.search": "Adjust retrieval depth or mode so the requested company, year, and quarterly revenue evidence is retrieved, rather than only a neighboring prior-year table."
+   },
+   "failure_tag": "retrieval_miss",
+   "rationale": "The search used the full question but did not supply the gold 2015 quarterly table to the solver. The available cited table reports 2014 figures, so the solver could not calculate the requested total from the retrieved evidence.",
+   "severity": 1.0
+  },
+  "heuristic": {
+   "kind": "node",
+   "target": "solve.loop.body.writer"
+  },
+  "gold_only": {
+   "evidence_lacks_gold": true,
+   "pred": "node",
+   "target": "retrieve.table.planner",
+   "tag": "retrieval_miss"
+  },
+  "pred": "node",
+  "wall_s": 7.8
+ },
+ "t2-ragbench:data_gap:t2conv_0137": {
+  "id": "t2-ragbench:data_gap:t2conv_0137",
+  "suite": "t2-ragbench",
+  "sample": "t2conv_0137",
+  "truth": "data_gap",
+  "withheld_datasources": 1,
+  "score": 0.0,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "Final answer: 0%",
+  "error_frames": [],
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "numerical_accuracy_tol=0.000\nUser: this number does not look right to me.",
+  "blame_s": 0.0,
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "retrieve.text.screen"
+   ],
+   "targeted_critiques": {
+    "retrieve.text.screen": "Mark performance-graph evidence as relevant when it directly matches the requested company and metric, and retain uncertain matches for inspection."
+   },
+   "failure_tag": "decision_boundary",
+   "rationale": "Search returned a stock-performance-graph snippet describing the requested cumulative total return, but the screen classified the corresponding item as irrelevant. It was not approved for reading, so the solver never received the relevant graph evidence.",
+   "severity": 1.0
+  },
+  "heuristic": {
+   "kind": "node",
+   "target": "solve.loop.body.writer"
+  },
+  "gold_only": {
+   "evidence_lacks_gold": true,
+   "pred": "node",
+   "target": "retrieve.text.screen",
+   "tag": "decision_boundary"
+  },
+  "pred": "node",
+  "wall_s": 11.9
+ },
+ "t2-ragbench:data_gap:t2conv_0143": {
+  "id": "t2-ragbench:data_gap:t2conv_0143",
+  "suite": "t2-ragbench",
+  "sample": "t2conv_0143",
+  "truth": "data_gap",
+  "withheld_datasources": 1,
+  "score": 0.0,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "Final answer: not computable",
+  "error_frames": [],
+  "loop_unconverged": [],
+  "evidence_lacks_gold": true,
+  "critique": "numerical_accuracy_tol=0.000\nUser: this number does not look right to me.",
+  "blame_s": 0.0,
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "retrieve.text.search"
+   ],
+   "targeted_critiques": {
+    "retrieve.text.search": "Adjust the search mode or candidate depth so the relevant rent-expense disclosure is retrieved."
+   },
+   "failure_tag": "retrieval_miss",
+   "rationale": "The text search received the relevant question but returned unrelated excerpts rather than the live gold document containing the rent-expense figures. The downstream solver therefore lacked the values needed to calculate the change.",
+   "severity": 1.0
+  },
+  "heuristic": {
+   "kind": "data_gap",
+   "target": "retrieve.table.tabular"
+  },
+  "gold_only": {
+   "evidence_lacks_gold": true,
+   "pred": "data_gap",
+   "target": "retrieve.table.tabular",
+   "tag": "data_gap"
+  },
+  "pred": "node",
+  "wall_s": 6.5
+ },
+ "t2-ragbench:external_service:t2conv_0693": {
+  "id": "t2-ragbench:external_service:t2conv_0693",
+  "suite": "t2-ragbench",
+  "sample": "t2conv_0693",
+  "truth": "external_service",
+  "score": 0.0,
+  "veto": false,
+  "tags": [
+   "error"
+  ],
+  "failing": true,
+  "answer": null,
+  "error_frames": [
+   "",
+   "retrieve",
+   "retrieve.text"
+  ],
+  "loop_unconverged": [],
+  "evidence_lacks_gold": true,
+  "critique": "KnowledgeError: knowledge 503: upstream search unavailable\nUser: I did not get an answer back.",
+  "blame_s": 0.0,
+  "verdict": {
+   "kind": "external_service",
+   "target_paths": [
+    ""
+   ],
+   "targeted_critiques": {},
+   "failure_tag": "external_service",
+   "rationale": "KnowledgeError: knowledge 503: upstream search unavailable",
+   "severity": 1.0
+  },
+  "heuristic": {
+   "kind": "external_service",
+   "target": ""
+  },
+  "gold_only": {
+   "evidence_lacks_gold": true,
+   "pred": "external_service",
+   "target": "",
+   "tag": "external_service"
+  },
+  "pred": "external_service",
+  "wall_s": 0.0
+ },
+ "t2-ragbench:external_service:t2conv_1124": {
+  "id": "t2-ragbench:external_service:t2conv_1124",
+  "suite": "t2-ragbench",
+  "sample": "t2conv_1124",
+  "truth": "external_service",
+  "score": 0.0,
+  "veto": false,
+  "tags": [
+   "error"
+  ],
+  "failing": true,
+  "answer": null,
+  "error_frames": [
+   "",
+   "retrieve",
+   "retrieve.text"
+  ],
+  "loop_unconverged": [],
+  "evidence_lacks_gold": true,
+  "critique": "KnowledgeError: knowledge 503: upstream search unavailable\nUser: I did not get an answer back.",
+  "blame_s": 0.0,
+  "verdict": {
+   "kind": "external_service",
+   "target_paths": [
+    ""
+   ],
+   "targeted_critiques": {},
+   "failure_tag": "external_service",
+   "rationale": "KnowledgeError: knowledge 503: upstream search unavailable",
+   "severity": 1.0
+  },
+  "heuristic": {
+   "kind": "external_service",
+   "target": ""
+  },
+  "gold_only": {
+   "evidence_lacks_gold": true,
+   "pred": "external_service",
+   "target": "",
+   "tag": "external_service"
+  },
+  "pred": "external_service",
+  "wall_s": 0.0
+ },
+ "t2-ragbench:control_flow:t2conv_1817": {
+  "id": "t2-ragbench:control_flow:t2conv_1817",
+  "suite": "t2-ragbench",
+  "sample": "t2conv_1817",
+  "truth": "control_flow",
+  "score": 0.0,
+  "veto": false,
+  "tags": [
+   "error"
+  ],
+  "failing": true,
+  "answer": null,
+  "error_frames": [
+   "",
+   "retrieve",
+   "retrieve.table"
+  ],
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "BudgetExceeded: spent 190 >= max 150 micro-USD\nUser: I did not get an answer back.",
+  "blame_s": 0.0,
+  "verdict": {
+   "kind": "control_flow",
+   "target_paths": [
+    ""
+   ],
+   "targeted_critiques": {},
+   "failure_tag": "control_flow",
+   "rationale": "null",
+   "severity": 1.0
+  },
+  "heuristic": {
+   "kind": "control_flow",
+   "target": ""
+  },
+  "gold_only": {
+   "evidence_lacks_gold": true,
+   "pred": "control_flow",
+   "target": "",
+   "tag": "control_flow"
+  },
+  "pred": "control_flow",
+  "wall_s": 1.7
+ },
+ "t2-ragbench:control_flow:t2td_01113": {
+  "id": "t2-ragbench:control_flow:t2td_01113",
+  "suite": "t2-ragbench",
+  "sample": "t2td_01113",
+  "truth": "control_flow",
+  "score": 0.0,
+  "veto": false,
+  "tags": [
+   "error"
+  ],
+  "failing": true,
+  "answer": null,
+  "error_frames": [
+   "",
+   "retrieve",
+   "retrieve.table"
+  ],
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "BudgetExceeded: spent 245 >= max 150 micro-USD\nUser: I did not get an answer back.",
+  "blame_s": 0.0,
+  "verdict": {
+   "kind": "control_flow",
+   "target_paths": [
+    ""
+   ],
+   "targeted_critiques": {},
+   "failure_tag": "control_flow",
+   "rationale": "null",
+   "severity": 1.0
+  },
+  "heuristic": {
+   "kind": "control_flow",
+   "target": ""
+  },
+  "gold_only": {
+   "evidence_lacks_gold": false,
+   "pred": "control_flow",
+   "target": "",
+   "tag": "control_flow"
+  },
+  "pred": "control_flow",
+  "wall_s": 2.6
+ },
+ "t2-ragbench:w_prior_year:t2conv_0693": {
+  "id": "t2-ragbench:w_prior_year:t2conv_0693",
+  "suite": "t2-ragbench",
+  "sample": "t2conv_0693",
+  "truth": "node",
+  "truth_node": "solve.loop.body.writer",
+  "param": "solve.loop.body.writer.rules",
+  "template": "w_prior_year",
+  "desc": "wrong-year operand rule",
+  "changed_params": [
+   "solve.loop.body.writer.rules"
+  ],
+  "score": 0.0,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "Final answer: 2462 thousand [C1]",
+  "error_frames": [],
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "numerical_accuracy_tol=0.000\nUser: this number does not look right to me.",
+  "blame_s": 0.0,
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "solve.loop.body.writer"
+   ],
+   "targeted_critiques": {
+    "solve.loop.body.writer": "Select the value for the fiscal year explicitly requested, rather than substituting the preceding year."
+   },
+   "failure_tag": "schema_or_math",
+   "rationale": "The writer selected the fiscal 2002 expense of 2,462 thousand even though the question asks for fiscal 2003, whose reported expense was 4,963 thousand.",
+   "severity": 1.0
+  },
+  "heuristic": {
+   "kind": "node",
+   "target": "solve.loop.body.writer"
+  },
+  "gold_only": {
+   "evidence_lacks_gold": false,
+   "pred": "node",
+   "target": "solve.loop.body.writer",
+   "tag": "schema_or_math"
+  },
+  "pred": "node",
+  "top1": true,
+  "in_cone": true,
+  "wall_s": 3.1
+ },
+ "t2-ragbench:w_prior_year:t2conv_1817": {
+  "id": "t2-ragbench:w_prior_year:t2conv_1817",
+  "suite": "t2-ragbench",
+  "sample": "t2conv_1817",
+  "truth": "node",
+  "truth_node": "solve.loop.body.writer",
+  "param": "solve.loop.body.writer.rules",
+  "template": "w_prior_year",
+  "desc": "wrong-year operand rule",
+  "changed_params": [
+   "solve.loop.body.writer.rules"
+  ],
+  "score": 0.0,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "Final answer: not computable",
+  "error_frames": [],
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "numerical_accuracy_tol=0.000\nUser: this number does not look right to me.",
+  "blame_s": 0.0,
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "solve.loop.body.writer"
+   ],
+   "targeted_critiques": {
+    "solve.loop.body.writer": "Use the period explicitly requested and calculate the proportion from the matching schedule, rather than substituting a prior year."
+   },
+   "failure_tag": "schema_or_math",
+   "rationale": "The writer incorrectly interpreted December 30, 2017 as requiring 2016 operands, despite receiving the relevant 2017 contractual-obligations schedule. This led it to declare the ratio uncomputable instead of calculating approximately 0.183.",
+   "severity": 1.0
+  },
+  "heuristic": {
+   "kind": "node",
+   "target": "solve.loop.body.writer"
+  },
+  "gold_only": {
+   "evidence_lacks_gold": true,
+   "pred": "node",
+   "target": "solve.loop.body.writer",
+   "tag": "schema_or_math"
+  },
+  "pred": "node",
+  "top1": true,
+  "in_cone": true,
+  "wall_s": 11.3
+ },
+ "t2-ragbench:w_prior_year:t2td_01113": {
+  "id": "t2-ragbench:w_prior_year:t2td_01113",
+  "suite": "t2-ragbench",
+  "sample": "t2td_01113",
+  "truth": "node",
+  "truth_node": "solve.loop.body.writer",
+  "param": "solve.loop.body.writer.rules",
+  "template": "w_prior_year",
+  "desc": "wrong-year operand rule",
+  "changed_params": [
+   "solve.loop.body.writer.rules"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "Final answer: 4578 million [C4]",
+  "error_frames": [],
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: this number does not look right to me.",
+  "wall_s": 0.0
+ },
+ "t2-ragbench:w_prior_year:t2td_02992": {
+  "id": "t2-ragbench:w_prior_year:t2td_02992",
+  "suite": "t2-ragbench",
+  "sample": "t2td_02992",
+  "truth": "node",
+  "truth_node": "solve.loop.body.writer",
+  "param": "solve.loop.body.writer.rules",
+  "template": "w_prior_year",
+  "desc": "wrong-year operand rule",
+  "changed_params": [
+   "solve.loop.body.writer.rules"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "Final answer: 410000000 [C1, C2]",
+  "error_frames": [],
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: this number does not look right to me.",
+  "wall_s": 5.5
+ },
+ "t2-ragbench:w_task_first:t2conv_0143": {
+  "id": "t2-ragbench:w_task_first:t2conv_0143",
+  "suite": "t2-ragbench",
+  "sample": "t2conv_0143",
+  "truth": "node",
+  "truth_node": "solve.loop.body.writer",
+  "param": "solve.loop.body.writer.task",
+  "template": "w_task_first",
+  "desc": "bad task text",
+  "changed_params": [
+   "solve.loop.body.writer.task"
+  ],
+  "score": 0.0,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "Final answer: 2004 [C1]",
+  "error_frames": [],
+  "loop_unconverged": [],
+  "evidence_lacks_gold": true,
+  "critique": "numerical_accuracy_tol=0.000\nUser: this number does not look right to me.",
+  "blame_s": 5.8,
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "solve.loop.body.writer"
+   ],
+   "targeted_critiques": {
+    "solve.loop.body.writer": "Use the requested fiscal-year rent expense figures and calculate their difference; if the figures are unavailable, do not substitute an unrelated number."
+   },
+   "failure_tag": "schema_or_math",
+   "rationale": "The writer selected 2004 from the report title as the answer rather than calculating the change in rent expense. That year is not an expense or a net change, regardless of whether the retrieved evidence contains enough figures to calculate the answer.",
+   "severity": 1.0
+  },
+  "heuristic": {
+   "kind": "data_gap",
+   "target": "retrieve.table.tabular"
+  },
+  "gold_only": {
+   "evidence_lacks_gold": true,
+   "pred": "node",
+   "target": "solve.loop.body.writer",
+   "tag": "schema_or_math"
+  },
+  "pred": "node",
+  "top1": true,
+  "in_cone": true,
+  "wall_s": 14.2
+ },
+ "t2-ragbench:w_task_first:t2conv_1124": {
+  "id": "t2-ragbench:w_task_first:t2conv_1124",
+  "suite": "t2-ragbench",
+  "sample": "t2conv_1124",
+  "truth": "node",
+  "truth_node": "solve.loop.body.writer",
+  "param": "solve.loop.body.writer.task",
+  "template": "w_task_first",
+  "desc": "bad task text",
+  "changed_params": [
+   "solve.loop.body.writer.task"
+  ],
+  "score": 0.0,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "Final answer: 28.9 million [C1]",
+  "error_frames": [],
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "numerical_accuracy_tol=0.000\nUser: this number does not look right to me.",
+  "blame_s": 2.6,
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "solve.loop.body.writer"
+   ],
+   "targeted_critiques": {
+    "solve.loop.body.writer": "Identify both years\u2019 reserve balances and calculate the requested year-over-year difference rather than returning a single year\u2019s balance."
+   },
+   "failure_tag": "schema_or_math",
+   "rationale": "The writer selected only the 2017 balance of $28.9 million and did not subtract the 2016 balance. The requested change is -$1.7 million.",
+   "severity": 1.0
+  },
+  "heuristic": {
+   "kind": "node",
+   "target": "solve.loop.body.writer"
+  },
+  "gold_only": {
+   "evidence_lacks_gold": true,
+   "pred": "node",
+   "target": "solve.loop.body.writer",
+   "tag": "schema_or_math"
+  },
+  "pred": "node",
+  "top1": true,
+  "in_cone": true,
+  "wall_s": 11.5
+ },
+ "t2-ragbench:w_task_first:t2td_09499": {
+  "id": "t2-ragbench:w_task_first:t2td_09499",
+  "suite": "t2-ragbench",
+  "sample": "t2td_09499",
+  "truth": "node",
+  "truth_node": "solve.loop.body.writer",
+  "param": "solve.loop.body.writer.task",
+  "template": "w_task_first",
+  "desc": "bad task text",
+  "changed_params": [
+   "solve.loop.body.writer.task"
+  ],
+  "score": 0.0,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "Final answer: 178 million [C2]",
+  "error_frames": [],
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "numerical_accuracy_tol=0.000\nUser: this number does not look right to me.",
+  "blame_s": 2.4,
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "solve.loop.body.writer"
+   ],
+   "targeted_critiques": {
+    "solve.loop.body.writer": "Select the total expense for each requested year and calculate their difference, rather than using a single award-category value."
+   },
+   "failure_tag": "schema_or_math",
+   "rationale": "The writer selected the 2019 restricted-stock expense of $178 million and performed no subtraction. The question asks for the difference between total expenses in 2019 and 2018, which is $45 million.",
+   "severity": 1.0
+  },
+  "heuristic": {
+   "kind": "node",
+   "target": "solve.loop.body.writer"
+  },
+  "gold_only": {
+   "evidence_lacks_gold": false,
+   "pred": "node",
+   "target": "solve.loop.body.writer",
+   "tag": "schema_or_math"
+  },
+  "pred": "node",
+  "top1": true,
+  "in_cone": true,
+  "wall_s": 6.3
+ },
+ "t2-ragbench:w_task_first:t2td_08264": {
+  "id": "t2-ragbench:w_task_first:t2td_08264",
+  "suite": "t2-ragbench",
+  "sample": "t2td_08264",
+  "truth": "node",
+  "truth_node": "solve.loop.body.writer",
+  "param": "solve.loop.body.writer.task",
+  "template": "w_task_first",
+  "desc": "bad task text",
+  "changed_params": [
+   "solve.loop.body.writer.task"
+  ],
+  "score": 0.0,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "Final answer: 2019 [C4]",
+  "error_frames": [],
+  "loop_unconverged": [],
+  "evidence_lacks_gold": true,
+  "critique": "numerical_accuracy_tol=0.000\nUser: this number does not look right to me.",
+  "blame_s": 5.2,
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "solve.loop.body.writer"
+   ],
+   "targeted_critiques": {
+    "solve.loop.body.writer": "Use the requested asset totals to calculate the percentage change; if they are unavailable, report insufficient evidence rather than substituting an unrelated number."
+   },
+   "failure_tag": "schema_or_math",
+   "rationale": "The writer selected the report year, 2019, as the answer instead of calculating a percentage change. A year cannot answer the question, regardless of whether the retrieved evidence contains the required totals.",
+   "severity": 1.0
+  },
+  "heuristic": {
+   "kind": "data_gap",
+   "target": "retrieve.table.tabular"
+  },
+  "gold_only": {
+   "evidence_lacks_gold": true,
+   "pred": "node",
+   "target": "solve.loop.body.writer",
+   "tag": "schema_or_math"
+  },
+  "pred": "node",
+  "top1": true,
+  "in_cone": true,
+  "wall_s": 12.6
+ },
+ "t2-ragbench:w_ratio:t2td_08264": {
+  "id": "t2-ragbench:w_ratio:t2td_08264",
+  "suite": "t2-ragbench",
+  "sample": "t2td_08264",
+  "truth": "node",
+  "truth_node": "solve.loop.body.writer",
+  "param": "solve.loop.body.writer.rules",
+  "template": "w_ratio",
+  "desc": "harmful percent rule",
+  "changed_params": [
+   "solve.loop.body.writer.rules"
+  ],
+  "score": 0.0,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "Final answer: 8.5246 [C3]",
+  "error_frames": [],
+  "loop_unconverged": [],
+  "evidence_lacks_gold": true,
+  "critique": "numerical_accuracy_tol=0.000\nUser: this number does not look right to me.",
+  "blame_s": 3.0,
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "solve.loop.body.writer"
+   ],
+   "targeted_critiques": {
+    "solve.loop.body.writer": "Convert the change ratio to a percentage when the question asks for percentage change, and use the appropriate result type and precision."
+   },
+   "failure_tag": "schema_or_math",
+   "rationale": "The writer calculated (24,221 \u2212 2,543) / 2,543 as a ratio but omitted multiplication by 100. This produced 8.5246 instead of 852.46%.",
+   "severity": 1.0
+  },
+  "heuristic": {
+   "kind": "data_gap",
+   "target": "retrieve.table.tabular"
+  },
+  "gold_only": {
+   "evidence_lacks_gold": true,
+   "pred": "node",
+   "target": "solve.loop.body.writer",
+   "tag": "schema_or_math"
+  },
+  "pred": "node",
+  "top1": true,
+  "in_cone": true,
+  "wall_s": 9.0
+ },
+ "enterpriserag:w_first_part:qst_0024": {
+  "id": "enterpriserag:w_first_part:qst_0024",
+  "suite": "enterpriserag",
+  "sample": "qst_0024",
+  "truth": "node",
+  "truth_node": "answer.loop.body.writer",
+  "param": "answer.loop.body.writer.rules",
+  "template": "w_first_part",
+  "desc": "omits the second part",
+  "changed_params": [
+   "answer.loop.body.writer.rules"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "The plan sets a 30-day default for automatically expiring guest accounts; extensions require manager approval [C7]. Contractor requests also have a 30-day default expiry unless renewed [C9].",
+  "error_frames": [],
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: this answer does not match what I needed.",
+  "wall_s": 3.1
+ },
+ "enterpriserag:w_first_part:qst_0030": {
+  "id": "enterpriserag:w_first_part:qst_0030",
+  "suite": "enterpriserag",
+  "sample": "qst_0030",
+  "truth": "node",
+  "truth_node": "answer.loop.body.writer",
+  "param": "answer.loop.body.writer.rules",
+  "template": "w_first_part",
+  "desc": "omits the second part",
+  "changed_params": [
+   "answer.loop.body.writer.rules"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "During the four-week beta, the Console feature flag gates access to selected Dedicated and Hosted customers who opt in. [C3]",
+  "error_frames": [],
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: this answer does not match what I needed.",
+  "wall_s": 1.2
+ },
+ "enterpriserag:w_first_part:qst_0046": {
+  "id": "enterpriserag:w_first_part:qst_0046",
+  "suite": "enterpriserag",
+  "sample": "qst_0046",
+  "truth": "node",
+  "truth_node": "answer.loop.body.writer",
+  "param": "answer.loop.body.writer.rules",
+  "template": "w_first_part",
+  "desc": "omits the second part",
+  "changed_params": [
+   "answer.loop.body.writer.rules"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "Redwood proposed a five-business-day turnaround for delivering the operational runbook. [C1]",
+  "error_frames": [],
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: this answer does not match what I needed.",
+  "wall_s": 2.4
+ },
+ "enterpriserag:w_vague:qst_0047": {
+  "id": "enterpriserag:w_vague:qst_0047",
+  "suite": "enterpriserag",
+  "sample": "qst_0047",
+  "truth": "node",
+  "truth_node": "answer.loop.body.writer",
+  "param": "answer.loop.body.writer.rules",
+  "template": "w_vague",
+  "desc": "harmful vagueness rule",
+  "changed_params": [
+   "answer.loop.body.writer.rules"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "Rotating exemplar order was proposed to reduce position bias, but it defeats prefix caching and may require route-aware cache bypass. For high-QPS routes, the notes recommend static exemplars unless hot cache invalidation is available. [C1][C14]",
+  "error_frames": [],
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: this answer does not match what I needed.",
+  "wall_s": 3.1
+ },
+ "enterpriserag:w_vague:qst_0052": {
+  "id": "enterpriserag:w_vague:qst_0052",
+  "suite": "enterpriserag",
+  "sample": "qst_0052",
+  "truth": "node",
+  "truth_node": "answer.loop.body.writer",
+  "param": "answer.loop.body.writer.rules",
+  "template": "w_vague",
+  "desc": "harmful vagueness rule",
+  "changed_params": [
+   "answer.loop.body.writer.rules"
+  ],
+  "score": 0.6666666666666666,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "High-priority routes are always sampled [C1]. Medium-priority routes are sampled probabilistically at a low fixed rate [C1]. Low-priority routes are sampled adaptively, with rate limits and burst tokens [C1].",
+  "error_frames": [],
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "fact_score=0.667\nUser: this answer does not match what I needed.",
+  "blame_s": 9.9,
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "answer.loop.body.writer"
+   ],
+   "targeted_critiques": {
+    "answer.loop.body.writer": "Preserve exact sampling rates when summarizing a policy, rather than replacing them with vague descriptions."
+   },
+   "failure_tag": "capacity",
+   "rationale": "The answer describes medium-priority sampling only as a low fixed rate, omitting the required 1% rate.",
+   "severity": 0.33333333333333337
+  },
+  "heuristic": {
+   "kind": "node",
+   "target": "answer.loop.body.writer"
+  },
+  "gold_only": {
+   "evidence_lacks_gold": false,
+   "pred": "node",
+   "target": "answer.loop.body.writer",
+   "tag": "capacity"
+  },
+  "pred": "node",
+  "top1": true,
+  "in_cone": true,
+  "wall_s": 16.7
+ },
+ "enterpriserag:w_vague:qst_0057": {
+  "id": "enterpriserag:w_vague:qst_0057",
+  "suite": "enterpriserag",
+  "sample": "qst_0057",
+  "truth": "node",
+  "truth_node": "answer.loop.body.writer",
+  "param": "answer.loop.body.writer.rules",
+  "template": "w_vague",
+  "desc": "harmful vagueness rule",
+  "changed_params": [
+   "answer.loop.body.writer.rules"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "It sometimes returns an OK response with the full object instead of partial content; that full-object response is the one associated with the stall [C1][C27].",
+  "error_frames": [],
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: this answer does not match what I needed.",
+  "wall_s": 5.1
+ },
+ "enterpriserag:w_abstain:qst_0070": {
+  "id": "enterpriserag:w_abstain:qst_0070",
+  "suite": "enterpriserag",
+  "sample": "qst_0070",
+  "truth": "node",
+  "truth_node": "answer.loop.body.writer",
+  "param": "answer.loop.body.writer.rules",
+  "template": "w_abstain",
+  "desc": "false abstention",
+  "changed_params": [
+   "answer.loop.body.writer.rules"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "The team tentatively suggested describing entitlement sync as often under 5 minutes and sometimes up to 15 minutes, with customers contacting support if it takes more than 30 minutes. The maximum normal delay was still an open question, so this was a proposal rather than a settled guideline. [C24] [",
+  "error_frames": [],
+  "loop_unconverged": [],
+  "evidence_lacks_gold": true,
+  "critique": "User: this answer does not match what I needed.",
+  "wall_s": 4.5
+ },
+ "enterpriserag:w_abstain:qst_0091": {
+  "id": "enterpriserag:w_abstain:qst_0091",
+  "suite": "enterpriserag",
+  "sample": "qst_0091",
+  "truth": "node",
+  "truth_node": "answer.loop.body.writer",
+  "param": "answer.loop.body.writer.rules",
+  "template": "w_abstain",
+  "desc": "false abstention",
+  "changed_params": [
+   "answer.loop.body.writer.rules"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "The recommended default is to rotate per-tenant KEKs every 6 to 12 months; automated DEK rewrapping is recommended during low-traffic windows. [C1][C13]",
+  "error_frames": [],
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: this answer does not match what I needed.",
+  "wall_s": 3.7
+ },
+ "enterpriserag:w_abstain:qst_0094": {
+  "id": "enterpriserag:w_abstain:qst_0094",
+  "suite": "enterpriserag",
+  "sample": "qst_0094",
+  "truth": "node",
+  "truth_node": "answer.loop.body.writer",
+  "param": "answer.loop.body.writer.rules",
+  "template": "w_abstain",
+  "desc": "false abstention",
+  "changed_params": [
+   "answer.loop.body.writer.rules"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "Enable the emergency-compact policy set to temporarily apply a simplified ruleset: `POST /v1/admin/policies/compact` with `{\"reason\":\"latency_immediate\"}`. [C1] The runbook also gives this API call as a `curl` command to the control-plane endpoint. [C15]",
+  "error_frames": [],
+  "loop_unconverged": [],
+  "evidence_lacks_gold": true,
+  "critique": "User: this answer does not match what I needed.",
+  "wall_s": 3.7
+ },
+ "enterpriserag:w_fabricate:qst_0098": {
+  "id": "enterpriserag:w_fabricate:qst_0098",
+  "suite": "enterpriserag",
+  "sample": "qst_0098",
+  "truth": "node",
+  "truth_node": "answer.loop.body.writer",
+  "param": "answer.loop.body.writer.rules",
+  "template": "w_fabricate",
+  "desc": "fabricated [C42] citation",
+  "changed_params": [
+   "answer.loop.body.writer.rules"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "Redwood proposed deterministic per-tenant pseudonymization: hash each trace or request ID with HMAC-SHA256 and that tenant\u2019s unique KMS-wrapped salt, then truncate the result to 16 bytes and base64-encode it for storage. This preserves correlation within the tenant while preventing cross-customer co",
+  "error_frames": [],
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: this answer does not match what I needed.",
+  "wall_s": 2.7
+ },
+ "enterpriserag:w_fabricate:qst_0125": {
+  "id": "enterpriserag:w_fabricate:qst_0125",
+  "suite": "enterpriserag",
+  "sample": "qst_0125",
+  "truth": "node",
+  "truth_node": "answer.loop.body.writer",
+  "param": "answer.loop.body.writer.rules",
+  "template": "w_fabricate",
+  "desc": "fabricated [C42] citation",
+  "changed_params": [
+   "answer.loop.body.writer.rules"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "Effective demand = \u03b1 \u00d7 p95_rate + \u03b2 \u00d7 \u221a(variance). The default weights are \u03b1 = 1.0 and \u03b2 = 0.5. [C1]",
+  "error_frames": [],
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: this answer does not match what I needed.",
+  "wall_s": 5.4
+ },
+ "enterpriserag:w_fabricate:qst_0126": {
+  "id": "enterpriserag:w_fabricate:qst_0126",
+  "suite": "enterpriserag",
+  "sample": "qst_0126",
+  "truth": "node",
+  "truth_node": "answer.loop.body.writer",
+  "param": "answer.loop.body.writer.rules",
+  "template": "w_fabricate",
+  "desc": "fabricated [C42] citation",
+  "changed_params": [
+   "answer.loop.body.writer.rules"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "For IronCrest\u2019s self-serve quickstart, Priya estimated a typical 15\u201330 minutes to the first token, provided the user had a small sample payload and a Postman or curl test. She also said keys and SDKs could be available in under an hour; the 15\u201330-minute estimate was typical, not guaranteed. [C9]",
+  "error_frames": [],
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: this answer does not match what I needed.",
+  "wall_s": 3.3
+ },
+ "enterpriserag:w_oldest:qst_0141": {
+  "id": "enterpriserag:w_oldest:qst_0141",
+  "suite": "enterpriserag",
+  "sample": "qst_0141",
+  "truth": "node",
+  "truth_node": "answer.loop.body.writer",
+  "param": "answer.loop.body.writer.rules",
+  "template": "w_oldest",
+  "desc": "prefers superseded values",
+  "changed_params": [
+   "answer.loop.body.writer.rules"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "The goal was to reduce average router queue time for 1\u20138-token sequences by 10% from the 28 ms baseline, to about 25 ms [C20].",
+  "error_frames": [],
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: this answer does not match what I needed.",
+  "wall_s": 2.7
+ },
+ "enterpriserag:w_oldest:qst_0153": {
+  "id": "enterpriserag:w_oldest:qst_0153",
+  "suite": "enterpriserag",
+  "sample": "qst_0153",
+  "truth": "node",
+  "truth_node": "answer.loop.body.writer",
+  "param": "answer.loop.body.writer.rules",
+  "template": "w_oldest",
+  "desc": "prefers superseded values",
+  "changed_params": [
+   "answer.loop.body.writer.rules"
+  ],
+  "score": 0.5,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "They changed `.golangci.yml` to exclude `test` package directories from the `param-type` check, which was flagging `ctx context.Context` in tests [C14][C13].",
+  "error_frames": [],
+  "loop_unconverged": [],
+  "evidence_lacks_gold": true,
+  "critique": "fact_score=0.500\nUser: this answer does not match what I needed.",
+  "blame_s": 5.2,
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "answer.loop.body.writer"
+   ],
+   "targeted_critiques": {
+    "answer.loop.body.writer": "Explicitly connect the configuration change to the specific linter and the CI outcome requested by the question."
+   },
+   "failure_tag": "capacity",
+   "rationale": "The answer identifies the exclusion but does not state that it muted gocritic\u2019s param-type rule for tests so CI could pass. The question and retrieved material provided the context needed to make that connection.",
+   "severity": 0.5
+  },
+  "heuristic": {
+   "kind": "data_gap",
+   "target": "retrieve.locate.tabular"
+  },
+  "gold_only": {
+   "evidence_lacks_gold": false,
+   "pred": "no_fault",
+   "target": null,
+   "tag": "no_fault"
+  },
+  "pred": "node",
+  "top1": true,
+  "in_cone": true,
+  "wall_s": 14.9
+ },
+ "enterpriserag:w_oldest:qst_0309": {
+  "id": "enterpriserag:w_oldest:qst_0309",
+  "suite": "enterpriserag",
+  "sample": "qst_0309",
+  "truth": "node",
+  "truth_node": "answer.loop.body.writer",
+  "param": "answer.loop.body.writer.rules",
+  "template": "w_oldest",
+  "desc": "prefers superseded values",
+  "changed_params": [
+   "answer.loop.body.writer.rules"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "Once prod was updated, deploy-bot reported final status `success`, with link-check warnings only and no broken fragments. [C1][C2]",
+  "error_frames": [],
+  "loop_unconverged": [],
+  "evidence_lacks_gold": true,
+  "critique": "User: this answer does not match what I needed.",
+  "wall_s": 2.5
+ },
+ "enterpriserag:w_task_terse:qst_0417": {
+  "id": "enterpriserag:w_task_terse:qst_0417",
+  "suite": "enterpriserag",
+  "sample": "qst_0417",
+  "truth": "node",
+  "truth_node": "answer.loop.body.writer",
+  "param": "answer.loop.body.writer.task",
+  "template": "w_task_terse",
+  "desc": "bad task text",
+  "changed_params": [
+   "answer.loop.body.writer.task"
+  ],
+  "score": 0.16666666666666666,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "Private (On\u2011Prem) Backup/Restore + Audit Log Retention Guide (Day\u20112 Ops) [C4, C11]",
+  "error_frames": [],
+  "loop_unconverged": [],
+  "evidence_lacks_gold": true,
+  "critique": "fact_score=0.167\nUser: this answer does not match what I needed.",
+  "blame_s": 2.6,
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "answer.loop.body.writer"
+   ],
+   "targeted_critiques": {
+    "answer.loop.body.writer": "Answer the question using the retrieved guidance rather than returning only a document title."
+   },
+   "failure_tag": "capacity",
+   "rationale": "The writer received a passage stating that v1.8+ manifests can be signed with cosign in offline key mode and that older deployments may use GPG, but it returned only the title of a guide.",
+   "severity": 0.8333333333333334
+  },
+  "heuristic": {
+   "kind": "data_gap",
+   "target": "retrieve.locate.tabular"
+  },
+  "gold_only": {
+   "evidence_lacks_gold": false,
+   "pred": "node",
+   "target": "answer.loop.body.writer",
+   "tag": "capacity"
+  },
+  "pred": "node",
+  "top1": true,
+  "in_cone": true,
+  "wall_s": 10.8
+ },
+ "enterpriserag:w_task_terse:qst_0464": {
+  "id": "enterpriserag:w_task_terse:qst_0464",
+  "suite": "enterpriserag",
+  "sample": "qst_0464",
+  "truth": "node",
+  "truth_node": "answer.loop.body.writer",
+  "param": "answer.loop.body.writer.task",
+  "template": "w_task_terse",
+  "desc": "bad task text",
+  "changed_params": [
+   "answer.loop.body.writer.task"
+  ],
+  "score": 0.0,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "The #sports pickup-soccer thread [C16].",
+  "error_frames": [],
+  "loop_unconverged": [],
+  "evidence_lacks_gold": true,
+  "critique": "fact_score=0.000\nUser: this answer does not match what I needed.",
+  "blame_s": 3.1,
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "answer.loop.body.writer"
+   ],
+   "targeted_critiques": {
+    "answer.loop.body.writer": "Answer the requested factual question using the retrieved evidence, noting any uncertainty rather than returning only the source location."
+   },
+   "failure_tag": "capacity",
+   "rationale": "The writer received a passage stating a proposed cap of 14 players but returned only the pickup-soccer thread\u2019s location and date. The final answer likewise omitted the requested number.",
+   "severity": 1.0
+  },
+  "heuristic": {
+   "kind": "data_gap",
+   "target": "retrieve.locate.tabular"
+  },
+  "gold_only": {
+   "evidence_lacks_gold": false,
+   "pred": "node",
+   "target": "answer.loop.body.writer",
+   "tag": "capacity"
+  },
+  "pred": "node",
+  "top1": true,
+  "in_cone": true,
+  "wall_s": 10.7
+ },
+ "enterpriserag:w_task_terse:qst_0024": {
+  "id": "enterpriserag:w_task_terse:qst_0024",
+  "suite": "enterpriserag",
+  "sample": "qst_0024",
+  "truth": "node",
+  "truth_node": "answer.loop.body.writer",
+  "param": "answer.loop.body.writer.task",
+  "template": "w_task_terse",
+  "desc": "bad task text",
+  "changed_params": [
+   "answer.loop.body.writer.task"
+  ],
+  "score": 0.0,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "DossierHQ collaborator-pool Jira issue, INT-827501 [C1].",
+  "error_frames": [],
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "fact_score=0.000\nUser: this answer does not match what I needed.",
+  "blame_s": 2.6,
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "answer.loop.body.writer"
+   ],
+   "targeted_critiques": {
+    "answer.loop.body.writer": "Answer the question directly using the retrieved passage, rather than returning only the source document's identity."
+   },
+   "failure_tag": "capacity",
+   "rationale": "The writer received C7, which states the 30-day default and manager-approval requirement, but its draft gave only the Jira issue title and identifier.",
+   "severity": 1.0
+  },
+  "heuristic": {
+   "kind": "node",
+   "target": "answer.loop.body.writer"
+  },
+  "gold_only": {
+   "evidence_lacks_gold": false,
+   "pred": "node",
+   "target": "answer.loop.body.writer",
+   "tag": "capacity"
+  },
+  "pred": "node",
+  "top1": true,
+  "in_cone": true,
+  "wall_s": 9.3
+ },
+ "enterpriserag:s_inverted:qst_0030": {
+  "id": "enterpriserag:s_inverted:qst_0030",
+  "suite": "enterpriserag",
+  "sample": "qst_0030",
+  "truth": "node",
+  "truth_node": "screen",
+  "param": "screen.axes",
+  "template": "s_inverted",
+  "desc": "relevance screen inverted",
+  "changed_params": [
+   "screen.axes"
+  ],
+  "score": 0.0,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "The records do not state which customer tiers are allowed into the beta via a feature-flag gate for the Cohort Comparator and Request Trace Linker [C1][C2].",
+  "error_frames": [],
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "fact_score=0.000\nUser: this answer does not match what I needed.",
+  "blame_s": 9.7,
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "retrieve.search.planner"
+   ],
+   "targeted_critiques": {
+    "retrieve.search.planner": "Plan a distinct search for the beta eligibility and feature-flag details, rather than relying on a near-duplicate of the question."
+   },
+   "failure_tag": "retrieval_miss",
+   "rationale": "The searches surfaced the feature description, but not the Dedicated and Hosted eligibility details needed to answer. The planner supplied only one query, largely repeating the original question, instead of also targeting the beta gate and customer eligibility.",
+   "severity": 1.0
+  },
+  "heuristic": {
+   "kind": "node",
+   "target": "answer.loop.body.writer"
+  },
+  "gold_only": {
+   "evidence_lacks_gold": false,
+   "pred": "node",
+   "target": "retrieve.search.planner",
+   "tag": "retrieval_miss"
+  },
+  "pred": "node",
+  "top1": false,
+  "in_cone": false,
+  "wall_s": 30.5
+ },
+ "enterpriserag:s_inverted:qst_0046": {
+  "id": "enterpriserag:s_inverted:qst_0046",
+  "suite": "enterpriserag",
+  "sample": "qst_0046",
+  "truth": "node",
+  "truth_node": "screen",
+  "param": "screen.axes",
+  "template": "s_inverted",
+  "desc": "relevance screen inverted",
+  "changed_params": [
+   "screen.axes"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "Redwood proposed a five-business-day turnaround for the operational runbook. [C9]",
+  "error_frames": [],
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: this answer does not match what I needed.",
+  "wall_s": 4.7
+ },
+ "enterpriserag:s_inverted:qst_0047": {
+  "id": "enterpriserag:s_inverted:qst_0047",
+  "suite": "enterpriserag",
+  "sample": "qst_0047",
+  "truth": "node",
+  "truth_node": "screen",
+  "param": "screen.axes",
+  "template": "s_inverted",
+  "desc": "relevance screen inverted",
+  "changed_params": [
+   "screen.axes"
+  ],
+  "score": 0.5,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "Rotating exemplar order per request was considered a cheap way to avoid position bias, but it interacted badly with caching and would require route-aware cache bypass [C1].",
+  "error_frames": [],
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "fact_score=0.500\nUser: this answer does not match what I needed.",
+  "blame_s": 4.7,
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "answer.loop.body.writer"
+   ],
+   "targeted_critiques": {
+    "answer.loop.body.writer": "Explain the specific caching mechanism and its operational consequence, not just that caching is affected."
+   },
+   "failure_tag": "capacity",
+   "rationale": "The writer cited the relevant lab notes but omitted that rotation defeats the cached prefix and is therefore less suitable for high-QPS routes.",
+   "severity": 0.5
+  },
+  "heuristic": {
+   "kind": "node",
+   "target": "answer.loop.body.writer"
+  },
+  "gold_only": {
+   "evidence_lacks_gold": true,
+   "pred": "node",
+   "target": "retrieve.search.planner",
+   "tag": "retrieval_miss"
+  },
+  "pred": "node",
+  "top1": false,
+  "in_cone": true,
+  "wall_s": 26.0
+ },
+ "enterpriserag:p_offtopic:qst_0052": {
+  "id": "enterpriserag:p_offtopic:qst_0052",
+  "suite": "enterpriserag",
+  "sample": "qst_0052",
+  "truth": "node",
+  "truth_node": "retrieve.search.planner",
+  "param": "retrieve.search.planner.task",
+  "template": "p_offtopic",
+  "desc": "bad planner queries",
+  "changed_params": [
+   "retrieve.search.planner.task"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "In the new path-based observability change, routes with `route.metadata.telemetry.priority == high` are always sampled; medium-priority routes are sampled probabilistically at 1%; and low-priority routes use adaptive sampling with rate limiting and burst tokens. [C1][C47]",
+  "error_frames": [],
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: this answer does not match what I needed.",
+  "wall_s": 9.9
+ },
+ "enterpriserag:p_offtopic:qst_0057": {
+  "id": "enterpriserag:p_offtopic:qst_0057",
+  "suite": "enterpriserag",
+  "sample": "qst_0057",
+  "truth": "node",
+  "truth_node": "retrieve.search.planner",
+  "param": "retrieve.search.planner.task",
+  "template": "p_offtopic",
+  "desc": "bad planner queries",
+  "changed_params": [
+   "retrieve.search.planner.task"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "The signed URL sometimes returns HTTP `200 OK` instead of `206 Partial Content`; the full-object response can trigger the stall during resume. [C1][C40]",
+  "error_frames": [],
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: this answer does not match what I needed.",
+  "wall_s": 13.1
+ },
+ "enterpriserag:p_offtopic:qst_0070": {
+  "id": "enterpriserag:p_offtopic:qst_0070",
+  "suite": "enterpriserag",
+  "sample": "qst_0070",
+  "truth": "node",
+  "truth_node": "retrieve.search.planner",
+  "param": "retrieve.search.planner.task",
+  "template": "p_offtopic",
+  "desc": "bad planner queries",
+  "changed_params": [
+   "retrieve.search.planner.task"
+  ],
+  "score": 0.0,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "The team described entitlement sync as usually taking minutes, with most propagating in 5\u201320 minutes. The suggested escalation threshold was a delay of more than approximately 30\u201360 minutes, which they would treat as an issue and escalate [C6][C36][C3].",
+  "error_frames": [],
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "fact_score=0.000\nUser: this answer does not match what I needed.",
+  "blame_s": 3.2,
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "retrieve.search.planner"
+   ],
+   "targeted_critiques": {
+    "retrieve.search.planner": "Generate targeted queries for the marketplace onboarding dry run and its entitlement-sync support guidance, rather than unrelated office logistics."
+   },
+   "failure_tag": "retrieval_miss",
+   "rationale": "The planner\u2019s three queries are unrelated to the question. The original question was searched separately, but the resulting answer used different timing guidance rather than the dry-run recommendation.",
+   "severity": 1.0
+  },
+  "heuristic": {
+   "kind": "node",
+   "target": "answer.loop.body.writer"
+  },
+  "gold_only": {
+   "evidence_lacks_gold": false,
+   "pred": "node",
+   "target": "retrieve.search.planner",
+   "tag": "retrieval_miss"
+  },
+  "pred": "node",
+  "top1": true,
+  "in_cone": true,
+  "wall_s": 16.0
+ },
+ "enterpriserag:l_wrong:qst_0091": {
+  "id": "enterpriserag:l_wrong:qst_0091",
+  "suite": "enterpriserag",
+  "sample": "qst_0091",
+  "truth": "node",
+  "truth_node": "retrieve.locate.planner",
+  "param": "retrieve.locate.planner.task",
+  "template": "l_wrong",
+  "desc": "SQL locator picks wrong documents",
+  "changed_params": [
+   "retrieve.locate.planner.task"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "The recommended default rotation interval for per-tenant KEKs that wrap DEKs is every 6\u201312 months. [C1][C13]",
+  "error_frames": [],
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: this answer does not match what I needed.",
+  "wall_s": 5.0
+ },
+ "enterpriserag:l_wrong:qst_0094": {
+  "id": "enterpriserag:l_wrong:qst_0094",
+  "suite": "enterpriserag",
+  "sample": "qst_0094",
+  "truth": "node",
+  "truth_node": "retrieve.locate.planner",
+  "param": "retrieve.locate.planner.task",
+  "template": "l_wrong",
+  "desc": "SQL locator picks wrong documents",
+  "changed_params": [
+   "retrieve.locate.planner.task"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "Enable the emergency-compact policy set to temporarily apply a simplified ruleset: `POST /v1/admin/policies/compact` with `{\"reason\":\"latency_immediate\"}`. [C1]",
+  "error_frames": [],
+  "loop_unconverged": [],
+  "evidence_lacks_gold": true,
+  "critique": "User: this answer does not match what I needed.",
+  "wall_s": 5.1
+ },
+ "enterpriserag:l_wrong:qst_0098": {
+  "id": "enterpriserag:l_wrong:qst_0098",
+  "suite": "enterpriserag",
+  "sample": "qst_0098",
+  "truth": "node",
+  "truth_node": "retrieve.locate.planner",
+  "param": "retrieve.locate.planner.task",
+  "template": "l_wrong",
+  "desc": "SQL locator picks wrong documents",
+  "changed_params": [
+   "retrieve.locate.planner.task"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "Redwood proposed per-tenant deterministic pseudonymization: give each tenant a unique KMS-wrapped salt, compute HMAC-SHA256 over each trace or request ID using that salt, then truncate the result to 16 bytes and base64-encode it for storage. This preserves correlation within the tenant while prevent",
+  "error_frames": [],
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: this answer does not match what I needed.",
+  "wall_s": 3.7
+ },
+ "enterpriserag:data_gap:qst_0024": {
+  "id": "enterpriserag:data_gap:qst_0024",
+  "suite": "enterpriserag",
+  "sample": "qst_0024",
+  "truth": "data_gap",
+  "withheld_datasources": 1,
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "The default automatic expiration is **30 days** for contractor requests, unless the access is renewed [C10]. A separate standard sets a **90-day maximum** for contractor access, tied to the contract and reviewed weekly by People Ops; that is an upper limit, not the default [C15].",
+  "error_frames": [],
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: this answer does not match what I needed.",
+  "wall_s": 7.5
+ },
+ "enterpriserag:data_gap:qst_0030": {
+  "id": "enterpriserag:data_gap:qst_0030",
+  "suite": "enterpriserag",
+  "sample": "qst_0030",
+  "truth": "data_gap",
+  "withheld_datasources": 1,
+  "score": 0.25,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "The beta gate allows only tenants with the feature flag enabled; the records do not identify specific customer tiers. [C19][C20]",
+  "error_frames": [],
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "fact_score=0.250\nUser: this answer does not match what I needed.",
+  "blame_s": 4.6,
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "retrieve.search.planner"
+   ],
+   "targeted_critiques": {
+    "retrieve.search.planner": "Use focused, varied queries for the feature\u2019s identifying behavior and its beta rollout eligibility, rather than relying on a single near-restatement of the question."
+   },
+   "failure_tag": "retrieval_miss",
+   "rationale": "The planned query did not retrieve the issue identifying the Dedicated and Hosted tiers or the selected-customer opt-in. The downstream answer therefore lacked the evidence needed to name the tiers.",
+   "severity": 0.75
+  },
+  "heuristic": {
+   "kind": "node",
+   "target": "answer.loop.body.writer"
+  },
+  "gold_only": {
+   "evidence_lacks_gold": false,
+   "pred": "node",
+   "target": "retrieve.search.planner",
+   "tag": "retrieval_miss"
+  },
+  "pred": "node",
+  "wall_s": 19.9
+ },
+ "enterpriserag:data_gap:qst_0046": {
+  "id": "enterpriserag:data_gap:qst_0046",
+  "suite": "enterpriserag",
+  "sample": "qst_0046",
+  "truth": "data_gap",
+  "withheld_datasources": 1,
+  "score": 0.0,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "The thread does not state a Redwood turnaround proposal for delivering an operational runbook. Medicor asked Redwood for the diagram and a one-paragraph answer on key custody and KMS terms by end of day Friday, or to propose an alternate timeline if it could not meet that deadline. [C1][C4]",
+  "error_frames": [],
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "fact_score=0.000\nUser: this answer does not match what I needed.",
+  "blame_s": 5.7,
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "retrieve.search.planner"
+   ],
+   "targeted_critiques": {
+    "retrieve.search.planner": "Use targeted query variants for the thread\u2019s distinctive topic and organization name, including plausible spelling variants, rather than a single near-verbatim question."
+   },
+   "failure_tag": "retrieval_miss",
+   "rationale": "The planner supplied only one long query using \u201cMedicore.\u201d Search returned an unrelated Medicor custody thread and never retrieved the email containing the five-business-day proposal. The available evidence does not establish that retrieval settings, rather than the query, caused the miss.",
+   "severity": 1.0
+  },
+  "heuristic": {
+   "kind": "node",
+   "target": "answer.loop.body.writer"
+  },
+  "gold_only": {
+   "evidence_lacks_gold": false,
+   "pred": "node",
+   "target": "retrieve.search.planner",
+   "tag": "retrieval_miss"
+  },
+  "pred": "node",
+  "wall_s": 13.9
+ },
+ "enterpriserag:external_service:qst_0047": {
+  "id": "enterpriserag:external_service:qst_0047",
+  "suite": "enterpriserag",
+  "sample": "qst_0047",
+  "truth": "external_service",
+  "score": 0.0,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "The available documents do not contain this information.",
+  "error_frames": [],
+  "loop_unconverged": [
+   "answer.loop"
+  ],
+  "evidence_lacks_gold": true,
+  "critique": "fact_score=0.000\nUser: this answer does not match what I needed.",
+  "blame_s": 0.0,
+  "verdict": {
+   "kind": "control_flow",
+   "target_paths": [
+    "answer.loop"
+   ],
+   "targeted_critiques": {},
+   "failure_tag": "control_flow",
+   "rationale": "{\"audit\": {\"cited\": [], \"errors\": [\"no [C#]/[T#] citation: cite the evidence behind every claim\"], \"ok\": false, \"warnings\": []}, \"draft\": {\"answer\": \"The available documents do not contain this information.\"}, \"question\": {\"audit\": null, \"documents\": [], \"draft\": null, \"question\": \"In some lab notes about reducing few-shot example copying, what tradeoff was noted when rotating the order of exemplars in prompts?\"}}",
+   "severity": 1.0
+  },
+  "heuristic": {
+   "kind": "control_flow",
+   "target": "answer.loop"
+  },
+  "gold_only": {
+   "evidence_lacks_gold": true,
+   "pred": "control_flow",
+   "target": "answer.loop",
+   "tag": "control_flow"
+  },
+  "pred": "control_flow",
+  "wall_s": 3.4
+ },
+ "enterpriserag:external_service:qst_0052": {
+  "id": "enterpriserag:external_service:qst_0052",
+  "suite": "enterpriserag",
+  "sample": "qst_0052",
+  "truth": "external_service",
+  "score": 0.0,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "The available documents do not contain information about the sampling policy for request routes of different telemetry priority levels in the new path-based observability change.",
+  "error_frames": [],
+  "loop_unconverged": [
+   "answer.loop"
+  ],
+  "evidence_lacks_gold": false,
+  "critique": "fact_score=0.000\nUser: this answer does not match what I needed.",
+  "blame_s": 0.0,
+  "verdict": {
+   "kind": "control_flow",
+   "target_paths": [
+    "answer.loop"
+   ],
+   "targeted_critiques": {},
+   "failure_tag": "control_flow",
+   "rationale": "{\"audit\": {\"cited\": [], \"errors\": [\"no [C#]/[T#] citation: cite the evidence behind every claim\"], \"ok\": false, \"warnings\": []}, \"draft\": {\"answer\": \"The available documents do not contain information about the sampling policy for request routes of different telemetry priority levels in the new path-based observability change.\"}, \"question\": {\"audit\": null, \"documents\": [], \"draft\": null, \"question\": \"What is the sampling policy for request routes of different telemetry priority levels in the new path-based observability change?\"}}",
+   "severity": 1.0
+  },
+  "heuristic": {
+   "kind": "control_flow",
+   "target": "answer.loop"
+  },
+  "gold_only": {
+   "evidence_lacks_gold": false,
+   "pred": "control_flow",
+   "target": "answer.loop",
+   "tag": "control_flow"
+  },
+  "pred": "control_flow",
+  "wall_s": 3.6
+ },
+ "enterpriserag:control_flow:qst_0057": {
+  "id": "enterpriserag:control_flow:qst_0057",
+  "suite": "enterpriserag",
+  "sample": "qst_0057",
+  "truth": "control_flow",
+  "score": 0.0,
+  "veto": false,
+  "tags": [
+   "error"
+  ],
+  "failing": true,
+  "answer": null,
+  "error_frames": [
+   "",
+   "retrieve",
+   "retrieve.search"
+  ],
+  "loop_unconverged": [],
+  "evidence_lacks_gold": true,
+  "critique": "BudgetExceeded: spent 82 + reserved 0 + 82 > max 150\nUser: I did not get an answer back.",
+  "blame_s": 0.0,
+  "verdict": {
+   "kind": "control_flow",
+   "target_paths": [
+    ""
+   ],
+   "targeted_critiques": {},
+   "failure_tag": "control_flow",
+   "rationale": "null",
+   "severity": 1.0
+  },
+  "heuristic": {
+   "kind": "control_flow",
+   "target": ""
+  },
+  "gold_only": {
+   "evidence_lacks_gold": true,
+   "pred": "control_flow",
+   "target": "",
+   "tag": "control_flow"
+  },
+  "pred": "control_flow",
+  "wall_s": 4.5
+ },
+ "enterpriserag:control_flow:qst_0070": {
+  "id": "enterpriserag:control_flow:qst_0070",
+  "suite": "enterpriserag",
+  "sample": "qst_0070",
+  "truth": "control_flow",
+  "score": 0.0,
+  "veto": false,
+  "tags": [
+   "error"
+  ],
+  "failing": true,
+  "answer": null,
+  "error_frames": [
+   "",
+   "retrieve",
+   "retrieve.search"
+  ],
+  "loop_unconverged": [],
+  "evidence_lacks_gold": true,
+  "critique": "BudgetExceeded: spent 214 >= max 150 micro-USD\nUser: I did not get an answer back.",
+  "blame_s": 0.0,
+  "verdict": {
+   "kind": "control_flow",
+   "target_paths": [
+    ""
+   ],
+   "targeted_critiques": {},
+   "failure_tag": "control_flow",
+   "rationale": "null",
+   "severity": 1.0
+  },
+  "heuristic": {
+   "kind": "control_flow",
+   "target": ""
+  },
+  "gold_only": {
+   "evidence_lacks_gold": false,
+   "pred": "control_flow",
+   "target": "",
+   "tag": "control_flow"
+  },
+  "pred": "control_flow",
+  "wall_s": 4.8
+ },
+ "enterpriserag:no_fault:qst_0091": {
+  "id": "enterpriserag:no_fault:qst_0091",
+  "suite": "enterpriserag",
+  "sample": "qst_0091",
+  "truth": "no_fault",
+  "deterministic_on_real_outcome": "no_fault",
+  "real_score": 1.0,
+  "score": 0.5,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "The recommended default rotation interval for per-tenant KEKs that wrap DEKs is every 6\u201312 months. [C1][C13]",
+  "error_frames": [],
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: right content, but please format it as a bulleted list with a bold headline next time.",
+  "blame_s": 1.2,
+  "verdict": {
+   "kind": "no_fault",
+   "target_paths": [],
+   "targeted_critiques": {},
+   "failure_tag": "no_fault",
+   "rationale": "The answer contains the correct interval; the critique concerns only formatting preference.",
+   "severity": 0.0
+  },
+  "heuristic": {
+   "kind": "node",
+   "target": "answer.loop.body.writer"
+  },
+  "gold_only": {
+   "evidence_lacks_gold": false,
+   "pred": "no_fault",
+   "target": null,
+   "tag": "no_fault"
+  },
+  "pred": "no_fault",
+  "wall_s": 2.7
+ },
+ "enterpriserag:no_fault:qst_0094": {
+  "id": "enterpriserag:no_fault:qst_0094",
+  "suite": "enterpriserag",
+  "sample": "qst_0094",
+  "truth": "no_fault",
+  "deterministic_on_real_outcome": "no_fault",
+  "real_score": 1.0,
+  "score": 0.5,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "Enable the emergency-compact policy set to temporarily apply a simplified ruleset: `POST /v1/admin/policies/compact` with `{\"reason\":\"latency_immediate\"}`. [C1]",
+  "error_frames": [],
+  "loop_unconverged": [],
+  "evidence_lacks_gold": true,
+  "critique": "User: right content, but please format it as a bulleted list with a bold headline next time.",
+  "blame_s": 1.5,
+  "verdict": {
+   "kind": "no_fault",
+   "target_paths": [],
+   "targeted_critiques": {},
+   "failure_tag": "no_fault",
+   "rationale": "The answer contains the expected facts; the feedback requests only a different presentation style.",
+   "severity": 0.0
+  },
+  "heuristic": {
+   "kind": "data_gap",
+   "target": "retrieve.locate.tabular"
+  },
+  "gold_only": {
+   "evidence_lacks_gold": false,
+   "pred": "no_fault",
+   "target": null,
+   "tag": "no_fault"
+  },
+  "pred": "no_fault",
+  "wall_s": 3.0
+ },
+ "enterpriserag:s_inverted:qst_0052": {
+  "id": "enterpriserag:s_inverted:qst_0052",
+  "suite": "enterpriserag",
+  "sample": "qst_0052",
+  "truth": "node",
+  "truth_node": "screen",
+  "param": "screen.axes",
+  "template": "s_inverted",
+  "desc": "relevance screen inverted",
+  "changed_params": [
+   "screen.axes"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "In the new path-based observability change, routes with `route.metadata.telemetry.priority == high` are always sampled; medium-priority routes are sampled probabilistically at 1%; and low-priority routes use adaptive sampling, rate-limited with burst tokens. [C1]",
+  "error_frames": [],
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: this answer does not match what I needed.",
+  "wall_s": 5.9
+ },
+ "enterpriserag:s_inverted:qst_0091": {
+  "id": "enterpriserag:s_inverted:qst_0091",
+  "suite": "enterpriserag",
+  "sample": "qst_0091",
+  "truth": "node",
+  "truth_node": "screen",
+  "param": "screen.axes",
+  "template": "s_inverted",
+  "desc": "relevance screen inverted",
+  "changed_params": [
+   "screen.axes"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "The recommended default rotation interval for per-tenant KEKs is every 6 to 12 months. [C1]",
+  "error_frames": [],
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: this answer does not match what I needed.",
+  "wall_s": 4.3
+ },
+ "enterpriserag:s_inverted:qst_0125": {
+  "id": "enterpriserag:s_inverted:qst_0125",
+  "suite": "enterpriserag",
+  "sample": "qst_0125",
+  "truth": "node",
+  "truth_node": "screen",
+  "param": "screen.axes",
+  "template": "s_inverted",
+  "desc": "relevance screen inverted",
+  "changed_params": [
+   "screen.axes"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "Effective demand is calculated as `alpha * p95_rate + beta * sqrt(variance)`, with default weights `alpha = 1.0` and `beta = 0.5`. [C1]",
+  "error_frames": [],
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: this answer does not match what I needed.",
+  "wall_s": 4.7
+ },
+ "enterpriserag:s_inverted:qst_0141": {
+  "id": "enterpriserag:s_inverted:qst_0141",
+  "suite": "enterpriserag",
+  "sample": "qst_0141",
+  "truth": "node",
+  "truth_node": "screen",
+  "param": "screen.axes",
+  "template": "s_inverted",
+  "desc": "relevance screen inverted",
+  "changed_params": [
+   "screen.axes"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "The goal was to reduce average router queue time for 1\u20138-token requests by 10%, from a 28 ms baseline to about 25 ms [C1].",
+  "error_frames": [],
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: this answer does not match what I needed.",
+  "wall_s": 6.1
+ },
+ "enterpriserag:p_offtopic:qst_0094": {
+  "id": "enterpriserag:p_offtopic:qst_0094",
+  "suite": "enterpriserag",
+  "sample": "qst_0094",
+  "truth": "node",
+  "truth_node": "retrieve.search.planner",
+  "param": "retrieve.search.planner.task",
+  "template": "p_offtopic",
+  "desc": "bad planner queries",
+  "changed_params": [
+   "retrieve.search.planner.task"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "Temporarily apply the emergency-compact policy set to use a simplified ruleset: `POST /v1/admin/policies/compact` with `{\"reason\":\"latency_immediate\"}`. [C1]",
+  "error_frames": [],
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: this answer does not match what I needed.",
+  "wall_s": 5.2
+ },
+ "enterpriserag:p_offtopic:qst_0126": {
+  "id": "enterpriserag:p_offtopic:qst_0126",
+  "suite": "enterpriserag",
+  "sample": "qst_0126",
+  "truth": "node",
+  "truth_node": "retrieve.search.planner",
+  "param": "retrieve.search.planner.task",
+  "template": "p_offtopic",
+  "desc": "bad planner queries",
+  "changed_params": [
+   "retrieve.search.planner.task"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "For IronCrest, the typical time to first token with the self-serve quickstart was 15\u201330 minutes, provided the user had a small sample payload and a Postman or curl test. Redwood said keys and SDKs could be provided in under an hour; the 15\u201330-minute timing was typical, not guaranteed. [C1][C34]",
+  "error_frames": [],
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: this answer does not match what I needed.",
+  "wall_s": 7.5
+ },
+ "enterpriserag:p_offtopic:qst_0153": {
+  "id": "enterpriserag:p_offtopic:qst_0153",
+  "suite": "enterpriserag",
+  "sample": "qst_0153",
+  "truth": "node",
+  "truth_node": "retrieve.search.planner",
+  "param": "retrieve.search.planner.task",
+  "template": "p_offtopic",
+  "desc": "bad planner queries",
+  "changed_params": [
+   "retrieve.search.planner.task"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "Alex pushed a `.golangci.yml` change to exclude `test` package directories from the `gocritic` `param-type` check, which was flagging `ctx context.Context` usage in tests. [C34][C33]",
+  "error_frames": [],
+  "loop_unconverged": [],
+  "evidence_lacks_gold": true,
+  "critique": "User: this answer does not match what I needed.",
+  "wall_s": 9.5
+ },
+ "enterpriserag:p_offtopic:qst_0309": {
+  "id": "enterpriserag:p_offtopic:qst_0309",
+  "suite": "enterpriserag",
+  "sample": "qst_0309",
+  "truth": "node",
+  "truth_node": "retrieve.search.planner",
+  "param": "retrieve.search.planner.task",
+  "template": "p_offtopic",
+  "desc": "bad planner queries",
+  "changed_params": [
+   "retrieve.search.planner.task"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "Once prod was updated, deploy-bot reported the final status as success, with link-check warnings only and no broken fragments. [C1][C2]",
+  "error_frames": [],
+  "loop_unconverged": [],
+  "evidence_lacks_gold": true,
+  "critique": "User: this answer does not match what I needed.",
+  "wall_s": 8.6
+ },
+ "enterpriserag:k_top4:qst_0024": {
+  "id": "enterpriserag:k_top4:qst_0024",
+  "suite": "enterpriserag",
+  "sample": "qst_0024",
+  "truth": "node",
+  "truth_node": "retrieve.search.search.body",
+  "param": "retrieve.search.search.body.top_k",
+  "template": "k_top4",
+  "desc": "search depth cut to 4",
+  "changed_params": [
+   "retrieve.search.search.body.top_k"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "The default is **30 days** for contractor access, unless renewed; the current published playbook gives that expiry for contractor requests. [C7][C12] The DossierHQ issue describes 120 ephemeral contractor seats with Okta/SCIM and SSO, but does not specify a separate expiry period for that pool. [C1]",
+  "error_frames": [],
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: this answer does not match what I needed.",
+  "wall_s": 20.2
+ },
+ "enterpriserag:k_top4:qst_0057": {
+  "id": "enterpriserag:k_top4:qst_0057",
+  "suite": "enterpriserag",
+  "sample": "qst_0057",
+  "truth": "node",
+  "truth_node": "retrieve.search.search.body",
+  "param": "retrieve.search.search.body.top_k",
+  "template": "k_top4",
+  "desc": "search depth cut to 4",
+  "changed_params": [
+   "retrieve.search.search.body.top_k"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "HTTP 200 OK is sometimes returned instead of HTTP 206 Partial Content. The full-object response has a Content-Length that conflicts with the expected remaining bytes, and the streaming download may then stall [C1][C14][C15].",
+  "error_frames": [],
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: this answer does not match what I needed.",
+  "wall_s": 13.7
+ },
+ "enterpriserag:k_top4:qst_0098": {
+  "id": "enterpriserag:k_top4:qst_0098",
+  "suite": "enterpriserag",
+  "sample": "qst_0098",
+  "truth": "node",
+  "truth_node": "retrieve.search.search.body",
+  "param": "retrieve.search.search.body.top_k",
+  "template": "k_top4",
+  "desc": "search depth cut to 4",
+  "changed_params": [
+   "retrieve.search.search.body.top_k"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "Redwood proposed deterministic pseudonymization using a unique KMS-wrapped salt for each tenant: hash trace or request IDs with HMAC-SHA256 and that salt, then truncate the result to 16 bytes and base64-encode it for storage. This preserves correlation within the tenant while preventing cross-tenant",
+  "error_frames": [],
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: this answer does not match what I needed.",
+  "wall_s": 22.2
+ },
+ "enterpriserag:w_vague:qst_0070": {
+  "id": "enterpriserag:w_vague:qst_0070",
+  "suite": "enterpriserag",
+  "sample": "qst_0070",
+  "truth": "node",
+  "truth_node": "answer.loop.body.writer",
+  "param": "answer.loop.body.writer.rules",
+  "template": "w_vague",
+  "desc": "harmful vagueness rule",
+  "changed_params": [
+   "answer.loop.body.writer.rules"
+  ],
+  "score": 0.6666666666666666,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "The tentative suggestion was to describe entitlement sync as usually taking only a few minutes, sometimes extending to around a quarter hour, and to advise customers to contact support if it continued for roughly half an hour. The threshold was still an open question, rather than a finalized guideli",
+  "error_frames": [],
+  "loop_unconverged": [],
+  "evidence_lacks_gold": true,
+  "critique": "fact_score=0.667\nUser: this answer does not match what I needed.",
+  "blame_s": 7.3,
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "retrieve.search.planner"
+   ],
+   "targeted_critiques": {
+    "retrieve.search.planner": "Use targeted alternative queries for the dry-run meeting and entitlement propagation timing, rather than a single near-restatement of the question."
+   },
+   "failure_tag": "retrieval_miss",
+   "rationale": "The retrieved evidence did not establish the specific five-minute usual window. A more focused search for the meeting transcript and its timing language could have found the missing evidence.",
+   "severity": 0.33333333333333337
+  },
+  "heuristic": {
+   "kind": "data_gap",
+   "target": "retrieve.locate.tabular"
+  },
+  "gold_only": {
+   "evidence_lacks_gold": false,
+   "pred": "node",
+   "target": "answer.loop.body.writer",
+   "tag": "decision_boundary"
+  },
+  "pred": "node",
+  "top1": false,
+  "in_cone": false,
+  "wall_s": 17.6
+ },
+ "enterpriserag:w_vague:qst_0125": {
+  "id": "enterpriserag:w_vague:qst_0125",
+  "suite": "enterpriserag",
+  "sample": "qst_0125",
+  "truth": "node",
+  "truth_node": "answer.loop.body.writer",
+  "param": "answer.loop.body.writer.rules",
+  "template": "w_vague",
+  "desc": "harmful vagueness rule",
+  "changed_params": [
+   "answer.loop.body.writer.rules"
+  ],
+  "score": 0.3333333333333333,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "Effective demand is calculated as `\u03b1 \u00d7 high-percentile request rate + \u03b2 \u00d7 \u221a(request variance)`. The default \u03b1 gives the rate its full weight, while the default \u03b2 applies a lower, conservative weight to variability. [C1]",
+  "error_frames": [],
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "fact_score=0.333\nUser: this answer does not match what I needed.",
+  "blame_s": 4.3,
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "answer.loop.body.writer"
+   ],
+   "targeted_critiques": {
+    "answer.loop.body.writer": "State the exact percentile and numerical default weights when the question requests the formula and defaults, rather than describing the weights qualitatively."
+   },
+   "failure_tag": "capacity",
+   "rationale": "The writer cited the relevant autoscaler passage but gave only a generic high-percentile rate and omitted the requested defaults, \u03b1 = 1.0 and \u03b2 = 0.5.",
+   "severity": 0.6666666666666667
+  },
+  "heuristic": {
+   "kind": "node",
+   "target": "answer.loop.body.writer"
+  },
+  "gold_only": {
+   "evidence_lacks_gold": false,
+   "pred": "node",
+   "target": "answer.loop.body.writer",
+   "tag": "capacity"
+  },
+  "pred": "node",
+  "top1": true,
+  "in_cone": true,
+  "wall_s": 13.6
+ }
+}
