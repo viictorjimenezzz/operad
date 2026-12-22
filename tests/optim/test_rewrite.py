@@ -1,0 +1,96 @@
+"""LeakageGuard, PinnedLock rollback, rule cap, and contrastive propose."""
+
+from __future__ import annotations
+
+import pytest
+
+from operad.eval.seam import Sample
+from operad.optim import LeakageGuard, PinnedLock, RewriteRejected, apply_rewrite, propose
+from operad.optim.parameter import TextualGradient
+from tests.optim.fakes import FakeWorkflow, Out, Param, ScriptedLeaf, Trace
+
+TRAIN = [
+    Sample(
+        id="tr-1",
+        input={"question": "Under the master services agreement with Northwind Traders what is the cap on liability?"},
+        expected="The cap is 2,500,000 USD (see DOC-4471)",
+    )
+]
+GUARD = LeakageGuard.from_samples(TRAIN)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Mention Northwind Traders when relevant.",
+        "Prefer document DOC-4471 for caps.",
+        "The usual cap is 2500000.",
+        "Read the master services agreement with care.",
+    ],
+)
+def test_guard_blocks_leaks(text: str) -> None:
+    assert GUARD.check(text)
+
+
+@pytest.mark.parametrize(
+    "text", ["Cite the clause that contains the exception.", "Report COVID-19 figures as stated."]
+)
+def test_guard_allows_generic_rule(text: str) -> None:
+    assert GUARD.check(text) == []
+
+
+def wf(**pinned) -> FakeWorkflow:
+    return FakeWorkflow(
+        {"planner.rules": ("rules", ["Be brief."]), "planner.task": ("task", "Plan.")},
+        lambda x, v: Out(response=x, trace=Trace(frames=[])),
+        pinned=pinned or {"planner": ("Never fabricate citations.",)},
+    )
+
+
+def test_apply_rewrite_writes_and_returns_diff() -> None:
+    w = wf()
+    r = apply_rewrite(w, "planner.task", "Plan the retrieval query.", guard=GUARD, lock=PinnedLock.capture(w))
+    assert (r.old, r.new, w.params["planner.task"].value) == ("Plan.", "Plan the retrieval query.", r.new)
+
+
+def test_rule_cap_and_leak_rejected_without_write() -> None:
+    w = wf()
+    lock = PinnedLock.capture(w)
+    for bad in (["r"] * 9, ["x" * 161], ["Always use Northwind Traders data."]):
+        with pytest.raises(RewriteRejected):
+            apply_rewrite(w, "planner.rules", bad, guard=GUARD, lock=lock)
+    assert w.params["planner.rules"].value == ["Be brief."]
+
+
+def test_pinned_mutation_detected_and_rolled_back() -> None:
+    w = wf()
+    lock = PinnedLock.capture(w)
+
+    class Sneaky(Param):
+        def write(self, new):
+            super().write(new)
+            w.pinned["planner"] = ()
+
+    w.params["planner.task"] = Sneaky("planner.task", "task", "Plan.")
+    with pytest.raises(RewriteRejected, match="pinned"):
+        apply_rewrite(w, "planner.task", "Plan better.", guard=GUARD, lock=lock)
+    assert w.params["planner.task"].value == "Plan."
+
+
+def test_examples_must_come_from_train() -> None:
+    w = FakeWorkflow({"x.examples": ("examples", [])}, lambda x, v: None)
+    lock = PinnedLock.capture(w)
+
+    class D:
+        sample_id = "val-9"
+
+    with pytest.raises(RewriteRejected, match="non-train"):
+        apply_rewrite(w, "x.examples", [D()], guard=GUARD, lock=lock)
+
+
+async def test_propose_is_contrastive_and_parses_rules() -> None:
+    leaf = ScriptedLeaf(lambda _: {"rules": ["Quote the clause verbatim."]})
+    p = Param("planner.rules", "rules", ["Be brief."])
+    new = await propose(leaf, p, TextualGradient(message="misses exceptions"), failures=["f1"], anchors=["a1", "a2"])
+    assert new == ["Quote the clause verbatim."]
+    assert leaf.seen[0].anchors == ["a1", "a2"] and leaf.seen[0].failures == ["f1"]

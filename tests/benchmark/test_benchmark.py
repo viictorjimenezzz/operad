@@ -336,5 +336,3 @@ def test_top_level_imports() -> None:
 def test_old_modules_gone() -> None:
     with pytest.raises(ModuleNotFoundError):
         __import__("operad.datasets")
-    with pytest.raises(ModuleNotFoundError):
-        __import__("operad.eval")

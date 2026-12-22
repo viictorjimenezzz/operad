@@ -1,9 +1,8 @@
-"""Metrics: deterministic scorers, regex scorers, cost, and LLM judges."""
+"""Metrics: deterministic scorers, regex scorers, and cost."""
 
 from __future__ import annotations
 
 from .cost import CostObserver, CostTracker, Pricing, cost_estimate
-from .judge import LLMAAJ
 from .latency import Latency
 from .metric import ExactMatch, JsonValid, Metric, MetricBase
 from .regex import RegexMetric
@@ -15,7 +14,6 @@ __all__ = [
     "ExactMatch",
     "JsonValid",
     "Latency",
-    "LLMAAJ",
     "Metric",
     "MetricBase",
     "Pricing",

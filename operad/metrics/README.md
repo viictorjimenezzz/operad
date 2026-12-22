@@ -1,11 +1,13 @@
 # operad.metrics — pluggable scorers
 
 A `Metric` is anything with an async `score(predicted, expected) ->
-float` method. Two flavors ship today: deterministic Python (cheap,
-exact) and LLM judges via `LLMAAJ` (subjective, flexible).
+float` method; the ones here are deterministic Python (cheap, exact).
+LLM judges and full-context criteria live in
+[`../optim/losses/`](../optim/losses/) (`RubricJudgeLoss`).
 `CostTracker` is a special-case observer-style aggregator — sums
-per-run cost across the observer registry rather than scoring a single
-prediction.
+per-run micro-USD cost across the observer registry rather than scoring
+a single prediction. Its price table (live `127.0.0.1:18443` rates) is
+a fallback only: a live `cost_microusd` on the output always wins.
 
 Metrics are the feedback signal that closes every algorithm loop and
 every fit loop.
@@ -20,7 +22,6 @@ every fit loop.
 | `regex.py`          | `RegexMetric` — contains, regex match, and regex count over one field.           |
 | `latency.py`        | `Latency`.                                                                       |
 | `rouge.py`          | `Rouge` — F1 over text fields.                                                   |
-| `judge.py`          | `LLMAAJ(judge)` — wraps an `Agent[Candidate, Score]`.                            |
 | `cost.py`           | `CostTracker` — observer-style aggregator across runs.                           |
 
 ## Public API
@@ -29,7 +30,7 @@ every fit loop.
 from operad.metrics import (
     Metric,
     ExactMatch, RegexMetric, JsonValid, Rouge, Latency,
-    LLMAAJ, CostObserver, CostTracker, Pricing, cost_estimate,
+    CostObserver, CostTracker, Pricing, cost_estimate,
 )
 ```
 
@@ -43,22 +44,6 @@ em = ExactMatch()
 score = await em.score(predicted=A(answer="4"), expected=A(answer="4"))   # 1.0
 ```
 
-**LLM judge.**
-
-```python
-from operad.metrics import LLMAAJ
-from operad.agents.reasoning import Critic
-
-judge = Critic(config=cfg, ...)             # Agent[Candidate[Q, A], Score]
-metric = LLMAAJ(judge)
-score  = await metric.score(predicted, expected)   # judge.rationale captured separately
-```
-
-`LLMAAJ` is the bridge between a metric and a `Loss`: the same
-judge that scores predictions also produces a `TextualGradient` when
-lifted into `LLMAAJ(judge)` under
-[`../optim/losses/`](../optim/losses/).
-
 ## How to extend
 
 A new metric satisfies the `Metric` protocol:
@@ -71,8 +56,7 @@ class MyMetric:
         return ...
 ```
 
-That's the whole contract. For LLM judges, write a `Critic`
-`Agent[Candidate, Score]` and wrap with `LLMAAJ`.
+That's the whole contract.
 
 `AggregatedMetric` (in [`../benchmark/`](../benchmark/README.md))
 reduces a list of per-row scores via `mean`/`median`/`min`/`max`/`sum`
@@ -82,8 +66,8 @@ when you want a multi-row summary metric.
 
 - [`../benchmark/`](../benchmark/README.md) — `evaluate(agent, ds,
   metrics)` is the canonical entry point.
-- [`../optim/`](../optim/README.md) — `MetricLoss(metric)` and
-  `LLMAAJ(judge)` lift any metric into a textual-gradient loss.
+- [`../optim/losses/`](../optim/losses/) — `Criterion`s over a full
+  `EvalContext`; [`../eval/`](../eval/) aggregates them into a `Scorecard`.
 - [`../algorithms/`](../algorithms/README.md) — algorithms take
   metrics as parameters for inner-loop selection.
 - Top-level [`../../INVENTORY.md`](../../INVENTORY.md) §8 — full

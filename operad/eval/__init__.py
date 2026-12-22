@@ -2,6 +2,21 @@
 
 from __future__ import annotations
 
+from .evaluate import Scorecard, evaluate
+from .grounding import matches_quote
 from .seam import EvalContext, EvalOutcome, Sample
+from .stats import Bootstrap, SplitIntegrityError, Verdict, assert_disjoint, paired_bootstrap
 
-__all__ = ["EvalContext", "EvalOutcome", "Sample"]
+__all__ = [
+    "Bootstrap",
+    "EvalContext",
+    "EvalOutcome",
+    "Sample",
+    "Scorecard",
+    "SplitIntegrityError",
+    "Verdict",
+    "assert_disjoint",
+    "evaluate",
+    "matches_quote",
+    "paired_bootstrap",
+]

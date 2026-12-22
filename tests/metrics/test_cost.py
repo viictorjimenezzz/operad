@@ -30,7 +30,7 @@ def test_cost_estimate_sums_tokens_and_defaults_cost_zero() -> None:
     report = cost_estimate(t)
     assert report.prompt_tokens == 100
     assert report.completion_tokens == 50
-    assert report.cost_usd == 0.0  # unknown backend:model → free
+    assert report.cost_microusd == 0  # unknown backend:model → free
 
 
 def test_cost_estimate_uses_envelope_backend_and_model() -> None:
@@ -38,8 +38,8 @@ def test_cost_estimate_uses_envelope_backend_and_model() -> None:
         response=B(value=1),
         run_id="r",
         agent_path="X",
-        backend="openai",
-        model="gpt-4o-mini",
+        backend="gateways_ai",
+        model="gpt-6-luna",
         prompt_tokens=1000,
         completion_tokens=500,
     )
@@ -49,16 +49,15 @@ def test_cost_estimate_uses_envelope_backend_and_model() -> None:
         root_output={"value": 1},
     )
     report = cost_estimate(t)
-    # openai:gpt-4o-mini → 0.00015/1k prompt + 0.0006/1k completion
-    expected = (1000 * 0.00015 + 500 * 0.0006) / 1000.0
-    assert report.cost_usd == pytest.approx(expected)
+    # gateways_ai:gpt-6-luna → $0.10/1M in + $0.50/1M out == micro-USD per token
+    assert report.cost_microusd == round(1000 * 0.10 + 500 * 0.50)
 
 
 def test_cost_estimate_honours_custom_pricing() -> None:
     t = _trace_with_tokens(prompt=1000, completion=500)
-    pricing = {"unknown:unknown": Pricing(prompt_per_1k=0.01, completion_per_1k=0.02)}
+    pricing = {"unknown:unknown": Pricing(input_per_1m=10.0, cached_input_per_1m=1.0, output_per_1m=20.0)}
     report = cost_estimate(t, pricing=pricing)
-    assert report.cost_usd == pytest.approx(0.01 + 0.01)
+    assert report.cost_microusd == 1000 * 10 + 500 * 20
 
 
 def test_cost_estimate_falls_back_when_tokens_absent() -> None:
@@ -88,15 +87,15 @@ async def test_cost_tracker_accumulates_per_run() -> None:
     tracker = CostTracker()
     tracker.add(
         run_id="r1",
-        backend="anthropic",
-        model="claude-haiku-4-5",
+        backend="gateways_ai",
+        model="gpt-6.1-terra",
         prompt_tokens=100,
         completion_tokens=50,
     )
     tracker.add(
         run_id="r1",
-        backend="anthropic",
-        model="claude-haiku-4-5",
+        backend="gateways_ai",
+        model="gpt-6.1-terra",
         prompt_tokens=10,
         completion_tokens=10,
     )
@@ -112,9 +111,8 @@ async def test_cost_tracker_accumulates_per_run() -> None:
     assert set(totals.keys()) == {"r1", "r2"}
     assert totals["r1"]["prompt_tokens"] == 110
     assert totals["r1"]["completion_tokens"] == 60
-    # claude-haiku: 0.001/1k prompt + 0.005/1k completion
-    expected = (110 * 0.001 + 60 * 0.005) / 1000.0
-    assert abs(totals["r1"]["cost_usd"] - expected) < 1e-12
+    # gpt-6.1-terra: $1.00/1M in + $5.00/1M out
+    assert totals["r1"]["cost_microusd"] == 100 * 1 + 50 * 5 + 10 * 1 + 10 * 5
     assert totals["r2"]["cost_usd"] == 0.0
 
 
@@ -130,17 +128,28 @@ async def test_cost_tracker_unknown_model_is_free() -> None:
     assert tracker.totals()["x"]["cost_usd"] == 0.0
 
 
-async def test_cost_tracker_prices_gemini_25_flash() -> None:
+async def test_cost_tracker_prices_cached_input_and_prefers_live_cost() -> None:
     tracker = CostTracker()
     tracker.add(
-        run_id="gemini-run",
-        backend="gemini",
-        model="gemini-2.5-flash",
+        run_id="luna",
+        backend="gateways_ai",
+        model="gpt-6-luna",
         prompt_tokens=1000,
-        completion_tokens=1000,
+        cached_input_tokens=800,
+        completion_tokens=100,
     )
-    expected = (1000 * 0.0003 + 1000 * 0.0025) / 1000.0
-    assert tracker.totals()["gemini-run"]["cost_usd"] == pytest.approx(expected)
+    tracker.add(
+        run_id="live",
+        backend="gateways_ai",
+        model="gpt-6-luna",
+        prompt_tokens=1000,
+        completion_tokens=100,
+        cost_microusd=7,
+    )
+    totals = tracker.totals()
+    assert totals["luna"]["cost_microusd"] == round(200 * 0.10 + 800 * 0.01 + 100 * 0.50)
+    assert totals["luna"]["cached_input_tokens"] == 800
+    assert totals["live"]["cost_microusd"] == 7
 
 
 async def test_cost_tracker_empty_before_events() -> None:
@@ -151,8 +160,8 @@ async def test_cost_tracker_empty_before_events() -> None:
 def _end_event(
     *,
     run_id: str = "run-1",
-    backend: str = "openai",
-    model: str = "gpt-4o-mini",
+    backend: str = "gateways_ai",
+    model: str = "gpt-6-luna",
     prompt_tokens: int = 1000,
     completion_tokens: int = 500,
 ) -> _obs.AgentEvent:
@@ -181,10 +190,9 @@ async def test_cost_observer_accumulates_on_end_event() -> None:
     observer = CostObserver()
     await observer.on_event(_end_event(prompt_tokens=1000, completion_tokens=500))
     totals = observer.totals()
-    expected = (1000 * 0.00015 + 500 * 0.0006) / 1000.0
     assert totals["run-1"]["prompt_tokens"] == 1000
     assert totals["run-1"]["completion_tokens"] == 500
-    assert totals["run-1"]["cost_usd"] == pytest.approx(expected)
+    assert totals["run-1"]["cost_microusd"] == round(1000 * 0.10 + 500 * 0.50)
 
 
 @pytest.mark.parametrize("kind", ["start", "chunk", "error"])
@@ -217,5 +225,4 @@ async def test_cost_observer_integrates_with_registry() -> None:
     totals = observer.totals()
     assert totals["run-1"]["prompt_tokens"] == 2000
     assert totals["run-1"]["completion_tokens"] == 1000
-    expected = (2000 * 0.00015 + 1000 * 0.0006) / 1000.0
-    assert totals["run-1"]["cost_usd"] == pytest.approx(expected)
+    assert totals["run-1"]["cost_microusd"] == round(2000 * 0.10 + 1000 * 0.50)
