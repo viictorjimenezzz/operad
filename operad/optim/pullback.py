@@ -11,8 +11,10 @@ the node's frames (verdict severity where critiqued, 0 elsewhere).
 `failure_tag` picks the param kinds (`TAG_KINDS`, default `PROMPT_KINDS`):
 `retrieval_miss` -> platform `hyper` knobs (`top_k`, `mode`), `decision_boundary` ->
 `criteria` (incl. axes) + `float` (`confidence_threshold`), `capacity` -> `config`.
-When the node has no trainable param of those kinds, the prompt params get the
-gradient instead, and a platform node hands it to its upstream cognitive producer.
+Tag-matched params are kept only if `rewrite.proposable` (so `config`, which `propose`
+never rewrites, and unconstrained knobs never absorb a gradient). When the node has no
+such trainable param, the prompt params get the gradient instead, and a platform node
+hands it to its upstream cognitive producer.
 Abstaining verdict kinds yield `{}`.
 """
 
@@ -23,6 +25,7 @@ from collections.abc import Mapping
 from operad.eval.seam import Param, WorkflowTrace
 from operad.optim.blamer import BlameVerdict, credit_path, upstream
 from operad.optim.gradient import TextualGradient
+from operad.optim.rewrite import proposable
 
 PROMPT_KINDS = frozenset({"text", "rules", "examples"})
 TAG_KINDS = {
@@ -54,7 +57,8 @@ def pullback(verdict: BlameVerdict, trace: WorkflowTrace, params: Mapping[str, P
         if not merged:
             continue
         severity = verdict.severity * sum(map(bool, notes)) / len(notes)
-        paths = _owned(params, node, TAG_KINDS.get(verdict.failure_tag, PROMPT_KINDS))
+        kinds = TAG_KINDS.get(verdict.failure_tag, PROMPT_KINDS)
+        paths = [p for p in _owned(params, node, kinds) if kinds is PROMPT_KINDS or proposable(params[p])]
         if not paths and any(f.node_path == node and f.node_kind == "platform" for f in trace.frames):
             node = upstream(node, trace, ("cognitive",)) or node
         paths = paths or _owned(params, node, PROMPT_KINDS)

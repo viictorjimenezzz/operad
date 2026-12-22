@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import pytest
 
+import math
+
 from operad.eval import EvalContext, EvalOutcome, Sample, SplitIntegrityError, assert_disjoint, evaluate, paired_bootstrap
+from operad.eval.evaluate import scorecard
 from operad.optim.losses import CitationGroundingLoss, CompositeCriterion
 
 from .fakes import Cite, FakeWorkflow, Out, Trace
@@ -71,3 +74,19 @@ async def test_evaluate_keeps_cost_when_criterion_crashes() -> None:
 
     card = await evaluate(_wf(fabricate_odd=False), [Sample(id="x1", input="x1", expected="x1")], crash)
     assert card.outcomes["x1"].tags == ["error"] and card.cost_microusd_total > 0
+
+
+def test_total_cost_counts_errored_runs_but_means_do_not() -> None:
+    S = [Sample(id=i, input=i) for i in ("ok", "err")]
+    ctxs = [EvalContext(sample_id=i, input=i, predicted=None, cost_microusd=c, error=e)
+            for i, c, e in (("ok", 10, None), ("err", 5000, "RuntimeError: 503"))]  # fmt: skip
+    card = scorecard(S, [(c, EvalOutcome(score=1.0)) for c in ctxs])
+    assert card.cost_microusd_total == 5010 and card.cost_microusd_mean == 10
+
+
+def test_unrated_candidate_cannot_hide_regression_from_baseline() -> None:
+    S = [Sample(id=f"s{i}", input={}) for i in range(10)]
+    champ = scorecard(S, [(None, EvalOutcome(score=1.0 if i < 5 else 0.5)) for i in range(10)])
+    cand = scorecard(S, [(None, EvalOutcome(score=math.nan if i < 5 else 0.6)) for i in range(10)], baseline=champ)
+    assert champ.mean == 0.75 and cand.mean == pytest.approx(0.6) and len(cand.scores) == 5
+    assert cand.vs_baseline.n == 10 and cand.verdict == "Red"  # unrated where the champion rated -> 0.0

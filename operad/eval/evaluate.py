@@ -23,8 +23,10 @@ class Scorecard(BaseModel):
 
     `scores` holds rated samples only: vetoed samples score 0.0 (lexicographic), errored
     samples score 0.0 (tag `error`), and NaN-scored samples (tag `unrated`) are left out of
-    `scores` and every mean but stay in `outcomes`. Cost/latency cover every run whose workflow finished
-    (ctx without `error`).
+    `scores` and every mean but stay in `outcomes`. Cost means/latency cover every run whose workflow
+    finished (ctx without `error`); `cost_microusd_total` is the spend of every run, errored included
+    (what `fit`'s `Budget` charges). `vs_baseline` pairs on the baseline's rated ids: an id the baseline
+    rated but this run left unrated scores 0.0 there, so unrating a sample cannot hide a regression.
     """
 
     model_config = ConfigDict(frozen=True)
@@ -138,6 +140,7 @@ def scorecard(
         if s.id in scores:
             strata[s.stratum].append(scores[s.id])
     ran = [(c, o) for c, o in results if c is not None and c.error is None]
+    paired = scores if baseline is None else {**{i: 0.0 for i in baseline.scores if i in outcomes}, **scores}
     costs = [c.cost_microusd for c, _ in ran]
     lat = [c.latency_ms for c, _ in ran]
     return Scorecard(
@@ -149,10 +152,10 @@ def scorecard(
         veto_rate=_mean(o.veto for o in outcomes.values()),
         citation_grounding_rate=_mean(not GROUNDING_TAGS.intersection(o.tags) for _, o in ran),
         cost_microusd_mean=_mean(costs),
-        cost_microusd_total=sum(costs),
+        cost_microusd_total=sum(c.cost_microusd for c, _ in results if c is not None),
         latency_p50_ms=quantile(lat, 0.5) if lat else math.nan,
         latency_p95_ms=quantile(lat, 0.95) if lat else math.nan,
-        vs_baseline=None if baseline is None else paired_bootstrap(scores, baseline.scores, B=B, seed=seed),
+        vs_baseline=None if baseline is None else paired_bootstrap(paired, baseline.scores, B=B, seed=seed),
     )
 
 

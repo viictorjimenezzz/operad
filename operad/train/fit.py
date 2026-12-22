@@ -71,7 +71,9 @@ class Budget:
     checked after each evaluation: the first (probe) evaluation is unprojected and the
     projection is an estimate, so overshoot is bounded by one evaluation's cost, not zero.
     `fit` skips even the probe when `cap <= 0`. Helper-LLM (blamer, rewriter) spend is counted
-    through `meter`, from each output's `cost_microusd` (`WorkflowOutput`/`OperadOutput`)."""
+    through `meter`, from each output's `cost_microusd` (`WorkflowOutput`/`OperadOutput`).
+    Cassette replays are $0 but the engine stamps their recorded cost on the frame and frames carry
+    no replay marker, so with `cassette_path` the charged spend overstates live spend (caps trip early)."""
 
     cap: int | None
     spent: int = 0

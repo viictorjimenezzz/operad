@@ -2,11 +2,16 @@
 
 1. The teacher (seed) runs once on `val` (cost ranking, quality reference) and, if affordable,
    once on `train` (calibration, blame counts, demos).
-2. $0 calibration: for every `confidence_threshold` param, `calibrate` sweeps `SWEEP` over the
-   teacher's logged train decision frames (confidence = `probabilities[choice]`) and writes the
-   lowest threshold keeping >= `MIN_RECALL` of runs *covered* (gold-passing, or some decision at
-   that node escalated: confidence < t). Escalation grows with t, so the lowest qualifying t is
-   the lowest-escalation one. No workflow or LLM call; the teacher scorecard stands.
+2. Calibration: for every trainable `confidence_threshold` param, `calibrate` sweeps `SWEEP` over
+   the teacher's logged train decision frames (confidence = the one the leaf escalates on:
+   `confidence`, else `probabilities[choice]`) and picks the lowest threshold keeping
+   >= `MIN_RECALL` of runs *covered* (gold-passing, or some decision at that node escalated:
+   confidence < t). Escalation grows with t, so the lowest qualifying t is the lowest-escalation
+   one. Only t >= the current threshold is considered: the teacher's pass labels already include
+   its escalations at that threshold, so they cannot vouch for a lower one. The calibrated
+   assignment is then evaluated once on `val` and promoted only if it passes the quality half of
+   the step-4 gate (`mean_delta >= -0.010`, no grounding-veto increase); escalation is a
+   coverage move, not a cost move, so no cost cut is required.
 3. Greedy downshift: nodes rank by `cost_share / (1 + blame_count_on_train)` (cost summed over the
    current candidate's val traces, blame counted over the teacher's failing train runs, ties by
    latency), so expensive, rarely-blamed nodes compress first. Each node offers `downshift(path,
@@ -71,17 +76,18 @@ def default_downshift(path: str, value: Any) -> list[Any]:
     return out
 
 
-def calibrate(node: str, runs: Iterable[tuple[WorkflowTrace, bool]]) -> float | None:
-    """Lowest `SWEEP` threshold keeping >= `MIN_RECALL` of runs covered (see module doc); None if none does."""
+def calibrate(node: str, runs: Iterable[tuple[WorkflowTrace, bool]], *, floor: float = 0.0) -> float | None:
+    """Lowest `SWEEP` threshold >= `floor` keeping >= `MIN_RECALL` of runs covered (see module doc); None if none does."""
     rows = [
-        (ok, [float(d["probabilities"].get(d.get("choice"), 0.0)) for f in t.frames if f.node_path == node
-              for d in decisions(f.output_dump)])
+        (ok, [float(d.get("confidence", d["probabilities"].get(d.get("choice"), 0.0))) for f in t.frames
+              if f.node_path == node for d in decisions(f.output_dump)])
         for t, ok in runs
     ]  # fmt: skip
     rows = [(ok, cs) for ok, cs in rows if cs]
     if not rows:
         return None
-    return next((t for t in SWEEP if sum(ok or min(cs) < t for ok, cs in rows) / len(rows) >= MIN_RECALL), None)
+    sweep = (t for t in SWEEP if t >= floor)
+    return next((t for t in sweep if sum(ok or min(cs) < t for ok, cs in rows) / len(rows) >= MIN_RECALL), None)
 
 
 def _ranked(ctxs: dict[str, EvalContext], blamed: Counter[str]) -> list[str]:
@@ -138,14 +144,23 @@ async def compress(
     runs = [(t, passed(o, bar)) for _, t, o in teacher_runs]
     calib = {
         p: t for p in params
-        if p.rpartition(".")[2] == "confidence_threshold" and (t := calibrate(_owner(p), runs)) is not None and t != base[p]
+        if p.rpartition(".")[2] == "confidence_threshold" and params[p].requires_grad
+        and (t := calibrate(_owner(p), runs, floor=base[p])) is not None and t != base[p]
     }  # fmt: skip
-    current = ParetoCandidate(load(wf, base, calib, guard=guard, lock=lock), t_sc)
-    if current.assignment:
-        emit({"type": "promoted", "stage": "calibration", "values": current.assignment})
-    seen, history, tried = [teacher], [t_sc.mean], set()
+    current, seen, history, tried = teacher, [teacher], [t_sc.mean], set()
 
     try:  # exceptions propagate, but the live workflow always ends on `current`
+        if calib and budget.affords(len(val)) and (applied := load(wf, base, calib, guard=guard, lock=lock)):
+            sc, cal_ctxs = await run(val, t_sc)
+            delta, vetoed = sc.vs_baseline.mean_delta, grounding_vetoes(sc) > grounding_vetoes(t_sc)
+            seen += [] if vetoed else [ParetoCandidate(applied, sc)]
+            history.append(sc.mean)
+            emit({"type": "candidate", "stage": "calibration", "values": applied, "mean": sc.mean, "delta": delta})
+            if not vetoed and delta >= -MAX_QUALITY_DROP:
+                current, ctxs = ParetoCandidate(applied, sc), cal_ctxs
+                emit({"type": "promoted", "stage": "calibration", "values": applied})
+            else:
+                emit({"type": "rejected", "stage": "calibration", "delta": delta, "vetoed": vetoed})
         for _ in range(steps):
             live = {**base, **current.assignment}
             moves = ((p, v) for n in _ranked(ctxs, blamed) for p in params if _owner(p) == n and params[p].requires_grad

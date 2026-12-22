@@ -208,6 +208,11 @@ class RewriteAgent(Agent[RewriteInput, RewriteOutput]):
     )
 
 
+def proposable(param: Param) -> bool:
+    """Kinds `propose` can rewrite: not `examples`/`config`; `hyper`/`float` only with a constraint."""
+    return param.kind not in ("examples", "config") and not (param.kind in ("hyper", "float") and param.constraint is None)
+
+
 async def propose(
     rewriter: Leaf,
     param: Param,
@@ -219,7 +224,7 @@ async def propose(
 ) -> Any:
     kind, c = param.kind, param.constraint
     param_path = path or getattr(param, "path", getattr(param, "name", ""))
-    if kind in ("examples", "config") or (kind in ("hyper", "float") and c is None):
+    if not proposable(param):
         raise RewriteRejected(f"{param_path}: no rewrite for kind {kind!r}")
     hint = {
         "rules": _RULES_HINT,
@@ -257,5 +262,6 @@ __all__ = [
     "RewriteOutput",
     "RewriteRejected",
     "apply_rewrite",
+    "proposable",
     "propose",
 ]

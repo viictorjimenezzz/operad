@@ -21,7 +21,8 @@ Conventions (shared with `pullback`, `rewrite`, `bootstrap`):
   never ids/metadata).
 - Node verdicts carry a closed `FailureTag`; `pullback.TAG_KINDS` maps it to the param
   kinds it may edit (`retrieval_miss` keeps blame on a platform node's knobs,
-  `decision_boundary` -> criteria/axes/threshold, `capacity` -> `.config`, else prompt).
+  `decision_boundary` -> criteria/axes/threshold, `capacity` -> `.config`, else prompt);
+  only kinds `rewrite.proposable` accepts count, so `capacity` falls back to prompt.
 - Passing is `not veto and score >= pass_threshold`. `PASS_THRESHOLD` (0.8) is only the
   fallback: `fit`/`repair` resolve the run's bar as explicit arg > `criterion.pass_threshold`
   > the `Blamer`'s own, and hand that one bar to the blamer and the example miner.

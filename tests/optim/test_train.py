@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections import Counter
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
@@ -310,7 +311,7 @@ async def test_blame_hook_and_repair_events() -> None:
     assert [e["type"] for e in events] == ["blame", "proposal", "promoted", "done"] and events[-1]["accepted"]
 
 
-def screen_wf(conf: dict[str, float]) -> FakeWorkflow:
+def screen_wf(conf: dict[str, float], t: float = 0.7) -> FakeWorkflow:
     """`screen` logs a decision; the run fails gold exactly when the screen's confidence is below 0.62."""
 
     def fn(x, v):
@@ -319,18 +320,29 @@ def screen_wf(conf: dict[str, float]) -> FakeWorkflow:
         frames = [Frame("screen", node_kind="cognitive", output_dump=d), Frame("answer", input_dump=x)]
         return Out(response=x["q"].upper() if c >= 0.62 else "?", trace=Trace(frames=frames))
 
-    return FakeWorkflow({"screen.confidence_threshold": ("float", 0.7)}, fn)
+    return FakeWorkflow({"screen.confidence_threshold": ("float", t)}, fn)
 
 
-async def test_pareto_calibrates_threshold_at_zero_cost_and_ranks_by_blame() -> None:
+async def test_pareto_calibrates_threshold_through_val_gate_and_ranks_by_blame() -> None:
     conf = dict(zip((s.input["q"] for s in [*TRAIN, *VAL]), (0.95, 0.9, 0.6, 0.93, 0.97, 0.91, 0.99, 0.88)))
-    wf = screen_wf(conf)
+    wf = screen_wf(conf, 0.55)
     rep = await fit(wf, TRAIN, VAL, Exact(), mode="pareto", steps=3)
     assert wf.params["screen.confidence_threshold"].value == 0.65  # lowest t escalating the 0.6 failure
-    assert wf.calls == len(VAL) + len(TRAIN) and [d.path for d in rep.diffs] == ["screen.confidence_threshold"]
+    assert wf.calls == 2 * len(VAL) + len(TRAIN) and [d.path for d in rep.diffs] == ["screen.confidence_threshold"]
+    wf = screen_wf(conf, 0.55)  # calibrated threshold breaks val: the gate keeps the teacher
+    fn = wf.fn
+    wf.fn = lambda x, v: replace(fn(x, v), response="?") if v["screen.confidence_threshold"] > 0.6 else fn(x, v)
+    assert (await fit(wf, TRAIN, VAL, Exact(), mode="pareto", steps=3)).diffs == []
+    wf = screen_wf(conf, 0.55)
+    wf.params["screen.confidence_threshold"].requires_grad = False  # frozen: never calibrated
+    await fit(wf, TRAIN, VAL, Exact(), mode="pareto", steps=3)
+    assert wf.params["screen.confidence_threshold"].value == 0.55 and wf.calls == len(VAL) + len(TRAIN)
     runs = [(Trace(frames=[Frame("s", output_dump={"choice": "a", "probabilities": {"a": p}})]), ok)
             for p, ok in ((0.95, True), (0.99, False))]  # fmt: skip
     assert calibrate("s", runs) is None and calibrate("s", runs[:1]) == 0.55
+    assert calibrate("s", runs[:1], floor=0.7) == 0.7  # never below the threshold the pass labels were made at
+    leaf = {"choice": "a", "confidence": 0.6, "probabilities": {"a": 0.99}}  # the leaf escalates on `confidence`
+    assert calibrate("s", [(Trace(frames=[Frame("s", output_dump=leaf)]), False)]) == 0.65
     ctxs = {"a": SimpleNamespace(trace=Trace(frames=[Frame("big", cost_microusd=100), Frame("small", cost_microusd=60)]))}
     assert _ranked(ctxs, Counter()) == ["big", "small"] and _ranked(ctxs, Counter(big=3)) == ["small", "big"]
     cfg = Configuration(model="gpt-6-luna", reasoning_effort="medium")

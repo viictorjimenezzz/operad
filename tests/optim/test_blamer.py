@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 
+from operad.core.parameters import ChoiceConstraint, NumericConstraint
 from operad.eval.seam import EvalContext, EvalOutcome
 from operad.optim import Blamer, BlameVerdict, pullback
 from operad.optim.blamer import gold_answer_text
@@ -110,16 +111,20 @@ def test_pullback_is_sparse_and_dispatches_by_tag() -> None:
         ]
     }
     params["planner.rules"] = Param("planner.rules", "rules", [], requires_grad=False)
+    params["answer.confidence_threshold"].constraint = NumericConstraint(min=0.0, max=1.0)
+    params["search.top_k"].constraint = ChoiceConstraint(choices=(4, 8, 16))
 
     def grads(node: str, tag: str = "no_fault") -> set[str]:
         v = BlameVerdict(kind="node", target_paths=[node], targeted_critiques={node: "c"}, failure_tag=tag, severity=0.8)
         return set(pullback(v, rag_trace(), params))
 
-    assert grads("planner") == {"planner.task"} and grads("planner", "capacity") == {"planner.config"}
+    assert grads("planner") == {"planner.task"} and grads("planner", "capacity") == {"planner.task"}  # config: not proposable
     assert grads("answer", "decision_boundary") == {"answer.criteria", "answer.confidence_threshold"}
     assert grads("pick", "retrieval_miss") == {"search.top_k"}  # transform -> upstream producer's knobs
     params["search.top_k"].requires_grad = False  # frozen knobs: the query writer gets the prompt edit
     assert grads("search", "retrieval_miss") == {"planner.task"} and grads("answer", "capacity") == {"answer.rules"}
+    params["search.top_k"].requires_grad, params["search.top_k"].constraint = True, None  # unconstrained: not proposable
+    assert grads("search", "retrieval_miss") == {"planner.task"}
 
 
 def test_pullback_merges_map_items_into_one_gradient() -> None:
