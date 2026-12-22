@@ -118,7 +118,7 @@ def _responses_body(req: LLMRequest, model: str) -> dict[str, Any]:
                     "arguments": json.dumps(tc["arguments"]),
                 }
             )
-    body: dict[str, Any] = {"model": model, "input": items}
+    body: dict[str, Any] = {"model": model, "input": items, "store": False}
     if req.json_schema is not None:
         body["text"] = {
             "format": {
@@ -269,11 +269,7 @@ class GatewaysAI:
 
     async def generate(self, req: LLMRequest) -> LLMResponse:
         model = _resolve(req.model)
-        body = (_responses_body if self.api == "responses" else _chat_body)(req, model)
-        if req.prompt_cache_key is not None:
-            body["prompt_cache_key"] = req.prompt_cache_key
-        if req.temperature is not None and not model.startswith("gpt-6-luna"):
-            body["temperature"] = req.temperature
+        temp = req.temperature if (req.temperature is not None and not model.startswith("gpt-6-luna")) else None
         key = {
             "model": model,
             "config_hash": sha256_hex(
@@ -281,7 +277,7 @@ class GatewaysAI:
                     "api": self.api,
                     "reasoning_effort": req.reasoning_effort,
                     "max_output_tokens": req.max_output_tokens,
-                    "temperature": body.get("temperature"),
+                    "temperature": temp,
                 }
             ),
             "prompt_hash": _prompt_hash(req),
@@ -290,6 +286,11 @@ class GatewaysAI:
 
         async def call() -> dict[str, Any]:
             t0 = time.perf_counter()
+            body = (_responses_body if self.api == "responses" else _chat_body)(req, model)
+            if req.prompt_cache_key is not None:
+                body["prompt_cache_key"] = req.prompt_cache_key
+            if temp is not None:
+                body["temperature"] = temp
             path = "/v1/responses" if self.api == "responses" else "/v1/chat/completions"
             resp = await self._post(path, body, model, req.operation)
             data = resp.json()
@@ -300,7 +301,7 @@ class GatewaysAI:
             out = LLMResponse(model=model, latency_ms=(time.perf_counter() - t0) * 1000, **parsed)
             return _with_cost(out, resp, data)
 
-        return LLMResponse.model_validate(await effect("llm", body, call, key=key))
+        return LLMResponse.model_validate(await effect("llm", {}, call, key=key))
 
     async def decide(
         self,

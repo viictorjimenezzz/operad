@@ -133,13 +133,14 @@ async def run_context(
     *,
     run_id: str | None = None,
     max_cost_microusd: int | None = None,
+    budget: BudgetMeter | None = None,
     observers: Iterable[Observer] = (),
     cassette: CassetteSession | None = None,
 ) -> AsyncIterator[ExecutionContext]:
     """Open a fresh run; `cassette` defaults to the active `cassette_context()` session."""
     ctx = ExecutionContext(
         run_id=run_id or uuid.uuid4().hex,
-        budget=BudgetMeter(max_cost_microusd),
+        budget=budget if budget is not None else BudgetMeter(max_cost_microusd),
         bus=ObserverBus(list(observers)),
         cassette=cassette if cassette is not None else current_cassette(),
     )

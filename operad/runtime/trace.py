@@ -34,12 +34,23 @@ class TraceFrame(BaseModel):
     error: str | None = None
     fired_branches: list[str] = Field(default_factory=list)
     unfired_branches: list[str] = Field(default_factory=list)
+    converged: bool | None = None
 
 
 class WorkflowTrace(BaseModel):
     run_id: str
     spec_digest: str | None = None
     frames: list[TraceFrame] = Field(default_factory=list)
+    edges: list[tuple[str, str]] = Field(default_factory=list)
+
+    @property
+    def unfired(self) -> dict[str, list[str]]:
+        out: dict[str, list[str]] = {}
+        for f in self.frames:
+            if f.unfired_branches:
+                prefix = f"{f.node_path}." if f.node_path else ""
+                out[f.node_path] = [f"{prefix}{b}" for b in f.unfired_branches]
+        return out
 
     def by_path(self, path: str) -> list[TraceFrame]:
         return [f for f in self.frames if f.node_path == path]

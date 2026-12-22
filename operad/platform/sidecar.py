@@ -254,13 +254,26 @@ class ArtifactSidecar:
         return "\n".join(self.receipt(a) for a in (aliases if aliases is not None else (b.alias for b in self._order)))
 
     def window(self, alias: str, focus: str | None = None, max_chars: int = 1200) -> FocusedVerbatimWindow:
-        """Verbatim slice centered on the first whitespace/case-insensitive match of `focus`, else the head."""
+        """Verbatim slice centered on `focus` (exact phrase, else highest-density query-token hit, else head)."""
         b = self.get(alias)
         start = 0
-        if focus and (words := focus.split()):
+        if focus and len(b.text) > max_chars and (words := focus.split()):
             m = re.search(r"\s+".join(map(re.escape, words)), b.text, re.IGNORECASE)
             if m is not None:
                 start = max(0, min(m.start() - (max_chars - (m.end() - m.start())) // 2, len(b.text) - max_chars))
+            else:
+                tokens = sorted({t for t in re.findall(r"[A-Za-z0-9]{3,}", focus.casefold())}, key=len, reverse=True)[:12]
+                if tokens:
+                    pat = re.compile("|".join(map(re.escape, tokens)), re.IGNORECASE)
+                    hits = [mm.start() for mm in pat.finditer(b.text)]
+                    if hits:
+                        best_pos, best_count, j = hits[0], 0, 0
+                        for i, pos in enumerate(hits):
+                            while j < len(hits) and hits[j] - pos < max_chars:
+                                j += 1
+                            if j - i > best_count:
+                                best_count, best_pos = j - i, (pos + hits[j - 1]) // 2
+                        start = max(0, min(best_pos - max_chars // 2, len(b.text) - max_chars))
         text = b.text[start : start + max_chars]
         return FocusedVerbatimWindow(alias=b.alias, handle=b.handle, offset=start, text=text, total_chars=len(b.text))
 

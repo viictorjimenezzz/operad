@@ -148,7 +148,7 @@ class Agent(Leaf[In, Out]):
                 return {"error": f"KeyError: unknown tool {name!r}; available: {sorted(by_name)}"}
             return await t.respond(arguments)
 
-        req = req.model_copy(update={"tools": [t.schema for t in self.tools]})
+        req = req.model_copy(update={"tools": [t.schema for t in sorted(self.tools, key=lambda t: t.name)]})
         for i in range(self.max_tool_rounds + 1):
             if i == self.max_tool_rounds:
                 req = req.model_copy(update={"tools": []})

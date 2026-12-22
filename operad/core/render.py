@@ -24,7 +24,8 @@ def _bullets(items: Any) -> str:
 
 
 def _json(v: Any) -> str:
-    return v.model_dump_json() if isinstance(v, BaseModel) else json.dumps(v, ensure_ascii=False)
+    data = v.model_dump(mode="json") if isinstance(v, BaseModel) else v
+    return json.dumps(data, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
 
 
 def static_prefix(agent: Agent) -> tuple[str, str]:
@@ -42,12 +43,15 @@ def static_prefix(agent: Agent) -> tuple[str, str]:
         _section("pinned_rules", _bullets(agent.pinned_rules)),
         _section("output_schema", schema),
         _section("style", agent.style),
+        _section("context", agent.context),
         _section("task", agent.task),
         _section("rules", _bullets(agent.rules)),
         _section("examples", examples),
     )
     prefix = "\n\n".join(p for p in parts if p)
-    key = f"operad:{type(agent).__name__}:{sha256_hex(prefix)[:16]}"
+    tool_schemas = [t.schema for t in sorted(agent.tools, key=lambda t: t.name)] if agent.tools else None
+    key_material = prefix if tool_schemas is None else f"{prefix}\n<tools>{_json(tool_schemas)}</tools>"
+    key = f"operad:{type(agent).__name__}:{sha256_hex(key_material)[:16]}"
     agent.__dict__["_prefix"] = (epoch, prefix, key)
     return prefix, key
 
@@ -57,5 +61,4 @@ def prompt_cache_key(agent: Agent) -> str:
 
 
 def user_message(agent: Agent, x: BaseModel) -> str:
-    parts = (_section("context", agent.context), _section("input", x.model_dump_json()))
-    return "\n\n".join(p for p in parts if p)
+    return _section("input", _json(x))

@@ -19,8 +19,9 @@ from operad.core.module import Module
 from operad.core.render import prompt_cache_key
 from operad.ir.expr import PredicateExpr, RefExpr, evaluate, resolve
 from operad.ir.spec import NodeSpec, import_path, join, load
-from operad.runtime.context import current_frame
+from operad.runtime.context import current_context, current_frame
 from operad.runtime.fanout import gather
+from operad.utils.cassette import current_cassette
 from operad.utils.errors import BuildError
 
 I = TypeVar("I")  # noqa: E741
@@ -138,6 +139,21 @@ class Sequential(Module):
             x = await m._run(coerce(m.input, x), join(path, n))
         return x
 
+    def _trace_graph(self, path: str = "") -> tuple[list[str], list[str], list[tuple[str, str]]]:
+        edges: list[tuple[str, str]] = []
+        first_entries: list[str] = []
+        prev_exits: list[str] = []
+        for n, m in self._children.items():
+            ent, ex, sub = m._trace_graph(join(path, n))
+            edges.extend(sub)
+            if not first_entries:
+                first_entries = ent
+            for u in prev_exits:
+                for v in ent:
+                    edges.append((u, v))
+            prev_exits = ex
+        return first_entries, prev_exits, edges
+
     def __rshift__(self, other: Module) -> Sequential:
         return Sequential(*self._children.values(), other)
 
@@ -171,6 +187,22 @@ class Parallel(Module):
     async def _forward(self, x: Any, path: str) -> Any:
         outs = await gather(self._children[k]._run(x, join(path, k)) for k in self._branches)
         return await _merged(self, dict(zip(self._branches, outs)), path)
+
+    def _trace_graph(self, path: str = "") -> tuple[list[str], list[str], list[tuple[str, str]]]:
+        entries, branch_exits, edges = [], [], []
+        for k in self._branches:
+            ent, ex, sub = self._children[k]._trace_graph(join(path, k))
+            entries.extend(ent)
+            branch_exits.extend(ex)
+            edges.extend(sub)
+        if self.merge is None:
+            return entries, branch_exits, edges
+        m_ent, m_ex, m_sub = self.merge._trace_graph(join(path, "merge"))
+        edges.extend(m_sub)
+        for u in branch_exits:
+            for v in m_ent:
+                edges.append((u, v))
+        return entries, m_ex, edges
 
     @classmethod
     def _from_spec(cls, node: NodeSpec, children: dict[str, Module]) -> Self:
@@ -227,6 +259,25 @@ class Router(Module):
         done = dict(zip(fired, outs))
         return await _merged(self, {k: done.get(k) for k in self._routes}, path)
 
+    def _trace_graph(self, path: str = "") -> tuple[list[str], list[str], list[tuple[str, str]]]:
+        s_ent, s_ex, edges = self.selector._trace_graph(join(path, "selector"))
+        route_exits: list[str] = []
+        for k in self._routes:
+            r_ent, r_ex, r_sub = self._children[k]._trace_graph(join(path, k))
+            edges.extend(r_sub)
+            for u in s_ex:
+                for v in r_ent:
+                    edges.append((u, v))
+            route_exits.extend(r_ex)
+        if self.merge is None:
+            return s_ent, route_exits, edges
+        m_ent, m_ex, m_sub = self.merge._trace_graph(join(path, "merge"))
+        edges.extend(m_sub)
+        for u in route_exits:
+            for v in m_ent:
+                edges.append((u, v))
+        return s_ent, m_ex, edges
+
     @classmethod
     def _from_spec(cls, node: NodeSpec, children: dict[str, Module]) -> Self:
         selector, merge = children.pop("selector"), children.pop("merge", None)
@@ -252,6 +303,11 @@ class Guard(Module):
         branch = "then" if evaluate(self._predicate, {"input": x}) else "otherwise"
         _record_branches([branch], ("then", "otherwise"))
         return await self._children[branch]._run(x, join(path, branch))
+
+    def _trace_graph(self, path: str = "") -> tuple[list[str], list[str], list[tuple[str, str]]]:
+        t_ent, t_ex, t_sub = self.then._trace_graph(join(path, "then"))
+        o_ent, o_ex, o_sub = self.otherwise._trace_graph(join(path, "otherwise"))
+        return [*t_ent, *o_ent], [*t_ex, *o_ex], [*t_sub, *o_sub]
 
     @classmethod
     def _from_spec(cls, node: NodeSpec, children: dict[str, Module]) -> Self:
@@ -297,12 +353,17 @@ class Map(Module):
 
     async def _forward(self, x: Any, path: str) -> Any:
         sem = asyncio.Semaphore(self.concurrency) if self.concurrency else None
+        ctx = current_context()
+        cassette = ctx.cassette if ctx is not None else current_cassette()
         ms, lead = int(os.environ.get("OPERAD_PRIMER_MS", "400")), None
-        if len(x.items) > 1 and ms > 0 and (cold := self._cold_keys()):
+        if len(x.items) > 1 and ms > 0 and (cassette is None or cassette.mode != "replay") and (cold := self._cold_keys()):
             _WARM.update(cold)  # 1-leader: item 0 warms the provider prompt cache for the rest
             lead = asyncio.Event()
         p = join(path, "body")
         return self.output(items=await gather(self._item(i, it, p, sem, lead, ms) for i, it in enumerate(x.items)))
+
+    def _trace_graph(self, path: str = "") -> tuple[list[str], list[str], list[tuple[str, str]]]:
+        return self.body._trace_graph(join(path, "body"))
 
     def _spec_attrs(self) -> dict[str, Any]:
         return {"concurrency": self.concurrency}
@@ -347,11 +408,31 @@ class Loop(Module):
     async def _forward(self, x: Any, path: str) -> Any:
         body, init, fin = self.body, self.init, self.finalize
         s = x if init is None else await init._run(x, join(path, "init"))
+        hit = False
         for i in range(self.max_iter):
             s = await body._run(coerce(body.input, s), join(path, "body"), i)
             if evaluate(self._predicate, {"state": s}):
+                hit = True
                 break
+        if not hit and (frame := current_frame()) is not None:
+            frame.converged = False
         return s if fin is None else await fin._run(coerce(fin.input, s), join(path, "finalize"))
+
+    def _trace_graph(self, path: str = "") -> tuple[list[str], list[str], list[tuple[str, str]]]:
+        stages = [(n, m) for n, m in (("init", self.init), ("body", self.body), ("finalize", self.finalize)) if m is not None]
+        edges: list[tuple[str, str]] = []
+        first_entries: list[str] = []
+        prev_exits: list[str] = []
+        for n, m in stages:
+            ent, ex, sub = m._trace_graph(join(path, n))
+            edges.extend(sub)
+            if not first_entries:
+                first_entries = ent
+            for u in prev_exits:
+                for v in ent:
+                    edges.append((u, v))
+            prev_exits = ex
+        return first_entries, prev_exits, edges
 
     def _spec_attrs(self) -> dict[str, Any]:
         return {"max_iter": self.max_iter}

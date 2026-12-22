@@ -127,6 +127,13 @@ class Module(Generic[In, Out]):
     def parameters(self) -> list[Parameter]:
         return [p for _, p in self.named_parameters()]
 
+    def all_pinned_rules(self) -> dict[str, tuple[str, ...]]:
+        return {
+            p: tuple(m.pinned_rules)
+            for p, m in self.named_modules()
+            if getattr(m, "pinned_rules", ())
+        }
+
     def mark_trainable(self, *patterns: str) -> Self:
         return self._set_grad(True, patterns)
 
@@ -181,8 +188,10 @@ class Module(Generic[In, Out]):
             y = await self._run(x, "")
         digest = self._digest()
         ctx.trace.spec_digest = digest
-        trace = WorkflowTrace(run_id=ctx.run_id, spec_digest=digest, frames=frames)
+        _, _, edges = self._trace_graph("")
+        trace = WorkflowTrace(run_id=ctx.run_id, spec_digest=digest, frames=frames, edges=edges)
         sidecar = getattr(ctx, "_sidecar", None)
+        artifacts = {"tables": list(sidecar.tables())} if sidecar is not None and sidecar.tables() else {}
         return WorkflowOutput(
             response=y,
             run_id=ctx.run_id,
@@ -194,8 +203,13 @@ class Module(Generic[In, Out]):
             output_tokens=trace.output_tokens,
             cost_microusd=trace.cost_microusd,
             citations=list(sidecar.citations()) if sidecar is not None else [],
+            artifacts=artifacts,
             trace=trace,
         )
+
+    def _trace_graph(self, path: str = "") -> tuple[list[str], list[str], list[tuple[str, str]]]:
+        """Return (entry_paths, exit_paths, dataflow_edges) for `WorkflowTrace.edges`."""
+        return [path], [path], []
 
     async def _run(self, x: Any, path: str, index: int | None = None) -> Any:
         with node_frame(path, self, x, index=index) as frame:

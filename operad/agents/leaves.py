@@ -174,9 +174,10 @@ class Safeguard(Agent):
 # -- decision leaves (s1-decision: calibrated choices, no generation) ---------------------------
 def _decision(answer: dict[str, Any], threshold: float) -> DecisionOut:
     probs = {k: float(v) for k, v in (answer.get("probabilities") or {}).items()}
-    conf = float(answer["confidence"])
+    choice = answer["choice"]
+    conf = float(answer.get("confidence", probs.get(choice, 0.0)))
     return DecisionOut(
-        choice=answer["choice"],
+        choice=choice,
         confidence=conf,
         probabilities=probs,
         entropy=-sum(p * math.log(p) for p in probs.values() if p > 0),
@@ -254,6 +255,9 @@ class DecisionBatchScorer(_DecisionLeaf[BatchIn, ScoredBatchOut]):
 
     async def forward(self, x: BatchIn) -> ScoredBatchOut:
         pinned = "".join(f"- {r}\n" for r in self.pinned_rules)
+        frame = current_frame()
+        if frame is not None:
+            frame.rendered_prompt = pinned + "\n".join(f"{a}: {ax['instructions']}" for a, ax in self.axes.items())
         questions = {
             f"{a}:{i}": {"type": "choice", "instructions": f"{pinned}{ax['instructions']}\nJudge only item i{i} of `items`.",
                          "criteria": ax["criteria"]}

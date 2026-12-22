@@ -268,3 +268,30 @@ class Workflow(Module[In, Out]):
     def _load_edges(self, edges: list[EdgeSpec]) -> None:
         self._graph = tuple(Step(e.step, e.step.split("#")[0], e.binding, tuple(e.depends_on)) for e in edges)
         self.__dict__["_built"] = True
+
+    def _trace_graph(self, path: str = "") -> tuple[list[str], list[str], list[tuple[str, str]]]:
+        if not self._graph:
+            return [path], [path], []
+        *steps, out = self._graph
+        child_graphs: dict[str, tuple[list[str], list[str]]] = {}
+        edges: list[tuple[str, str]] = []
+        for s in steps:
+            if s.child not in child_graphs:
+                ent, ex, sub = self._children[s.child]._trace_graph(join(path, s.child))
+                child_graphs[s.child] = (ent, ex)
+                edges.extend(sub)
+        step_child = {s.id: s.child for s in steps}
+        entries: list[str] = []
+        for s in steps:
+            ent, _ = child_graphs[s.child]
+            if not s.deps:
+                entries.extend(ent)
+            for d in s.deps:
+                for u in child_graphs[step_child[d]][1]:
+                    for v in ent:
+                        if u != v:
+                            edges.append((u, v))
+        exits: list[str] = []
+        for d in out.deps:
+            exits.extend(child_graphs[step_child[d]][1])
+        return list(dict.fromkeys(entries)), list(dict.fromkeys(exits)), list(dict.fromkeys(edges))

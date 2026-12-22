@@ -30,6 +30,8 @@ def bump_epoch() -> None:
 class Example(BaseModel, Generic[In, Out]):
     input: In
     output: Out
+    sample_id: str | None = None
+    tags: tuple[str, ...] = ()
 
 
 class TextConstraint(BaseModel):
@@ -107,6 +109,12 @@ class Parameter(Generic[T]):
             self.constraint.check(v)
         return v
 
+    def read(self) -> T:
+        return self.value
+
+    def write(self, value: T) -> None:
+        self.set(value)
+
     def set(self, value: T) -> None:
         self.value = self._checked(value)
         bump_epoch()
@@ -151,7 +159,10 @@ class ExampleListParameter(Parameter[tuple[Example, ...]]):
     def coerce(self, v: Any) -> tuple[Example, ...]:
         o = self._owner
         model = Example[o.input, o.output] if o is not None and hasattr(o, "input") else Example
-        return tuple(e if isinstance(e, Example) else model.model_validate(e) for e in v)
+        return tuple(
+            e if isinstance(e, Example) else model.model_validate(e.model_dump() if isinstance(e, BaseModel) else e)
+            for e in v
+        )
 
     def to_json(self) -> Any:
         return [e.model_dump(mode="json") for e in self.value]

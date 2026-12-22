@@ -25,6 +25,7 @@ class CassetteSession:
         self.mode: CassetteMode = mode
         self._lock = threading.Lock()
         self._entries: dict[str, dict[str, Any]] = {}
+        self._fh: Any = None
         if self.path.exists():
             for line in self.path.read_text(encoding="utf-8").splitlines():
                 if line.strip():
@@ -38,9 +39,17 @@ class CassetteSession:
         line = canonical_json({"key": key, "kind": kind, "response": response}) + "\n"
         with self._lock:
             self._entries[key] = response
-            self.path.parent.mkdir(parents=True, exist_ok=True)
-            with self.path.open("a", encoding="utf-8") as f:
-                f.write(line)
+            if self._fh is None:
+                self.path.parent.mkdir(parents=True, exist_ok=True)
+                self._fh = self.path.open("a", encoding="utf-8")
+            self._fh.write(line)
+            self._fh.flush()
+
+    def close(self) -> None:
+        with self._lock:
+            if self._fh is not None:
+                self._fh.close()
+                self._fh = None
 
 
 def current_cassette() -> CassetteSession | None:
@@ -56,3 +65,4 @@ def cassette_context(path: str | Path, mode: CassetteMode = "record_missing") ->
         yield session
     finally:
         _CASSETTE.reset(token)
+        session.close()
