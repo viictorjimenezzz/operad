@@ -1,0 +1,107 @@
+"""`evaluate(wf, samples, criterion) -> Scorecard`: concurrent, full-context, failure-tolerant."""
+
+from __future__ import annotations
+
+import asyncio
+import math
+from collections import defaultdict
+from collections.abc import Awaitable, Callable, Iterable
+
+from pydantic import BaseModel, ConfigDict, computed_field
+
+from .grounding import GROUNDING_TAGS
+from .seam import EvalContext, EvalOutcome, Sample, TextualGradient, Workflow
+from .stats import Bootstrap, Verdict, paired_bootstrap, quantile
+
+
+class Scorecard(BaseModel):
+    """Aggregates over one `evaluate` run.
+
+    `scores` holds rated samples only: vetoed samples score 0.0 (lexicographic), errored
+    samples score 0.0 (tag `error`), and NaN-scored samples (tag `unrated`) are left out of
+    `scores` and every mean but stay in `outcomes`. Cost/latency cover every run whose workflow finished.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    n: int
+    mean: float
+    scores: dict[str, float]
+    outcomes: dict[str, EvalOutcome]
+    per_stratum: dict[str, float]
+    veto_rate: float
+    citation_grounding_rate: float  # non-errored samples without a grounding tag
+    cost_microusd_mean: float
+    cost_microusd_total: int
+    latency_p50_ms: float
+    latency_p95_ms: float
+    vs_baseline: Bootstrap | None = None
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def verdict(self) -> Verdict | None:
+        return None if self.vs_baseline is None else self.vs_baseline.verdict
+
+
+def _mean(xs: Iterable[float]) -> float:
+    xs = list(xs)
+    return sum(xs) / len(xs) if xs else math.nan
+
+
+async def evaluate(
+    wf: Workflow,
+    samples: Iterable[Sample],
+    criterion: Callable[[EvalContext], Awaitable[EvalOutcome]],
+    *,
+    baseline: Scorecard | None = None,
+    concurrency: int = 8,
+    B: int = 2000,
+    seed: int = 0,
+) -> Scorecard:
+    samples = list(samples)
+    if len({s.id for s in samples}) != len(samples):
+        raise ValueError("evaluate: duplicate sample ids")
+    gate = asyncio.Semaphore(concurrency)
+
+    async def run(s: Sample) -> tuple[EvalContext | None, EvalOutcome]:
+        async with gate:
+            ctx = None
+            try:
+                out = await wf(s.input)
+                ctx = EvalContext(sample_id=s.id, input=s.input, predicted=out.response, expected=s.expected,
+                                  trace=out.trace, citations=tuple(out.citations),
+                                  cost_microusd=out.cost_microusd, latency_ms=out.latency_ms)  # fmt: skip
+                return ctx, await criterion(ctx)
+            except Exception as e:  # external failure (503, timeout, judge crash): score 0, never crash the run
+                # severity 0.0: the error text is diagnostic, not a parameter critique.
+                # ctx survives a criterion crash so the finished run's cost/latency still count.
+                msg = f"{type(e).__name__}: {e}"
+                return ctx, EvalOutcome(score=0.0, tags=["error"], gradient=TextualGradient(message=msg, severity=0.0))
+
+    results = await asyncio.gather(*(run(s) for s in samples))
+    outcomes = {s.id: o for s, (_, o) in zip(samples, results)}
+    scores = {i: 0.0 if o.veto else o.score for i, o in outcomes.items() if o.veto or not math.isnan(o.score)}
+    strata: dict[str, list[float]] = defaultdict(list)
+    for s in samples:
+        if s.id in scores:
+            strata[s.stratum].append(scores[s.id])
+    ran = [(c, o) for c, o in results if c is not None]
+    costs = [c.cost_microusd for c, _ in ran]
+    lat = [c.latency_ms for c, _ in ran]
+    return Scorecard(
+        n=len(samples),
+        mean=_mean(scores.values()),
+        scores=scores,
+        outcomes=outcomes,
+        per_stratum={k: _mean(v) for k, v in strata.items()},
+        veto_rate=_mean(o.veto for o in outcomes.values()),
+        citation_grounding_rate=_mean(not GROUNDING_TAGS.intersection(o.tags) for _, o in ran),
+        cost_microusd_mean=_mean(costs),
+        cost_microusd_total=sum(costs),
+        latency_p50_ms=quantile(lat, 0.5) if lat else math.nan,
+        latency_p95_ms=quantile(lat, 0.95) if lat else math.nan,
+        vs_baseline=None if baseline is None else paired_bootstrap(scores, baseline.scores, B=B, seed=seed),
+    )
+
+
+__all__ = ["Scorecard", "evaluate"]

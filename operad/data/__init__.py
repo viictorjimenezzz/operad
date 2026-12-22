@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from .active import UncertaintySampler
 from .loader import (
     Batch,
     DataLoader,
@@ -24,7 +23,6 @@ __all__ = [
     "Sampler",
     "SequentialSampler",
     "StratifiedSampler",
-    "UncertaintySampler",
     "WeightedRandomSampler",
     "random_split",
     "stratified_split",

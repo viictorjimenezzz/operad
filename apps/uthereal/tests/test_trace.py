@@ -19,7 +19,6 @@ from apps_uthereal.workflow.trace import (
     WorkflowTraceObserver,
 )
 from operad import Agent, Configuration, Sequential
-from operad.optim.backprop import tape
 from operad.runtime.observers.base import registry
 
 
@@ -195,8 +194,7 @@ async def test_observer_records_one_frame_per_leaf(cfg: Configuration) -> None:
     observer = WorkflowTraceObserver(entry_id="entry")
     registry.register(observer)
 
-    async with tape():
-        await pipeline(InputModel(text="go"))
+    await pipeline(InputModel(text="go"))
 
     trace = observer.trace
     assert len(trace.frames) == 2

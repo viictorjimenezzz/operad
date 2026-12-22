@@ -7,16 +7,14 @@ Owner: 4-2-apply-fix.
 
 import json
 import shutil
-from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
 import pytest
 from operad import Agent
-from operad.optim.parameter import Parameter, TextualGradient
+from operad.optim import RewriteInput, RewriteOutput
 
 import apps_uthereal.commands.fix as fix_cmd
-import apps_uthereal.train.apply_fix as apply_fix_module
 from apps_uthereal.cli import main
 from apps_uthereal.feedback.blamer import BlamerOutput
 from apps_uthereal.feedback.loss import UnactionableFeedback
@@ -40,41 +38,15 @@ FIXTURES = Path(__file__).parent / "fixtures"
 YAML_FIXTURES = FIXTURES / "yamls"
 
 
-class _FakeTape:
-    async def backward(
-        self,
-        grad: TextualGradient,
-        *,
-        parameters: list[Parameter[Any]],
-        propagator_factory: Any = None,
-        parameter_grad_factory: Any = None,
-    ) -> None:
-        for parameter in parameters:
-            parameter.grad = TextualGradient(
-                message=grad.message,
-                severity=grad.severity,
-                target_paths=grad.target_paths,
+class _FakeRewriter:
+    async def __call__(self, x: RewriteInput) -> Any:
+        class _Result:
+            response = RewriteOutput(
+                text=f"{x.current_value}\n\nRewrite note: answer more directly.",
+                rules=["Answer directly."],
             )
 
-
-class _FakeTextualGradientDescent:
-    def __init__(
-        self,
-        params: list[Parameter[Any]],
-        lr: float = 1.0,
-        *,
-        config: Any = None,
-    ) -> None:
-        self.params = params
-        self.lr = lr
-        self.config = config
-
-    async def step(self) -> None:
-        for parameter in self.params:
-            if parameter.path == "task" and parameter.grad is not None:
-                parameter.write(
-                    f"{parameter.read()}\n\nRewrite note: answer more directly."
-                )
+        return _Result()
 
 
 class _AssertingRetrieval:
@@ -176,35 +148,6 @@ def feedback() -> HumanFeedback:
     )
 
 
-@pytest.fixture(autouse=True)
-def _patch_optimizer(monkeypatch: pytest.MonkeyPatch) -> None:
-    @asynccontextmanager
-    async def fake_tape():
-        yield _FakeTape()
-
-    monkeypatch.setattr(apply_fix_module.operad.optim.backprop, "tape", fake_tape)
-    monkeypatch.setattr(
-        apply_fix_module,
-        "TextualGradientDescent",
-        _FakeTextualGradientDescent,
-    )
-
-    class _OfflineAgent:
-        async def abuild(self) -> "_OfflineAgent":
-            return self
-
-    def _offline_factory(*_args: Any, **_kwargs: Any) -> _OfflineAgent:
-        return _OfflineAgent()
-
-    monkeypatch.setattr(apply_fix_module, "BackpropAgent", _offline_factory)
-    monkeypatch.setattr(apply_fix_module, "ParameterGradAgent", _offline_factory)
-    monkeypatch.setattr(
-        apply_fix_module,
-        "tier_to_config",
-        lambda *_a, **_kw: None,
-    )
-
-
 @pytest.mark.asyncio
 async def test_apply_fix_mutates_only_target(
     selfserve_root: Path,
@@ -220,6 +163,7 @@ async def test_apply_fix_mutates_only_target(
         feedback=feedback,
         target_path="reasoner",
         yaml_root=selfserve_root,
+        rewriter=_FakeRewriter(),
     )
 
     assert report.diff_text
@@ -245,6 +189,7 @@ async def test_apply_fix_dry_run_does_not_write_yaml(
         feedback=feedback,
         target_path="reasoner",
         yaml_root=selfserve_root,
+        rewriter=_FakeRewriter(),
         dry_run=True,
     )
 
@@ -268,6 +213,7 @@ async def test_apply_fix_writes_yaml_when_not_dry(
         feedback=feedback,
         target_path="reasoner",
         yaml_root=selfserve_root,
+        rewriter=_FakeRewriter(),
     )
 
     reloaded = load_yaml(report.yaml_path, ReasonerLeaf)
@@ -289,6 +235,7 @@ async def test_apply_fix_raises_on_special_targets(
             feedback=feedback,
             target_path=target_path,
             yaml_root=selfserve_root,
+        rewriter=_FakeRewriter(),
         )
 
 
@@ -304,6 +251,7 @@ async def test_apply_fix_no_network(
         feedback=feedback,
         target_path="reasoner",
         yaml_root=selfserve_root,
+        rewriter=_FakeRewriter(),
         dry_run=True,
     )
 
@@ -322,6 +270,7 @@ async def test_apply_fix_diff_text_unified_format(
         feedback=feedback,
         target_path="reasoner",
         yaml_root=selfserve_root,
+        rewriter=_FakeRewriter(),
         dry_run=True,
     )
 

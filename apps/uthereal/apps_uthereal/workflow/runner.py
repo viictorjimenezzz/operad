@@ -189,10 +189,8 @@ class ArtemisRunner(Agent[ArtemisInput, ArtemisFinalAnswer]):
     ) -> tuple[ArtemisFinalAnswer, WorkflowTrace]:
         """Run the workflow with a WorkflowTraceObserver installed.
 
-        Uses the standard ``invoke`` envelope so any tape observer
-        (operad.optim.backprop.tape) sees the runner as the tape root and
-        every leaf as its child. The WorkflowTraceObserver filters non-leaf
-        events out, so the on-disk trace remains leaf-only.
+        Uses the standard ``invoke`` envelope. The WorkflowTraceObserver
+        filters non-leaf events out, so the on-disk trace remains leaf-only.
         """
 
         self.validate(x)

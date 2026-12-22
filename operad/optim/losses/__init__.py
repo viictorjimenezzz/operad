@@ -1,18 +1,32 @@
-"""Loss classes for textual-gradient training."""
+"""Criteria (`Loss`es) over a full `EvalContext`; see `operad.eval` for aggregation."""
 
 from __future__ import annotations
 
-from operad.optim.losses.hfeedback import HumanFeedbackLoss
-from operad.optim.losses.judge import LLMAAJ
-from operad.optim.losses.loss import CompositeLoss, Loss
-from operad.optim.losses.metric import MetricLoss
-from operad.optim.losses.schema import SchemaLoss
+from .criterion import CompositeCriterion, Criterion
+from .grounding import CitationGroundingLoss
+from .human import HumanFeedbackLoss
+from .judge import (
+    JudgeInput,
+    JudgeOutput,
+    RubricDraft,
+    RubricDraftInput,
+    RubricDrafter,
+    RubricJudge,
+    RubricJudgeLoss,
+    draft_rubric_loss,
+)
 
 __all__ = [
-    "CompositeLoss",
+    "CitationGroundingLoss",
+    "CompositeCriterion",
+    "Criterion",
     "HumanFeedbackLoss",
-    "LLMAAJ",
-    "Loss",
-    "MetricLoss",
-    "SchemaLoss",
+    "JudgeInput",
+    "JudgeOutput",
+    "RubricDraft",
+    "RubricDraftInput",
+    "RubricDrafter",
+    "RubricJudge",
+    "RubricJudgeLoss",
+    "draft_rubric_loss",
 ]

@@ -1,43 +1,9 @@
-"""`operad.train` — fit / evaluate / predict entry point.
-
-The library's PyTorch-Lightning analog. `Trainer` composes a built
-`Agent`, an `Optimizer`, a `Loss`, an optional LR scheduler, metrics,
-and callbacks into a single `fit()` call that returns a
-`TrainingReport`.
-"""
+"""Self-improvement: `repair()` one failing run, `fit()` a workflow on a dataset (C4.3)."""
 
 from __future__ import annotations
 
-from .callbacks import (
-    BestCheckpoint,
-    Callback,
-    Curriculum,
-    EarlyStopping,
-    GradClip,
-    HumanFeedbackCallback,
-    LRLogger,
-    MemoryRotation,
-    PromptDrift,
-    TracebackOnFailure,
-)
-from .progress import TrainerProgressObserver
-from .report import EpochReport, TrainingReport
-from .trainer import Trainer
+from .fit import FitReport, ParetoCandidate, fit
+from .pareto import TIER_LATTICE, default_downshift
+from .repair import RepairReport, repair
 
-
-__all__ = [
-    "BestCheckpoint",
-    "Callback",
-    "Curriculum",
-    "EarlyStopping",
-    "EpochReport",
-    "GradClip",
-    "HumanFeedbackCallback",
-    "LRLogger",
-    "MemoryRotation",
-    "PromptDrift",
-    "TracebackOnFailure",
-    "Trainer",
-    "TrainerProgressObserver",
-    "TrainingReport",
-]
+__all__ = ["TIER_LATTICE", "FitReport", "ParetoCandidate", "RepairReport", "default_downshift", "fit", "repair"]

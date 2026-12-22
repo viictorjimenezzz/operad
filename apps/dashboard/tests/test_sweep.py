@@ -183,8 +183,8 @@ def test_sweep_children_include_cell_metadata_and_cost() -> None:
     cost = CostObserver()
     cost.tracker.add(
         run_id="child-cell",
-        backend="gemini",
-        model="gemini-2.5-flash",
+        backend="gateways_ai",
+        model="gpt-6-luna",
         prompt_tokens=1000,
         completion_tokens=100,
     )
