@@ -492,6 +492,7 @@ class TableOut(BaseModel):
     columns: list[str]
     rows: list[list[str | float | int | None]]
     truncated: bool  # rows may be missing: the service capped them, or the SQL's trailing LIMIT was reached
+    error: str | None = None  # rejected SQL (4xx): an empty table the synthesizer can see, never a crashed run
 
 
 class AskQuery(BaseModel):
@@ -695,7 +696,12 @@ class KnowledgeTabular(_KnowledgeNode):
     async def _answer(self, sc: ArtifactSidecar, ticket: BindTicket, x: TabularQuery) -> TableOut:
         pin = await self._pin(sc)
         client = knowledge_client()
-        res = await client.tabular_query(self.database, x.sql, max_rows=self.max_rows, publication_id=pin.publication_id)
+        try:
+            res = await client.tabular_query(self.database, x.sql, max_rows=self.max_rows, publication_id=pin.publication_id)
+        except KnowledgeError as exc:
+            if not 400 <= exc.status < 500:
+                raise
+            return TableOut(alias="", columns=[], rows=[], truncated=False, error=str(exc)[:300])
         await ticket.turn()
         ref = sc.add_table(pin, res.sql, res.rows, res.columns)
         limit = _LIMIT.search(res.sql)

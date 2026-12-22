@@ -186,6 +186,9 @@ async def test_tabular_registers_table(kn):
     assert out.response.alias == "T1" and out.response.rows == [[1]] and not out.response.truncated
     kn.post("/knowledge/tabular/query").respond(200, json={**payload, "sql": "SELECT x FROM t ORDER BY x LIMIT 1;"})
     assert (await KnowledgeTabular(DB).invoke({"sql": "..."})).response.truncated  # LIMIT reached: rows may be missing
+    kn.post("/knowledge/tabular/query").respond(422, json={"detail": "Parser Error: unterminated quoted string"})
+    bad = (await KnowledgeTabular(DB).invoke({"sql": "SELECT * FROM t WHERE x = 'it's'"})).response
+    assert bad.rows == [] and bad.alias == "" and "422" in bad.error  # rejected SQL never crashes the run
 
 
 def test_zero_prompt_params_and_spec_round_trip():
