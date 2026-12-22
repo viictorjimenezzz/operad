@@ -1,29 +1,17 @@
-"""Lean projections of a `WorkflowSpec`: Mermaid flowchart and a JSON node/edge graph."""
+"""Lean projections of a `WorkflowSpec`: Mermaid flowchart and the canonical Studio node/edge graph."""
 
 from __future__ import annotations
 
 import re
 from collections.abc import Iterator
+from itertools import pairwise
 from typing import Any
 
-from operad.ir.expr import refs
-from operad.ir.spec import OUTPUT_STEP, WorkflowSpec, join
-
-
-def _edges(spec: WorkflowSpec) -> Iterator[tuple[str, str, str]]:
-    """(source path, target path, kind) with kind in contains | back | data."""
-    graphs = {e.parent for e in spec.edges}
-    for n in spec.nodes:
-        if n.parent is not None and n.parent not in graphs:
-            yield n.parent, n.path, "back" if n.is_back_edge else "contains"
-    for e in spec.edges:
-        dst = e.parent if e.step == OUTPUT_STEP else join(e.parent, e.step.split("#")[0])
-        srcs = [join(e.parent, d.split("#")[0]) for d in e.depends_on]
-        if any(r.source == "input" for r in refs(e.binding)):
-            srcs.insert(0, e.parent)
-        for s in dict.fromkeys(srcs):
-            if s != dst:
-                yield s, dst, "data"
+from operad.core.config import resolve_model
+from operad.ir.expr import Const, FieldMap, PredicateExpr, RefExpr, refs
+from operad.ir.spec import OUTPUT_STEP, NodeSpec, WorkflowSpec, join
+from operad.runtime.trace import TraceFrame, WorkflowTrace
+from operad.utils.hashing import sha256_hex
 
 
 def _id(path: str) -> str:
@@ -38,24 +26,154 @@ def to_mermaid(spec: WorkflowSpec) -> str:
     lines = ["flowchart TD"]
     for n in spec.nodes:
         lines.append(f'  {_id(n.path)}["{_label(spec, n.name)} · {n.composite_kind or n.node_kind}"]')
-    arrows = {"contains": "-->", "data": "==>", "back": "-.->|loop|"}
-    for s, d, kind in _edges(spec):
-        lines.append(f"  {_id(s)} {arrows[kind]} {_id(d)}")
+    arrows = {"contains": "-->", "loop_back": "-.->|loop|"}
+    for s, d, kind in dict.fromkeys((s, d, k) for s, d, k, _ in _typed_edges(spec, _kids(spec))):
+        lines.append(f"  {_id(s)} {arrows.get(kind, '==>')} {_id(d)}")
     return "\n".join(lines)
 
 
-def to_io_graph(spec: WorkflowSpec) -> dict[str, Any]:
-    nodes = [
-        {
-            "id": n.path,
-            "name": _label(spec, n.name),
-            "class": n.class_path,
-            "kind": n.node_kind,
-            "composite_kind": n.composite_kind,
-            "input": spec.types[n.input_type].name,
-            "output": spec.types[n.output_type].name,
+_OPS = {"eq": "==", "ne": "!=", "lt": "<", "le": "<=", "gt": ">", "ge": ">="}
+
+
+def _ref(r: RefExpr) -> str:
+    return ".".join(map(str, [r.step if r.source == "step" else r.source, *r.path]))
+
+
+def _pretty(e: RefExpr | Const | PredicateExpr) -> str:
+    """Human-readable predicate, e.g. `(state.score >= 0.8 and not state.done)`."""
+    if isinstance(e, RefExpr):
+        return _ref(e)
+    if isinstance(e, Const):
+        return repr(e.value)
+    a = [_pretty(x) for x in e.args]
+    if e.op in ("and", "or"):
+        return "(" + f" {e.op} ".join(a) + ")"
+    if e.op == "not":
+        return f"not {a[0]}"
+    return a[0] if e.op == "truthy" else f"{a[0]} {_OPS[e.op]} {a[1]}"
+
+
+def _value(n: NodeSpec, name: str) -> Any:
+    return (n.params.get(name) or {}).get("value")
+
+
+def _node(spec: WorkflowSpec, n: NodeSpec, kids: list[str], mine: list[TraceFrame]) -> dict[str, Any]:
+    cfg = _value(n, "config") or n.attrs.get("config") or {}
+    model = cfg.get("model") if isinstance(cfg, dict) else None
+    is_decision = "confidence_threshold" in n.params and bool({"criteria", "axes"} & n.params.keys())
+    decision = None
+    if is_decision:
+        decision = {"confidence_threshold": _value(n, "confidence_threshold")}
+        for key in ("axes", "criteria"):
+            if key in n.params:
+                decision[key] = list(_value(n, key) or {})
+    stats = None
+    if mine:
+        stats = {
+            "executions": len(mine),
+            "status": "error" if any(f.status == "error" for f in mine) else "ok",
+            "latency_ms": sum(f.latency_ms for f in mine),
+            "cost_microusd": sum(f.cost_microusd for f in mine),
+            "cached_input_tokens": sum(f.cached_input_tokens for f in mine),
+            "citations_minted": sum(len(f.minted_citations) for f in mine),
+            "fired_branches": list(dict.fromkeys(b for f in mine for b in f.fired_branches)),
         }
-        for n in spec.nodes
-    ]
-    edges = [{"source": s, "target": d, "kind": k} for s, d, k in _edges(spec)]
-    return {"spec_digest": spec.spec_digest, "nodes": nodes, "edges": edges}
+    return {
+        "path": n.path,
+        "parent_path": n.parent,
+        "name": _label(spec, n.name),
+        "class": n.class_path.rpartition(":")[2],
+        "node_kind": n.node_kind,
+        "composite_kind": n.composite_kind,
+        "input_type": spec.types[n.input_type].name,
+        "output_type": spec.types[n.output_type].name,
+        "model": resolve_model(model) if model else None,
+        "is_decision_leaf": is_decision,
+        "decision": decision,
+        "pinned_rules": list(n.pinned_rules),
+        "pinned_rules_sha256": sha256_hex(list(n.pinned_rules)) if n.pinned_rules else None,
+        "trainable_params": [{"name": k, "kind": p.get("kind"), "requires_grad": bool(p.get("requires_grad"))} for k, p in n.params.items()],
+        "loop": {"max_iter": n.attrs.get("max_iter"), "until": _pretty(n.predicate) if n.predicate is not None else None} if n.composite_kind == "loop" else None,
+        "map": {"concurrency": n.attrs.get("concurrency")} if n.composite_kind == "map" else None,
+        "router_branches": [k for k in kids if k not in ("selector", "merge")] if n.composite_kind == "router" else [],
+        "trace_stats": stats,
+    }
+
+
+def _kids(spec: WorkflowSpec) -> dict[str, list[str]]:
+    kids: dict[str, list[str]] = {n.path: [] for n in spec.nodes}
+    for n in spec.nodes:
+        if n.parent is not None:
+            kids[n.parent].append(n.name)
+    return kids
+
+
+def _multi_label(spec: WorkflowSpec, selector: str) -> bool:
+    """Router selector emits `labels: list[...]` (merge runs) rather than one `label` (merge never runs)."""
+    n = next(n for n in spec.nodes if n.path == selector)
+    props = spec.types[n.output_type].json_schema.get("properties", {})
+    return "labels" in props and "label" not in props
+
+
+def _typed_edges(spec: WorkflowSpec, kids: dict[str, list[str]]) -> Iterator[tuple[str, str, str, list[dict[str, str]]]]:
+    """(source, target, edge_kind, field_mappings) for the structural and dataflow edges of the spec."""
+    for n in spec.nodes:
+        if n.parent is not None:
+            yield n.parent, n.path, "contains", []
+            if n.is_back_edge:
+                yield n.path, n.parent, "loop_back", []
+        names, at = kids[n.path], lambda k, p=n.path: join(p, k)
+        if n.composite_kind == "router" and n.predicate is not None:  # Guard
+            yield from ((n.path, at(k), "guard", []) for k in names)
+        elif n.composite_kind == "router":
+            routes = [k for k in names if k not in ("selector", "merge")]
+            yield from ((at("selector"), at(k), "router_branch", []) for k in routes)
+            if "merge" in names and _multi_label(spec, at("selector")):
+                yield from ((at(k), at("merge"), "data", []) for k in routes)
+        elif n.composite_kind == "parallel" and "merge" in names:
+            yield from ((at(k), at("merge"), "data", []) for k in names if k != "merge")
+        elif n.composite_kind in ("sequential", "loop"):
+            order = [k for k in ("init", "body", "finalize") if k in names] if n.composite_kind == "loop" else names
+            yield from ((at(a), at(b), "data", []) for a, b in pairwise(order))
+    for e in spec.edges:
+        dst = e.parent if e.step == OUTPUT_STEP else join(e.parent, e.step.split("#")[0])
+        by_src: dict[str, list[dict[str, str]]] = {}
+        items = e.binding.fields.items() if isinstance(e.binding, FieldMap) else [("", e.binding)]
+        for field, expr in items:
+            for r in refs(expr):
+                src = e.parent if r.source == "input" else join(e.parent, (r.step or "").split("#")[0])
+                by_src.setdefault(src, []).append({"target_field": field, "source": _ref(r)} if field else {})
+        for d in e.depends_on:
+            by_src.setdefault(join(e.parent, d.split("#")[0]), [])
+        kind = "field_map" if isinstance(e.binding, FieldMap) else "data"
+        for src, maps in by_src.items():
+            if src != dst:
+                yield src, dst, kind, [m for m in maps if m]
+
+
+def to_io_graph(spec: WorkflowSpec, trace: WorkflowTrace | None = None) -> dict[str, Any]:
+    """Canonical Studio graph (`studio-api-wave2.md`); `trace` adds `trace_stats` and edge `fired` flags."""
+    kids = _kids(spec)
+    parent = {n.path: n.parent for n in spec.nodes}
+    ran: dict[str, list[TraceFrame]] = {}
+    for f in trace.frames if trace is not None else ():
+        ran.setdefault(f.node_path, []).append(f)
+    nodes = [_node(spec, n, kids[n.path], ran.get(n.path, [])) for n in spec.nodes]
+    edges, seen = [], set()
+    for s, d, kind, maps in _typed_edges(spec, kids):
+        eid = f"{kind}:{s}->{d}"
+        if eid in seen:
+            continue
+        seen.add(eid)
+        hit: bool | None = None
+        if trace is not None:
+            if kind in ("router_branch", "guard"):
+                owner, _, branch = d.rpartition(".")
+                hit = any(branch in f.fired_branches for f in ran.get(owner, ()))
+            elif kind == "loop_back":  # a second iteration of some item (body frames carry the iteration index)
+                hit = any((f.iteration_or_item_index or 0) > 0 for f in ran.get(s, ()))
+            else:
+                hit = d in ran and (s in ran or s == parent.get(d))
+        edges.append({"id": eid, "source": s, "target": d, "edge_kind": kind, "field_mappings": maps, "fired": hit})
+    root = spec.nodes[0].class_path.rpartition(":")[2] if spec.nodes else spec.root
+    return {"spec_digest": spec.spec_digest, "root": root, "nodes": nodes, "edges": edges}

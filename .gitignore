@@ -27,10 +27,5 @@ venv/
 .ruff_cache/
 .mypy_cache/
 
-# Frontend build output
-apps/frontend/node_modules/
-apps/frontend/dist-dashboard/
-apps/frontend/dist-studio/
-apps/frontend/coverage/
-apps/dashboard/operad_dashboard/web/
-apps/studio/operad_studio/web/
+# Studio data dir (frontend build output is ignored by apps/dashboard/frontend/.gitignore)
+.operad-studio/

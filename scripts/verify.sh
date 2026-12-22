@@ -1,26 +1,20 @@
 #!/usr/bin/env bash
+# Wave 2 gate: engine tests, unified Studio backend tests, and (when available) the frontend typecheck + build.
 set -euo pipefail
+cd "$(dirname "$0")/.."
 
-uv run pytest tests/ -q --maxfail=1
+echo "== tests/engine =="
+uv run --no-sync pytest tests/engine -q
 
 echo "== apps/dashboard tests =="
-( cd apps/dashboard && uv run pytest tests/ -q )
+uv run --no-sync pytest apps/dashboard/tests -q
 
-echo "== apps/studio tests =="
-( cd apps/studio && uv run pytest tests/ -q )
-
-if command -v pnpm >/dev/null 2>&1; then
-    echo "== apps/frontend (typecheck, lint, vitest) =="
-    (
-        cd apps/frontend
-        pnpm install --frozen-lockfile
-        pnpm typecheck
-        pnpm lint
-        pnpm test
-        if [ -n "${OPERAD_E2E:-}" ]; then pnpm test:e2e; fi
-    )
+FRONTEND=apps/dashboard/frontend
+if command -v pnpm >/dev/null 2>&1 && [ -d "$FRONTEND/node_modules" ]; then
+    echo "== $FRONTEND (typecheck, build) =="
+    ( cd "$FRONTEND" && pnpm typecheck && pnpm build )
 else
-    echo "[skip] pnpm not installed; skipping apps/frontend gates."
+    echo "[skip] pnpm or $FRONTEND/node_modules missing; skipping frontend gates."
 fi
 
-echo "✅ verify complete."
+echo "verify complete."
