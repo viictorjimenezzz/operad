@@ -13,6 +13,7 @@ DEFAULT_LIMITS: dict[str, int] = {
     "gpt-6.1-terra": 8,
     "gpt-6.1-sol": 8,
     "knowledge": 4,
+    "knowledge-hedge": 4,  # lexical hedges of slow hybrid searches: never queued behind them
 }
 DEFAULT_LIMIT = 16
 

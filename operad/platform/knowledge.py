@@ -5,6 +5,7 @@ holds a lane slot only while a request is on the wire. Lanes split by upstream c
 starves reads: `knowledge` (search; Cloud Compass, 4 slots), `knowledge-read` (read*/harness), and
 `knowledge-local` (head + tabular, answered by the bridge itself). Cold publications answer 503 while
 hydrating: retried with 2s -> 5s -> 10s -> 10s... backoff for up to 60s, slot released while sleeping.
+A hybrid/dense search unanswered after `HEDGE_AFTER_S` races a lexical hedge (own `knowledge-hedge` lane).
 Identical concurrent requests share one wire call; pinned responses also sit in a small per-client LRU,
 and pinned search/read-objects/tabular answers in an opt-in cross-process disk cache (`OPERAD_KNOWLEDGE_CACHE_DIR`).
 All live inside the effect's `call`, so cassettes still record every occurrence and replay never touches them.
@@ -22,7 +23,7 @@ import uuid
 from collections import OrderedDict
 from collections.abc import Awaitable, Callable
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
@@ -41,17 +42,16 @@ from operad.runtime.effects import effect
 from operad.utils.errors import KnowledgeError
 from operad.utils.hashing import canonical_json, sha256_hex
 
-if TYPE_CHECKING:
-    import httpx  # imported on first request (`_send`)
-
 SearchMode = Literal["hybrid", "lexical", "dense"]
 
 DEFAULT_URL = "http://127.0.0.1:18500"
 # Wave 2 profile (loaded host, saturated Cloud Compass: ~70% upstream 503s): search p50 ~55 s in every
 # mode/limit, hybrid tail > 100 s; head/tabular p95 < 0.1 s. The bridge never cancels abandoned requests,
-# so short search deadlines only add upstream load: the hybrid deadline guards the tail, not the median.
+# so the hedge and deadline guard the tail (together at most one extra lexical request), not the median.
 SEARCH_TIMEOUT_S = float(os.environ.get("KNOWLEDGE_TIMEOUT_S", "90"))
-HYBRID_DEADLINE_S = 60.0  # hybrid/dense attempt; timeout/503/504 -> one lexical retry (`fallback_mode`)
+# hybrid/dense attempt; timeout/503/504 -> one lexical retry (`fallback_mode`) unless a hedge is in flight
+HYBRID_DEADLINE_S = float(os.environ.get("OPERAD_HYBRID_DEADLINE_S", "18"))
+HEDGE_AFTER_S = float(os.environ.get("OPERAD_HEDGE_AFTER_S", "10"))  # hybrid/dense silent this long -> lexical hedge; 0 disables
 READ_TIMEOUT_S = 30.0
 LOCAL_TIMEOUT_S = 15.0
 LRU_MAX = 256
@@ -189,7 +189,9 @@ class KnowledgeClient:
         publication_id: str | None = None,
         **filters: Any,
     ) -> KnowledgeHits:
-        """`mode="hybrid"|"dense"` gets `HYBRID_DEADLINE_S`; a timeout/503/504 retries once lexically."""
+        """`mode="hybrid"|"dense"` gets `HYBRID_DEADLINE_S` and a lexical hedge after `HEDGE_AFTER_S` (first
+        success wins); with no hedge in flight, a timeout/503/504 retries once lexically. A lexical answer to a
+        hybrid/dense search carries `fallback_mode="lexical"`."""
         body = {"query": query, "mode": mode, "limit": limit, **filters}
         return KnowledgeHits.from_wire(await self._db_post("/knowledge/search", database, publication_id, body))
 
@@ -299,15 +301,41 @@ class KnowledgeClient:
         return await self._query("POST", path, database, publication_id, json=body)
 
     async def _search_call(self, body: dict[str, Any]) -> dict[str, Any]:
+        """Hybrid/dense attempt raced by a lexical hedge; runs inside the effect, so replay never races.
+
+        An error from one leg never wins while the other is pending; the loser is cancelled and awaited (each
+        leg holds its lane slot only inside `_send`, so cancellation frees it).
+        """
         path = "/knowledge/search"
         if body["mode"] == "lexical":
             return await self._send("POST", self.base_url, path, json=body)
+        lexical = {**body, "mode": "lexical"}
+        primary = asyncio.create_task(self._send("POST", self.base_url, path, json=body, timeout=HYBRID_DEADLINE_S, retry=False))
+        hedge: asyncio.Task[dict[str, Any]] | None = None
         try:
-            return await self._send("POST", self.base_url, path, json=body, timeout=HYBRID_DEADLINE_S, retry=False)
-        except KnowledgeError as exc:
-            if exc.status not in (0, 503, 504):
-                raise
-        return {**await self._send("POST", self.base_url, path, json={**body, "mode": "lexical"}), "fallback_mode": "lexical"}
+            await asyncio.wait({primary}, timeout=HEDGE_AFTER_S or None)
+            if not primary.done():
+                hedge = asyncio.create_task(self._send("POST", self.base_url, path, json=lexical, lane="knowledge-hedge"))
+                pending: set[asyncio.Task[dict[str, Any]]] = {primary, hedge}
+                while pending:
+                    done, pending = await asyncio.wait(pending, return_when=asyncio.FIRST_COMPLETED)
+                    for t in sorted(done, key=lambda t: t is hedge):  # a tie goes to the primary
+                        if t.exception() is None:
+                            return t.result() if t is primary else {**t.result(), "fallback_mode": "lexical"}
+            exc = primary.exception()
+            if exc is None:
+                return primary.result()
+            retryable = isinstance(exc, KnowledgeError) and exc.status in (0, 503, 504)
+            if hedge is not None:  # both legs failed: the hedge already was the lexical retry
+                raise hedge.exception() if retryable else exc  # type: ignore[misc]
+            if not retryable:
+                raise exc
+        finally:
+            legs = [t for t in (primary, hedge) if t is not None and not t.done()]
+            for t in legs:
+                t.cancel()
+            await asyncio.gather(*legs, return_exceptions=True)
+        return {**await self._send("POST", self.base_url, path, json=lexical), "fallback_mode": "lexical"}
 
     async def _query(
         self,
@@ -399,12 +427,14 @@ class KnowledgeClient:
         params: dict | None = None,
         timeout: float | None = None,
         retry: bool = True,
+        lane: str | None = None,
     ) -> dict[str, Any]:
-        """One request on its route's lane; 503 retried when `retry` (slot released before each sleep)."""
+        """One request on its route's lane (or `lane`); 503 retried when `retry` (slot released before each sleep)."""
         import httpx
 
         headers = {"Authorization": f"Bearer {self._token.get()}", "X-Uthereal-Tenant": self._tenant}
-        lane, route_timeout = _route(path)
+        route_lane, route_timeout = _route(path)
+        lane = lane or route_lane
         deadline = time.monotonic() + COLD_START_BUDGET_S
         delays = itertools.chain(COLD_START_DELAYS, itertools.repeat(COLD_START_DELAYS[-1]))
         while True:

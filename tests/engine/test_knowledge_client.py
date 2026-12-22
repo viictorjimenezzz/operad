@@ -308,3 +308,81 @@ async def test_disk_cache_is_recorded_but_bypassed_in_replay(respx_mock, monkeyp
         await client.head("legalbench-rag")
         await client.search("legalbench-rag", "t", publication_id="pub-1")
     assert route.call_count == 1 and '"kind":"knowledge_query"' in full.read_text().splitlines()[-1]
+
+
+def _legs(respx_mock, monkeypatch, hybrid, lexical, hedge_after=0.01) -> respx.Route:
+    """Search route whose hybrid / lexical legs answer `(delay, response | exception)` after `delay` seconds."""
+    monkeypatch.setattr(knowledge, "HEDGE_AFTER_S", hedge_after)
+    seen: list[str] = []
+    cancelled: list[str] = []
+
+    async def answer(request):
+        seen.append(mode := json.loads(request.content)["mode"])
+        delay, out = hybrid if mode == "hybrid" else lexical
+        try:
+            await asyncio.sleep(delay)
+        except asyncio.CancelledError:
+            cancelled.append(mode)
+            raise
+        if isinstance(out, Exception):
+            raise out
+        return out or respx.MockResponse(200, json=HITS)
+
+    route = respx_mock.post("/knowledge/search").mock(side_effect=answer)
+    route.seen, route.cancelled = seen, cancelled  # respx records only completed calls
+    return route
+
+
+def slots_free() -> bool:
+    return all(SLOTS.acquire("knowledge", URL, lane)._value == SLOTS.limits[lane] for lane in ("knowledge", "knowledge-hedge"))
+
+
+@respx.mock(base_url=URL)
+async def test_hedge_wins_over_slow_hybrid_and_is_never_cached_but_replays(respx_mock, monkeypatch, tmp_path):
+    respx_mock.get("/knowledge/databases/legalbench-rag/head").respond(200, json=HEAD)
+    route = _legs(respx_mock, monkeypatch, hybrid=(5, None), lexical=(0, None))
+    client, path = _pinned_client(monkeypatch, tmp_path), tmp_path / "k.jsonl"
+    with cassette_context(path, "record"):
+        await client.head("legalbench-rag")
+        hits = await client.search("legalbench-rag", "t", publication_id="pub-1")
+    assert hits.fallback_mode == "lexical" and route.seen == ["hybrid", "lexical"]
+    assert route.cancelled == ["hybrid"] and slots_free() and not client._inflight
+    assert not list(tmp_path.rglob("*.json"))  # hedge-won answers skip the disk cache ...
+    await client.search("legalbench-rag", "t", publication_id="pub-1")
+    assert len(route.seen) == 4  # ... and the LRU
+    with cassette_context(path, "replay"):  # replay returns the recorded winner, never racing
+        client = _pinned_client(monkeypatch, tmp_path)
+        await client.head("legalbench-rag")
+        assert await client.search("legalbench-rag", "t", publication_id="pub-1") == hits
+    assert len(route.seen) == 4
+
+
+@respx.mock(base_url=URL)
+async def test_hybrid_answering_before_the_hedge_fires_sends_no_lexical(respx_mock, monkeypatch, client):
+    route = _legs(respx_mock, monkeypatch, hybrid=(0, None), lexical=(0, None), hedge_after=0.05)
+    hits = await client.search("legalbench-rag", "t", publication_id="pub-1")
+    assert hits.fallback_mode is None and route.seen == ["hybrid"] and slots_free()
+
+
+@pytest.mark.parametrize("failure", [respx.MockResponse(502), httpx.ReadTimeout("deadline")], ids=["error", "deadline"])
+@respx.mock(base_url=URL)
+async def test_failed_hybrid_waits_for_the_pending_hedge(respx_mock, monkeypatch, client, failure):
+    route = _legs(respx_mock, monkeypatch, hybrid=(0.02, failure), lexical=(0.05, None))
+    hits = await client.search("legalbench-rag", "t", publication_id="pub-1")
+    assert hits.fallback_mode == "lexical" and route.seen == ["hybrid", "lexical"]  # no second lexical retry
+    assert route.cancelled == [] and slots_free()
+
+
+@respx.mock(base_url=URL)
+async def test_hybrid_wins_over_a_slower_hedge_and_cancels_it(respx_mock, monkeypatch, client):
+    route = _legs(respx_mock, monkeypatch, hybrid=(0.03, None), lexical=(5, None))
+    hits = await client.search("legalbench-rag", "t", publication_id="pub-1")
+    assert hits.fallback_mode is None and route.cancelled == ["lexical"] and slots_free()
+
+
+@respx.mock(base_url=URL)
+async def test_both_legs_failing_raise_the_hedge_error(respx_mock, monkeypatch, client):
+    _legs(respx_mock, monkeypatch, hybrid=(0.02, httpx.ReadTimeout("deadline")), lexical=(0.03, respx.MockResponse(500)))
+    with pytest.raises(KnowledgeError) as err:
+        await client.search("legalbench-rag", "t", publication_id="pub-1")
+    assert err.value.status == 500 and slots_free()
