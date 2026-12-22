@@ -25,15 +25,34 @@ from operad.agents.leaves import (
     ScoredItem,
     TextIn,
 )
-from operad.agents.patterns import BestOfN, Debate, ReAct, SelfRefine, Step, Verifier
+from operad.agents.patterns import (
+    Audit,
+    BestOfN,
+    Debate,
+    DraftAuditor,
+    HybridTabularRetrieve,
+    PatchIn,
+    ReAct,
+    SearchScreenRead,
+    SelfRefine,
+    SQLPlanner,
+    Step,
+    VerifiedSynthesizer,
+)
 
 __all__ = [
+    "Audit",
     "BestOfN",
     "Debate",
+    "DraftAuditor",
+    "HybridTabularRetrieve",
+    "PatchIn",
     "ReAct",
+    "SQLPlanner",
+    "SearchScreenRead",
     "SelfRefine",
     "Step",
-    "Verifier",
+    "VerifiedSynthesizer",
     "Axis",
     "BatchIn",
     "Classifier",

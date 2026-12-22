@@ -6,7 +6,7 @@ import asyncio
 
 import pytest
 
-from operad.runtime import SLOTS, current_context, effect, node_frame, run_context
+from operad.runtime import SLOTS, SlotRegistry, WorkflowTrace, current_context, current_slots, effect, node_frame, run_context
 from operad.runtime.fanout import gather
 from operad.utils.cassette import cassette_context
 from operad.utils.errors import BudgetExceeded, CassetteMiss
@@ -138,3 +138,50 @@ def test_slots_survive_multiple_event_loops():
 
     first, second = asyncio.run(use()), asyncio.run(use())
     assert first is not second and first._value == 16
+
+
+async def test_run_context_slots_override():
+    mine = SlotRegistry({"knowledge": 1})
+    assert current_slots() is SLOTS
+    async with run_context(slots=mine) as ctx:
+        assert ctx.slots is current_slots() is mine
+    async with run_context() as ctx:
+        assert ctx.slots is SLOTS
+
+
+async def test_prompt_prefix_stored_once_and_reconstructed():
+    from pydantic import BaseModel
+
+    from operad.core import Map
+    from operad.core.operators import MapIn
+    from tests.engine.conftest import FakeLeaf
+
+    class T(BaseModel):
+        text: str
+
+    class Prompted(FakeLeaf):
+        input, output, task = T, T, "static " * 1000
+
+        async def forward(self, x):
+            self.request(x)
+            return x
+
+    leaf = Prompted()
+    out = await Map(leaf).invoke(MapIn[T](items=[T(text="a"), T(text="b")]))
+    tr = out.trace
+    (key,) = tr.prompt_registry
+    frames = [f for f in tr.frames if f.prompt_cache_key]
+    assert len(frames) == 2 and all("static" not in f.rendered_prompt for f in frames)
+    req = leaf.request(T(text="b"))
+    assert tr.full_prompt(frames[1]) == "\n\n".join(m["content"] for m in req.messages)
+    back = WorkflowTrace.model_validate_json(tr.model_dump_json())
+    assert back.prompt_registry == tr.prompt_registry and back.full_prompt(back.frames[2]) == tr.full_prompt(frames[1])
+
+
+def test_new_frame_keeps_caller_values_field_order_and_fresh_defaults():
+    from operad.runtime.trace import TraceFrame, new_frame
+
+    kw = {"node_path": "a", "node_kind": "transform", "node_class": "X", "tool_calls": [{"name": "t"}], "cost_microusd": 3}
+    frame = new_frame(**kw)
+    assert frame.tool_calls == [{"name": "t"}] and frame.model_dump_json() == TraceFrame(**kw).model_dump_json()
+    assert new_frame(**kw).effect_keys is not frame.effect_keys

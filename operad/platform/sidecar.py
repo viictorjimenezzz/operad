@@ -295,17 +295,17 @@ class ArtifactSidecar:
         return list(self._table_order)
 
     @staticmethod
-    def _markers(text: str) -> list[str]:
+    def markers(text: str) -> list[str]:
         seen = dict.fromkeys(p.strip() for m in _MARKERS.finditer(text) for p in m.group(1).split(","))
         return list(seen)
 
     def resolve_markers(self, text: str) -> list[VerifiedCitationBinding]:
         """Known `[C#]` bindings cited in `text`, in first-mention order (`[C1, C2]` lists allowed)."""
-        return [self._citations[m] for m in self._markers(text) if m in self._citations]
+        return [self._citations[m] for m in self.markers(text) if m in self._citations]
 
     def unknown_markers(self, text: str) -> list[str]:
         """`[C#]`/`[T#]` markers in `text` that were never minted this run (fabricated citations)."""
-        return [m for m in self._markers(text) if m not in self._citations and m not in self._tables]
+        return [m for m in self.markers(text) if m not in self._citations and m not in self._tables]
 
     async def coalesce(self, key: Hashable, factory: Callable[[], Awaitable[T]]) -> T:
         """Share one in-flight/completed call per key within the run; failures reach all waiters, uncached."""

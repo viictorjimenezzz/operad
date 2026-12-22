@@ -2,15 +2,17 @@
 
 from __future__ import annotations
 
+import copy
 import time
 from collections.abc import Iterator
 from contextvars import ContextVar
 from fnmatch import fnmatch
 from typing import TYPE_CHECKING, Any, ClassVar, Generic, Self, TypeVar, get_args, get_origin
+from weakref import WeakSet
 
 from pydantic import BaseModel, Field
 
-from operad.core.parameters import Parameter, ParamField, bump_epoch, param_epoch
+from operad.core.parameters import Parameter, ParamField
 from operad.ir.expr import PredicateExpr
 from operad.runtime.context import current_context, node_frame, run_context, trace_sink
 from operad.runtime.trace import CompositeKind, NodeKind, WorkflowTrace
@@ -27,6 +29,8 @@ Out = TypeVar("Out")
 
 # Active graph tracer (set by `operad.core.build` while tracing a Workflow.forward).
 TRACER: ContextVar[Any] = ContextVar("operad_tracer", default=None)
+# Private attributes that feed `to_spec` (everything else private is runtime state and never versions).
+_SPEC_PRIVATE = frozenset({"_predicate", "_graph"})
 
 
 class WorkflowOutput(BaseModel, Generic[Out]):
@@ -84,6 +88,8 @@ class Module(Generic[In, Out]):
         d["_children"] = {}
         d["_built"] = False
         d["_spec_cache"] = None
+        d["_version"] = 0  # cache key for this module's prefix/spec; bumped by `_touch` (self + ancestors)
+        d["_parents"] = WeakSet()
         unknown = set(param_overrides) - set(self._param_fields)
         if unknown:
             raise TypeError(f"{type(self).__name__}: unknown parameters {sorted(unknown)}")
@@ -91,19 +97,38 @@ class Module(Generic[In, Out]):
 
     # -- child registry -------------------------------------------------------------------
     def __setattr__(self, name: str, value: Any) -> None:
-        children = self.__dict__.get("_children")
-        if children is not None and not name.startswith("_"):
+        d = self.__dict__
+        children = d.get("_children")
+        if children is None:  # still inside __init__: nothing is cached yet
+            object.__setattr__(self, name, value)
+            return
+        public = not name.startswith("_")
+        if public:
+            old = children.pop(name, None)
+            if old is not None and all(c is not old for c in children.values()):  # `Sequential(a, a)`: still linked
+                old._parents.discard(self)
+            if old is not None or isinstance(value, Module):
+                d["_built"] = False
             if isinstance(value, Module):
-                self.__dict__.pop(name, None)
+                d.pop(name, None)
                 children[name] = value
-                self.__dict__["_built"] = False
-                bump_epoch()
+                value._parents.add(self)
+                self._touch()
                 return
-            if children.pop(name, None) is not None:
-                self.__dict__["_built"] = False
-        if not name.startswith("_"):
-            bump_epoch()
         object.__setattr__(self, name, value)
+        if public or name in _SPEC_PRIVATE:
+            self._touch()
+
+    def __deepcopy__(self, memo: dict[int, Any]) -> Self:
+        """Copies link only to copied parents (a copied subtree root starts parentless)."""
+        new = object.__new__(type(self))
+        memo[id(self)] = new
+        d = new.__dict__
+        d.update({k: copy.deepcopy(v, memo) for k, v in self.__dict__.items() if k != "_parents"})
+        d["_parents"] = WeakSet()
+        for c in d["_children"].values():
+            c._parents.add(new)
+        return new
 
     def __getattr__(self, name: str) -> Any:
         children = self.__dict__.get("_children")
@@ -145,6 +170,12 @@ class Module(Generic[In, Out]):
             if not patterns or any(fnmatch(path, pat) for pat in patterns):
                 p.requires_grad = flag
         return self
+
+    def _touch(self) -> None:
+        """Invalidate cached prefix/spec of this module and every registered ancestor (never siblings)."""
+        self.__dict__["_version"] += 1
+        for p in self._parents:
+            p._touch()
 
     def _on_param_write(self, name: str) -> None:
         """Owner hook called by `Parameter.set`."""
@@ -189,7 +220,9 @@ class Module(Generic[In, Out]):
         digest = self._digest()
         ctx.trace.spec_digest = digest
         _, _, edges = self._trace_graph("")
-        trace = WorkflowTrace(run_id=ctx.run_id, spec_digest=digest, frames=frames, edges=edges)
+        reg = ctx.trace.prompt_registry
+        prompts = {k: reg[k] for k in {f.prompt_cache_key for f in frames} if k in reg} if reg else {}
+        trace = WorkflowTrace(run_id=ctx.run_id, spec_digest=digest, frames=frames, edges=edges, prompt_registry=prompts)
         sidecar = getattr(ctx, "_sidecar", None)
         artifacts = {"tables": list(sidecar.tables())} if sidecar is not None and sidecar.tables() else {}
         return WorkflowOutput(
@@ -226,9 +259,9 @@ class Module(Generic[In, Out]):
 
     # -- spec ---------------------------------------------------------------------------------
     def to_spec(self) -> WorkflowSpec:
-        """Cached per `param_epoch()`; a `not_serializable` failure is cached (and re-raised) too."""
-        epoch, cached = self._spec_cache or (None, None)
-        if epoch != param_epoch():
+        """Cached per `_version` (covers descendants); a `not_serializable` failure is cached (and re-raised) too."""
+        version, cached = self._spec_cache or (None, None)
+        if version != self._version:
             from operad.ir.spec import to_spec
 
             try:
@@ -237,7 +270,7 @@ class Module(Generic[In, Out]):
                 if e.reason != "not_serializable":
                     raise
                 cached = e
-            self.__dict__["_spec_cache"] = (param_epoch(), cached)
+            self.__dict__["_spec_cache"] = (self._version, cached)
         if isinstance(cached, BuildError):
             raise cached.with_traceback(None)
         return cached  # type: ignore[return-value]

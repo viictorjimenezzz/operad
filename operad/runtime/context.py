@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING, Any
 from pydantic import BaseModel
 
 from operad.runtime.slots import SLOTS, SlotRegistry
-from operad.runtime.trace import TraceFrame, WorkflowTrace
+from operad.runtime.trace import TraceFrame, WorkflowTrace, new_frame
 from operad.utils.cassette import CassetteSession, current_cassette
 from operad.utils.errors import BudgetExceeded
 
@@ -128,6 +128,12 @@ def current_frame() -> TraceFrame | None:
     return _FRAME.get()
 
 
+def current_slots() -> SlotRegistry:
+    """Lane semaphores of the active run (`run_context(slots=...)`), else the process-wide `SLOTS`."""
+    ctx = _CONTEXT.get()
+    return SLOTS if ctx is None else ctx.slots
+
+
 @asynccontextmanager
 async def run_context(
     *,
@@ -136,12 +142,14 @@ async def run_context(
     budget: BudgetMeter | None = None,
     observers: Iterable[Observer] = (),
     cassette: CassetteSession | None = None,
+    slots: SlotRegistry | None = None,
 ) -> AsyncIterator[ExecutionContext]:
-    """Open a fresh run; `cassette` defaults to the active `cassette_context()` session."""
+    """Open a fresh run; `cassette` defaults to the active `cassette_context()` session, `slots` to `SLOTS`."""
     ctx = ExecutionContext(
         run_id=run_id or uuid.uuid4().hex,
         budget=budget if budget is not None else BudgetMeter(max_cost_microusd),
         bus=ObserverBus(list(observers)),
+        slots=slots if slots is not None else SLOTS,
         cassette=cassette if cassette is not None else current_cassette(),
     )
     ctx_token, frame_token = _CONTEXT.set(ctx), _FRAME.set(None)
@@ -172,7 +180,7 @@ def node_frame(path: str, module: Any, x: BaseModel | None, *, index: int | None
     ctx = _CONTEXT.get()
     bus = ctx.bus if ctx is not None and ctx.bus.active else None
     parent = _FRAME.get()
-    frame = TraceFrame(
+    frame = new_frame(
         node_path=path,
         node_kind=module.node_kind,
         composite_kind=getattr(module, "composite_kind", None),

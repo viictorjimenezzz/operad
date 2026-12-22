@@ -17,9 +17,9 @@ from typing import Any, Literal, TypeVar
 import httpx
 
 from operad.core.llm import DecisionResponse, LLMRequest, LLMResponse, ToolCall
-from operad.platform._http import DEFAULT_TENANT, PLACEHOLDER_TOKEN, Secret, pool
+from operad.platform._http import credentials, pool
+from operad.runtime.context import current_slots
 from operad.runtime.effects import effect
-from operad.runtime.slots import SLOTS
 from operad.utils.errors import GatewayError
 from operad.utils.hashing import sha256_hex
 
@@ -31,7 +31,7 @@ MAX_QUESTIONS = 64
 _RETRY_DELAYS = (0.5, 1.0)  # 3 attempts total
 _RETRYABLE_TRANSPORT = (httpx.ConnectError, httpx.RemoteProtocolError)
 _LIMITS = httpx.Limits(max_connections=256, max_keepalive_connections=128, keepalive_expiry=60.0)
-_CLIENTS: dict[tuple[str, str, float], GatewaysAI] = {}
+_CLIENTS: dict[tuple[str, ...], GatewaysAI] = {}
 _MEMO_MAX = 1024
 _STRICT: dict[Any, tuple[Any, Any]] = {}
 _PROMPT_HASH: dict[Any, tuple[Any, Any]] = {}
@@ -261,8 +261,7 @@ class GatewaysAI:
         self.base_url = (base_url or os.environ.get("GATEWAYS_AI_URL") or DEFAULT_URL).rstrip("/")
         self.api: Api = api
         self.timeout_s = timeout_s
-        self._token = Secret(token or os.environ.get("GATEWAYS_AI_TOKEN") or PLACEHOLDER_TOKEN)
-        self._tenant = tenant or os.environ.get("UTHEREAL_TENANT") or DEFAULT_TENANT
+        self._token, self._tenant = credentials(token, "GATEWAYS_AI_TOKEN", tenant)
 
     def __repr__(self) -> str:
         return f"GatewaysAI({self.base_url!r}, api={self.api!r})"
@@ -341,7 +340,7 @@ class GatewaysAI:
         delays = iter(_RETRY_DELAYS)
         while True:
             error: httpx.TransportError | None = None
-            async with SLOTS.acquire("gateways_ai", self.base_url, lane):
+            async with current_slots().acquire("gateways_ai", self.base_url, lane):
                 try:
                     http = pool(self.base_url, _LIMITS)
                     resp = await http.post(path, json=body, headers=headers, timeout=self.timeout_s)
@@ -363,10 +362,11 @@ class GatewaysAI:
 
 
 def client_for(config: Any) -> GatewaysAI:
-    """Shared client per (host, api, timeout) for an `operad.core.config.Configuration`."""
+    """Shared client per (host, api, timeout, tenant, token fingerprint): env changes never reuse a stale client."""
     host = (config.host or os.environ.get("GATEWAYS_AI_URL") or DEFAULT_URL).rstrip("/")
-    key = (host, config.api, config.timeout_s)
+    token, tenant = credentials(None, "GATEWAYS_AI_TOKEN")
+    key = (host, config.api, str(config.timeout_s), tenant, token.fingerprint())
     client = _CLIENTS.get(key)
     if client is None:
-        client = _CLIENTS[key] = GatewaysAI(host, api=config.api, timeout_s=config.timeout_s)
+        client = _CLIENTS[key] = GatewaysAI(host, token=token.get(), tenant=tenant, api=config.api, timeout_s=config.timeout_s)
     return client

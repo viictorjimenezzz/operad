@@ -1,18 +1,25 @@
 """Knowledge + Harness HTTP client over the loopback bridge (`KNOWLEDGE_QUERY_URL`, `KNOWLEDGE_HARNESS_URL`).
 
 Every call is one `effect` (cassette-replayable; keys carry the pinned publication, never the token) and
-holds a `knowledge` lane slot only while a request is on the wire. Cold publications answer 503 while
+holds a lane slot only while a request is on the wire. Lanes split by upstream cost so a slow search never
+starves reads: `knowledge` (search; Cloud Compass, 4 slots), `knowledge-read` (read*/harness), and
+`knowledge-local` (head + tabular, answered by the bridge itself). Cold publications answer 503 while
 hydrating: retried with 2s -> 5s -> 10s -> 10s... backoff for up to 60s, slot released while sleeping.
+Identical concurrent requests share one wire call; pinned responses also sit in a small per-client LRU.
+Both live inside the effect's `call`, so cassettes still record and replay every occurrence.
 """
 
 from __future__ import annotations
 
 import asyncio
 import itertools
+import json
 import os
 import re
 import time
 import uuid
+from collections import OrderedDict
+from collections.abc import Awaitable, Callable
 from typing import Any, Literal
 
 import httpx
@@ -20,7 +27,7 @@ from pydantic import BaseModel, Field
 
 from operad.core.module import Module
 from operad.core.parameters import hyper
-from operad.platform._http import DEFAULT_TENANT, PLACEHOLDER_TOKEN, Secret, pool
+from operad.platform._http import Secret, credentials, pool
 from operad.platform.sidecar import (
     ArtifactSidecar,
     BindTicket,
@@ -28,16 +35,22 @@ from operad.platform.sidecar import (
     Pin,
     VerifiedCitationBinding,
 )
-from operad.runtime.context import current_context, current_frame
+from operad.runtime.context import current_context, current_frame, current_slots
 from operad.runtime.effects import effect
-from operad.runtime.slots import SLOTS
 from operad.utils.errors import KnowledgeError
 from operad.utils.hashing import canonical_json, sha256_hex
 
 SearchMode = Literal["hybrid", "lexical", "dense"]
 
 DEFAULT_URL = "http://127.0.0.1:18500"
-TIMEOUT_S = float(os.environ.get("KNOWLEDGE_TIMEOUT_S", "120"))  # live hybrid search under load takes 10-60 s
+# Wave 2 profile (loaded host, saturated Cloud Compass: ~70% upstream 503s): search p50 ~55 s in every
+# mode/limit, hybrid tail > 100 s; head/tabular p95 < 0.1 s. The bridge never cancels abandoned requests,
+# so short search deadlines only add upstream load: the hybrid deadline guards the tail, not the median.
+SEARCH_TIMEOUT_S = float(os.environ.get("KNOWLEDGE_TIMEOUT_S", "90"))
+HYBRID_DEADLINE_S = 60.0  # hybrid/dense attempt; timeout/503/504 -> one lexical retry (`fallback_mode`)
+READ_TIMEOUT_S = 30.0
+LOCAL_TIMEOUT_S = 15.0
+LRU_MAX = 256
 POLL_S = 0.5
 COLD_START_DELAYS = (2.0, 5.0, 10.0)  # last delay repeats
 COLD_START_BUDGET_S = 60.0
@@ -82,10 +95,12 @@ class KnowledgeHits(BaseModel):
     truncated: bool = False
     warnings: list[Any] = Field(default_factory=list)
     missing_references: list[dict[str, Any]] = Field(default_factory=list)
+    fallback_mode: SearchMode | None = None  # set when a slow hybrid/dense search was answered lexically
 
     @classmethod
     def from_wire(cls, data: dict[str, Any]) -> KnowledgeHits:
         return cls(
+            fallback_mode=data.get("fallback_mode"),
             revision=data["revision"],
             source_snapshot_sha256=data["source_snapshot_sha256"],
             objects=[KnowledgeObject.from_wire(o) for o in data.get("objects") or ()],
@@ -103,6 +118,19 @@ class TableResult(BaseModel):
     snapshot_sha256: str | None = None
 
 
+class TabularValues(BaseModel):
+    """Most frequent non-null values of one column (`counts[i]` rows hold `values[i]`), plus column stats."""
+
+    table: str
+    column: str
+    values: list[Any]
+    counts: list[int]
+    distinct_count: int
+    total_rows: int
+    null_count: int = 0
+    snapshot_sha256: str | None = None
+
+
 class AskResult(BaseModel):
     """Harness answer; `resolutions` items: `{marker, status, binding: {handle, revision,
     source_snapshot_sha256, reference}, source: {title, excerpt}}`."""
@@ -112,14 +140,20 @@ class AskResult(BaseModel):
     resolutions: list[dict[str, Any]] = Field(default_factory=list)
 
 
+def _identity(base_url: str | None, token: str | None = None, tenant: str | None = None) -> tuple[str, str, Secret, str]:
+    """(query URL, harness URL, bearer, tenant): explicit args, else env, else the local defaults."""
+    base = (base_url or os.environ.get("KNOWLEDGE_QUERY_URL") or DEFAULT_URL).rstrip("/")
+    harness = (os.environ.get("KNOWLEDGE_HARNESS_URL") or DEFAULT_URL).rstrip("/")
+    return base, harness, *credentials(token, "KNOWLEDGE_TOKEN", tenant)
+
+
 class KnowledgeClient:
     """Construction is offline; pooled transports open on first call."""
 
     def __init__(self, base_url: str | None = None, *, token: str | None = None, tenant: str | None = None) -> None:
-        self.base_url = (base_url or os.environ.get("KNOWLEDGE_QUERY_URL") or DEFAULT_URL).rstrip("/")
-        self.harness_url = (os.environ.get("KNOWLEDGE_HARNESS_URL") or DEFAULT_URL).rstrip("/")
-        self._token = Secret(token or os.environ.get("KNOWLEDGE_TOKEN") or PLACEHOLDER_TOKEN)
-        self._tenant = tenant or os.environ.get("UTHEREAL_TENANT") or DEFAULT_TENANT
+        self.base_url, self.harness_url, self._token, self._tenant = _identity(base_url, token, tenant)
+        self._inflight: dict[str, asyncio.Task[str]] = {}
+        self._lru: OrderedDict[str, str] = OrderedDict()  # key -> response JSON (each hit parses its own copy)
 
     def __repr__(self) -> str:
         return f"KnowledgeClient({self.base_url!r})"
@@ -146,6 +180,7 @@ class KnowledgeClient:
         publication_id: str | None = None,
         **filters: Any,
     ) -> KnowledgeHits:
+        """`mode="hybrid"|"dense"` gets `HYBRID_DEADLINE_S`; a timeout/503/504 retries once lexically."""
         body = {"query": query, "mode": mode, "limit": limit, **filters}
         return KnowledgeHits.from_wire(await self._db_post("/knowledge/search", database, publication_id, body))
 
@@ -198,6 +233,24 @@ class KnowledgeClient:
             snapshot_sha256=data.get("snapshot_sha256"),
         )
 
+    async def tabular_values(
+        self, database_id: str, table: str, column: str, *, limit: int = 10, publication_id: str | None = None
+    ) -> TabularValues:
+        """Top-`limit` (bridge caps at 20) values by frequency: enum grounding for SQL filter literals."""
+        body = {"target": {"table": table, "column": column}, "limit": limit}
+        data = await self._db_post("/knowledge/tabular/values", database_id, publication_id, body)
+        items = data.get("items") or []
+        return TabularValues(
+            table=table,
+            column=column,
+            values=[i["value"] for i in items],
+            counts=[int(i["count"]) for i in items],
+            distinct_count=int(data.get("distinct_count") or 0),
+            total_rows=int(data.get("total_rows") or 0),
+            null_count=int(data.get("null_count") or 0),
+            snapshot_sha256=data.get("snapshot_sha256"),
+        )
+
     async def ask(
         self,
         database: str,
@@ -236,6 +289,17 @@ class KnowledgeClient:
         body = {"database_id": database, **({"publication_id": publication_id} if publication_id else {}), **body}
         return await self._query("POST", path, database, publication_id, json=body)
 
+    async def _search_call(self, body: dict[str, Any]) -> dict[str, Any]:
+        path = "/knowledge/search"
+        if body["mode"] == "lexical":
+            return await self._send("POST", self.base_url, path, json=body)
+        try:
+            return await self._send("POST", self.base_url, path, json=body, timeout=HYBRID_DEADLINE_S, retry=False)
+        except KnowledgeError as exc:
+            if exc.status not in (0, 503, 504):
+                raise
+        return {**await self._send("POST", self.base_url, path, json={**body, "mode": "lexical"}), "fallback_mode": "lexical"}
+
     async def _query(
         self,
         method: str,
@@ -248,11 +312,44 @@ class KnowledgeClient:
     ) -> dict:
         request = {"method": method, "path": path, "params": params, "json": json}
         key = self._key(path, database, publication_id, {"params": params, "json": json})
+        share = sha256_hex({"url": self.base_url, "tenant": self._tenant, "token": self._token.fingerprint(), **request})
 
-        async def call() -> dict[str, Any]:
+        async def fetch() -> dict[str, Any]:
+            if path == "/knowledge/search":
+                return await self._search_call(json or {})
             return await self._send(method, self.base_url, path, json=json, params=params)
 
-        return await effect("knowledge_query", request, call, key=key)
+        return await effect("knowledge_query", request, lambda: self._shared(share, publication_id, fetch), key=key)
+
+    async def _shared(self, key: str, pinned: str | None, fetch: Callable[[], Awaitable[dict]]) -> dict[str, Any]:
+        """One wire call per identical in-flight request; pinned non-fallback answers kept in the LRU.
+
+        The call runs in its own task that every caller (the first included) awaits through `shield`, so a
+        cancelled caller never cancels the others. Answers travel as JSON text: each caller parses a private copy.
+        """
+        if (hit := self._lru.get(key)) is not None:
+            self._lru.move_to_end(key)
+            return json.loads(hit)
+        task = self._inflight.get(key)
+        if task is None or task.get_loop() is not asyncio.get_running_loop():
+            task = self._inflight[key] = asyncio.create_task(self._fetch_text(key, pinned, fetch))
+            task.add_done_callback(lambda t: self._settle(key, t))
+        return json.loads(await asyncio.shield(task))
+
+    async def _fetch_text(self, key: str, pinned: str | None, fetch: Callable[[], Awaitable[dict]]) -> str:
+        data = await fetch()
+        text = json.dumps(data)
+        if pinned and "fallback_mode" not in data:
+            self._lru[key] = text
+            if len(self._lru) > LRU_MAX:
+                self._lru.popitem(last=False)
+        return text
+
+    def _settle(self, key: str, task: asyncio.Task[str]) -> None:
+        if self._inflight.get(key) is task:
+            del self._inflight[key]
+        if not task.cancelled():
+            task.exception()  # mark retrieved: awaiting callers re-raise it, none may be left
 
     @staticmethod
     def _key(route: str, database: str, publication_id: str | None, material: Any) -> dict[str, Any]:
@@ -264,26 +361,44 @@ class KnowledgeClient:
         }
 
     async def _send(
-        self, method: str, base: str, path: str, *, json: dict | None = None, params: dict | None = None
+        self,
+        method: str,
+        base: str,
+        path: str,
+        *,
+        json: dict | None = None,
+        params: dict | None = None,
+        timeout: float | None = None,
+        retry: bool = True,
     ) -> dict[str, Any]:
-        """One request; 503 retried (slot released before each sleep), other >= 400 -> KnowledgeError."""
+        """One request on its route's lane; 503 retried when `retry` (slot released before each sleep)."""
         headers = {"Authorization": f"Bearer {self._token.get()}", "X-Uthereal-Tenant": self._tenant}
+        lane, route_timeout = _route(path)
         deadline = time.monotonic() + COLD_START_BUDGET_S
         delays = itertools.chain(COLD_START_DELAYS, itertools.repeat(COLD_START_DELAYS[-1]))
         while True:
-            async with SLOTS.acquire("knowledge", base, "knowledge"):
+            async with current_slots().acquire("knowledge", base, lane):
                 try:
                     resp = await pool(base, _LIMITS).request(
-                        method, path, json=json, params=params, headers=headers, timeout=TIMEOUT_S
+                        method, path, json=json, params=params, headers=headers, timeout=timeout or route_timeout
                     )
                 except httpx.TransportError as exc:
                     raise KnowledgeError(0, f"{type(exc).__name__}: {exc}") from exc
             if resp.status_code < 400:
                 return resp.json()
             delay = next(delays)
-            if resp.status_code != 503 or time.monotonic() + delay > deadline:
+            if resp.status_code != 503 or not retry or time.monotonic() + delay > deadline:
                 raise KnowledgeError(resp.status_code, resp.text[:500])
             await asyncio.sleep(delay)
+
+
+def _route(path: str) -> tuple[str, float]:
+    """(slot lane, per-attempt timeout) for a bridge route."""
+    if path == "/knowledge/search":
+        return "knowledge", SEARCH_TIMEOUT_S
+    if path.startswith("/knowledge/tabular") or path.endswith("/head"):
+        return "knowledge-local", LOCAL_TIMEOUT_S
+    return "knowledge-read", READ_TIMEOUT_S
 
 
 # -- platform modules ------------------------------------------------------------------------
@@ -337,14 +452,15 @@ class AskOut(BaseModel):
     aliases: list[str]
 
 
-_CLIENTS: dict[str, KnowledgeClient] = {}
+_CLIENTS: dict[tuple[str, ...], KnowledgeClient] = {}
 _BRACKETS = re.compile(r"\[([^\[\]]+)\]")
 
 
 def knowledge_client(base_url: str | None = None) -> KnowledgeClient:
-    """One process-wide client per base URL (env `KNOWLEDGE_QUERY_URL` by default)."""
-    url = (base_url or os.environ.get("KNOWLEDGE_QUERY_URL") or DEFAULT_URL).rstrip("/")
-    return _CLIENTS.get(url) or _CLIENTS.setdefault(url, KnowledgeClient(url))
+    """One process-wide client per (query URL, harness URL, tenant, token fingerprint), all env-resolved."""
+    base, harness, token, tenant = _identity(base_url)
+    key = (base, harness, tenant, token.fingerprint())
+    return _CLIENTS.get(key) or _CLIENTS.setdefault(key, KnowledgeClient(base_url))
 
 
 def _sidecar() -> ArtifactSidecar:
@@ -448,7 +564,8 @@ class KnowledgeTabular(_KnowledgeNode):
 
     async def _answer(self, sc: ArtifactSidecar, ticket: BindTicket, x: TabularQuery) -> TableOut:
         pin = await self._pin(sc)
-        res = await knowledge_client().tabular_query(self.database, x.sql, max_rows=self.max_rows)
+        client = knowledge_client()
+        res = await client.tabular_query(self.database, x.sql, max_rows=self.max_rows, publication_id=pin.publication_id)
         await ticket.turn()
         ref = sc.add_table(pin, res.sql, res.rows, res.columns)
         return TableOut(alias=ref.alias, columns=res.columns, rows=res.rows, truncated=res.truncated)

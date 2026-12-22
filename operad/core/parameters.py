@@ -14,19 +14,6 @@ In = TypeVar("In")
 Out = TypeVar("Out")
 T = TypeVar("T")
 
-_epoch = 0
-
-
-def param_epoch() -> int:
-    """Global counter bumped on every parameter or public module-attribute write (cache key)."""
-    return _epoch
-
-
-def bump_epoch() -> None:
-    global _epoch
-    _epoch += 1
-
-
 class Example(BaseModel, Generic[In, Out]):
     input: In
     output: Out
@@ -75,7 +62,10 @@ ParameterConstraint = TextConstraint | ListConstraint | NumericConstraint | Choi
 
 
 class Parameter(Generic[T]):
-    """One trainable value with persistent identity (`.grad` / `.momentum_state` survive writes)."""
+    """One trainable value with persistent identity (`.grad` / `.momentum_state` survive writes).
+
+    Writes (`set` / `requires_grad`) bump the owning module's cache version (`Module._touch`).
+    """
 
     kind: ClassVar[ParamKind]
     __slots__ = ("name", "value", "_requires_grad", "grad", "momentum_state", "constraint", "_owner")
@@ -98,7 +88,8 @@ class Parameter(Generic[T]):
     def requires_grad(self, v: bool) -> None:
         if v != self._requires_grad:
             self._requires_grad = v
-            bump_epoch()
+            if self._owner is not None:
+                self._owner._touch()
 
     def coerce(self, v: Any) -> T:
         return v
@@ -117,8 +108,8 @@ class Parameter(Generic[T]):
 
     def set(self, value: T) -> None:
         self.value = self._checked(value)
-        bump_epoch()
         if self._owner is not None:
+            self._owner._touch()
             self._owner._on_param_write(self.name)
 
     def to_json(self) -> Any:
@@ -142,7 +133,7 @@ class TextParameter(Parameter[str]):
 
 
 class RuleListParameter(Parameter[tuple[str, ...]]):
-    """Stored as a tuple: in-place edits fail loudly instead of bypassing `set` (epoch, caches, owner)."""
+    """Stored as a tuple: in-place edits fail loudly instead of bypassing `set` (cache versions, owner)."""
 
     kind = "rules"
 
