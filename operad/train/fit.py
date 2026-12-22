@@ -57,8 +57,11 @@ class FitReport:
 @dataclass
 class Budget:
     """Fail-closed cap: an evaluation starts only if its cost, projected from the highest
-    observed per-sample cost, fits. The first evaluation is the probe. Helper-LLM (blamer,
-    rewriter) spend is not visible through `Leaf` outputs and is not counted."""
+    observed per-sample cost, fits, so the loop stops as soon as `spent > cap`. The cap is
+    checked after each evaluation: the first (probe) evaluation is unprojected and the
+    projection is an estimate, so overshoot is bounded by one evaluation's cost, not zero.
+    `fit` skips even the probe when `cap <= 0`. Helper-LLM (blamer, rewriter) spend is not
+    visible through `Leaf` outputs and is not counted."""
 
     cap: int | None
     spent: int = 0
@@ -88,10 +91,16 @@ def crossover(a: Assignment, b: Assignment) -> Assignment:
     return {**{p: v for p, v in b.items() if _node(p) not in mine}, **a}
 
 
-def _archive(cands: list[ParetoCandidate]) -> list[ParetoCandidate]:
+def _top(front: list[ParetoCandidate], keep: ParetoCandidate | None = None) -> list[ParetoCandidate]:
+    """Best `ARCHIVE` by val mean, always retaining `keep`."""
+    top = sorted(front, key=lambda c: -c.scorecard.mean)[:ARCHIVE]
+    return top if keep is None or keep in top else [*top[: ARCHIVE - 1], keep]
+
+
+def _archive(cands: list[ParetoCandidate], best: ParetoCandidate) -> list[ParetoCandidate]:
     strata = sorted({k for c in cands for k in c.scorecard.per_stratum})
     front = non_dominated(cands, lambda c: tuple(c.scorecard.per_stratum.get(k, 0.0) for k in strata))
-    return sorted(front, key=lambda c: -c.scorecard.mean)[:ARCHIVE]
+    return _top(front, best)
 
 
 def _stratified(train: Sequence[Sample], k: int, rng: random.Random) -> list[Sample]:
@@ -144,6 +153,8 @@ async def fit(
     train, val = list(train), list(val)
     assert_disjoint(train=[s.id for s in train], val=[s.id for s in val])
     guard, lock, budget = LeakageGuard.from_samples(train), PinnedLock.capture(wf), Budget(max_cost_microusd)
+    if max_cost_microusd is not None and max_cost_microusd <= 0:  # nothing affordable: not even the seed eval
+        return FitReport(wf, [], [], [], 0, [], 0)
     if mode == "pareto":
         from .pareto import compress  # lazy: pareto imports this module
 
@@ -161,55 +172,57 @@ async def fit(
 
     best = ParetoCandidate({}, (await run(val))[0])
     archive, history, tried, gaps, wins = [best], [best.scorecard.mean], [{}], [], {}
-    for _ in range(steps):
-        if not budget.affords(minibatch + len(val)):
-            break
-        parent = rng.choice(archive)
-        load(wf, base, parent.assignment, guard=guard, lock=lock)
-        batch = _stratified(train, minibatch, rng)
-        sc, ctxs = await run(batch)
-        runs = [(s, ctxs[s.id], sc.outcomes[s.id]) for s in batch if s.id in ctxs]
-        wins.update({s.id: (s, c.trace, o) for s, c, o in runs if passed(o)})
-        failing = [(s, c, o) for s, c, o in runs if not passed(o)]
-        verdicts = await asyncio.gather(*(blamer.blame(c, o) for _, c, o in failing))
-        gaps += [s.id for (s, _, _), v in zip(failing, verdicts) if v.kind == "data_gap" and s.id not in gaps]
-        impact: Counter[str] = Counter()
-        for v in verdicts:
-            for t in v.target_paths if v.kind == "node" else ():
-                impact[t] += v.severity
-        if not impact:
-            continue
-        node = max(impact, key=impact.__getitem__)
-        hit = [(s, c, v) for (s, c, _), v in zip(failing, verdicts) if v.kind == "node" and node in v.target_paths]
-        strata = {s.stratum for s, _, _ in hit}
-        anchors = [x for s, c, o in runs if passed(o) and s.stratum in strata for x in node_views(c, node)][:3]
-        notes = [(c, v.targeted_critiques.get(node, "")) for _, c, v in hit]
-        failures = [{**x, "critique": note} for c, note in notes for x in node_views(c, node)]
-        edits: Assignment = {}
-        grads = _merge(pullback(v, c.trace, params) for _, c, v in hit) if rewriter is not None else {}
-        for path, grad in grads.items():
-            try:
-                edits[path] = await propose(rewriter, params[path], grad, failures=failures, anchors=anchors)
-            except RewriteRejected:  # non-textual kind
+    try:  # exceptions propagate, but the live workflow always ends on `best`
+        for _ in range(steps):
+            if not budget.affords(minibatch + len(val)):
+                break
+            parent = rng.choice(archive)
+            load(wf, base, parent.assignment, guard=guard, lock=lock)
+            batch = _stratified(train, minibatch, rng)
+            sc, ctxs = await run(batch)
+            runs = [(s, ctxs[s.id], sc.outcomes[s.id]) for s in batch if s.id in ctxs]
+            wins.update({s.id: (s, c.trace, o) for s, c, o in runs if passed(o)})
+            failing = [(s, c, o) for s, c, o in runs if not passed(o)]
+            verdicts = await asyncio.gather(*(blamer.blame(c, o) for _, c, o in failing))
+            gaps += [s.id for (s, _, _), v in zip(failing, verdicts) if v.kind == "data_gap" and s.id not in gaps]
+            impact: Counter[str] = Counter()
+            for v in verdicts:
+                for t in v.target_paths if v.kind == "node" else ():
+                    impact[t] += v.severity
+            if not impact:
                 continue
-        if f"{node}.examples" in params and (demos := BootstrapExampleMiner().mine(node, wins.values(), train_ids=ids)):
-            edits[f"{node}.examples"] = demos
-        cands = [{**parent.assignment, **edits}]
-        if len(archive) >= 2:
-            cands.append(crossover(archive[0].assignment, archive[1].assignment))
-        for cand in cands:
-            applied = load(wf, base, cand, guard=guard, lock=lock)  # drops leaking edits
-            if applied in tried or not budget.affords(len(val)):
-                continue
-            tried.append(applied)
-            sc, _ = await run(val, baseline=best.scorecard)
-            history.append(sc.mean)
-            if grounding_vetoes(sc) > grounding_vetoes(best.scorecard):
-                continue
-            new = ParetoCandidate(applied, sc)
-            best = new if sc.verdict == "Green" else best
-            archive = _archive([*archive, new])
-    load(wf, base, best.assignment, guard=guard, lock=lock)
+            node = max(impact, key=impact.__getitem__)
+            hit = [(s, c, v) for (s, c, _), v in zip(failing, verdicts) if v.kind == "node" and node in v.target_paths]
+            strata = {s.stratum for s, _, _ in hit}
+            anchors = [x for s, c, o in runs if passed(o) and s.stratum in strata for x in node_views(c, node)][:3]
+            notes = [(c, v.targeted_critiques.get(node, "")) for _, c, v in hit]
+            failures = [{**x, "critique": note} for c, note in notes for x in node_views(c, node)]
+            edits: Assignment = {}
+            grads = _merge(pullback(v, c.trace, params) for _, c, v in hit) if rewriter is not None else {}
+            for path, grad in grads.items():
+                try:
+                    edits[path] = await propose(rewriter, params[path], grad, failures=failures, anchors=anchors)
+                except RewriteRejected:  # non-textual kind
+                    continue
+            if f"{node}.examples" in params and (demos := BootstrapExampleMiner().mine(node, wins.values(), train_ids=ids)):
+                edits[f"{node}.examples"] = demos
+            cands = [{**parent.assignment, **edits}]
+            if len(archive) >= 2:
+                cands.append(crossover(archive[0].assignment, archive[1].assignment))
+            for cand in cands:
+                applied = load(wf, base, cand, guard=guard, lock=lock)  # drops leaking edits
+                if applied in tried or not budget.affords(len(val)):
+                    continue
+                tried.append(applied)
+                sc, _ = await run(val, baseline=best.scorecard)
+                history.append(sc.mean)
+                if grounding_vetoes(sc) > grounding_vetoes(best.scorecard):
+                    continue
+                new = ParetoCandidate(applied, sc)
+                best = new if sc.verdict == "Green" else best
+                archive = _archive([*archive, new], best)
+    finally:
+        load(wf, base, best.assignment, guard=guard, lock=lock)
     return _report(wf, base, best.assignment, archive, history, gaps, budget)
 
 

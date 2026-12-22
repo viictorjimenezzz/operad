@@ -2,14 +2,18 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
+import pytest
 from pydantic import BaseModel
 
 from operad.eval.seam import EvalContext, EvalOutcome, Sample
 from operad.optim import Blamer, LeakageGuard
 from operad.optim.parameter import TextualGradient
 from operad.train import fit, repair
-from operad.train.fit import crossover, non_dominated
-from tests.optim.fakes import FakeWorkflow, Frame, Out, ScriptedLeaf, Trace
+from operad.train.fit import _top, crossover, non_dominated
+from operad.train.pareto import _objectives
+from tests.optim.fakes import FakeWorkflow, Frame, Out, Param, ScriptedLeaf, Trace
 
 UPPER, YES = "Answer in uppercase.", "Always answer YES."
 
@@ -81,6 +85,22 @@ async def test_repair_rolls_back_on_canary_regression() -> None:
     assert rep.diff == [] and {p: q.value for p, q in wf.params.items()} == before
 
 
+async def test_repair_rolls_back_on_exception_and_empty_canary() -> None:
+    wf = qa_wf()
+    wf.params["answer.task"] = Param("answer.task", "task", "Answer.")
+
+    def flaky(x):  # second proposal fails after the first edit is already live
+        if x.kind != "rules":
+            raise RuntimeError("provider 503")
+        return {"rules": [UPPER]}
+
+    with pytest.raises(RuntimeError):
+        await repair(wf, TRAIN[0], criterion=Exact(), blamer=Blamer(), rewriter=ScriptedLeaf(flaky), guard=GUARD, canary=VAL)
+    assert wf.params["answer.rules"].value == []
+    rep = await repair(wf, TRAIN[0], criterion=Exact(), blamer=Blamer(), rewriter=rewriter(UPPER), guard=GUARD, canary=[])
+    assert rep.diff == [] and wf.params["answer.rules"].value == []  # NaN canary never promotes
+
+
 # --- fit(mode="quality") ----------------------------------------------------
 
 
@@ -102,6 +122,12 @@ async def test_fit_rejects_leaking_candidate() -> None:
     leaf = rewriter(f"{UPPER} Mention Northwind Traders.")
     await fit(wf, train, VAL, Exact(), steps=1, rewriter=leaf)
     assert leaf.seen and wf.params["answer.rules"].value == []
+
+
+async def test_fit_honours_zero_cap() -> None:
+    wf = qa_wf()
+    rep = await fit(wf, TRAIN, VAL, Exact(), steps=1, rewriter=rewriter(UPPER), max_cost_microusd=0)
+    assert rep.val_history == [] and rep.spent_microusd == 0
 
 
 async def test_fit_does_not_promote_regression() -> None:
@@ -178,3 +204,11 @@ async def test_pareto_distills_teacher_demos_on_small_dip() -> None:
 def test_front_is_non_dominated() -> None:
     pts = [(1.0, -10, -5), (0.9, -5, -5), (0.9, -10, -5), (1.0, -10, -6), (0.5, -1, -9)]
     assert non_dominated(pts, lambda p: p) == [(1.0, -10, -5), (0.9, -5, -5), (0.5, -1, -9)]
+
+
+def test_nan_objectives_are_worst_and_archive_keeps_best() -> None:
+    nan = float("nan")
+    c = SimpleNamespace(scorecard=SimpleNamespace(mean=0.0, cost_microusd_mean=nan, latency_p95_ms=nan))
+    assert _objectives(c) == (0.0, float("-inf"), float("-inf"))
+    cs = [SimpleNamespace(scorecard=SimpleNamespace(mean=m)) for m in range(8)]
+    assert cs[0] in _top(cs, cs[0]) and len(_top(cs, cs[0])) == 6

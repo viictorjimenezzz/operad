@@ -20,7 +20,7 @@ from typing import Any
 from operad.eval import EvalContext, EvalOutcome, Sample, Scorecard, evaluate
 from operad.eval.grounding import GROUNDING_TAGS
 from operad.eval.seam import Leaf, Workflow
-from operad.optim.blamer import Blamer, BlameVerdict, passed
+from operad.optim.blamer import Blamer, BlameVerdict
 from operad.optim.pullback import pullback
 from operad.optim.rewrite import LeakageGuard, PinnedLock, Rewrite, RewriteRejected, apply_rewrite, propose
 
@@ -100,6 +100,14 @@ async def repair(
     canary: Sequence[Sample],
     critique: str | None = None,
 ) -> RepairReport:
+    """Single-trace surgery: patch only the blamed node, then gate on the sample and the canary.
+
+    The patch is promoted only if the sample improves, the canary mean does not drop and no
+    grounding veto is added; otherwise (or on any exception) the pre-repair snapshot is restored.
+    A NaN canary mean (empty or all-unrated canary) is never promoted. `propose` gets no anchors:
+    canary runs are typically val, so passing them would leak val into the rewriter; contrastive
+    anchors come only from train, in `fit`.
+    """
     lock, snap = PinnedLock.capture(wf), snapshot(wf)
     sc, ctxs = await scored(wf, [sample], criterion)
     before, outcome = ctxs.get(sample.id), sc.outcomes[sample.id]
@@ -112,26 +120,29 @@ async def repair(
 
     params = dict(wf.named_parameters())
     grads = pullback(verdict, before.trace, params)  # sparse: non-target params are never touched
-    base_sc, base_ctxs = await scored(wf, canary, criterion) if grads else (None, {})
+    base_sc, _ = await scored(wf, canary, criterion) if grads else (None, {})
     diff: list[Rewrite] = []
-    for path, grad in grads.items():
-        node = grad.target_paths[0]
-        anchors = [v for i, c in base_ctxs.items() if passed(base_sc.outcomes[i]) for v in node_views(c, node)]
-        try:
-            new = await propose(rewriter, params[path], grad, failures=node_views(before, node), anchors=anchors[:3])
-            diff.append(apply_rewrite(wf, path, new, guard=guard, lock=lock))
-        except RewriteRejected:  # non-textual kind, or leaking / over-long proposal
-            continue
-    if not diff:
-        return RepairReport(wf, verdict, [], before, None, None, abstained=False)
+    accepted = False
+    try:  # any exception (rewriter, provider, validation) propagates, but never leaves a partial patch live
+        for path, grad in grads.items():
+            node = grad.target_paths[0]
+            try:
+                new = await propose(rewriter, params[path], grad, failures=node_views(before, node), anchors=[])
+                diff.append(apply_rewrite(wf, path, new, guard=guard, lock=lock))
+            except RewriteRejected:  # non-textual kind, or leaking / over-long proposal
+                continue
+        if not diff:
+            return RepairReport(wf, verdict, [], before, None, None, abstained=False)
 
-    after_sc, after_ctxs = await scored(wf, [sample], criterion)
-    improved = _score(after_sc.outcomes[sample.id]) > _score(outcome)
-    can_sc = await evaluate(wf, canary, criterion) if improved else None
-    if not improved or can_sc.mean < base_sc.mean or grounding_vetoes(can_sc) > grounding_vetoes(base_sc):
-        restore(wf, snap)
-        diff = []
-    return RepairReport(wf, verdict, diff, before, after_ctxs.get(sample.id), can_sc, abstained=False)
+        after_sc, after_ctxs = await scored(wf, [sample], criterion)
+        improved = _score(after_sc.outcomes[sample.id]) > _score(outcome)
+        can_sc = await evaluate(wf, canary, criterion) if improved else None
+        # NaN-safe: an empty / all-unrated canary has a NaN mean, which fails `>=` and is rejected.
+        accepted = improved and can_sc.mean >= base_sc.mean and grounding_vetoes(can_sc) <= grounding_vetoes(base_sc)
+        return RepairReport(wf, verdict, diff if accepted else [], before, after_ctxs.get(sample.id), can_sc, abstained=False)
+    finally:
+        if not accepted:
+            restore(wf, snap)
 
 
 __all__ = ["RepairReport", "repair"]

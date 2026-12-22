@@ -13,6 +13,7 @@ rejected node is not tried again. `pareto_front` is the non-dominated set over
 from __future__ import annotations
 
 from collections import Counter
+from math import inf, isnan
 from collections.abc import Callable, Sequence
 from typing import Any
 
@@ -21,7 +22,7 @@ from operad.eval.seam import Workflow
 from operad.optim.bootstrap import BootstrapExampleMiner
 from operad.optim.rewrite import LeakageGuard, PinnedLock
 
-from .fit import Budget, FitReport, ParetoCandidate, _report, non_dominated
+from .fit import Budget, FitReport, ParetoCandidate, _report, _top, non_dominated
 from .repair import Assignment, CriterionFn, grounding_vetoes, load, scored, snapshot
 
 TIER_LATTICE = ("gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-luna", "s1-decision")
@@ -55,7 +56,9 @@ def _by_cost(ctxs: dict[str, EvalContext]) -> list[str]:
 
 
 def _objectives(c: ParetoCandidate) -> tuple[float, float, float]:
-    return c.scorecard.mean, -c.scorecard.cost_microusd_mean, -c.scorecard.latency_p95_ms
+    """All maximized; NaN (e.g. every run errored) maps to the worst value, never undominatable."""
+    sc = c.scorecard
+    return tuple(-inf if isnan(v) else v for v in (sc.mean, -sc.cost_microusd_mean, -sc.latency_p95_ms))  # type: ignore[return-value]
 
 
 async def compress(
@@ -88,33 +91,35 @@ async def compress(
         cut = 1 - sc.cost_microusd_mean / cur if cur else 0.0
         return sc.vs_baseline.mean_delta, cut, grounding_vetoes(sc) > grounding_vetoes(teacher.scorecard)
 
-    for _ in range(steps):
-        live = {**base, **current.assignment}
-        moves = [(n, downshift(n, live[f"{n}.config"])) for n in _by_cost(ctxs) if f"{n}.config" in params]
-        node, cfg = next(((n, c) for n, c in moves if c is not None and n not in blocked), (None, None))
-        if node is None or not budget.affords(len(val)):
-            break
-        cand, cand_ctxs = await run({**current.assignment, f"{node}.config": cfg}, val, teacher.scorecard)
-        delta, cut, vetoed = gate(cand)
-        seen += [cand] if not vetoed else []
-        history.append(cand.scorecard.mean)
-        ex = f"{node}.examples"
-        if not vetoed and cut >= MIN_COST_CUT and -DISTILL_FLOOR <= delta < -MAX_QUALITY_DROP and ex in params:
-            if teacher_runs is None and budget.affords(len(train) + len(val)):
-                t, tctx = await run({}, train)
-                teacher_runs = [(s, tctx[s.id].trace, t.scorecard.outcomes[s.id]) for s in train if s.id in tctx]
-            demos = BootstrapExampleMiner().mine(node, teacher_runs or [], train_ids=ids)
-            if demos and budget.affords(len(val)):
-                cand, cand_ctxs = await run({**cand.assignment, ex: demos}, val, teacher.scorecard)
-                delta, cut, vetoed = gate(cand)
-                seen += [cand] if not vetoed else []
-                history.append(cand.scorecard.mean)
-        if not vetoed and delta >= -MAX_QUALITY_DROP and cut >= MIN_COST_CUT:
-            current, ctxs = cand, cand_ctxs
-        else:
-            blocked.add(node)
-    load(wf, base, current.assignment, guard=guard, lock=lock)
-    return _report(wf, base, current.assignment, non_dominated(seen, _objectives), history, [], budget)
+    try:  # exceptions propagate, but the live workflow always ends on `current`
+        for _ in range(steps):
+            live = {**base, **current.assignment}
+            moves = [(n, downshift(n, live[f"{n}.config"])) for n in _by_cost(ctxs) if f"{n}.config" in params]
+            node, cfg = next(((n, c) for n, c in moves if c is not None and n not in blocked), (None, None))
+            if node is None or not budget.affords(len(val)):
+                break
+            cand, cand_ctxs = await run({**current.assignment, f"{node}.config": cfg}, val, teacher.scorecard)
+            delta, cut, vetoed = gate(cand)
+            seen += [cand] if not vetoed else []
+            history.append(cand.scorecard.mean)
+            ex = f"{node}.examples"
+            if not vetoed and cut >= MIN_COST_CUT and -DISTILL_FLOOR <= delta < -MAX_QUALITY_DROP and ex in params:
+                if teacher_runs is None and budget.affords(len(train) + len(val)):
+                    t, tctx = await run({}, train)
+                    teacher_runs = [(s, tctx[s.id].trace, t.scorecard.outcomes[s.id]) for s in train if s.id in tctx]
+                demos = BootstrapExampleMiner().mine(node, teacher_runs or [], train_ids=ids)
+                if demos and budget.affords(len(val)):
+                    cand, cand_ctxs = await run({**cand.assignment, ex: demos}, val, teacher.scorecard)
+                    delta, cut, vetoed = gate(cand)
+                    seen += [cand] if not vetoed else []
+                    history.append(cand.scorecard.mean)
+            if not vetoed and delta >= -MAX_QUALITY_DROP and cut >= MIN_COST_CUT:
+                current, ctxs = cand, cand_ctxs
+            else:
+                blocked.add(node)
+    finally:
+        load(wf, base, current.assignment, guard=guard, lock=lock)
+    return _report(wf, base, current.assignment, _top(non_dominated(seen, _objectives)), history, [], budget)
 
 
 __all__ = ["TIER_LATTICE", "compress", "default_downshift"]
