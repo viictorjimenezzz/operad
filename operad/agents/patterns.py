@@ -24,6 +24,7 @@ from pydantic import BaseModel
 from operad.agents.leaves import DecisionBatchScorer, ScoredItem
 from operad.core.agent import Agent
 from operad.core.build import PortProxy, Workflow, field_type
+from operad.core.config import Configuration
 from operad.core.module import Module
 from operad.core.operators import Fn, Guard, Loop, Map, MapIn, MapOut, Parallel, Router, Select, dynamic_model
 from operad.core.parameters import hyper
@@ -34,6 +35,7 @@ from operad.platform.knowledge import (
     EvidenceSet,
     KnowledgeQuery,
     KnowledgeRead,
+    KnowledgeRetrieve,
     KnowledgeSearch,
     KnowledgeTabular,
     ReadRequest,
@@ -45,8 +47,8 @@ from operad.runtime.context import current_context
 from operad.tools import Tool, ToolNode
 
 __all__ = [
-    "Audit", "BestOfN", "Debate", "DraftAuditor", "HybridTabularRetrieve", "PatchIn", "ReAct", "SQLPlanner",
-    "SCREEN_AXES", "SearchScreenRead", "SelfRefine", "Step", "VerifiedSynthesizer",
+    "Audit", "BestOfN", "Debate", "DraftAuditor", "HybridTabularRetrieve", "PatchIn", "QueryPlanner", "ReAct",
+    "SQLPlanner", "SCREEN_AXES", "SearchScreenRead", "SelfRefine", "Step", "VerifiedSynthesizer",
 ]  # fmt: skip
 
 I = TypeVar("I")  # noqa: E741
@@ -504,31 +506,78 @@ class _Approve(Module):
         return approve(x, self.keep_k)
 
 
+class Queries(BaseModel):
+    queries: list[str]
+
+
+class QueryPlanner(Agent):
+    """Question -> <= 2 extra search queries (sub-questions or reworded terms); the original is always searched."""
+
+    input, output = KnowledgeQuery, Queries
+    role = "You write search queries for a private document collection."
+    task = ("Write up to 2 extra search queries that find evidence the question's own wording may miss: one per "
+            "distinct sub-question, or the same need in the documents' likely terms (formal, synonym, policy vocabulary).")
+    pinned_rules = ("Never answer the question; each query is a short, keyword-rich phrase.",)
+    config = Configuration(model="fast")
+
+
+class Expansion(BaseModel):
+    query: str
+    queries: list[str]
+
+
+MAX_QUERIES = 3
+
+
+def fan_out(x: Expansion) -> dict[str, Any]:
+    """$0: the original query first, then the planner's (deduped, <= MAX_QUERIES)."""
+    qs = dict.fromkeys(q.strip() for q in [x.query, *x.queries] if q.strip())
+    return {"items": [{"query": q} for q in list(qs)[:MAX_QUERIES]]}
+
+
+def merge_hits(m: MapOut) -> EvidenceSet:
+    """$0: union of the hit lists, first occurrence wins (bindings already dedupe by handle -> alias)."""
+    items = list({e.alias: e for s in m.items for e in s.items}.values())
+    return EvidenceSet(items=items, receipts=[e.receipt for e in items])
+
+
 class SearchScreenRead(_Pattern):
     """top_k Tier-1 receipts -> one s1-decision screen (relevance [+ authority_or_exception]) -> keep_k focused windows.
 
-    `exceptions=True` adds the authority axis (policy/legal/conflict goals). Search keeps `KnowledgeSearch`'s
-    mode (`hybrid`, lexical fallback on timeout/503); windows are token-density focused on the query.
-    The knobs live once, on the children: `search.top_k` and `approve.keep_k` (the constructor args set them).
+    `exceptions=True` adds the authority axis (policy/legal/conflict goals). `expand=True` (multi-part/policy goals)
+    searches the query plus <= 2 `QueryPlanner` reformulations concurrently and screens the merged hits.
+    Search keeps `KnowledgeSearch`'s mode (`hybrid`, lexical fallback on timeout/503); windows are token-density
+    focused on the query. The knobs live once, on the children: `search.top_k` (`search.body.top_k` when
+    expanded) and `approve.keep_k` (the constructor args set them).
     """
 
     input, output = KnowledgeQuery, VerbatimSet
 
-    def __init__(self, database: str, *, top_k: int = 16, keep_k: int = 8, exceptions: bool = False) -> None:
+    def __init__(
+        self, database: str, *, top_k: int = 16, keep_k: int = 8, exceptions: bool = False, expand: bool = False
+    ) -> None:
         super().__init__()
-        self.database, self.exceptions = database, exceptions
-        self.search = KnowledgeSearch(database, top_k=top_k)
+        self.database, self.exceptions, self.expand = database, exceptions, expand
+        search = KnowledgeSearch(database, top_k=top_k)
+        if expand:
+            self.planner = QueryPlanner()
+            self.fanout = Fn(fan_out, input=Expansion, output=MapIn[KnowledgeQuery])
+            self.merge = Fn(merge_hits, input=MapOut[EvidenceSet], output=EvidenceSet)
+        self.search = Map(search) if expand else search
         self.screen = DecisionBatchScorer(axes=SCREEN_AXES if exceptions else {"relevance": SCREEN_AXES["relevance"]})
         self.approve = _Approve(keep_k)
         self.read = KnowledgeRead(database)
 
     def forward(self, x):
-        hits = self.search(x)
+        if self.expand:  # static (constructor) choice: the traced graph has one shape
+            hits = self.merge(self.search(self.fanout(query=x.query, queries=self.planner(x).queries)))
+        else:
+            hits = self.search(x)
         scores = self.screen(items=hits.receipts, context=x.query)
         return self.read(self.approve(query=x.query, evidence=hits.items, scores=scores.items))
 
     def _spec_attrs(self) -> dict[str, Any]:
-        return {"database": self.database, "exceptions": self.exceptions}
+        return {"database": self.database, "exceptions": self.exceptions, "expand": self.expand}
 
 
 class SQLPlan(BaseModel):
@@ -550,19 +599,19 @@ class SQLPlanner(Agent):
 
 
 class HybridEvidence(BaseModel):
-    evidence: EvidenceSet
+    evidence: VerbatimSet
     table: TableOut
 
 
 class HybridTabularRetrieve(_Pattern):
-    """Concurrently: search receipts [C#] and SQLPlanner (enum-grounded catalog) -> KnowledgeTabular rows [T#]."""
+    """Concurrently: query-focused verbatim windows of the top_k hits [C#] and SQLPlanner -> KnowledgeTabular rows [T#]."""
 
     input, output = KnowledgeQuery, HybridEvidence
 
     def __init__(self, database: str, *, catalog: str = "") -> None:
         super().__init__()
         self.database = database
-        self.search = KnowledgeSearch(database)
+        self.search = KnowledgeRetrieve(database, top_k=8)
         self.planner = SQLPlanner(context=catalog)
         self.tabular = KnowledgeTabular(database)
 

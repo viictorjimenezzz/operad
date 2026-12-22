@@ -40,7 +40,10 @@ _PRIMITIVES: dict[str, type] = {"str": str, "int": int, "float": float, "bool": 
 TASK_MAX = 300  # compact goal charters (law 4); longer plan tasks are clipped at compile
 PROCEDURE_MAX = 3  # a task with more numbered/bulleted lines is a procedure, not a goal charter
 CALC_RULE = ("Compute every number with the `calculate` tool (one expression per step, operands copied from the "
-             "evidence) and report its result exactly, rounded only as asked; never do arithmetic yourself.")  # fmt: skip
+             "evidence, intermediates unrounded); never do arithmetic yourself. Report final values rounded as asked, "
+             "else percentages and ratios to 2 decimals (wrap the last expression in round(x, 2)).")  # fmt: skip
+ANSWER_RULE = ("Answer every part the evidence supports; say information is missing only for a part no given evidence "
+               "covers, never instead of an answer the evidence contains.")  # fmt: skip
 _AMOUNTS = r"number of|how many|totals?|sum of|average|per year|year[- ]over[- ]year|growth|ratios?"
 _COMPARE = r"compare[ds]?|comparison"
 _CONFLICT = r"conflict\w*|contradict\w*|supersed\w*|retract\w*|clauses?"
@@ -210,16 +213,20 @@ def _ident(name: str, where: str) -> str:
     return name
 
 
-def _node(s: PlanStep, env: dict[str, Any], tables: Mapping[str, str], *, verify: bool, calc: bool, exceptions: bool) -> Module:
+def _node(
+    s: PlanStep, env: dict[str, Any], tables: Mapping[str, str], *, verify: bool, calc: bool, exceptions: bool, expand: bool
+) -> Module:
     if s.archetype in ("Agent", "VerifiedSynthesizer"):
         inputs = [(_ident(b.field, s.id), _encode(_source(env, b.source, s.id)._type, s.id), "") for b in s.inputs]
         outputs = [(_ident(f.name, s.id), f.type, f.description) for f in s.output_fields]
         if not outputs:
             raise BuildError("invalid_spec", f"{s.archetype} steps need output_fields", path=s.id)
         verify = verify or s.archetype == "VerifiedSynthesizer"
-        rules = (*PlannedAgent.pinned_rules, *((PATCH_RULE,) if verify else ()), CALC_RULE)
-        kw: dict[str, Any] = {"tools": [NumericCalcTool], "pinned_rules": rules} if calc else {}
-        agent = PlannedAgent(inputs=inputs, outputs=outputs, verified=verify, task=(s.task or "")[:TASK_MAX], **kw)
+        rules = (*PlannedAgent.pinned_rules, *((PATCH_RULE, ANSWER_RULE) if verify else ()), *((CALC_RULE,) if calc else ()))
+        kw: dict[str, Any] = {"tools": [NumericCalcTool]} if calc else {}
+        agent = PlannedAgent(
+            inputs=inputs, outputs=outputs, verified=verify, task=(s.task or "")[:TASK_MAX], pinned_rules=rules, **kw
+        )
         return VerifiedSynthesizer(agent) if verify else agent
     if s.archetype == "DecisionBatchScorer":
         return DecisionBatchScorer()
@@ -230,7 +237,7 @@ def _node(s: PlanStep, env: dict[str, Any], tables: Mapping[str, str], *, verify
             raise BuildError("invalid_spec", f"{s.database} has no tables: use SearchScreenRead", path=s.id)
         return HybridTabularRetrieve(s.database, catalog=tables[s.database])
     if s.archetype == "SearchScreenRead":
-        return SearchScreenRead(s.database, exceptions=exceptions)
+        return SearchScreenRead(s.database, exceptions=exceptions, expand=expand)
     return getattr(kn, s.archetype)(s.database)
 
 
@@ -249,11 +256,12 @@ def compile_plan(plan: WorkflowPlanSpec, tables: Mapping[str, str], *, goal: str
     """Plan -> built workflow over `tables` (database -> its table digest, "" = text only).
 
     The output Agent of a Knowledge-backed plan always compiles to a `VerifiedSynthesizer`; it gets the
-    `calculate` tool when `needs_calc`, and `SearchScreenRead` screens policy/legal/conflict goals on an
-    extra `authority_or_exception` axis. Every defect is a `BuildError` whose text is fed back for repair.
+    `calculate` tool when `needs_calc`; `SearchScreenRead` screens policy/legal/conflict goals on an extra
+    `authority_or_exception` axis and, for those and multi-part goals, also searches <= 2 planned reformulations. Every defect is a `BuildError` whose text is fed back for repair.
     """
     grounded = any(s.archetype in _DATABASE for s in plan.steps)
     calc, exceptions = needs_calc(plan, goal), bool(_EXCEPTIONS.search(goal))
+    expand = exceptions or bool(_MULTI.search(goal))
     inputs = [(_ident(f.name, "input"), f.type, f.description) for f in plan.input_fields]
     steps = [(s.id, {b.field: b.source for b in s.inputs}) for s in plan.steps]
     wf = PlannedWorkflow(input_fields=inputs, steps=steps, output_step=plan.output_step)
@@ -262,7 +270,8 @@ def compile_plan(plan: WorkflowPlanSpec, tables: Mapping[str, str], *, goal: str
         if s.id in env or hasattr(PlannedWorkflow, _ident(s.id, "steps")):
             raise BuildError("invalid_spec", f"step id {s.id!r} is duplicated or reserved", path=s.id)
         last = s.id == plan.output_step
-        setattr(wf, s.id, _node(s, env, tables, verify=grounded and last, calc=calc and last, exceptions=exceptions))
+        node = _node(s, env, tables, verify=grounded and last, calc=calc and last, exceptions=exceptions, expand=expand)
+        setattr(wf, s.id, node)
         env[s.id] = PortProxy(RefExpr(source="step", step=s.id), wf._children[s.id].output)
     if plan.output_step not in wf._children:
         raise BuildError("invalid_spec", f"output_step {plan.output_step!r} is not a step id")
@@ -313,7 +322,7 @@ def _ports(m: type[BaseModel]) -> str:
 def _archetypes() -> str:
     nodes = [*_MACROS.values(), *(getattr(kn, a) for a in _DATABASE[2:]), DecisionBatchScorer]
     lines = [f"- {c.__name__}: {_ports(c.input)} -> {_ports(c.output)}. {c.__doc__.splitlines()[0]}" for c in nodes]
-    models = (kn.Evidence, kn.EvidenceSet, kn.FocusedVerbatimWindow, kn.TableOut, HybridEvidence, ScoredItem)
+    models = (kn.Evidence, kn.EvidenceSet, kn.VerbatimSet, kn.FocusedVerbatimWindow, kn.TableOut, HybridEvidence, ScoredItem)
     lines += [f"  {m.__name__} = {_ports(m)}" for m in models]
     lines.append("- Agent: one LLM call; its inputs are typed from the bound sources; returns `output_fields`; `task` instructs it.")
     lines.append("- VerifiedSynthesizer: an Agent whose draft gets a $0 citation/quote audit and <= 1 targeted patch.")

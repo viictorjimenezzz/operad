@@ -11,7 +11,7 @@ from operad.agents.patterns import HybridTabularRetrieve, SearchScreenRead, Veri
 from operad.core.agent import Agent
 from operad.core.build import Workflow
 from operad.core.llm import LLMResponse
-from operad.ir.intent import CALC_RULE, TASK_MAX, WorkflowPlanSpec, catalog_digest, compile_plan, lint_plan
+from operad.ir.intent import ANSWER_RULE, CALC_RULE, TASK_MAX, WorkflowPlanSpec, catalog_digest, compile_plan, lint_plan
 from operad.ir.spec import from_spec
 from operad.platform import knowledge
 from operad.tools.calc import NumericCalcTool
@@ -95,11 +95,12 @@ def test_compile_attaches_calc_tool_and_exception_axis(goal, calc):
                  calc=calc)  # fmt: skip
     wf = compile_plan(plan, {DB: ""}, goal=goal)
     writer = wf.answer.loop.body.writer
-    assert writer.tools == [NumericCalcTool] and CALC_RULE in writer.pinned_rules
+    assert writer.tools == [NumericCalcTool] and {CALC_RULE, ANSWER_RULE} <= set(writer.pinned_rules)
     back = from_spec(wf.to_spec())
     assert back.spec_digest == wf.spec_digest and back.answer.loop.body.writer.tools == [NumericCalcTool]
     legal = compile_plan(plan, {DB: ""}, goal="Which policy applies when two policies conflict?")
     assert legal.screen.exceptions and "authority_or_exception" in from_spec(legal.to_spec()).screen.screen.axes
+    assert legal.screen.expand and from_spec(legal.to_spec()).screen.expand and not wf.screen.expand
 
 
 def test_lint_flags_each_violation():

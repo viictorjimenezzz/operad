@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+import json
 import time
 from typing import Any, Literal
 
 import pytest
+import respx
 from pydantic import BaseModel
 
-from operad.agents.leaves import DecisionOut, ScoredItem
+from operad.agents.leaves import DecisionBatchScorer, DecisionOut, ScoredBatchOut, ScoredItem
 from operad.agents.patterns import (
     BestOfN,
     Debate,
@@ -25,11 +27,15 @@ from operad.agents.patterns import (
     approve,
 )
 from operad.core import Workflow
-from operad.platform.knowledge import Evidence
+from operad.core.agent import Agent
+from operad.core.llm import LLMResponse
+from operad.platform import knowledge
+from operad.platform.knowledge import Evidence, KnowledgeQuery, KnowledgeRetrieve
 from operad.platform.sidecar import Pin
 from operad.runtime.context import run_context
 from operad.tools import tool
 from tests.engine.conftest import FakeLeaf
+from tests.engine.test_knowledge_modules import DB, HEAD, URL, hits
 
 
 class Q(BaseModel):
@@ -258,6 +264,7 @@ def test_macro_archetypes_build_round_trip_and_approve():
         back = Workflow.from_spec(m.to_spec())
         assert type(back) is type(m) and back.spec_digest == m.spec_digest and back.database == "db"
     assert back.planner.context == "table t: a, b" and SearchScreenRead("db").search.top_k == 16
+    assert isinstance(back.search, KnowledgeRetrieve) and back.search.top_k == 8  # focused windows, not receipts
 
     def scored(i: int, choice: str, p: float, authority: str | None = None) -> ScoredItem:
         def d(c: str, probs: dict[str, float]) -> DecisionOut:
@@ -290,3 +297,30 @@ def test_search_screen_read_axes_hypers_round_trip():
     assert back.spec_digest == legal.spec_digest and back.exceptions and list(back.screen.axes) == list(legal.screen.axes)
     assert (back.search.top_k, back.approve.keep_k) == (32, 4)
     assert SearchScreenRead("db", top_k=32, keep_k=4, exceptions=True).spec_digest == legal.spec_digest  # ctor args set the same knobs
+
+
+async def test_search_screen_read_expand_searches_planned_queries_concurrently(monkeypatch):
+    monkeypatch.setenv("KNOWLEDGE_QUERY_URL", URL)
+    monkeypatch.setattr(knowledge, "_CLIENTS", {})
+
+    async def plan(self, req):  # blank and duplicate queries drop; the original + 2 are searched
+        return LLMResponse(text=json.dumps({"queries": ["notice period", " ", "q", "termination notice", "extra"]}), model="f")
+
+    async def screen(self, x):
+        ok = DecisionOut(choice="relevant", confidence=0.9, probabilities={"relevant": 0.9}, entropy=0.0, needs_escalation=False)
+        return ScoredBatchOut(items=[ScoredItem(index=i, scores={"relevance": ok}) for i in range(len(x.items))])
+
+    monkeypatch.setattr(Agent, "_generate", plan)
+    monkeypatch.setattr(DecisionBatchScorer, "forward", screen)
+    by_query = {"q": hits(0, 1), "notice period": hits(1, 2), "termination notice": hits(3)}
+    m = SearchScreenRead(DB, expand=True)
+    with respx.mock(base_url=URL) as kn:
+        kn.get(f"/knowledge/databases/{DB}/head").respond(200, json=HEAD)
+        search = kn.post("/knowledge/search").mock(
+            side_effect=lambda r: respx.MockResponse(200, json=by_query[json.loads(r.content)["query"]])
+        )
+        out = await m.invoke(KnowledgeQuery(query="q"))
+    assert search.call_count == 3 and [w.alias for w in out.response.windows] == ["C1", "C2", "C3", "C4"]  # merged, deduped
+    back = Workflow.from_spec(m.to_spec())
+    assert back.expand and back.spec_digest == m.spec_digest and back.search.body.top_k == 16
+    assert not SearchScreenRead(DB).expand
