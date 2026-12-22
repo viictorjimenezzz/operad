@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import math
 from collections import defaultdict
-from collections.abc import Awaitable, Callable, Iterable
+from collections.abc import Awaitable, Callable, Iterable, Sequence
 
 from pydantic import BaseModel, ConfigDict, computed_field
 
@@ -89,7 +89,21 @@ async def evaluate(
                 msg = f"{type(e).__name__}: {e}"
                 return ctx, EvalOutcome(score=0.0, tags=["error"], gradient=TextualGradient(message=msg, severity=0.0))
 
-    results = await asyncio.gather(*(run(s) for s in samples))
+    return scorecard(samples, await asyncio.gather(*(run(s) for s in samples)), baseline=baseline, B=B, seed=seed)
+
+
+def scorecard(
+    samples: Sequence[Sample],
+    results: Sequence[tuple[EvalContext | None, EvalOutcome]],
+    *,
+    baseline: Scorecard | None = None,
+    B: int = 2000,
+    seed: int = 0,
+) -> Scorecard:
+    """Aggregate per-sample `(ctx, outcome)` results (aligned with `samples`) into a `Scorecard`.
+
+    Lets callers evaluate a split in stages (e.g. `fit`'s canary then the rest) and gate once on the union.
+    """
     outcomes = {s.id: o for s, (_, o) in zip(samples, results)}
     scores = {i: 0.0 if o.veto else o.score for i, o in outcomes.items() if o.veto or not math.isnan(o.score)}
     strata: dict[str, list[float]] = defaultdict(list)
@@ -115,4 +129,4 @@ async def evaluate(
     )
 
 
-__all__ = ["Scorecard", "evaluate"]
+__all__ = ["Scorecard", "evaluate", "scorecard"]

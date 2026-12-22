@@ -3,13 +3,18 @@
 `apply_rewrite` is the only write path an optimizer uses: it rejects leaking or
 over-long values *before* writing, writes via `Param.write`, re-verifies the
 `pinned_rules` SHA-256 lock, and rolls back on any failure. `propose` asks a
-`RewriteAgent` for a contrastive edit (fix the failure cluster, keep 2-3 passing
-anchors unchanged). Path conventions are documented in `operad.optim.blamer`.
+`RewriteAgent` for a contrastive edit (fix the failure cluster, keep the hardest passing
+anchors from `bootstrap.hard_anchors` unchanged) of a `text`/`rules` value, or a JSON value
+for `criteria` (DecisionAgent criteria, DecisionBatchScorer axes: keys and nesting must
+stay identical, only string leaves change) and bounded `hyper`/`float` knobs (the param's
+constraint `.check` must pass; unconstrained knobs are not proposed). Path conventions are
+documented in `operad.optim.blamer`.
 
 `LeakageGuard` flags: multi-token proper-noun spans from train inputs/expected
 (leading/trailing function words stripped), hex/UUID-like IDs anywhere plus any other ID-like token seen in train,
 gold numbers of >= 2 digits (single digits are too generic to signal leakage), and
-any 5-word n-gram of a train input. `examples` values skip text checks but every
+any 5-word n-gram of a train input; it runs on every string leaf of every kind but
+`config` (model names are not leakage). `examples` values skip text checks but every
 item must carry a `sample_id` from the train split (see `bootstrap.Demo`).
 """
 
@@ -120,6 +125,22 @@ class Rewrite:
     new: Any
 
 
+def _shape(x: Any) -> Any:
+    return {k: _shape(v) for k, v in x.items()} if isinstance(x, dict) else type(x).__name__
+
+
+def _checks(param: Param, value: Any) -> list[str]:
+    """Constraint `.check`s (+ the rule cap) and, for `criteria`, an unchanged key/nesting shape."""
+    out = ["criteria keys or nesting changed"] if param.kind == "criteria" and _shape(value) != _shape(param.read()) else []
+    check_val = tuple(value) if isinstance(value, list) else value
+    for c in filter(None, (param.constraint, RULES_CONSTRAINT if param.kind == "rules" else None)):
+        try:
+            c.check(check_val)
+        except (TypeError, ValueError) as e:
+            out.append(str(e))
+    return out
+
+
 def _violations(param: Param, value: Any, guard: LeakageGuard) -> list[str]:
     if param.kind == "examples":
         return [
@@ -127,21 +148,8 @@ def _violations(param: Param, value: Any, guard: LeakageGuard) -> list[str]:
             for d in value
             if getattr(d, "sample_id", None) not in guard.train_ids
         ]
-    out: list[str] = []
-    if param.kind not in ("config", "float", "hyper"):
-        out.extend(v for t in _strings(value) for v in guard.check(t))
-    check_val = tuple(value) if isinstance(value, list) else value
-    for c in (param.constraint, RULES_CONSTRAINT if param.kind == "rules" else None):
-        if c is None:
-            continue
-        try:
-            if hasattr(c, "check"):
-                c.check(check_val)
-            elif c.validate(value) != value:
-                out.append(f"exceeds {getattr(c, 'kind', type(c).__name__)} constraint")
-        except ValueError as e:
-            out.append(str(e))
-    return out
+    leaks = [v for t in _strings(value) for v in guard.check(t)] if param.kind != "config" else []
+    return leaks + _checks(param, value)
 
 
 def apply_rewrite(wf: Workflow, path: str, new_value: Any, *, guard: LeakageGuard, lock: PinnedLock) -> Rewrite:
@@ -173,7 +181,7 @@ class RewriteInput(BaseModel):
 
 
 class RewriteOutput(BaseModel):
-    text: str = Field(default="", description="New value for text parameters.")
+    text: str = Field(default="", description="New value: plain text for `text`, a JSON value for any other kind.")
     rules: list[str] = Field(default_factory=list, description="Complete new rule list for `rules` parameters.")
 
 
@@ -187,6 +195,7 @@ class RewriteAgent(Agent[RewriteInput, RewriteOutput]):
     rules = (
         "Write general instructions; never copy names, IDs, numbers or question text from the cases.",
         "Make the smallest edit that resolves the critique.",
+        "Prefer refining or merging an existing rule over appending one; remove rules the edit makes redundant.",
         "For kind `rules` return the complete new list in `rules`; otherwise return the new value in `text`.",
         "Satisfy `constraint` exactly.",
     )
@@ -201,21 +210,34 @@ async def propose(
     anchors: Sequence[Any],
     path: str | None = None,
 ) -> Any:
-    current, is_rules = param.read(), param.kind == "rules"
+    kind, c = param.kind, param.constraint
     param_path = path or getattr(param, "path", getattr(param, "name", ""))
-    if not is_rules and not isinstance(current, str):
-        raise RewriteRejected(f"{param_path}: no textual rewrite for kind {param.kind!r}")
+    if kind in ("examples", "config") or (kind in ("hyper", "float") and c is None):
+        raise RewriteRejected(f"{param_path}: no rewrite for kind {kind!r}")
+    hint = {
+        "rules": _RULES_HINT,
+        "text": "Plain text.",
+        "criteria": "JSON object with exactly the current keys and nesting; rewrite only the description strings.",
+    }.get(kind) or f"One JSON value satisfying {type(c).__name__} {c.model_dump(exclude_none=True)}."
     x = RewriteInput(
         parameter=param_path,
-        kind=param.kind,
-        current_value=as_text(current),
+        kind=kind,
+        current_value=as_text(param.read()),
         critique=gradient.message,
-        constraint=_RULES_HINT if is_rules else "Plain text.",
+        constraint=hint,
         failures=[as_text(f) for f in failures],
         anchors=[as_text(a) for a in anchors],
     )
     out = RewriteOutput.model_validate((await rewriter(x)).response)
-    return list(out.rules) if is_rules else out.text
+    if kind in ("rules", "text"):
+        return list(out.rules) if kind == "rules" else out.text
+    try:
+        new = json.loads(out.text)
+    except ValueError:
+        new = out.text  # a bare string choice, e.g. `lexical`
+    if problems := _checks(param, new):
+        raise RewriteRejected(f"{param_path}: " + "; ".join(problems))
+    return new
 
 
 __all__ = [

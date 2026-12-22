@@ -1,62 +1,97 @@
-"""`fit(mode="pareto")`: tier compression + teacher-trace distillation (04-SOTA-DESIGN §2.3).
+"""`fit(mode="pareto")`: $0 calibration + blame-weighted tier compression + distillation (04 §2.3, B3).
 
-Greedy loop: rank nodes by summed `cost_microusd` (then `latency_ms`) over the current
-candidate's val traces; downshift the top node's `.config` one step via `downshift`;
-gate vs. the teacher (seed) for quality and vs. the current candidate for cost:
-`mean_delta >= -0.010 and cost_cut >= 0.15` and no grounding-veto increase. A failing dip
-down to -4 pp with enough cost cut gets one distillation retry: <= 3 demos for that node
-mined from the teacher's passing train traces into `{node}.examples`, then re-gated. A
-rejected node is not tried again. `pareto_front` is the non-dominated set over
-(quality up, mean cost down, p95 latency down) of every non-vetoed candidate evaluated.
+1. The teacher (seed) runs once on `val` (cost ranking, quality reference) and, if affordable,
+   once on `train` (calibration, blame counts, demos).
+2. $0 calibration: for every `confidence_threshold` param, `calibrate` sweeps `SWEEP` over the
+   teacher's logged train decision frames (confidence = `probabilities[choice]`) and writes the
+   lowest threshold keeping >= `MIN_RECALL` of runs *covered* (gold-passing, or some decision at
+   that node escalated: confidence < t). Escalation grows with t, so the lowest qualifying t is
+   the lowest-escalation one. No workflow or LLM call; the teacher scorecard stands.
+3. Greedy downshift: nodes rank by `cost_share / (1 + blame_count_on_train)` (cost summed over the
+   current candidate's val traces, blame counted over the teacher's failing train runs, ties by
+   latency), so expensive, rarely-blamed nodes compress first. Each node offers `downshift(path,
+   value)` moves for its params (default: model tier `sol -> terra -> luna`, then
+   `reasoning_effort` `high -> medium -> low`, and `top_k` halving down to 8); the first untried
+   move is evaluated. A `.config` move immediately carries <= 3 tag-diverse demos mined from the
+   teacher's passing train traces into `{node}.examples` (teacher-trace distillation).
+4. Gate vs. the teacher for quality and vs. the current candidate for cost:
+   `mean_delta >= -0.010 and cost_cut >= 0.15` and no grounding-veto increase. A rejected move is
+   never retried. `pareto_front` is the non-dominated set over (quality up, mean cost down, p95
+   latency down) of every non-vetoed candidate evaluated.
 """
 
 from __future__ import annotations
 
 from collections import Counter
+from collections.abc import Callable, Iterable, Sequence
 from math import inf, isnan
-from collections.abc import Callable, Sequence
 from typing import Any
 
 from operad.core.config import resolve_model
 from operad.eval import EvalContext, Sample, Scorecard
-from operad.eval.seam import Workflow
-from operad.optim.bootstrap import BootstrapExampleMiner
+from operad.eval.seam import Workflow, WorkflowTrace
+from operad.optim.blamer import Blamer, passed
+from operad.optim.bootstrap import BootstrapExampleMiner, decisions
 from operad.optim.rewrite import LeakageGuard, PinnedLock
 
 from .fit import Budget, FitReport, ParetoCandidate, _report, _top, non_dominated
-from .repair import Assignment, CriterionFn, grounding_vetoes, load, scored, snapshot
+from .repair import Assignment, CriterionFn, OnEvent, grounding_vetoes, load, scored, snapshot
 
 TIER_LATTICE = ("gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-luna", "s1-decision")
-MAX_QUALITY_DROP, MIN_COST_CUT, DISTILL_FLOOR = 0.010, 0.15, 0.040
+EFFORT_STEP = {"high": "medium", "medium": "low"}
+TOP_K_FLOOR = 8
+SWEEP = (0.55, 0.65, 0.70, 0.75, 0.80, 0.85, 0.90)
+MIN_RECALL, MAX_QUALITY_DROP, MIN_COST_CUT = 0.98, 0.010, 0.15
 
 
-def default_downshift(node: str, config: Any) -> Any | None:
-    """One step down `TIER_LATTICE` via `config.model_copy(update={"model": ...})`.
+def _owner(path: str) -> str:
+    return path.rpartition(".")[0]
 
-    Resolves engine aliases (e.g. `frontier` -> `gpt-6.1-sol`, `balanced` -> `gpt-6-luna`).
-    `s1-decision` uses `/v1/decisions` (`DecisionAgent`), so generative `Agent` leaves stop at
-    `gpt-6-luna` unless a node-aware `downshift` is injected.
+
+def default_downshift(path: str, value: Any) -> list[Any]:
+    """One-step-down alternatives for the param at `path`, preferred first.
+
+    `.config`: next `TIER_LATTICE` model (engine aliases resolved, e.g. `frontier` -> `gpt-6.1-sol`),
+    then the next `EFFORT_STEP`. `s1-decision` serves `/v1/decisions` (`DecisionAgent`), so only
+    selectors step onto it; generative leaves stop at `gpt-6-luna`. `.top_k`: halve, floor 8.
     """
-    raw = getattr(config, "model", None)
-    if not raw:
-        return None
-    model = resolve_model(raw)
-    if model not in TIER_LATTICE[:-1]:
-        return None
-    nxt = TIER_LATTICE[TIER_LATTICE.index(model) + 1]
-    if nxt == TIER_LATTICE[-1] and not node.endswith("selector"):
-        return None
-    return config.model_copy(update={"model": nxt})
+    field = path.rpartition(".")[2]
+    if field == "top_k":
+        return [value // 2] if isinstance(value, int) and value // 2 >= TOP_K_FLOOR else []
+    if field != "config":
+        return []
+    out = []
+    model = resolve_model(value.model) if getattr(value, "model", None) else None
+    if model in TIER_LATTICE[:-1]:
+        nxt = TIER_LATTICE[TIER_LATTICE.index(model) + 1]
+        if nxt != TIER_LATTICE[-1] or _owner(path).endswith("selector"):
+            out.append(value.model_copy(update={"model": nxt}))
+    if effort := EFFORT_STEP.get(getattr(value, "reasoning_effort", None) or ""):
+        out.append(value.model_copy(update={"reasoning_effort": effort}))
+    return out
 
 
-def _by_cost(ctxs: dict[str, EvalContext]) -> list[str]:
+def calibrate(node: str, runs: Iterable[tuple[WorkflowTrace, bool]]) -> float | None:
+    """Lowest `SWEEP` threshold keeping >= `MIN_RECALL` of runs covered (see module doc); None if none does."""
+    rows = [
+        (ok, [float(d["probabilities"].get(d.get("choice"), 0.0)) for f in t.frames if f.node_path == node
+              for d in decisions(f.output_dump)])
+        for t, ok in runs
+    ]  # fmt: skip
+    rows = [(ok, cs) for ok, cs in rows if cs]
+    if not rows:
+        return None
+    return next((t for t in SWEEP if sum(ok or min(cs) < t for ok, cs in rows) / len(rows) >= MIN_RECALL), None)
+
+
+def _ranked(ctxs: dict[str, EvalContext], blamed: Counter[str]) -> list[str]:
     cost: Counter[str] = Counter()
     lat: Counter[str] = Counter()
     for c in ctxs.values():
         for f in c.trace.frames:
             cost[f.node_path] += f.cost_microusd
             lat[f.node_path] += f.latency_ms
-    return sorted(cost, key=lambda n: (-cost[n], -lat[n]))
+    return sorted(cost, key=lambda n: (-cost[n] / (1 + blamed[n]), -lat[n]))
 
 
 def _objectives(c: ParetoCandidate) -> tuple[float, float, float]:
@@ -76,59 +111,69 @@ async def compress(
     guard: LeakageGuard,
     lock: PinnedLock,
     budget: Budget,
-    downshift: Callable[[str, Any], Any | None] | None = None,
+    blamer: Blamer,
+    downshift: Callable[[str, Any], list[Any]] | None = None,
+    emit: OnEvent = lambda _: None,
 ) -> FitReport:
     downshift = downshift or default_downshift
-    base, params, ids = snapshot(wf), dict(wf.named_parameters()), {s.id for s in train}
+    base, params, ids, bar = snapshot(wf), dict(wf.named_parameters()), {s.id for s in train}, blamer.pass_threshold
+    miner = BootstrapExampleMiner(pass_threshold=bar)
 
-    async def run(assign: Assignment, samples: Sequence[Sample], baseline: Scorecard | None = None):
-        applied = load(wf, base, assign, guard=guard, lock=lock)
+    async def run(samples: Sequence[Sample], baseline: Scorecard | None = None):
         sc, ctxs = await scored(wf, samples, criterion, baseline=baseline, seed=seed)
         budget.charge(sc)
-        return ParetoCandidate(applied, sc), ctxs
+        return sc, ctxs
 
-    teacher, ctxs = await run({}, val)
-    current, seen, history, blocked, teacher_runs = teacher, [teacher], [teacher.scorecard.mean], set(), None
-
-    def gate(c: ParetoCandidate) -> tuple[float, float, bool]:
-        sc, cur = c.scorecard, current.scorecard.cost_microusd_mean
-        cut = 1 - sc.cost_microusd_mean / cur if cur else 0.0
-        return sc.vs_baseline.mean_delta, cut, grounding_vetoes(sc) > grounding_vetoes(teacher.scorecard)
+    t_sc, ctxs = await run(val)
+    teacher = ParetoCandidate({}, t_sc)
+    teacher_runs, blamed = [], Counter()
+    if train and budget.affords(len(train)):
+        tr_sc, tr_ctx = await run(train)
+        teacher_runs = [(s, tr_ctx[s.id].trace, tr_sc.outcomes[s.id]) for s in train if s.id in tr_ctx]
+        for s, _, o in teacher_runs:
+            if not passed(o, bar):
+                v = await blamer.blame(tr_ctx[s.id], o)
+                blamed.update(v.target_paths if v.kind == "node" else ())
+    runs = [(t, passed(o, bar)) for _, t, o in teacher_runs]
+    calib = {
+        p: t for p in params
+        if p.rpartition(".")[2] == "confidence_threshold" and (t := calibrate(_owner(p), runs)) is not None and t != base[p]
+    }  # fmt: skip
+    current = ParetoCandidate(load(wf, base, calib, guard=guard, lock=lock), t_sc)
+    if current.assignment:
+        emit({"type": "promoted", "stage": "calibration", "values": current.assignment})
+    seen, history, tried = [teacher], [t_sc.mean], set()
 
     try:  # exceptions propagate, but the live workflow always ends on `current`
         for _ in range(steps):
             live = {**base, **current.assignment}
-            moves = [
-                (n, downshift(n, live[p]))
-                for n in _by_cost(ctxs)
-                if (p := f"{n}.config" if n else "config") in params
-            ]
-            node, cfg = next(((n, c) for n, c in moves if c is not None and n not in blocked), (None, None))
-            if node is None or not budget.affords(len(val)):
+            moves = ((p, v) for n in _ranked(ctxs, blamed) for p in params if _owner(p) == n for v in downshift(p, live[p]))
+            path, value = next(((p, v) for p, v in moves if (p, repr(v)) not in tried), (None, None))
+            if path is None or not budget.affords(len(val)):
                 break
-            cfg_path = f"{node}.config" if node else "config"
-            cand, cand_ctxs = await run({**current.assignment, cfg_path: cfg}, val, teacher.scorecard)
-            delta, cut, vetoed = gate(cand)
-            seen += [cand] if not vetoed else []
-            history.append(cand.scorecard.mean)
+            tried.add((path, repr(value)))
+            cand, node = {**current.assignment, path: value}, _owner(path)
             ex = f"{node}.examples" if node else "examples"
-            if not vetoed and cut >= MIN_COST_CUT and -DISTILL_FLOOR <= delta < -MAX_QUALITY_DROP and ex in params:
-                if teacher_runs is None and budget.affords(len(train) + len(val)):
-                    t, tctx = await run({}, train)
-                    teacher_runs = [(s, tctx[s.id].trace, t.scorecard.outcomes[s.id]) for s in train if s.id in tctx]
-                demos = BootstrapExampleMiner().mine(node, teacher_runs or [], train_ids=ids)
-                if demos and budget.affords(len(val)):
-                    cand, cand_ctxs = await run({**cand.assignment, ex: demos}, val, teacher.scorecard)
-                    delta, cut, vetoed = gate(cand)
-                    seen += [cand] if not vetoed else []
-                    history.append(cand.scorecard.mean)
+            if path.endswith("config") and ex in params and (demos := miner.mine(node, teacher_runs, train_ids=ids)):
+                cand[ex] = demos
+            applied = load(wf, base, cand, guard=guard, lock=lock)
+            if path not in applied:  # invalid move (constraint / guard): nothing to evaluate
+                continue
+            sc, cand_ctxs = await run(val, t_sc)
+            cur = current.scorecard.cost_microusd_mean
+            delta, cut = sc.vs_baseline.mean_delta, 1 - sc.cost_microusd_mean / cur if cur else 0.0
+            vetoed = grounding_vetoes(sc) > grounding_vetoes(t_sc)
+            seen += [] if vetoed else [ParetoCandidate(applied, sc)]
+            history.append(sc.mean)
+            emit({"type": "candidate", "path": path, "mean": sc.mean, "delta": delta, "cost_cut": cut})
             if not vetoed and delta >= -MAX_QUALITY_DROP and cut >= MIN_COST_CUT:
-                current, ctxs = cand, cand_ctxs
+                current, ctxs = ParetoCandidate(applied, sc), cand_ctxs
+                emit({"type": "promoted", "path": path, "mean": sc.mean, "cost_cut": cut})
             else:
-                blocked.add(node)
+                emit({"type": "rejected", "path": path, "delta": delta, "cost_cut": cut, "vetoed": vetoed})
     finally:
         load(wf, base, current.assignment, guard=guard, lock=lock)
     return _report(wf, base, current.assignment, _top(non_dominated(seen, _objectives)), history, [], budget)
 
 
-__all__ = ["TIER_LATTICE", "compress", "default_downshift"]
+__all__ = ["EFFORT_STEP", "MIN_RECALL", "SWEEP", "TIER_LATTICE", "calibrate", "compress", "default_downshift"]

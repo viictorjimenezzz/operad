@@ -75,11 +75,11 @@ async def test_llm_router_with_unfired_branch_credits_selector() -> None:
         assert v.target_paths == ["route.selector"]
 
 
-async def test_platform_blame_pulled_back_to_planner_unless_hyperparameter() -> None:
+async def test_platform_blame_pulled_back_to_planner_unless_retrieval_miss() -> None:
     v = await Blamer(llm(node_path="search")).blame(ctx(rag_trace()), FAIL)
     assert v.target_paths == ["planner"]
-    v = await Blamer(llm(node_path="search", failure_tag="hyperparameter")).blame(ctx(rag_trace()), FAIL)
-    assert v.target_paths == ["search"]
+    v = await Blamer(llm(node_path="search", failure_tag="retrieval_miss")).blame(ctx(rag_trace()), FAIL)
+    assert v.target_paths == ["search"] and v.failure_tag == "retrieval_miss"
 
 
 async def test_invalid_llm_path_falls_back_to_heuristic() -> None:
@@ -89,29 +89,51 @@ async def test_invalid_llm_path_falls_back_to_heuristic() -> None:
     assert v.target_paths == ["answer"]  # last cognitive frame
 
 
-def test_pullback_is_sparse_and_config_needs_capacity_tag() -> None:
+def test_pullback_is_sparse_and_dispatches_by_tag() -> None:
     params = {
         p: Param(p, k, v)
         for p, k, v in [
-            ("planner.task", "task", "t"),
+            ("planner.task", "text", "t"),
             ("planner.config", "config", None),
             ("answer.rules", "rules", []),
-            ("search.top_k", "top_k", 8),
+            ("answer.criteria", "criteria", {}),
+            ("answer.confidence_threshold", "float", 0.7),
+            ("search.top_k", "hyper", 8),
         ]
     }
     params["planner.rules"] = Param("planner.rules", "rules", [], requires_grad=False)
-    v = BlameVerdict(kind="node", target_paths=["planner"], targeted_critiques={"planner": "c"}, severity=0.8)
-    assert set(pullback(v, rag_trace(), params)) == {"planner.task"}
-    v = v.model_copy(update={"failure_tag": "capacity"})
-    assert set(pullback(v, rag_trace(), params)) == {"planner.task", "planner.config"}
-    v = BlameVerdict(kind="node", target_paths=["pick"], targeted_critiques={"pick": "c"}, failure_tag="hyperparameter")
-    assert set(pullback(v, rag_trace(), params)) == {"search.top_k"}  # transform -> upstream producer
+
+    def grads(node: str, tag: str = "no_fault") -> set[str]:
+        v = BlameVerdict(kind="node", target_paths=[node], targeted_critiques={node: "c"}, failure_tag=tag, severity=0.8)
+        return set(pullback(v, rag_trace(), params))
+
+    assert grads("planner") == {"planner.task"} and grads("planner", "capacity") == {"planner.config"}
+    assert grads("answer", "decision_boundary") == {"answer.criteria", "answer.confidence_threshold"}
+    assert grads("pick", "retrieval_miss") == {"search.top_k"}  # transform -> upstream producer's knobs
+    params["search.top_k"].requires_grad = False  # frozen knobs: the query writer gets the prompt edit
+    assert grads("search", "retrieval_miss") == {"planner.task"} and grads("answer", "capacity") == {"answer.rules"}
 
 
 def test_pullback_merges_map_items_into_one_gradient() -> None:
     trace = Trace(frames=[Frame("extract", iteration_or_item_index=i) for i in range(3)])
     crits = {f"extract[{i}]": f"item {i} wrong" for i in range(3)}
     v = BlameVerdict(kind="node", target_paths=["extract"], targeted_critiques=crits, severity=0.9)
-    grads = pullback(v, trace, {"extract.task": Param("extract.task", "task", "t")})
+    grads = pullback(v, trace, {"extract.task": Param("extract.task", "text", "t")})
     assert list(grads) == ["extract.task"]
     assert grads["extract.task"].message.count("wrong") == 3 and grads["extract.task"].severity == 0.9
+
+
+async def test_summaries_use_full_prompt_and_head_tail_clip() -> None:
+    class Registry(Trace):
+        def full_prompt(self, f: Frame) -> str:
+            return f"PREFIX {f.rendered_prompt}"
+
+    long = "x" * 600 + " [EXCEPTION] unless terminated"
+    trace = Registry(frames=[Frame("answer", rendered_prompt="suffix", output_dump={"text": long})])
+    leaf = llm(node_path="answer", failure_tag="precision_spill")
+    v = await Blamer(leaf).blame(ctx(trace), FAIL)
+    (node,) = leaf.seen[0].nodes
+    assert node.prompt == "PREFIX suffix" and "[EXCEPTION] unless terminated" in node.output and len(node.output) == 445
+    assert v.failure_tag == "precision_spill"
+    assert (await Blamer(pass_threshold=0.5).blame(ctx(trace), EvalOutcome(score=0.6))).kind == "no_fault"
+    assert (await Blamer().blame(ctx(trace), EvalOutcome(score=0.6))).kind == "node"

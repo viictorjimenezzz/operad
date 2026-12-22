@@ -15,9 +15,14 @@ Conventions (shared with `pullback`, `rewrite`, `bootstrap`):
   `converged: False`, or any frame whose `output_dump["stopped_by"]` is `"guard"`
   or `"budget"` (proposed fields). External: `frame.error` matching
   503/429/timeout/connection.
-- `failure_tag` vocabulary consumed downstream: `"hyperparameter"` keeps blame on a
-  platform node's declared knobs; `"capacity"` / `"reasoning_depth"` credit
-  `.config` (see `pullback.CAPACITY_TAGS`); anything else is descriptive.
+- Node verdicts carry a closed `FailureTag`; `pullback.TAG_KINDS` maps it to the param
+  kinds it may edit (`retrieval_miss` keeps blame on a platform node's knobs,
+  `decision_boundary` -> criteria/axes/threshold, `capacity` -> `.config`, else prompt).
+- Passing is `not veto and score >= pass_threshold`. `PASS_THRESHOLD` (0.8) is only the
+  fallback: `fit`/`repair` resolve the run's bar as explicit arg > `criterion.pass_threshold`
+  > the `Blamer`'s own, and hand that one bar to the blamer and the example miner.
+- Node summaries show `trace.full_prompt(frame)` (registry prefix + suffix) and clip every
+  text to head(220) + " ... " + tail(220) so tail exception clauses stay visible.
 
 Decision (deterministic first, LLM second):
 1. passing outcome -> `no_fault`; `error` frame -> `external_service`; loop or
@@ -26,9 +31,10 @@ Decision (deterministic first, LLM second):
 2. LLM names the earliest defective node (or `no_fault` for purely stylistic
    critiques); the answer is validated against the trace, routers/unfired branches
    credit the selector, transforms credit their upstream producer, and platform
-   nodes credit the upstream cognitive producer of their query. Without an LLM
-   (or on an invalid answer) the earliest leaf the critique names wins, else the
-   last cognitive frame.
+   nodes credit the upstream cognitive producer of their query (except under
+   `retrieval_miss`). Without an LLM (or on an invalid answer) the earliest leaf the
+   critique names wins, else the last cognitive frame; its tag is the first closed
+   tag among `outcome.tags`, else `no_fault`.
 """
 
 from __future__ import annotations
@@ -49,7 +55,12 @@ from operad.eval.seam import EvalContext, EvalOutcome, Leaf, TraceFrame, Workflo
 from operad.optim.losses.grounding import all_text
 
 VerdictKind = Literal["node", "data_gap", "control_flow", "external_service", "no_fault"]
-HYPERPARAM_TAG = "hyperparameter"
+FailureTag = Literal[
+    "retrieval_miss", "precision_spill", "authority_or_vintage", "schema_or_math", "decision_boundary", "capacity",
+    "no_fault",
+]  # fmt: skip
+FAILURE_TAGS: frozenset[str] = frozenset(FailureTag.__args__)  # type: ignore[attr-defined]
+PASS_THRESHOLD = 0.8
 STOPWORDS = frozenset(
     "a an the is are was were be been in on of for to by and or if not no at as it its "
     "under what which who how when where why do does did according per that this with "
@@ -59,7 +70,7 @@ STOPWORDS = frozenset(
 _EXTERNAL = re.compile(r"\b(?:503|429)\b|time[d ]?\s?out|connection", re.I)
 _NUMBER = re.compile(r"\d[\d,]*(?:\.\d+)?")
 _WORD = re.compile(r"[a-z][a-z0-9-]*")
-_CLIP = 400
+_HEAD = 220
 
 
 class BlameVerdict(BaseModel):
@@ -77,6 +88,7 @@ class NodeView(BaseModel):
     frames: int = Field(description="Executions of this node (>1 for Map/Loop items).")
     input: str = ""
     output: str = ""
+    prompt: str = Field(default="", description="Full prompt sent (head ... tail).")
     contract: str = ""
 
 
@@ -95,7 +107,15 @@ class BlameDecision(BaseModel):
     kind: Literal["node", "data_gap", "no_fault"]
     node_path: str = ""
     critique: str = Field(default="", description="What the blamed node must change, phrased generally.")
-    failure_tag: str = ""
+    failure_tag: FailureTag = Field(
+        default="no_fault",
+        description=(
+            "retrieval_miss: evidence never retrieved (query or top_k/mode); precision_spill: right evidence, extra or "
+            "over-broad spans kept; authority_or_vintage: superseded, inactive or non-authoritative source used; "
+            "schema_or_math: wrong field, unit, table or arithmetic; decision_boundary: a choice/screen/threshold "
+            "misjudged; capacity: the node reasoned too shallowly; no_fault: none of these."
+        ),
+    )
     rationale: str = ""
 
 
@@ -110,13 +130,13 @@ class BlamerAgent(Agent[BlameInput, BlameDecision]):
         "Return `no_fault` when the critique is purely stylistic or subjective.",
         "Return `data_gap` only when `evidence_lacks_gold` is true and no better query could have found the answer.",
         "Blame a router (or its unfired branch) when the wrong branch fired.",
-        "Blame a retrieval node only for its knobs (top_k, mode) and then set failure_tag `hyperparameter`.",
-        "Use failure_tag `capacity` when the node reasoned too shallowly for the task.",
+        "Blame a retrieval node only when its knobs (top_k, mode) lost the evidence; a bad query blames its writer.",
+        "Pick `failure_tag` from its closed list.",
         "`node_path` must be copied exactly from `nodes`.",
     )
 
 
-def passed(outcome: EvalOutcome, threshold: float = 1.0) -> bool:
+def passed(outcome: EvalOutcome, threshold: float) -> bool:
     return not outcome.veto and outcome.score >= threshold
 
 
@@ -147,11 +167,8 @@ def upstream(path: str, trace: WorkflowTrace, kinds: Iterable[str]) -> str | Non
     return None
 
 
-def _clip(text: str, limit: int = _CLIP) -> str:
-    if len(text) <= limit:
-        return text
-    half = (limit - 5) // 2
-    return f"{text[:half]} ... {text[-half:]}"
+def _clip(text: str) -> str:
+    return text if len(text) <= 2 * _HEAD + 5 else f"{text[:_HEAD]} ... {text[-_HEAD:]}"
 
 
 def credit_path(path: str, trace: WorkflowTrace) -> str | None:
@@ -173,6 +190,7 @@ def credit_path(path: str, trace: WorkflowTrace) -> str | None:
 @dataclass(frozen=True)
 class Blamer:
     llm: Leaf | None = None
+    pass_threshold: float = PASS_THRESHOLD
 
     async def blame(self, ctx: EvalContext, outcome: EvalOutcome, *, critique: str | None = None) -> BlameVerdict:
         trace, critique = ctx.trace, critique or outcome.gradient.message
@@ -183,7 +201,7 @@ class Blamer:
             sev = 0.0 if kind == "no_fault" else severity
             return BlameVerdict(kind=kind, target_paths=list(dict.fromkeys(paths)), failure_tag=kind, rationale=why, severity=sev)
 
-        if passed(outcome):
+        if passed(outcome, self.pass_threshold):
             return abstain("no_fault", why="outcome passed")
         if math.isnan(outcome.score) and not outcome.veto:
             return abstain("no_fault", why="unrated outcome: no rating, no blame")
@@ -213,7 +231,7 @@ class Blamer:
             why = decision.rationale if decision else "gold key content absent from all retrieved evidence"
             return abstain("data_gap", [f.node_path for f in platform], why)
 
-        tag = (decision.failure_tag if decision else "") or (outcome.tags[0] if outcome.tags else "")
+        tag = decision.failure_tag if decision else next((t for t in outcome.tags if t in FAILURE_TAGS), "no_fault")
         target = _resolve(decision.node_path, trace, tag) if decision else None
         why = decision.rationale if target else "heuristic: earliest named leaf, else last cognitive node"
         if target is None:
@@ -240,7 +258,7 @@ def _first_frames(trace: WorkflowTrace) -> dict[str, TraceFrame]:
 
 def _resolve(path: str | None, trace: WorkflowTrace, tag: str) -> str | None:
     path = credit_path(path, trace) if path else None
-    if path is not None and tag != HYPERPARAM_TAG and any(
+    if path is not None and tag != "retrieval_miss" and any(
         f.node_path == path and f.node_kind == "platform" for f in trace.frames
     ):
         path = upstream(path, trace, ("cognitive",)) or path
@@ -283,6 +301,7 @@ def _named_or_last(frames: list[TraceFrame], text: str) -> str | None:
 def _cone(trace: WorkflowTrace) -> list[NodeView]:
     counts = Counter(f.node_path for f in trace.frames)
     contracts = getattr(trace, "contracts", {})  # proposed seam field: node_path -> contract summary
+    full_prompt = getattr(trace, "full_prompt", lambda f: f.rendered_prompt)
     views: list[NodeView] = []
     for f in _first_frames(trace).values():
         kind = f"{f.node_kind}/{f.composite_kind}" if f.composite_kind else f.node_kind
@@ -293,6 +312,7 @@ def _cone(trace: WorkflowTrace) -> list[NodeView]:
                 frames=counts[f.node_path],
                 input=_clip(as_text(f.input_dump)),
                 output=_clip(as_text(f.output_dump)),
+                prompt=_clip(full_prompt(f) or ""),
             )
         )
         views += [
@@ -308,7 +328,10 @@ __all__ = [
     "BlameVerdict",
     "Blamer",
     "BlamerAgent",
+    "FAILURE_TAGS",
+    "FailureTag",
     "NodeView",
+    "PASS_THRESHOLD",
     "credit_path",
     "passed",
 ]

@@ -33,3 +33,17 @@ def test_budget_veto_dedupe_and_tag_diversity() -> None:
     demos = BootstrapExampleMiner(k=2).mine("x", runs, train_ids={f"t{i}" for i in range(1, 7)})
     assert [(d.sample_id, d.tags) for d in demos] == [("t1", ("money",)), ("t3", ("dates",))]
     assert all(d.tokens <= 350 for d in demos)
+
+
+def test_hard_anchors_rank_score_then_entropy_then_jaccard() -> None:
+    from operad.optim import hard_anchors
+
+    def r(sid, q, score, stratum="s", ent=0.0):
+        out = {"choice": "a", "probabilities": {"a": 1.0}, "entropy": ent}
+        return Sample(id=sid, input=q, stratum=stratum), Trace(frames=[Frame("x", input_dump={"q": q}, output_dump=out)]), EvalOutcome(score=score)
+
+    fail = [r("f", "late fee waiver", 0.0)]
+    passing = [r("p1", "late fee", 1.0), r("p2", "zzz", 1.0, ent=0.6), r("p3", "x", 0.9), r("p4", "late fee waiver", 0.9, "other")]
+    assert [a["input"]["q"] for a in hard_anchors("x", passing, fail, k=3)] == ["x", "zzz", "late fee"]
+    demos = BootstrapExampleMiner(k=1, pass_threshold=0.8).mine("x", passing[:2], train_ids={"p1", "p2"})
+    assert [d.sample_id for d in demos] == ["p2"]  # same coverage: the near-boundary (high-entropy) pass wins
