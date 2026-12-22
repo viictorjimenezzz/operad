@@ -1,0 +1,101 @@
+"""`operad inspect | replay | studio`: stdlib-only CLI over saved workflow bundles (imports are lazy)."""
+
+from __future__ import annotations
+
+import argparse
+import os
+import sys
+
+
+def _load(path: str, trust: list[str]):
+    from operad import Workflow
+    from operad.ir.spec import allow_imports
+
+    allow_imports(*trust)
+    return Workflow.load(path)
+
+
+def _inspect(a: argparse.Namespace) -> int:
+    from operad.utils.hashing import sha256_hex
+
+    wf = _load(a.bundle, a.trust)
+    print(wf.summary())
+    print(f"\nspec_digest: {wf.spec_digest}")
+    print(f"pinned_rules: {sha256_hex({p: list(r) for p, r in sorted(wf.all_pinned_rules().items())})}")
+    if a.mermaid:
+        print(f"\n```mermaid\n{wf.to_mermaid()}\n```")
+    return 0
+
+
+def _replay(a: argparse.Namespace) -> int:
+    import asyncio
+    import json
+
+    from operad.utils.cassette import cassette_context
+    from operad.utils.errors import CassetteMiss
+
+    try:
+        payload = json.loads(a.input)  # before loading: a bad --input fails fast
+    except ValueError as e:
+        raise ValueError(f"--input is not valid JSON: {e}") from None
+    if not os.path.isfile(a.cassette):
+        raise FileNotFoundError(f"cassette file not found: {a.cassette}")
+    wf = _load(a.bundle, a.trust)
+    try:
+        with cassette_context(a.cassette, "replay"):
+            out = asyncio.run(wf.invoke(payload))
+    except CassetteMiss as e:
+        print(f"operad: cassette miss: no recorded {e.args[0]}", file=sys.stderr)
+        return 1
+    stats = {k: getattr(out, k) for k in ("spec_digest", "cost_microusd", "latency_ms", "input_tokens", "cached_input_tokens")}
+    print(json.dumps({"response": out.response.model_dump(mode="json"), **stats}, indent=None if a.json else 2))
+    return 0
+
+
+def _studio(a: argparse.Namespace) -> int:
+    try:
+        from operad_dashboard.cli import main
+    except ModuleNotFoundError as e:
+        if e.name != "operad_dashboard":  # a broken install, not a missing one
+            raise
+        print("operad: Studio not installed; run `pip install 'operad[dashboard]'`", file=sys.stderr)
+        return 2
+    opts = {k: v for k, v in vars(a).items() if k in ("host", "port", "data_dir")}  # only the flags the user set
+    main([x for k, v in opts.items() for x in (f"--{k.replace('_', '-')}", v)])
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    p = argparse.ArgumentParser(prog="operad", description=__doc__)
+    sub = p.add_subparsers(dest="cmd", required=True)
+    for name, fn, help_ in (("inspect", _inspect, "summary, digests and graph of a bundle"), ("replay", _replay, "$0 replay of a bundle on a cassette")):
+        s = sub.add_parser(name, help=help_)
+        s.set_defaults(fn=fn)
+        s.add_argument("bundle")
+        s.add_argument("--trust", action="append", default=[], metavar="PREFIX", help="trust imports under PREFIX (or set OPERAD_TRUSTED_IMPORTS)")
+        if name == "inspect":
+            s.add_argument("--mermaid", action="store_true")
+        else:
+            s.add_argument("cassette")
+            s.add_argument("--input", required=True, help="JSON input payload")
+            s.add_argument("--json", action="store_true", help="compact single-line JSON")
+    s = sub.add_parser("studio", help="serve the Studio API and SPA")
+    s.set_defaults(fn=_studio)
+    for flag in ("--host", "--port", "--data-dir"):  # unset flags keep the dashboard launcher's own defaults
+        s.add_argument(flag, default=argparse.SUPPRESS)
+    a = p.parse_args(argv)
+    from operad.utils.errors import BuildError
+
+    try:
+        return a.fn(a)
+    except BuildError as e:
+        hint = "\nhint: pass --trust PREFIX or set OPERAD_TRUSTED_IMPORTS" if "untrusted import" in str(e) else ""
+        print(f"operad: {e}{hint}", file=sys.stderr)
+        return 1
+    except (OSError, ValueError) as e:  # missing/unreadable files, bad JSON, invalid input (ValidationError)
+        print(f"operad: {e}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -13,8 +13,8 @@ import {
 import "@xyflow/react/dist/style.css";
 import { Brain, Database, GitBranch, Repeat, Workflow, Zap } from "lucide-react";
 import { memo, useMemo } from "react";
-import type { GraphNode, IoGraph } from "./api";
-import { DecisionMini, decisionRows } from "./charts";
+import type { DecisionStats, GraphNode, IoGraph, Verdict } from "./api";
+import { DecisionMini, StackBar, decisionRows } from "./charts";
 import { Pill, cx, fmtMs, fmtUsd, leafName } from "./ui";
 
 const W = 240;
@@ -29,6 +29,8 @@ type FlowData = {
   blamed: boolean;
   focus: boolean;
   live: string | undefined;
+  /** Router: the calibrated decision of its selector (the selector leaf or a decision leaf inside it). */
+  decision: DecisionStats | undefined;
 };
 type FlowNode = Node<FlowData>;
 
@@ -43,7 +45,8 @@ function leafHeight(n: GraphNode) {
     (hasBadges(n) ? 22 : 0) +
     (n.decision?.confidence_threshold != null ? 18 : 0) +
     (n.trace_stats ? 20 : 0) +
-    decisionRows(n.trace_stats?.decision) * 14
+    (n.trace_stats?.verdicts?.length ? 22 : 0) +
+    decisionRows(n.trace_stats?.decision) * 17
   );
 }
 
@@ -64,7 +67,17 @@ function layout(graph: IoGraph, live: Record<string, string>, blamed: string[], 
     (e) => e.edge_kind !== "contains" && !isAncestor(e.source, e.target) && !isAncestor(e.target, e.source),
   );
   const traced = graph.nodes.some((n) => n.trace_stats);
-  const unfired = new Set(graph.edges.filter((e) => e.fired === false).map((e) => e.target));
+  const unfired = new Set(
+    graph.edges
+      .filter((e) => e.fired === false && (e.edge_kind === "router_branch" || e.edge_kind === "guard"))
+      .map((e) => e.target),
+  );
+  const selectorDecision = (router: string) => {
+    const sel = router === "" ? "selector" : `${router}.selector`;
+    return graph.nodes.find(
+      (m) => (m.path === sel || m.path.startsWith(`${sel}.`)) && m.trace_stats?.decision,
+    )?.trace_stats?.decision;
+  };
 
   const size = new Map<string, { w: number; h: number }>();
   const pos = new Map<string, { x: number; y: number }>();
@@ -108,7 +121,14 @@ function layout(graph: IoGraph, live: Record<string, string>, blamed: string[], 
     if (parent) {
       const gw = g.graph().width ?? W;
       const gh = g.graph().height ?? 60;
-      size.set(parent.path, { w: Math.max(gw + 2 * PAD, W + 2 * PAD + 40), h: gh + HEAD + 2 * PAD });
+      // headroom for the header badges: loop iterations/converged, router selector decision bar
+      const extra =
+        parent.trace_stats?.iterations != null
+          ? 140
+          : parent.composite_kind === "router" && selectorDecision(parent.path)
+            ? 160
+            : 40;
+      size.set(parent.path, { w: Math.max(gw + 2 * PAD, W + 2 * PAD + extra), h: gh + HEAD + 2 * PAD });
     }
   }
   place(null, kids.get(null) ?? []);
@@ -132,6 +152,7 @@ function layout(graph: IoGraph, live: Record<string, string>, blamed: string[], 
         blamed: blamed.includes(n.path),
         focus: !!focus?.has(n.path),
         live: live[n.path],
+        decision: n.composite_kind === "router" ? (selectorDecision(n.path) ?? undefined) : undefined,
       },
     });
     for (const c of kids.get(n.path) ?? []) visit(c);
@@ -158,7 +179,6 @@ function layout(graph: IoGraph, live: Record<string, string>, blamed: string[], 
       source: flowId(e.source),
       target: flowId(e.target),
       type: back ? "default" : "smoothstep",
-      animated: e.fired === true,
       label: label.length > 32 ? `${label.slice(0, 31)}…` : label || undefined,
       labelStyle: { fill: "var(--color-muted)", fontSize: 10 },
       labelBgStyle: { fill: "var(--color-bg-1)" },
@@ -208,6 +228,56 @@ function PinBadge({ n }: { n: GraphNode }) {
   );
 }
 
+const vNum = (v: Verdict) => (v.iteration == null ? "–" : v.iteration + 1); // 1-based, like the loop badge
+const vTitle = (v: Verdict) =>
+  [
+    `iteration ${vNum(v)}: ${v.ok ? "sufficient" : "not sufficient"}`,
+    v.missing_bridge && `missing: ${v.missing_bridge}`,
+    v.next_query && `next query: ${v.next_query}`,
+  ]
+    .filter(Boolean)
+    .join("\n");
+
+/** Per-iteration ✓/✗ of a loop-body auditor leaf. */
+export function VerdictChip({ v }: { v: Verdict }) {
+  return (
+    <Pill tone={v.ok ? "ok" : "err"} title={vTitle(v)}>
+      <span data-testid="verdict" data-ok={v.ok}>
+        #{vNum(v)} {v.ok ? "✓" : "✗"}
+      </span>
+    </Pill>
+  );
+}
+
+function Verdicts({ vs }: { vs: Verdict[] }) {
+  return (
+    <div className="flex items-center gap-1 overflow-hidden">
+      {vs.slice(0, 8).map((v, i) => (
+        <VerdictChip key={i} v={v} />
+      ))}
+    </div>
+  );
+}
+
+function LoopBadges({ n }: { n: GraphNode }) {
+  const t = n.trace_stats;
+  if (n.composite_kind !== "loop" || t?.iterations == null) return null;
+  return (
+    <span className="flex shrink-0 items-center gap-1" data-testid="loop-badge">
+      <Pill tone="algo" title="iterations run / max_iter">
+        {t.iterations}/{n.loop?.max_iter ?? "?"} iter
+      </Pill>
+      {t.converged === false ? (
+        <Pill tone="warn" title="`until` never held: stopped at max_iter">
+          max_iter hit
+        </Pill>
+      ) : (
+        <Pill tone="ok">converged</Pill>
+      )}
+    </span>
+  );
+}
+
 const ICON = { cognitive: Brain, platform: Database, transform: Zap, composite: Workflow };
 
 const LeafNode = memo(({ data }: NodeProps<FlowNode>) => {
@@ -219,7 +289,7 @@ const LeafNode = memo(({ data }: NodeProps<FlowNode>) => {
   return (
     <div
       className={cx(
-        "flex h-full flex-col gap-1 overflow-hidden rounded-md border px-2.5 py-2 text-left",
+        "flex h-full flex-col gap-1 overflow-hidden rounded-md border px-2.5 py-2 text-left [&>*]:shrink-0",
         decision ? "border-accent/70 bg-accent-dim/40" : "border-border-strong bg-bg-2",
         n.node_kind === "transform" && "border-dashed",
         dim && "border-dashed opacity-35",
@@ -277,13 +347,14 @@ const LeafNode = memo(({ data }: NodeProps<FlowNode>) => {
         </div>
       )}
       {n.trace_stats?.decision && <DecisionMini d={n.trace_stats.decision} />}
+      {n.trace_stats?.verdicts?.length ? <Verdicts vs={n.trace_stats.verdicts} /> : null}
       <Stats n={n} />
     </div>
   );
 });
 
 const GroupNode = memo(({ data }: NodeProps<FlowNode>) => {
-  const { node: n, dim, blamed, focus, live } = data;
+  const { node: n, dim, blamed, focus, live, decision } = data;
   const kind = n.composite_kind ?? "composite";
   const fired = new Set(n.trace_stats?.fired_branches ?? []);
   return (
@@ -302,16 +373,17 @@ const GroupNode = memo(({ data }: NodeProps<FlowNode>) => {
       {handles}
       <div className="flex h-[30px] items-center gap-1.5 overflow-hidden px-2.5">
         {kind === "loop" ? (
-          <Repeat size={12} className="text-algo" />
+          <Repeat size={12} className="shrink-0 text-algo" />
         ) : kind === "router" ? (
-          <GitBranch size={12} className="text-warn" />
+          <GitBranch size={12} className="shrink-0 text-warn" />
         ) : (
-          <Workflow size={12} className="text-muted" />
+          <Workflow size={12} className="shrink-0 text-muted" />
         )}
         <span className="whitespace-nowrap text-[10px] font-semibold uppercase tracking-wider text-muted">
           {kind === "loop" && n.loop ? `Loop ≤${n.loop.max_iter}` : kind}
           {kind === "map" && n.map ? ` ∥${n.map.concurrency ?? "∞"}` : ""}
         </span>
+        <LoopBadges n={n} />
         <span className="min-w-0 truncate text-xs font-semibold" title={n.path || n.name}>
           {n.name || leafName(n.class)}
         </span>
@@ -330,6 +402,11 @@ const GroupNode = memo(({ data }: NodeProps<FlowNode>) => {
           </Pill>
         ))}
         <span className="flex-1" />
+        {decision && (
+          <span className="w-36 shrink-0" title="selector decision (calibrated)">
+            <StackBar labels={[...decision.labels].sort((a, b) => b.mean_p - a.mean_p)} />
+          </span>
+        )}
         <PinBadge n={n} />
         <Stats n={n} />
       </div>

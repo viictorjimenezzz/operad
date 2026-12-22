@@ -18,11 +18,11 @@ import re
 from collections import Counter
 from collections.abc import Iterator, Mapping, Sequence
 from operator import attrgetter
-from typing import Any, ClassVar, Generic, Self, TypeVar
+from typing import Any, ClassVar, Generic, Literal, Self, TypeVar, get_args
 
 from pydantic import BaseModel, Field
 
-from operad.agents.leaves import DecisionBatchScorer, ScoredItem
+from operad.agents.leaves import BatchIn, DecisionAgent, DecisionBatchScorer, DecisionOut, HopAudit, HopAuditor, ScoredItem
 from operad.core.agent import Agent
 from operad.core.build import PortProxy, Workflow, field_type
 from operad.core.config import Configuration
@@ -41,17 +41,20 @@ from operad.platform.knowledge import (
     KnowledgeSearch,
     KnowledgeTabular,
     ReadRequest,
+    TOTAL_CHARS,
     TableOut,
     VerbatimSet,
     source_of,
 )
-from operad.platform.sidecar import ArtifactSidecar, matches_quote
+from operad.platform.sidecar import ArtifactSidecar, FocusedVerbatimWindow, matches_quote
 from operad.runtime.context import current_context
 from operad.tools import Tool, ToolNode
+from operad.utils.errors import BuildError
 
 __all__ = [
-    "Audit", "BestOfN", "Debate", "DraftAuditor", "HybridTabularRetrieve", "PatchIn", "QueryPlanner", "ReAct",
-    "SQLPlanner", "SCREEN_AXES", "SearchScreenRead", "SelfRefine", "Step", "VerifiedSynthesizer",
+    "Audit", "BestOfN", "Debate", "DraftAuditor", "HopState", "HybridTabularRetrieve", "IterativeRetrieve", "PatchIn",
+    "QueryPlanner", "ReAct", "SQLPlanner", "SCREEN_AXES", "SearchScreenRead", "SelfRefine", "Step",
+    "VerifiedSynthesizer",
 ]  # fmt: skip
 
 I = TypeVar("I")  # noqa: E741
@@ -486,8 +489,10 @@ DOC_EVIDENCE = 1.0  # summed hit score at which a document's hits are approved t
 PAD_P = 0.3  # min relevance of a document's best hit for it to pad up to `min_docs` (noise never pads)
 
 
-def approve(x: Screened, keep_k: int = 8, docs: Mapping[str, Any] | None = None, min_docs: int = 1) -> ReadRequest:
-    """$0: relevant aliases, most probable first (<= keep_k; the top 2 when none passes).
+def approve(
+    x: Screened, keep_k: int = 8, docs: Mapping[str, Any] | None = None, min_docs: int = 1, fallback: bool = True
+) -> ReadRequest:
+    """$0: relevant aliases, most probable first (<= keep_k; the top 2 when none passes, unless not `fallback`).
 
     With an `authority_or_exception` axis, exceptions rank ahead and a borderline one (p >= 0.3) is kept:
     a proviso or supersession changes the answer even when it reads as tangential.
@@ -527,7 +532,7 @@ def approve(x: Screened, keep_k: int = 8, docs: Mapping[str, Any] | None = None,
         if doc(s) not in have and p(s) >= PAD_P:
             have.add(doc(s))
             pad.add(s.index)
-    keep = [s for s in ranked if passes(s) or s.index in pad] or ranked[:2]
+    keep = [s for s in ranked if passes(s) or s.index in pad] or (ranked[:2] if fallback else [])
     if docs is not None:  # round-robin over documents: stable sort on each hit's rank within its document
         seen: Counter[Any] = Counter()
         within = {}
@@ -545,6 +550,13 @@ class _Approve(Module):
 
     async def forward(self, x: Screened) -> ReadRequest:
         return approve(x, self.keep_k)
+
+
+class _ApproveRelevant(_Approve):
+    """`_Approve` without the top-2 fallback: when nothing passes the screen, nothing is read."""
+
+    async def forward(self, x: Screened) -> ReadRequest:
+        return approve(x, self.keep_k, fallback=False)
 
 
 class _ApproveDocuments(_Approve):
@@ -583,13 +595,17 @@ class Expansion(Queries):
 MAX_QUERIES = 3
 
 
+def _norm(q: str) -> str:
+    return " ".join(q.lower().split())
+
+
 def fan_out(x: Expansion) -> dict[str, Any]:
     """$0: the question (it carries the dense-retrieval semantics), then the planner's lexical and conceptual
     queries; deduped case/whitespace-insensitively, <= MAX_QUERIES."""
     qs: dict[str, str] = {}
     for q in (x.query, x.lexical, x.conceptual):
         if q.strip():
-            qs.setdefault(" ".join(q.lower().split()), q.strip())
+            qs.setdefault(_norm(q), q.strip())
     return {"items": [{"query": q} for q in list(qs.values())[:MAX_QUERIES]]}
 
 
@@ -674,21 +690,268 @@ class HybridEvidence(BaseModel):
     table: TableOut
 
 
+TabularMode = Literal["always", "routed", "fallback"]
+TABLE_ROUTES = {  # keys are the fixed `TableRoute` labels (checked at build); only the descriptions train
+    "tabular": "Compares, ranks, counts, filters or aggregates many entities at once (across companies, people or "
+               "items), or asks what the tables contain.",
+    "text": "About one entity (a single company, person or item): a lookup or calculation from its own document, "
+            "even when it needs several figures or years.",
+}  # fmt: skip
+
+
+class TableRoute(BaseModel):
+    label: Literal["tabular", "text"]
+
+
+class _Gate(BaseModel):
+    query: str
+    relevant: bool  # some text window passed the relevance screen confidently
+
+
+class _Screen(BaseModel):
+    query: str
+    evidence: VerbatimSet
+
+
+class _Verdicts(BaseModel):
+    query: str
+    scores: list[ScoredItem]
+
+
+def no_table(x: BaseModel) -> TableOut:
+    """$0: the empty table of a text-only route (registered nowhere, so never citable)."""
+    return TableOut(alias="", columns=[], rows=[], truncated=False)
+
+
+def route_label(d: DecisionOut) -> TableRoute:
+    """$0: the decided route; an uncertain decision (`needs_escalation`) routes `tabular`, so both run."""
+    return TableRoute(label="tabular" if d.needs_escalation else d.choice)  # type: ignore[arg-type]
+
+
+def screen_windows(x: _Screen) -> BatchIn:
+    return BatchIn(items=[w.text for w in x.evidence.windows], context=x.query)
+
+
+def any_relevant(x: _Verdicts) -> _Gate:
+    """$0: some window is confidently relevant (an uncertain `relevant` still runs the SQL fallback)."""
+    rel = [s.scores["relevance"] for s in x.scores]
+    return _Gate(query=x.query, relevant=any(d.choice == "relevant" and not d.needs_escalation for d in rel))
+
+
+def schema_summary(catalog: str) -> str:
+    """The catalog's table lines (name, rows, columns, description) without enum values."""
+    return "\n".join(line.strip() for line in catalog.splitlines() if line.strip().startswith("table ")) or "(unknown)"
+
+
+class _SQL(_Graph):
+    def forward(self, x):
+        return self.tabular(sql=self.planner(query=x.query).sql)
+
+
+class _Decide(_Graph):
+    def build(self) -> Self:  # every build (a loaded spec skips `_build`): a renamed key fails before any call
+        keys, labels = set(self.decide.criteria), set(get_args(TableRoute.model_fields["label"].annotation))
+        if keys != labels:
+            msg = f"routing criteria keys {sorted(keys)} != route labels {sorted(labels)}; train only the descriptions"
+            raise BuildError("port_mismatch", msg, path="decide")
+        return super().build()
+
+    def forward(self, x):
+        return self.label(self.decide(x))
+
+
+def table_gate(database: str, catalog: str, mode: TabularMode) -> Module:
+    """`{query}` -> TableOut: SQLPlanner -> KnowledgeTabular always, behind an s1-decision Router (`routed`), or
+    behind a Guard on the text screen (`fallback`); the skipped route returns `no_table` ($0)."""
+    In = _Gate if mode == "fallback" else KnowledgeQuery
+    sql = _SQL(In, TableOut, planner=SQLPlanner(context=catalog), tabular=KnowledgeTabular(database))
+    if mode == "always":
+        return sql
+    skip = Fn(no_table, input=In, output=TableOut)
+    if mode == "fallback":
+        return Guard(lambda g: g.relevant, then=skip, otherwise=sql)
+    decide = DecisionAgent(
+        input=KnowledgeQuery, task="Choose how the query must be answered: from table rows, or from text passages.",
+        criteria=TABLE_ROUTES, pinned_rules=(f"The database's tables: {schema_summary(catalog)}",),
+    )  # fmt: skip
+    label = Fn(route_label, input=DecisionOut, output=TableRoute)
+    selector = _Decide(KnowledgeQuery, TableRoute, decide=decide, label=label)
+    return Router(selector, {"tabular": sql, "text": skip})
+
+
 class HybridTabularRetrieve(_Pattern):
-    """Concurrently: query-focused verbatim windows of the top_k hits [C#] and SQLPlanner -> KnowledgeTabular rows [T#]."""
+    """Query-focused verbatim windows of the top hits [C#] beside SQLPlanner -> KnowledgeTabular rows [T#].
+
+    `tabular_mode` gates the SQL branch (`table`), never the text one (the output type is identical):
+    `always` runs it concurrently with the search; `routed` runs it only when an s1-decision router labels the
+    query `tabular` (cross-entity aggregation / filtering / ranking / schema lookup) or is uncertain (`text` = 0
+    SQLPlanner calls); `fallback` screens the text windows (1 s1-decision call) and runs it only when none is
+    confidently relevant.
+    """
 
     input, output = KnowledgeQuery, HybridEvidence
 
-    def __init__(self, database: str, *, catalog: str = "") -> None:
+    def __init__(self, database: str, *, catalog: str = "", tabular_mode: TabularMode = "always") -> None:
         super().__init__()
-        self.database = database
+        self.database, self.tabular_mode = database, tabular_mode
         self.search = KnowledgeRetrieve(database, top_k=8)
-        self.planner = SQLPlanner(context=catalog)
-        self.tabular = KnowledgeTabular(database)
+        if tabular_mode == "fallback":
+            self.texts = Fn(screen_windows, input=_Screen, output=BatchIn)
+            self.screen = DecisionBatchScorer()
+            self.verdict = Fn(any_relevant, input=_Verdicts, output=_Gate)
+        self.table = table_gate(database, catalog, tabular_mode)
 
     def forward(self, x):
-        plan = self.planner(x)
-        return {"evidence": self.search(x), "table": self.tabular(sql=plan.sql)}
+        evidence = self.search(x)
+        if self.tabular_mode == "fallback":  # static (constructor) choice: the traced graph has one shape
+            scores = self.screen(self.texts(query=x.query, evidence=evidence))
+            return {"evidence": evidence, "table": self.table(self.verdict(query=x.query, scores=scores.items))}
+        return {"evidence": evidence, "table": self.table(x)}
+
+    def _spec_attrs(self) -> dict[str, Any]:
+        return {"database": self.database, "tabular_mode": self.tabular_mode}
+
+
+# -- IterativeRetrieve: bounded multi-hop ------------------------------------------------------
+class HopState(BaseModel):
+    """`IterativeRetrieve` loop state: verbatim windows accumulate across hops, one per citation handle."""
+
+    question: str
+    next_query: str
+    windows: list[FocusedVerbatimWindow] = []
+    hops: list[str] = []  # the query searched on each hop
+    screened: list[str] = []  # handles screened so far (approved or rejected): never screened again
+    sufficient: bool = False  # also set when the auditor re-proposes a searched query (nothing new to find)
+
+
+class _Found(BaseModel):
+    state: HopState
+    hits: EvidenceSet
+
+
+class _Read(BaseModel):
+    state: HopState
+    new: EvidenceSet  # this hop's screened hits
+    read: VerbatimSet
+
+
+class _Merged(BaseModel):
+    windows: list[FocusedVerbatimWindow]
+    hops: list[str]
+    screened: list[str]
+    evidence: str  # the HopAuditor's compact view of `windows`
+
+
+class _Audited(BaseModel):
+    question: str
+    merged: _Merged
+    audit: HopAudit
+
+
+DIGEST_CHARS = 500  # per window in the HopAuditor's evidence (the synthesizer gets the full windows)
+
+
+def fresh_hits(x: _Found) -> EvidenceSet:
+    """$0: this hop's hits minus handles screened on an earlier hop, so no hit is re-screened or re-read."""
+    seen = set(x.state.screened)
+    items = [e for e in x.hits.items if e.handle not in seen]
+    return EvidenceSet(items=items, receipts=[e.receipt for e in items])
+
+
+def merge_read(x: _Read) -> _Merged:
+    """$0: append the hop's windows while all fit in `TOTAL_CHARS` (hop order); digest every window (title + its
+    head, or its focus-centered middle when focused, <= DIGEST_CHARS)."""
+    sc = current_context().sidecar  # type: ignore[union-attr]  # always inside invoke()
+    windows: list[FocusedVerbatimWindow] = []
+    left = TOTAL_CHARS
+    for w in [*x.state.windows, *x.read.windows]:
+        if len(w.text) > left:
+            break
+        windows.append(w)
+        left -= len(w.text)
+
+    def clip(w: FocusedVerbatimWindow) -> str:
+        t, i = w.text, 0 if w.offset == 0 else (len(w.text) - DIGEST_CHARS) // 2
+        return t if len(t) <= DIGEST_CHARS else f"{'...' if i else ''}{t[i : i + DIGEST_CHARS]}..."
+
+    digest = "\n".join(f"[{w.alias}] {sc.get(w.alias).title}: {clip(w)}" for w in windows)
+    screened = [*x.state.screened, *(e.handle for e in x.new.items)]
+    return _Merged(windows=windows, hops=[*x.state.hops, x.state.next_query], screened=screened, evidence=digest)
+
+
+def next_hop(x: _Audited) -> HopState:
+    """$0: the next loop state; a `next_query` already searched (case/whitespace-insensitive) stops the loop."""
+    m, a = x.merged, x.audit
+    repeat = _norm(a.next_query) in {_norm(q) for q in m.hops}
+    return HopState(question=x.question, next_query=a.next_query, windows=m.windows, hops=m.hops,
+                    screened=m.screened, sufficient=a.sufficient or repeat)  # fmt: skip
+
+
+class _Hop(_Graph):
+    def forward(self, s):
+        new = self.fresh(state=s, hits=self.search(query=s.next_query))
+        scores = self.screen(items=new.receipts, context=s.next_query)
+        read = self.read(self.approve(query=s.next_query, evidence=new.items, scores=scores.items))
+        m = self.merge(state=s, new=new, read=read)
+        audit = self.auditor(question=s.question, evidence=m.evidence, searched=m.hops)
+        return self.advance(question=s.question, merged=m, audit=audit)
+
+
+class _HopLoop(Loop):
+    """`IterativeRetrieve.loop`: `max_iter` reads and writes the owner's `max_hops` (one source of truth)."""
+
+    @property
+    def max_iter(self) -> int:  # type: ignore[override]
+        return next((o.max_hops for o in self._parents), self.__dict__.get("_max_iter", 1))
+
+    @max_iter.setter
+    def max_iter(self, v: int) -> None:
+        self.__dict__["_max_iter"] = v
+        for o in self._parents:
+            o.max_hops = v
+
+
+class IterativeRetrieve(_Pattern):
+    """Multi-hop Loop(search -> screen -> read new [C#] -> gap audit) beside routed SQL rows [T#] (tabular databases).
+
+    Loop[max_hops] until `HopAuditor` finds the evidence sufficient or re-proposes a searched query. Each hop searches
+    `next_query` (hop 0: the question), drops hits whose handle an earlier hop screened, screens the rest for
+    relevance to the hop's query and reads the approved ones (<= `per_hop_keep`; none when none passes);
+    `HopAuditor` then judges the question against a compact digest of all windows (<= `TOTAL_CHARS` in all, hop
+    order) and writes the next bridge-entity query. A loop exhausted before `sufficient` marks its frame
+    `converged=False`. `evidence`: every window, in hop order. `table`: with `tabular` (the database's catalog), the
+    question's rows behind the s1-decision router of `HybridTabularRetrieve(tabular_mode="routed")`, run concurrently
+    with the hops; else the empty table ($0), so the port is the same on every database. Knobs: `max_hops` (here;
+    `loop.max_iter` reads and writes it), `loop.body.search.top_k`, `loop.body.approve.keep_k`,
+    `loop.body.auditor` task/rules.
+    """
+
+    input, output = KnowledgeQuery, HybridEvidence
+    max_hops = hyper(3, (1, 2, 3, 4))
+
+    def __init__(
+        self, database: str, *, max_hops: int = 3, top_k: int = 8, per_hop_keep: int = 4, tabular: str | None = None
+    ) -> None:
+        super().__init__(max_hops=max_hops)
+        self.database = database
+        hop = _Hop(
+            HopState, HopState,
+            search=KnowledgeSearch(database, top_k=top_k),
+            fresh=Fn(fresh_hits, input=_Found, output=EvidenceSet),
+            screen=DecisionBatchScorer(),
+            approve=_ApproveRelevant(keep_k=per_hop_keep),
+            read=KnowledgeRead(database),
+            merge=Fn(merge_read, input=_Read, output=_Merged),
+            auditor=HopAuditor(),
+            advance=Fn(next_hop, input=_Audited, output=HopState),
+        )  # fmt: skip
+        evidence = Select(HopState, VerbatimSet, windows="windows")
+        self.loop = _HopLoop(hop, until=lambda s: s.sufficient, max_iter=max_hops, finalize=evidence)
+        self.table = (Fn(no_table, input=KnowledgeQuery, output=TableOut) if tabular is None
+                      else table_gate(database, tabular, "routed"))  # fmt: skip
+
+    def forward(self, x):
+        return {"evidence": self.loop(question=x.query, next_query=x.query), "table": self.table(x)}
 
     def _spec_attrs(self) -> dict[str, Any]:
         return {"database": self.database}

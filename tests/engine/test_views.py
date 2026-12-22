@@ -6,7 +6,7 @@ from typing import Literal
 
 from pydantic import BaseModel
 
-from operad import DecisionAgent, DecisionBatchScorer, Fn, Loop, Router, Sequential
+from operad import DecisionAgent, DecisionBatchScorer, Fn, Guard, Loop, Router, Sequential
 from operad.ir.views import to_io_graph
 from operad.runtime.trace import TraceFrame, WorkflowTrace
 from operad.utils.hashing import sha256_hex
@@ -133,3 +133,50 @@ def test_decision_trace_stats_aggregate_decision_out_and_scored_batch_axes():
     assert d["labels"] == axis["labels"] and (other["axis"], other["escalations"]) == ("authority", 2)
     assert axis["axis"] == "relevance" and axis["escalations"] == 1
     assert [(x["label"], round(x["mean_p"], 6)) for x in axis["labels"]] == [("relevant", 0.7), ("irrelevant", 0.3)]
+
+
+class Hop(BaseModel):
+    n: int = 0
+    sufficient: bool = False
+    next_query: str = ""
+
+
+class Ask(BaseModel):
+    n: int
+
+
+class Pass(FakeLeaf):
+    input, output = Hop, Hop
+    fn = staticmethod(lambda s: s)
+
+
+class ToAsk(FakeLeaf):
+    input, output = Hop, Ask
+    fn = staticmethod(lambda s: {"n": s.n})
+
+
+class Auditor(FakeLeaf):
+    input, output = Ask, Hop
+    fn = staticmethod(lambda a: {"n": a.n + 1, "sufficient": a.n + 1 >= 2, "next_query": f"bridge {a.n + 1}"})
+
+
+async def test_loop_iterations_converged_and_body_leaf_verdicts():
+    for max_iter, done in ((3, 2), (2, 3)):  # `until` holds on iteration 2 (converged) / never within 2 (max_iter hit)
+        loop = Loop(Sequential(Pass(), ToAsk(), Auditor()), until=lambda s, d=done: s.n >= d, max_iter=max_iter)
+        g = by_path(to_io_graph(loop.to_spec(), (await loop(Hop())).trace))
+        assert (g[""]["trace_stats"]["iterations"], g[""]["trace_stats"]["converged"]) == (2, done == 2)
+        assert g["body.2"]["trace_stats"]["verdicts"] == [
+            {"iteration": 0, "ok": False, "next_query": "bridge 1"}, {"iteration": 1, "ok": True, "next_query": "bridge 2"}]  # fmt: skip
+        assert all(g[p]["trace_stats"]["verdicts"] is None for p in ("body", "body.0", "body.1"))  # pass-through / composite
+    assert to_io_graph(loop.to_spec())["nodes"][0]["trace_stats"] is None
+
+
+async def test_fired_flags_for_composite_decision_selector_and_guard():
+    r = Router(Sequential(Echo(), Pick()), {"a": Echo(), "b": Echo()})
+    g = to_io_graph(r.to_spec(), (await r(Q(text="hi"))).trace)
+    assert {(e["source"], e["target"]): e["fired"] for e in g["edges"] if e["edge_kind"] == "router_branch"} == {("selector", "a"): True, ("selector", "b"): False}
+    gd = Guard(lambda x: x.text == "hi", then=Echo(), otherwise=Echo())
+    for text, fired in (("hi", "then"), ("no", "otherwise")):
+        g = to_io_graph(gd.to_spec(), (await gd(Q(text=text))).trace)
+        assert {e["target"]: e["fired"] for e in g["edges"] if e["edge_kind"] == "guard"} == {"then": fired == "then", "otherwise": fired == "otherwise"}
+        assert by_path(g)[""]["trace_stats"]["iterations"] is None and by_path(g)[""]["trace_stats"]["converged"] is None

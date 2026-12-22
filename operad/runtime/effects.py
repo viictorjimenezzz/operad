@@ -41,7 +41,7 @@ async def effect(
     response = cassette.get(digest) if cassette is not None and cassette.mode != "record" else None
     if response is None:
         if cassette is not None and cassette.mode == "replay":
-            raise CassetteMiss(digest)
+            raise CassetteMiss(f"{kind} effect {digest}")
         budget, token, cost = ctx.budget if ctx is not None else None, None, None
         if budget is not None and kind in PRICED:
             token = await budget.reserve(kind)

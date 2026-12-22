@@ -91,3 +91,6 @@ result), `/benchmarks` (scorecards table), `/cassettes` (list + entries). Data v
   fails, pass if all pass, else pending). Gate 1: per suite with `baseline_a`, the best complete (same n, 0 errors)
   non-baseline arm, preferring arms that beat A on gate metric, mean cost and p50 latency. Gate 3: `gate3_report.json`
   (>= 40 traces, top-1 >= 85%, DG/CF/NF abstention precision >= 90%, 0 collateral edits, pinned intact). Gates 2, 4, 5: pending.
+
+## Wave 5 additions
+- `to_io_graph` `trace_stats` gains `iterations` (Loop: max body iterations in any run), `converged` (Loop: false when any run hit `max_iter`), and `verdicts` (leaves inside a Loop body whose output *produces* a boolean `sufficient`/`ok`: `[{iteration, ok, next_query?, missing_bridge?}]`); all null elsewhere. The Run inspector groups frames under their innermost Map/Loop body.

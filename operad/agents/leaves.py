@@ -161,6 +161,34 @@ class Critic(Agent):
     pinned_rules = ("`score` is in [0, 1]: 1 = correct, complete and supported; 0 = wrong or unsupported.",)
 
 
+class HopAuditIn(BaseModel):
+    question: str
+    evidence: str = Field(description="Compact [C#] windows gathered so far.")
+    searched: list[str] = Field(description="Queries already searched, one per hop.")
+
+
+class HopAudit(BaseModel):
+    missing_bridge: str
+    sufficient: bool
+    next_query: str
+
+
+class HopAuditor(Agent):
+    """Multi-hop gap check: is every fact the question chains through in the evidence? Else the next bridge query."""
+
+    input, output = HopAuditIn, HopAudit
+    role = "You check whether gathered evidence suffices to answer a multi-hop question."
+    task = ("Decide whether `evidence` states every fact the question chains through (each bridge entity and the "
+            "final fact). If not, name the first missing bridge fact and write the search query that finds it.")
+    rules = (
+        "`sufficient` only when `evidence` states every hop; never rely on facts the evidence does not state.",
+        "`missing_bridge` is empty when sufficient; else the one missing fact, naming the entity found so far.",
+        "`next_query` is a short keyword query (entity name + the fact sought), never a query in `searched`.",
+    )
+    pinned_rules = ("Never answer the question.",)
+    config = Configuration(model="luna", reasoning_effort="low")
+
+
 class Safeguard(Agent):
     input, output = TextIn, SafetyVerdict
     role = "You are a content-safety reviewer."
