@@ -1,0 +1,89 @@
+{
+ "t2-ragbench": {
+  "split": "val",
+  "n": 24,
+  "primary_metric": "numerical_accuracy_tol",
+  "primary_mean": 0.7083,
+  "secondary": {
+   "verified_acc": 0.9565,
+   "alt_gold_match": 0.75,
+   "any_candidate_match": 0.7083,
+   "retrieval_r10": 0.9583,
+   "cited_recall": 0.9583
+  },
+  "by_stratum": {
+   "ConvFinQA": 0.2857,
+   "FinQA": 0.8889,
+   "TAT-DQA": 0.875
+  },
+  "citation_grounding_rate": 1.0,
+  "samples_without_citations": 0,
+  "mean_cost_microusd": 652.7083,
+  "total_cost_microusd": 15665,
+  "judge_total_cost_microusd": 0,
+  "tokens": {
+   "input_tokens": 130920,
+   "cached_tokens": 47276,
+   "output_tokens": 10174,
+   "reasoning_tokens": 3658,
+   "n_calls": 74
+  },
+  "mean_tool_rounds": 2.0833,
+  "p50_latency_ms": 30269,
+  "p95_latency_ms": 43774,
+  "errors": 0,
+  "tool_errors": 0,
+  "model": "gpt-6-luna",
+  "max_tool_rounds": 8,
+  "git_commit": "ee1da8466aee1765a8956116d712d4559f2efcb3",
+  "timestamp": "2026-12-22T19:12:37+00:00"
+ },
+ "enterpriserag": {
+  "split": "val",
+  "n": 30,
+  "primary_metric": "fact_score",
+  "primary_mean": 0.6976,
+  "secondary": {
+   "fact_coverage": 0.6976,
+   "all_facts": 0.4483,
+   "abstained": 0.2333,
+   "false_abstention": 0.2,
+   "cited_recall": 0.9147,
+   "zero_extra": 0.7,
+   "judged": 0.9667
+  },
+  "by_stratum": {
+   "basic": 0.7773,
+   "completeness": 1.0,
+   "conflicting_info": 1.0,
+   "constrained": 0.4167,
+   "high_level": 1.0,
+   "info_not_found": 1.0,
+   "intra_document_reasoning": 0.6667,
+   "miscellaneous": 1.0,
+   "project_related": 0.4231,
+   "semantic": 0.5458
+  },
+  "citation_grounding_rate": 1.0,
+  "samples_without_citations": 1,
+  "mean_cost_microusd": 1690.3667,
+  "total_cost_microusd": 50711,
+  "judge_total_cost_microusd": 5493,
+  "tokens": {
+   "input_tokens": 866233,
+   "cached_tokens": 613128,
+   "output_tokens": 26717,
+   "reasoning_tokens": 9109,
+   "n_calls": 183
+  },
+  "mean_tool_rounds": 5.1333,
+  "p50_latency_ms": 63150,
+  "p95_latency_ms": 157497,
+  "errors": 1,
+  "tool_errors": 0,
+  "model": "gpt-6-luna",
+  "max_tool_rounds": 8,
+  "git_commit": "3195188bb61c930107f09ad2e774d84f8fc64428",
+  "timestamp": "2026-12-22T19:20:54+00:00"
+ }
+}

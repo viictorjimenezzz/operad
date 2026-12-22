@@ -1,0 +1,274 @@
+"""Baseline A (03-BENCHMARK-PROTOCOL §4): one `gpt-6-luna` agent, Knowledge tools, `max_tool_rounds=8`.
+
+    uv run python -m benchmarks.foundry_workflows.baseline_a --suite legalbench-rag --split val [--limit N]
+
+Writes `baselines/day0_monolithic.<suite>.<split>.jsonl` (per sample) and merges the suite summary into
+`baselines/day0_monolithic.json`. The prompt is generic and fixed before any result was seen (Day-0).
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import hashlib
+import json
+import math
+import re
+import statistics
+import subprocess
+import time
+from collections import Counter
+from datetime import datetime, timezone
+from typing import Any
+
+import httpx
+
+from benchmarks.foundry_workflows.bridge import Bridge, Usage
+from benchmarks.foundry_workflows.datasets import HERE, load
+from benchmarks.foundry_workflows.scorers import PRIMARY, judge_enterprise, score
+from operad.eval.seam import Sample
+
+MODEL = "gpt-6-luna"
+MAX_TOOL_ROUNDS = 8
+SAMPLE_CONCURRENCY = 5
+TABULAR = {"t2-ragbench": "t2_ragbench_financials", "enterpriserag": "enterpriserag_operations"}
+ELEMENT = "uth.src.dbelement.document.element.DocumentElement"
+SECONDARY = {
+    "legalbench-rag": ("union_char_p", "union_char_r", "cited_char_f1", "answer_char_f1", "doc_recall", "doc_cited_recall", "excerpt_align_rate", "no_prediction"),
+    "t2-ragbench": ("verified_acc", "alt_gold_match", "any_candidate_match", "retrieval_r10", "cited_recall"),
+    "enterpriserag": ("fact_coverage", "all_facts", "abstained", "false_abstention", "cited_recall", "zero_extra", "judged"),
+}
+
+INSTRUCTIONS = """You answer questions using a private document collection that you can only reach through tools.
+
+How to work:
+- Search with knowledge_search. If results are weak, search again with different wording or more specific terms.
+- When a passage looks relevant, use knowledge_read on its marker to read the surrounding source text of that document.
+- {tabular}
+- Every passage shown to you has a marker such as C3. Use only information from passages you were shown.
+
+When you have enough evidence (or have exhausted your searches), stop calling tools and reply with JSON:
+- "answer": a complete, direct answer. Put the supporting marker inline after each claim, e.g. [C3]. If the question asks for a number, compute it carefully and end with "Final answer: <value with unit or scale>".
+- "citations": one item per supporting passage: {{"marker": "C3", "excerpt": "<text copied character-for-character from that passage>"}}. Copy the exact sentence(s) or clause(s) that support the answer; do not paraphrase inside excerpts. Prefer passages of kind DocumentElement, which are verbatim source text.
+If the documents do not contain the information needed, say so explicitly in "answer" instead of guessing."""
+
+ANSWER_SCHEMA = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["answer", "citations"],
+    "properties": {
+        "answer": {"type": "string"},
+        "citations": {"type": "array", "items": {"type": "object", "additionalProperties": False, "required": ["marker", "excerpt"],
+                                                 "properties": {"marker": {"type": "string"}, "excerpt": {"type": "string"}}}},
+    },
+}
+
+
+def _fn(name: str, description: str, **props: dict[str, Any]) -> dict[str, Any]:
+    return {"type": "function", "name": name, "description": description, "strict": True,
+            "parameters": {"type": "object", "properties": props, "required": list(props), "additionalProperties": False}}
+
+
+async def tools_for(bridge: Bridge, suite: str) -> list[dict[str, Any]]:
+    tools = [
+        _fn("knowledge_search", "Hybrid search over the whole collection. Returns passages with markers.",
+            query={"type": "string"}, limit={"type": "integer", "description": "1-20 passages"}),
+        _fn("knowledge_read", "Read verbatim source text from the document that contains `marker`. `query` focuses on "
+            "matching parts of that document; use \"*\" to read it in order.", marker={"type": "string"}, query={"type": "string"}),
+    ]
+    if table := TABULAR.get(suite):
+        schema = await bridge.knowledge("GET", "/knowledge/tabular/schema", params={"database_id": suite})
+        cols = ", ".join(f"{c['name']} {c['data_type']}" for t in schema["tables"] if t["name"] == table for c in t["columns"])
+        tools.append(_fn("knowledge_tabular", f"Read-only DuckDB SQL over table {table}({cols}). Returns at most 50 rows.",
+                         sql={"type": "string"}))
+    return tools
+
+
+class Episode:
+    """Per-question state: marker registry (objects actually shown to the agent) and tool dispatch."""
+
+    def __init__(self, bridge: Bridge, suite: str, doc_ids: dict[str, str]) -> None:
+        self.bridge, self.suite, self.doc_ids = bridge, suite, doc_ids
+        self.shown: dict[str, dict[str, Any]] = {}  # marker -> {ref, doc_id, text}
+        self.by_id: dict[str, str] = {}
+        self.retrieved: list[str] = []
+        self.tool_profile: Counter[str] = Counter()
+        self.tool_errors: list[str] = []
+
+    def _show(self, obj: dict[str, Any], max_chars: int) -> dict[str, Any]:
+        ref = obj["reference"]
+        key = ref["identity"]["id"]
+        doc_id = self.doc_ids.get(ref["identity"]["id_datasource"], "")
+        text = str(obj.get("content") or "")[:max_chars]
+        if key not in self.by_id:
+            self.by_id[key] = f"C{len(self.by_id) + 1}"
+        marker = self.by_id[key]
+        prev = self.shown.get(marker, {}).get("text", "")
+        self.shown[marker] = {"ref": ref, "doc_id": doc_id, "text": text if len(text) > len(prev) else prev}
+        if doc_id and doc_id not in self.retrieved:
+            self.retrieved.append(doc_id)
+        return {"marker": marker, "kind": ref["model"].rsplit(".", 1)[-1], "text": text}
+
+    async def call(self, name: str, args: dict[str, Any]) -> Any:
+        self.tool_profile[name] += 1
+        try:
+            if name == "knowledge_search":
+                res = await self.bridge.knowledge("POST", "/knowledge/search", json={
+                    "database_id": self.suite, "query": args["query"], "mode": "hybrid", "limit": max(1, min(int(args["limit"]), 20))})
+                return [self._show(o, 1200) for o in res["objects"]]
+            if name == "knowledge_read":
+                if args["marker"] not in self.shown:
+                    return {"error": f"unknown marker {args['marker']}"}
+                ident = self.shown[args["marker"]]["ref"]["identity"]
+                res = await self.bridge.knowledge("POST", "/knowledge/search", json={
+                    "database_id": self.suite, "query": args["query"] or "*", "mode": "hybrid", "limit": 15, "model": ELEMENT,
+                    "source": {"id_database": ident["id_database"], "id_datasource": ident["id_datasource"]}})
+                objs = sorted(res["objects"], key=lambda o: o["serialized"].get("reading_order") or 0)
+                return [self._show(o, 3000) for o in objs]
+            res = await self.bridge.knowledge("POST", "/knowledge/tabular/query", json={
+                "database_id": self.suite, "sql": args["sql"], "parameters": [], "max_rows": 50})
+            return {"columns": [c["name"] for c in res["columns"]], "rows": res["rows"], "truncated": res.get("truncated", False)}
+        except (httpx.HTTPError, KeyError, ValueError) as exc:
+            detail = exc.response.text[:300] if isinstance(exc, httpx.HTTPStatusError) else repr(exc)[:300]
+            self.tool_errors.append(f"{name}: {detail}")
+            return {"error": detail}
+
+
+def _norm(text: str) -> str:
+    return " ".join(text.split())
+
+
+def grounding(ep: Episode, answer: str, citations: list[dict[str, str]]) -> dict[str, Any]:
+    markers = set(re.findall(r"\[?(C\d+)\]?", " ".join(re.findall(r"\[[^\]]*\]", answer)))) | {c["marker"].strip("[]") for c in citations}
+    excerpts = [c for c in citations if c["excerpt"].strip()]
+    valid = sum(m in ep.shown for m in markers)
+    verbatim = sum(c["marker"].strip("[]") in ep.shown and _norm(c["excerpt"]) in _norm(ep.shown[c["marker"].strip("[]")]["text"]) for c in excerpts)
+    n = len(markers) + len(excerpts)
+    return {"n_markers": len(markers), "valid_markers": valid, "n_excerpts": len(excerpts), "verbatim_excerpts": verbatim,
+            "grounding": (valid + verbatim) / n if n else None}
+
+
+async def run_sample(bridge: Bridge, suite: str, sample: Sample, tools: list[dict[str, Any]], instructions: str) -> dict[str, Any]:
+    usage, judge_usage = Usage(), Usage()
+    ep = Episode(bridge, suite, await bridge.doc_ids(suite))
+    cache_key = "operad:BaselineA:" + hashlib.sha256((instructions + json.dumps(tools, sort_keys=True)).encode()).hexdigest()[:16]
+    items: list[Any] = [{"role": "user", "content": sample.input["question"]}]
+    final: dict[str, Any] = {"answer": "", "citations": []}
+    errors: list[str] = []
+    rounds = 0
+    start = time.monotonic()
+    try:
+        for turn in range(MAX_TOOL_ROUNDS + 1):
+            res = await bridge.respond({
+                "model": MODEL, "instructions": instructions, "input": items, "tools": tools,
+                "tool_choice": "auto" if turn < MAX_TOOL_ROUNDS else "none", "prompt_cache_key": cache_key,
+                "include": ["reasoning.encrypted_content"],
+                "text": {"format": {"type": "json_schema", "name": "answer", "schema": ANSWER_SCHEMA, "strict": True}},
+            }, "foundry_bench_baseline_a", usage)
+            items += res["output"]
+            calls = [o for o in res["output"] if o["type"] == "function_call"]
+            if not calls:
+                text = "".join(c["text"] for o in res["output"] if o["type"] == "message" for c in o["content"] if c["type"] == "output_text")
+                final = json.loads(text)
+                break
+            rounds += 1
+            outputs = await asyncio.gather(*(ep.call(c["name"], json.loads(c["arguments"])) for c in calls))
+            items += [{"type": "function_call_output", "call_id": c["call_id"], "output": json.dumps(o, ensure_ascii=False)} for c, o in zip(calls, outputs)]
+        else:
+            errors.append("no final answer after forced last turn")
+    except (httpx.HTTPError, json.JSONDecodeError, KeyError) as exc:
+        errors.append((exc.response.text[:300] if isinstance(exc, httpx.HTTPStatusError) else repr(exc))[:300])
+    latency_ms = (time.monotonic() - start) * 1000
+
+    cited = [{"marker": c["marker"].strip("[]"), "excerpt": c["excerpt"],
+              "doc_id": ep.shown.get(c["marker"].strip("[]"), {}).get("doc_id", "")} for c in final["citations"]]
+    answer_markers = re.findall(r"C\d+", " ".join(re.findall(r"\[[^\]]*\]", final["answer"])))
+    cited_doc_ids = list(dict.fromkeys(d for d in [*(c["doc_id"] for c in cited), *(ep.shown.get(m, {}).get("doc_id", "") for m in answer_markers)] if d))
+    record: dict[str, Any] = {
+        "answer": final["answer"], "cited_doc_ids": cited_doc_ids, "retrieved_doc_ids": ep.retrieved,
+        "cited_excerpts": [{"doc_id": c["doc_id"], "excerpt": c["excerpt"]} for c in cited if c["doc_id"]],
+        "error": "; ".join(errors),
+    }
+    if suite == "enterpriserag" and final["answer"].strip():
+        try:
+            record["judge"] = await judge_enterprise(lambda body, op: bridge.respond(body, op, judge_usage), sample, final["answer"])
+        except (httpx.HTTPError, json.JSONDecodeError, KeyError, StopIteration) as exc:
+            errors.append(f"judge: {exc!r}"[:300])
+    return {
+        "id": sample.id, "suite": suite, "stratum": sample.stratum, **record, "citations": cited,
+        "score": score(suite, sample, record), "grounding": grounding(ep, final["answer"], final["citations"]),
+        "cost_microusd": usage.cost_microusd, "input_tokens": usage.input_tokens, "cached_tokens": usage.cached_tokens,
+        "output_tokens": usage.output_tokens, "reasoning_tokens": usage.reasoning_tokens, "n_calls": usage.n_calls,
+        "judge_cost_microusd": judge_usage.cost_microusd, "latency_ms": round(latency_ms), "tool_rounds": rounds,
+        "tool_profile": dict(ep.tool_profile), "tool_errors": ep.tool_errors, "errors": errors,
+    }
+
+
+def _mean(xs: list[Any]) -> float | None:
+    xs = [float(x) for x in xs if isinstance(x, (int, float)) and not isinstance(x, bool)]
+    return round(statistics.fmean(xs), 4) if xs else None
+
+
+def _rank(xs: list[float], p: float) -> float:
+    s = sorted(xs)
+    return s[max(0, math.ceil(p / 100 * len(s)) - 1)]
+
+
+def summarize(suite: str, split: str, rows: list[dict[str, Any]]) -> dict[str, Any]:
+    lat = [r["latency_ms"] for r in rows]
+    commit = subprocess.run(["git", "rev-parse", "HEAD"], cwd=HERE, capture_output=True, text=True).stdout.strip()
+    return {
+        "split": split, "n": len(rows), "primary_metric": PRIMARY[suite],
+        "primary_mean": _mean([r["score"]["primary"] for r in rows]),
+        "secondary": {k: _mean([r["score"].get(k) for r in rows]) for k in SECONDARY[suite]},
+        "by_stratum": {s: _mean([r["score"]["primary"] for r in rows if r["stratum"] == s]) for s in sorted({r["stratum"] for r in rows})},
+        "citation_grounding_rate": _mean([r["grounding"]["grounding"] for r in rows]),
+        "samples_without_citations": sum(r["grounding"]["grounding"] is None for r in rows),
+        "mean_cost_microusd": _mean([r["cost_microusd"] for r in rows]), "total_cost_microusd": sum(r["cost_microusd"] for r in rows),
+        "judge_total_cost_microusd": sum(r["judge_cost_microusd"] for r in rows),
+        "tokens": {k: sum(r[k] for r in rows) for k in ("input_tokens", "cached_tokens", "output_tokens", "reasoning_tokens", "n_calls")},
+        "mean_tool_rounds": _mean([r["tool_rounds"] for r in rows]),
+        "p50_latency_ms": _rank(lat, 50), "p95_latency_ms": _rank(lat, 95),
+        "errors": sum(bool(r["errors"]) for r in rows), "tool_errors": sum(len(r["tool_errors"]) for r in rows),
+        "model": MODEL, "max_tool_rounds": MAX_TOOL_ROUNDS, "git_commit": commit,
+        "timestamp": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+    }
+
+
+async def main(suite: str, split: str, limit: int | None) -> None:
+    samples = load(suite, split)[:limit]
+    async with httpx.AsyncClient(timeout=httpx.Timeout(150.0)) as http:
+        bridge = Bridge(http)
+        await bridge.doc_ids(suite)
+        tools = await tools_for(bridge, suite)
+        tabular = "Use knowledge_tabular for SQL over the structured table when the question needs exact figures or aggregates." if suite in TABULAR else "Read enough of the source document to quote the exact relevant text."
+        instructions = INSTRUCTIONS.format(tabular=tabular)
+        slots = asyncio.Semaphore(SAMPLE_CONCURRENCY)
+
+        async def one(s: Sample) -> dict[str, Any]:
+            async with slots:
+                row = await run_sample(bridge, suite, s, tools, instructions)
+                print(f"{s.id} primary={row['score']['primary']} cost={row['cost_microusd']} rounds={row['tool_rounds']} "
+                      f"ms={row['latency_ms']} grounding={row['grounding']['grounding']} errors={row['errors'][:1]} "
+                      f"tool_errors={[e[:80] for e in row['tool_errors']]}", flush=True)
+                return row
+
+        rows = await asyncio.gather(*(one(s) for s in samples))
+    out = HERE / "baselines"
+    tag = f"{split}" if limit is None else f"{split}.limit{limit}"
+    (out / f"day0_monolithic.{suite}.{tag}.jsonl").write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows))
+    summary = summarize(suite, split, rows)
+    print(json.dumps(summary, indent=1))
+    if limit is None:
+        path = out / "day0_monolithic.json"
+        merged = json.loads(path.read_text()) if path.exists() else {}
+        path.write_text(json.dumps({**merged, suite: summary}, indent=1) + "\n")
+
+
+if __name__ == "__main__":
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--suite", required=True, choices=("legalbench-rag", "t2-ragbench", "enterpriserag"))
+    ap.add_argument("--split", default="val", choices=("train", "val", "holdout"))
+    ap.add_argument("--limit", type=int)
+    args = ap.parse_args()
+    asyncio.run(main(args.suite, args.split, args.limit))
