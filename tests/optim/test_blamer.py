@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import math
+
 from operad.eval.seam import EvalContext, EvalOutcome
 from operad.optim import Blamer, BlameVerdict, pullback
 from tests.optim.fakes import Frame, Param, ScriptedLeaf, Trace
@@ -45,6 +47,13 @@ async def test_data_gap_abstains_and_pullback_empty() -> None:
     v = await Blamer().blame(ctx(trace), FAIL)
     assert (v.kind, v.target_paths) == ("data_gap", ["search"])
     assert pullback(v, trace, {"planner.task": Param("planner.task", "task", "t")}) == {}
+
+
+async def test_unrated_outcome_is_no_fault_and_numeric_evidence() -> None:
+    v = await Blamer(llm(node_path="answer")).blame(ctx(rag_trace()), EvalOutcome(score=math.nan, tags=["unrated"]))
+    assert v.kind == "no_fault" and v.severity == 0.0
+    trace = rag_trace(evidence="the limit is 1,000.00")
+    assert (await Blamer().blame(ctx(trace, expected="$1,000"), FAIL)).kind != "data_gap"
 
 
 async def test_passing_outcome_is_no_fault() -> None:

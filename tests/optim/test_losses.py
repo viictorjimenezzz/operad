@@ -22,6 +22,17 @@ def test_matches_quote_numeric_boundaries() -> None:
     src = "Fee of $100, or 1,000 units at $10.5 each."
     assert matches_quote("fee of $100", src) and matches_quote("1000 units", src)
     assert not matches_quote("$10", "fee of $100") and not matches_quote("$10", "fee of $10.5")
+    assert matches_quote("fee ... 1000 units", src) and matches_quote("fee … 1000 units", src)
+    assert matches_quote("−5%", "fell -5%") and not matches_quote("1000 units ... fee", src)
+
+
+async def test_grounding_adjacent_markers_and_unparseable_brackets() -> None:
+    cites = (*CITES, Cite("C2", "knowledge-cite-b", "Other text."))
+    c = EvalContext(sample_id="s", input="q", predicted='"a late fee of $100 applies" [C2][C1]', citations=cites)
+    assert not (await CitationGroundingLoss()(c)).veto
+    c = EvalContext(sample_id="s", input="q", predicted='"a late fee of $100 applies" [C2, C1]', citations=cites)
+    assert not (await CitationGroundingLoss()(c)).veto
+    assert (await CitationGroundingLoss()(ctx("Fees [C1–C9]; [c9]."))).veto
 
 
 async def test_grounding_vetoes_fabricated_and_drifted_quotes() -> None:
@@ -71,3 +82,16 @@ async def test_rubric_judge_sees_evidence_and_trace() -> None:
     seen: JudgeInput = judge.seen[0]
     assert "$100" in seen.evidence[0] and "wf.search" in seen.trace and seen.expected == "y"
     assert out.score == 0.3 and out.gradient.message == "cite the fee" and out.tags == ["missing_fee"]
+
+
+async def test_composite_unrated_non_veto_falls_back_to_veto_scores() -> None:
+    class Fixed:
+        def __init__(self, score: float, veto: bool) -> None:
+            self.name, self.score, self.veto = "f", score, veto
+
+        async def __call__(self, ctx: EvalContext) -> EvalOutcome:
+            return EvalOutcome(score=self.score)
+
+    out = await CompositeCriterion([Fixed(1.0, True), Fixed(math.nan, False)])(ctx("x"))
+    assert out.score == 1.0
+    assert math.isnan((await CompositeCriterion([Fixed(math.nan, True)])(ctx("x"))).score)

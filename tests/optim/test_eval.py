@@ -17,6 +17,11 @@ def test_paired_bootstrap_deterministic_and_signed() -> None:
     assert up == paired_bootstrap(a, b, B=500, seed=1)
     assert up.n == 30 and up.mean_delta > 0 and up.ci_low > 0 and up.verdict == "Green"
     assert paired_bootstrap(b, a, B=500).verdict == "Red"
+    one = {f"s{i}": 0.0 for i in range(100)}
+    assert paired_bootstrap(one | {"s0": 1.0}, one).verdict == "Yellow"  # ties count half
+    assert paired_bootstrap({"x": 1.0}, {"y": 0.0}).n == 0
+    with pytest.raises(ValueError, match="B must be positive"):
+        paired_bootstrap(a, b, B=0)
 
 
 def test_assert_disjoint_names_pair_and_ids() -> None:
@@ -58,3 +63,11 @@ async def test_evaluate_scorecard_and_baseline() -> None:
     assert base.veto_rate == pytest.approx(10 / 21) and base.per_stratum["odd"] == 0.0
     assert card.vs_baseline is not None and card.vs_baseline.mean_delta > 0 and card.verdict == "Green"
     assert base.verdict is None
+
+
+async def test_evaluate_keeps_cost_when_criterion_crashes() -> None:
+    async def crash(ctx: EvalContext) -> EvalOutcome:
+        raise RuntimeError("judge 503")
+
+    card = await evaluate(_wf(fabricate_odd=False), [Sample(id="x1", input="x1", expected="x1")], crash)
+    assert card.outcomes["x1"].tags == ["error"] and card.cost_microusd_total > 0

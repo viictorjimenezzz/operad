@@ -19,7 +19,7 @@ class Scorecard(BaseModel):
 
     `scores` holds rated samples only: vetoed samples score 0.0 (lexicographic), errored
     samples score 0.0 (tag `error`), and NaN-scored samples (tag `unrated`) are left out of
-    `scores` and every mean but stay in `outcomes`. Cost/latency cover non-errored runs.
+    `scores` and every mean but stay in `outcomes`. Cost/latency cover every run whose workflow finished.
     """
 
     model_config = ConfigDict(frozen=True)
@@ -65,6 +65,7 @@ async def evaluate(
 
     async def run(s: Sample) -> tuple[EvalContext | None, EvalOutcome]:
         async with gate:
+            ctx = None
             try:
                 out = await wf(s.input)
                 ctx = EvalContext(sample_id=s.id, input=s.input, predicted=out.response, expected=s.expected,
@@ -73,8 +74,9 @@ async def evaluate(
                 return ctx, await criterion(ctx)
             except Exception as e:  # external failure (503, timeout, judge crash): score 0, never crash the run
                 # severity 0.0: the error text is diagnostic, not a parameter critique.
+                # ctx survives a criterion crash so the finished run's cost/latency still count.
                 msg = f"{type(e).__name__}: {e}"
-                return None, EvalOutcome(score=0.0, tags=["error"], gradient=TextualGradient(message=msg, severity=0.0))
+                return ctx, EvalOutcome(score=0.0, tags=["error"], gradient=TextualGradient(message=msg, severity=0.0))
 
     results = await asyncio.gather(*(run(s) for s in samples))
     outcomes = {s.id: o for s, (_, o) in zip(samples, results)}

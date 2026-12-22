@@ -6,6 +6,7 @@ import pytest
 
 from operad.eval.seam import Sample
 from operad.optim import LeakageGuard, PinnedLock, RewriteRejected, apply_rewrite, propose
+from operad.optim.rewrite import _violations
 from operad.optim.parameter import TextualGradient
 from tests.optim.fakes import FakeWorkflow, Out, Param, ScriptedLeaf, Trace
 
@@ -26,6 +27,7 @@ GUARD = LeakageGuard.from_samples(TRAIN)
         "Prefer document DOC-4471 for caps.",
         "The usual cap is 2500000.",
         "Read the master services agreement with care.",
+        "Northwind Traders Ltd rules.",
     ],
 )
 def test_guard_blocks_leaks(text: str) -> None:
@@ -94,3 +96,13 @@ async def test_propose_is_contrastive_and_parses_rules() -> None:
     new = await propose(leaf, p, TextualGradient(message="misses exceptions"), failures=["f1"], anchors=["a1", "a2"])
     assert new == ["Quote the clause verbatim."]
     assert leaf.seen[0].anchors == ["a1", "a2"] and leaf.seen[0].failures == ["f1"]
+
+
+def test_guard_subspans_connectors_and_nested_values() -> None:
+    g = LeakageGuard.from_samples(
+        [Sample(id="a", input="Does the Acme Gold Plan cover Bank of America loans at Mayo. Zeta Health?")]
+    )
+    assert g.check("For Acme Gold members.") and g.check("Bank of America rules.") and g.check("Zeta Health appeals.")
+    leak = {"k": "Acme Gold Plan covers it"}
+    assert _violations(Param("n.criteria", "criteria", leak), leak, g)
+    assert _violations(Param("n.rules", "rules", []), ("Acme Gold Plan covers it",), g)

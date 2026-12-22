@@ -15,6 +15,7 @@ item must carry a `sample_id` from the train split (see `bootstrap.Demo`).
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import re
@@ -27,16 +28,19 @@ from pydantic import BaseModel, Field
 from operad.core.agent import Agent
 from operad.eval.seam import Leaf, Param, Sample, Workflow
 from operad.optim.blamer import STOPWORDS, as_text, numbers
+from operad.optim.losses.grounding import _strings
 from operad.optim.parameter import ListConstraint, TextConstraint, TextualGradient
 
 RULES_CONSTRAINT = ListConstraint(max_count=8, item=TextConstraint(max_length=160))
 _RULES_HINT = "At most 8 rules, each at most 160 characters; general instructions only."
-_ENTITY = re.compile(r"[A-Z][\w&'.-]*(?:\s+[A-Z][\w&'.-]*)+")
+_CAP = r"[A-Z][\w&'-]*"
+_ENTITY = re.compile(rf"{_CAP}(?:\s+(?:(?:of|de|&)\s+)?{_CAP})+")  # connectors: of, de, &
 _ID = re.compile(
     r"\b(?:(?=[0-9a-f]*\d)[0-9a-f]{8,}"
     r"|(?=[\w-]*\d)(?=[\w-]*[A-Za-z])[A-Za-z0-9]+(?:[-_][A-Za-z0-9]+)+"
     r"|[A-Za-z]+\d{3,})\b"
 )
+_WEAK = STOPWORDS | {"&", "de"}
 _HEX = re.compile(r"(?=[0-9a-f]*\d)[0-9a-f]{8,}")
 
 
@@ -71,12 +75,11 @@ class LeakageGuard:
             toks |= {s.id, *_ID.findall(f"{question}\n{gold}")}
             for span in _ENTITY.findall(f"{question}\n{gold}"):
                 words = span.split()
-                while words and words[0].lower().strip(".") in STOPWORDS:
-                    words.pop(0)
-                while words and words[-1].lower().strip(".") in STOPWORDS:
-                    words.pop()
-                if len(words) >= 2:
-                    ents.add(_norm(" ".join(words)))
+                # every contiguous >=2-word sub-span not starting/ending on a function word
+                for i in range(len(words)):
+                    for j in range(i + 2, len(words) + 1):
+                        if words[i].lower() not in _WEAK and words[j - 1].lower() not in _WEAK:
+                            ents.add(_norm(" ".join(words[i:j])))
             nums |= {n for n in numbers(gold) if len(n.replace(".", "")) >= 2}
             grams |= _grams(question)
         return cls(frozenset(ids), frozenset(toks), frozenset(ents), frozenset(nums), frozenset(grams))
@@ -123,8 +126,8 @@ def _violations(param: Param, value: Any, guard: LeakageGuard) -> list[str]:
             for d in value
             if getattr(d, "sample_id", None) not in guard.train_ids
         ]
-    texts = [value] if isinstance(value, str) else [v for v in value if isinstance(v, str)] if isinstance(value, list) else []
-    out = [v for t in texts for v in guard.check(t)]
+    value = list(value) if isinstance(value, tuple) else value
+    out = [v for t in _strings(value) for v in guard.check(t)]
     for c in (param.constraint, RULES_CONSTRAINT if param.kind == "rules" else None):
         if c is None:
             continue
@@ -143,7 +146,7 @@ def apply_rewrite(wf: Workflow, path: str, new_value: Any, *, guard: LeakageGuar
     problems = _violations(param, new_value, guard)
     if problems:
         raise RewriteRejected(f"{path}: " + "; ".join(problems))
-    old, ok = param.read(), False
+    old, ok = copy.deepcopy(param.read()), False
     try:
         param.write(new_value)
         lock.verify(wf)

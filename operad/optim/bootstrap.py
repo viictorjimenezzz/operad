@@ -58,7 +58,7 @@ class BootstrapExampleMiner:
                     continue
                 demo = Demo(sample_id=sample.id, input=dict(f.input_dump), output=dict(f.output_dump), tags=sample.tags)
                 key = json.dumps(demo.input, sort_keys=True, default=str)
-                if demo.tokens <= self.max_tokens and key not in pool:
+                if demo.tokens <= self.max_tokens and (key not in pool or sample.id < pool[key].sample_id):
                     pool[key] = demo
         candidates = [pool[key] for key in sorted(pool, key=lambda key: (pool[key].sample_id, key))]
         chosen: list[Demo] = []

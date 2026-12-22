@@ -52,8 +52,8 @@ class CompositeCriterion:
     async def __call__(self, ctx: EvalContext) -> EvalOutcome:
         outs = await asyncio.gather(*(c(ctx) for c in self.criteria))
         rows = list(zip(self.criteria, outs, self.weights))
-        pool = [(o.score, w) for c, o, w in rows if not c.veto] or [(o.score, w) for _, o, w in rows]
-        pool = [(s, w) for s, w in pool if not math.isnan(s)]
+        rated = lambda ps: [(s, w) for s, w in ps if not math.isnan(s)]  # noqa: E731
+        pool = rated([(o.score, w) for c, o, w in rows if not c.veto]) or rated([(o.score, w) for _, o, w in rows])
         total = sum(w for _, w in pool)
         vetoed = any(o.veto for o in outs)
         return EvalOutcome(

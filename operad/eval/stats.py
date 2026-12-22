@@ -22,7 +22,9 @@ class Bootstrap(BaseModel):
     mean_delta: float
     ci_low: float  # 2.5% quantile of resampled mean deltas
     ci_high: float  # 97.5% quantile
-    p_ge_zero: float  # fraction of resampled mean deltas >= 0
+    # P(m > 0) + 0.5 * P(m == 0): ties count half. A deliberately conservative reading of
+    # P(delta >= 0): one improved sample among 99 ties must not be promoted.
+    p_ge_zero: float
     n: int
 
     @computed_field  # type: ignore[prop-decorator]
@@ -48,9 +50,11 @@ def quantile(xs: Iterable[float], q: float) -> float:
 def paired_bootstrap(
     a: Mapping[str, float], b: Mapping[str, float], *, B: int = 2000, seed: int = 0
 ) -> Bootstrap:
+    if B <= 0:
+        raise ValueError(f"paired_bootstrap: B must be positive, got {B}")
     ids = sorted(a.keys() & b.keys())
-    if not ids:
-        raise ValueError("paired_bootstrap: no shared sample ids")
+    if not ids:  # nothing comparable: neutral result (Yellow) rather than a crash
+        return Bootstrap(mean_delta=0.0, ci_low=0.0, ci_high=0.0, p_ge_zero=0.5, n=0)
     d = [a[i] - b[i] for i in ids]
     rng, n = random.Random(seed), len(d)
     means = [sum(rng.choices(d, k=n)) / n for _ in range(B)]
@@ -58,7 +62,7 @@ def paired_bootstrap(
         mean_delta=sum(d) / n,
         ci_low=quantile(means, 0.025),
         ci_high=quantile(means, 0.975),
-        p_ge_zero=sum(m >= 0 for m in means) / B,
+        p_ge_zero=(sum(m > 0 for m in means) + 0.5 * sum(m == 0 for m in means)) / B,
         n=n,
     )
 

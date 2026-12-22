@@ -34,16 +34,19 @@ Decision (deterministic first, LLM second):
 from __future__ import annotations
 
 import json
+import math
 import re
 from collections import Counter
 from collections.abc import Iterable
 from dataclasses import dataclass
+from decimal import Decimal
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
 from operad.core.agent import Agent
 from operad.eval.seam import EvalContext, EvalOutcome, Leaf, TraceFrame, WorkflowTrace
+from operad.optim.losses.grounding import all_text
 
 VerdictKind = Literal["node", "data_gap", "control_flow", "external_service", "no_fault"]
 HYPERPARAM_TAG = "hyperparameter"
@@ -126,7 +129,7 @@ def as_text(x: Any) -> str:
 
 
 def numbers(text: str) -> set[str]:
-    return {m.replace(",", "") for m in _NUMBER.findall(text)}
+    return {format(Decimal(m.replace(",", "")).normalize(), "f") for m in _NUMBER.findall(text)}
 
 
 def upstream(path: str, trace: WorkflowTrace, kinds: Iterable[str]) -> str | None:
@@ -175,6 +178,8 @@ class Blamer:
 
         if passed(outcome):
             return abstain("no_fault", why="outcome passed")
+        if math.isnan(outcome.score) and not outcome.veto:
+            return abstain("no_fault", why="unrated outcome: no rating, no blame")
         for f in frames:
             if f.error and _EXTERNAL.search(f.error):
                 return abstain("external_service", [f.node_path], f.error)
@@ -243,12 +248,13 @@ def _stopped(f: TraceFrame) -> bool:
 def _evidence_lacks(expected: Any, platform: list[TraceFrame]) -> bool:
     if expected is None or not platform:
         return False
-    gold = as_text(expected)
-    key = numbers(gold) or {w for w in _WORD.findall(gold.lower()) if len(w) > 3 and w not in STOPWORDS}
+    key = numbers(as_text(expected)) or {
+        w for w in _WORD.findall(all_text(expected).lower()) if len(w) > 3 and w not in STOPWORDS
+    }
     if not key:
         return False
-    evidence = " ".join(as_text(f.output_dump) for f in platform)
-    have = numbers(evidence) | set(_WORD.findall(evidence.lower()))
+    have = {n for f in platform for n in numbers(as_text(f.output_dump))}
+    have |= set(_WORD.findall(" ".join(all_text(f.output_dump) for f in platform).lower()))
     return len(key & have) / len(key) < 0.5
 
 

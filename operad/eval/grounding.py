@@ -12,7 +12,7 @@ QUOTE_MISMATCH = "quote_mismatch"
 GROUNDING_TAGS = frozenset({FABRICATED_CITATION, QUOTE_MISMATCH})
 
 _CHARS = str.maketrans({"“": '"', "”": '"', "„": '"', "‘": "'", "’": "'",
-                        "–": "-", "—": "-"})  # fmt: skip
+                        "–": "-", "—": "-", "−": "-", "‐": "-", "‑": "-", "…": "..."})  # fmt: skip
 _NUMBER = re.compile(r"\d+(?:,\d{3}(?!\d))*(?:\.\d+)?")
 
 
@@ -24,9 +24,19 @@ def _canon(text: str) -> str:
 
 
 def matches_quote(quote: str, source_text: str) -> bool:
-    """True iff `quote` occurs verbatim in `source_text` modulo case, whitespace and quote chars."""
-    q = _canon(quote.strip(" \t\n.,;:'\"“”"))
-    return bool(q) and q in _canon(source_text)
+    """True iff `quote` occurs verbatim in `source_text` modulo case, whitespace and quote chars.
+
+    `...`/`…` in the quote elides text: the pieces must occur in order.
+    """
+    src, start = _canon(source_text), 0
+    pieces = [_canon(p.strip(" \t\n.,;:'\"“”")) for p in quote.translate(_CHARS).split("...")]
+    pieces = [p for p in pieces if p]
+    for piece in pieces:
+        at = src.find(piece, start)
+        if at < 0:
+            return False
+        start = at + len(piece)
+    return bool(pieces)
 
 
 __all__ = ["FABRICATED_CITATION", "GROUNDING_TAGS", "QUOTE_MISMATCH", "matches_quote"]

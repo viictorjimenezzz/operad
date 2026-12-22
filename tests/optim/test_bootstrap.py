@@ -23,10 +23,10 @@ def test_rejects_non_train_ids() -> None:
 
 def test_budget_veto_dedupe_and_tag_diversity() -> None:
     runs = [
-        run("t1", ("money",), "q1"),
+        run("t4", ("dates",), "q1"),  # duplicate input seen first; smallest id (t1) wins
         run("t2", ("money",), "q2"),
         run("t3", ("dates",), "q3"),
-        run("t4", ("dates",), "q1"),  # duplicate input
+        run("t1", ("money",), "q1"),
         run("t5", ("table",), "q5", outcome=BAD),  # vetoed
         run("t6", ("scope",), "q6", size=2000),  # over budget
     ]
