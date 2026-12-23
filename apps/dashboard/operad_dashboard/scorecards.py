@@ -146,7 +146,7 @@ def _seed_vs_a(d: dict[str, Any]) -> list[dict[str, Any]]:
     sample A scored is not paired (samples A's scorer leaves unscored are omitted, as in its mean)."""
     s, a, b, at, ev = d["seed"], d["baseline_a"], d["bootstrap"], f"{d['suite']} {d['split']}", (d.get("_file"),)
     if s["errors"] or b["n"] != a["n"]:
-        return [_check(f"{at} {d['metric']} ({s['arm']})", f"incomplete: {b['n']} paired of A {a['n']}, {s['errors']} seed errors", None, _GREEN, ev)]
+        return [_check(f"{at} {d['metric']} ({s['arm']})", f"incomplete: {b['n']} paired of A {a['n']}, {s['errors']} seed errors ({_boot(b)})", None, _GREEN, ev)]
     return [
         _check(f"{at} {d['metric']} ({s['arm']}) vs A", f"{_f3(s['mean'])} vs {_f3(a['mean'])} ({_boot(b)}, n {b['n']}/{s['n']})", b["verdict"] == "Green", _GREEN, ev),
         *(_check(f"{at} {label}", f"{_n(s[k])} vs A {_n(a[k])}", _lt(s[k], a[k]), "< A", ev)

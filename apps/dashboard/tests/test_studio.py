@@ -466,7 +466,7 @@ def test_benchmarks_wave5_gate1_and_gate2_evidence(tmp_path):
     put("evidence/w5_gate1_seed_vs_a.t2-ragbench.val.json", {**g1("Green"), "baseline_a": arm("baseline_a", 24, 0.9, 653, 31076, 42959)})  # 1 A sample unpaired
     b = benchmarks(tmp_path)
     assert [g["status"] for g in b["gates"][:2]] == ["pending", "fail"]
-    assert b["gates"][0]["checks"][0]["value"] == "incomplete: 23 paired of A 24, 0 seed errors"
+    assert b["gates"][0]["checks"][0]["value"] == "incomplete: 23 paired of A 24, 0 seed errors (+9.0 pp [+4.0 pp, +14.0 pp] Green)"
     assert _wave("w4b_gate1_seed_vs_a.x.json") < _wave("w5_gate1_seed_vs_a.x.json")
 
 
@@ -487,6 +487,40 @@ def test_gate2_abstention_needs_answered_controls_and_a_stale_duplicate_never_de
     put("results/w5_gate2_abstention.json", 0)  # a stale copy of one wave's file: evidence/ wins
     put("evidence/w5_axes_gate2_abstention.json", 8)  # a run variant of the wave: the newest file wins
     assert check()["ok"] is True and len([c for c in benchmarks(tmp_path)["gates"][1]["checks"] if c["label"] == check()["label"]]) == 1
+
+
+def test_gate2_w6_build_rejection_supersedes_w5_and_flips_gate2(tmp_path):
+    """Real W5 Gate 2 (build rejection 20/21, 1 provider call: fail, the rest pass) until a `w6_gate2_build_rejection`
+    with 21/21 lands: it replaces the W5 row, and Gate 2 passes. `w5a_` ranks after `w5_`, before `w6_`."""
+    from operad_dashboard.scorecards import _stem, _wave, benchmarks
+
+    for sub in ("results", "evidence"):
+        (tmp_path / sub).mkdir()
+    put = lambda name, doc: (tmp_path / "evidence" / name).write_text(json.dumps({"gate": 2, "pass": True, **doc}))  # noqa: E731
+    boot = {"mean_delta": -0.017, "ci_low": -0.067, "ci_high": 0.027, "n": 30, "verdict": "Yellow"}
+    (tmp_path / "results/w5_seed_v2.enterpriserag.val.json").write_text(json.dumps({"suite": "enterpriserag", "split": "val", "n": 30,
+                                                                                    "primary_mean": 0.73, "citation_grounding_rate": 1.0}))  # fmt: skip
+    (tmp_path / "results/w5_holdout_gate4.enterpriserag.json").write_text(json.dumps({"suite": "enterpriserag", "seed": {"grounding_vetoes": 0},
+                                                                                     "fit_quality": {"grounding_vetoes": 0}, "fit_vs_seed": boot}))  # fmt: skip
+    build = lambda wave, n, calls: {"wave": wave, "check": "build_rejection", "rejected": n, "total": 21, "provider_calls": calls}  # noqa: E731
+    put("w5_gate2_build_rejection.json", build(5, 20, 1))
+    put("w5_gate2_abstention.json", {"wave": 5, "check": "abstention", "clean_abstentions": 22, "unrecorded": 22, "fabricated_markers": 0,
+                                     "answerable_controls": 8, "controls_answered": 8})  # fmt: skip
+    put("w5_gate2_bounded_termination.json", {"wave": 5, "check": "bounded_termination", "bounded": 10, "total": 10, "provider_calls": 0})
+    card = lambda cost, p, veto: {"mean": 0.73, "cost_microusd_mean": cost, "model_latency_ms": {"p50": p, "p95": 2 * p}, "veto_rate": veto}  # noqa: E731
+    put("w5_gate2_baseline_c.enterpriserag.val.json", {"wave": 5, "check": "baseline_c_ablation", "suite": "enterpriserag", "split": "val",
+                                                       "verified": card(655, 4910, 0.0), "blind": card(770, 7714, 0.0),
+                                                       "bootstrap": boot})  # fmt: skip
+    builds = lambda g: [c for c in g["checks"] if c["label"].startswith("build()")]  # noqa: E731
+    g2 = benchmarks(tmp_path)["gates"][1]
+    assert g2["status"] == "fail" and [(c["value"], c["ok"]) for c in builds(g2)] == [("20/21 before a provider call, 1 provider calls", False)]
+    put("w6_gate2_build_rejection.json", build(6, 21, 0))
+    b = benchmarks(tmp_path)
+    (row,) = builds(b["gates"][1])
+    assert b["errors"] == [] and b["gates"][1]["status"] == "pass"
+    assert (row["value"], row["ok"], row["evidence"]) == ("21/21 before a provider call, 0 provider calls", True, ["evidence/w6_gate2_build_rejection.json"])
+    assert _stem("w5a_fit_quality.graphrag-medical.json") == ("w5a_", "fit_quality.graphrag-medical.json")
+    assert _wave("w5_x.json") < _wave("w5a_x.json") < _wave("w6_x.json")
 
 
 def test_benchmarks_blocked_fit_row_is_not_gate_evidence(tmp_path):
