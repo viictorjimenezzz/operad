@@ -88,6 +88,7 @@ STOPWORDS = frozenset(
     "about also only such each any all".split()
 )
 _EXTERNAL = re.compile(r"^external_service:|\b(?:500|502|503|504|429|ReadError)\b|time[d ]?\s?out|connection", re.I)
+_TRIMMED = "external_service: trimmed stragglers"  # `fanout.note_trimmed` on an ok frame: partial results, not an outage
 _NUMBER = re.compile(r"\d[\d,]*(?:\.\d+)?")
 _WORD = re.compile(r"[a-z][a-z0-9-]*")
 _HEAD, _SCREEN_HEAD = 220, 400  # node text; screen prompt/input/criteria and per-field critique
@@ -245,7 +246,7 @@ class Blamer:
             return abstain("no_fault", why="unrated outcome: no rating, no blame")
         if ctx.error and ctx.error.startswith(PAUSED):  # awaiting a human decision: no node failed
             return abstain("control_flow", why=ctx.error)
-        hits = [f for f in frames if f.error and _EXTERNAL.search(f.error)]
+        hits = [f for f in frames if f.error and not f.error.startswith(_TRIMMED) and _EXTERNAL.search(f.error)]
         if hits:
             f = next((h for h in hits if h.node_kind != "composite"), hits[-1])
             return abstain("external_service", [f.node_path], f.error)

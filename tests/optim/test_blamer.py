@@ -266,3 +266,12 @@ async def test_paused_run_abstains_as_control_flow() -> None:
     [(c, o)] = await run_samples(FakeWorkflow({}, fn), [Sample(id="s", input={"q": "notice?"}, expected="30 days")], None)
     v = await Blamer(llm(node_path="answer")).blame(c, o)
     assert c.error.startswith(PAUSED) and (v.kind, v.target_paths) == ("control_flow", [])
+
+
+async def test_trimmed_stragglers_are_no_outage() -> None:
+    trimmed = Frame("search", node_kind="platform", error="external_service: trimmed stragglers: 3")
+    leaf = llm(node_path="answer", failure_tag="precision_spill")
+    v = await Blamer(leaf).blame(ctx(Trace(frames=[trimmed, Frame("answer")])), FAIL)
+    assert (v.kind, v.target_paths) == ("node", ["answer"])  # straggler grace kept the other searches
+    outage = Frame("search", node_kind="platform", error="external_service: 503 database_unavailable")
+    assert (await Blamer(leaf).blame(ctx(Trace(frames=[outage, Frame("answer")])), FAIL)).kind == "external_service"
