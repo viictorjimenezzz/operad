@@ -1,0 +1,38 @@
+{
+ "suite": "enterpriserag",
+ "name": "holdout_pareto_teacher",
+ "excluded_fields": [
+  "latency_p50_ms",
+  "latency_p95_ms",
+  "name",
+  "wall_s"
+ ],
+ "pythonhashseed": "7",
+ "recorded_pythonhashseed": "1",
+ "summary_identical": false,
+ "scorecard_identical": false,
+ "traces": 60,
+ "traces_replayed": 59,
+ "trace_digest_mismatches": [
+  "qst_0195"
+ ],
+ "summary_field_diffs": [
+  "cost_microusd_mean",
+  "cost_microusd_total",
+  "errors",
+  "judge_cost_microusd",
+  "per_stratum",
+  "primary_mean",
+  "scores",
+  "secondary",
+  "tags"
+ ],
+ "cassette_misses": {
+  "qst_0195": "CassetteMiss: 'knowledge_query effect b1988d02ffcecad1b4eec813e4f37d791531153a88e31a48a99569d9494cac64'"
+ },
+ "replay_live_spend": {
+  "microusd": 0,
+  "new_effects": {},
+  "search_lexical_fallbacks": 0
+ }
+}

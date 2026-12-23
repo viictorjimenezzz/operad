@@ -1,0 +1,484 @@
+{
+ "suite": "enterpriserag",
+ "mode": "pareto",
+ "steps": 5,
+ "max_cost_microusd": 900000,
+ "teacher_model": "gpt-6.1-terra",
+ "blamer": "heuristic",
+ "trainable": [
+  "plan.examples",
+  "plan.config",
+  "search.body.top_k",
+  "screen.confidence_threshold",
+  "answer.loop.body.writer.examples",
+  "answer.loop.body.writer.config"
+ ],
+ "teacher_val": {
+  "n": 30,
+  "mean": 0.8047,
+  "per_stratum": {
+   "basic": 0.8864,
+   "completeness": 1.0,
+   "conflicting_info": 1.0,
+   "constrained": 0.9583,
+   "high_level": 0.0,
+   "info_not_found": 1.0,
+   "intra_document_reasoning": 1.0,
+   "miscellaneous": 1.0,
+   "project_related": 0.4615,
+   "semantic": 0.6937
+  },
+  "cost_microusd_mean": 5876.6,
+  "latency_p50_ms": 76589,
+  "latency_p95_ms": 131214,
+  "grounding_vetoes": 0,
+  "errors": 0,
+  "model_latency_ms": {
+   "p50": 4257,
+   "p95": 7231
+  }
+ },
+ "val_history": [
+  0.8046581196581196,
+  0.8046581196581196,
+  0.7275213675213675,
+  0.7302991452991453,
+  0.7335042735042735,
+  0.6753846153846154
+ ],
+ "event_counts": {
+  "candidate:calibration": 1,
+  "promoted:calibration": 1,
+  "candidate": 4,
+  "rejected": 4,
+  "done": 1
+ },
+ "fit_final_values": {
+  "screen.confidence_threshold": 0.8
+ },
+ "front": [
+  {
+   "values": {
+    "screen.confidence_threshold": 0.8
+   },
+   "n": 30,
+   "mean": 0.8047,
+   "per_stratum": {
+    "basic": 0.8864,
+    "completeness": 1.0,
+    "conflicting_info": 1.0,
+    "constrained": 0.9583,
+    "high_level": 0.0,
+    "info_not_found": 1.0,
+    "intra_document_reasoning": 1.0,
+    "miscellaneous": 1.0,
+    "project_related": 0.4615,
+    "semantic": 0.6937
+   },
+   "cost_microusd_mean": 5876.6,
+   "latency_p50_ms": 32,
+   "latency_p95_ms": 43,
+   "grounding_vetoes": 0,
+   "errors": 0,
+   "model_latency_ms": {
+    "p50": 4254,
+    "p95": 7244
+   },
+   "replay_mean": 0.7713,
+   "delta_vs_teacher": 0.0
+  },
+  {
+   "values": {
+    "screen.confidence_threshold": 0.8,
+    "plan.config": {
+     "backend": "gateways_ai",
+     "model": "gpt-6-luna",
+     "host": null,
+     "api": "responses",
+     "reasoning_effort": "low",
+     "temperature": null,
+     "max_output_tokens": null,
+     "timeout_s": 120.0
+    },
+    "plan.examples": [
+     {
+      "sample_id": "qst_0462",
+      "input": {
+       "question": "What caused the courtyard entrance badge kiosk to intermittently show card read errors and freeze for a few minutes after a recent vendor update?"
+      },
+      "output": {
+       "lexical": "courtyard entrance badge kiosk card read errors freeze vendor update",
+       "conceptual": "access control reader intermittent failure kiosk hangs firmware software upgrade vendor incident root cause",
+       "sql": "SELECT id_datasource, title, tool, item_kind, status, updated_at, policy_authority_status, decision_status, is_retracted_or_superseded FROM enterpriserag_operations WHERE title ILIKE '%courtyard%' OR title ILIKE '%badge kiosk%' OR title ILIKE '%card read%' ORDER BY updated_at DESC LIMIT 25"
+      },
+      "tags": [
+       "enterpriserag",
+       "train"
+      ]
+     },
+     {
+      "sample_id": "qst_0162",
+      "input": {
+       "question": "What caused the brief period where a few tenants were not being throttled correctly after a shard reassignment happened at the same time as a runtime policy reload?"
+      },
+      "output": {
+       "lexical": "tenant throttling shard reassignment runtime policy reload brief period",
+       "conceptual": "rate limiting enforcement gap tenant migration concurrent configuration refresh race condition incident root cause",
+       "sql": "SELECT id_datasource, title, tool, item_kind, status, updated_at, policy_authority_status, decision_status, is_retracted_or_superseded FROM enterpriserag_operations WHERE title ILIKE '%shard reassignment%' OR title ILIKE '%policy reload%' OR title ILIKE '%tenant throttling%' ORDER BY updated_at DESC LIMIT 25"
+      },
+      "tags": [
+       "enterpriserag",
+       "train"
+      ]
+     },
+     {
+      "sample_id": "qst_0244",
+      "input": {
+       "question": "After our single sign on provider URL changed, access approvals look successful in the internal approval UI but engineers still get a forbidden error when trying to open privileged operational tools; what caused the approval to not actually translate into permissions?"
+      },
+      "output": {
+       "lexical": "single sign on provider URL change approval UI successful forbidden privileged operational tools permissions",
+       "conceptual": "SSO identity provider issuer URL migration access grant authorization mismatch approval provisioning RBAC privileged tooling incident root cause",
+       "sql": "SELECT id_datasource, title, tool, item_kind, status, updated_at, policy_authority_status, decision_status, is_retracted_or_superseded FROM enterpriserag_operations WHERE title ILIKE '%SSO%' OR title ILIKE '%single sign on%' OR title ILIKE '%identity provider%' OR title ILIKE '%privileged access%' ORDER BY updated_at DESC LIMIT 25"
+      },
+      "tags": [
+       "enterpriserag",
+       "train"
+      ]
+     }
+    ]
+   },
+   "n": 30,
+   "mean": 0.7335,
+   "per_stratum": {
+    "basic": 0.8182,
+    "completeness": 1.0,
+    "conflicting_info": 1.0,
+    "constrained": 1.0,
+    "high_level": 0.5,
+    "info_not_found": 1.0,
+    "intra_document_reasoning": 1.0,
+    "miscellaneous": 0.0,
+    "project_related": 0.2692,
+    "semantic": 0.6208
+   },
+   "cost_microusd_mean": 4970.7,
+   "latency_p50_ms": 64462,
+   "latency_p95_ms": 86050,
+   "grounding_vetoes": 0,
+   "errors": 0,
+   "model_latency_ms": {
+    "p50": 5754,
+    "p95": 8345
+   },
+   "replay_mean": 0.7002,
+   "delta_vs_teacher": -0.0712
+  },
+  {
+   "values": {
+    "screen.confidence_threshold": 0.8,
+    "answer.loop.body.writer.config": {
+     "backend": "gateways_ai",
+     "model": "gpt-6-luna",
+     "host": null,
+     "api": "responses",
+     "reasoning_effort": "low",
+     "temperature": null,
+     "max_output_tokens": null,
+     "timeout_s": 120.0
+    },
+    "answer.loop.body.writer.examples": [
+     {
+      "sample_id": "qst_0462",
+      "input": {
+       "draft": null,
+       "audit": null,
+       "question": "What caused the courtyard entrance badge kiosk to intermittently show card read errors and freeze for a few minutes after a recent vendor update?",
+       "documents": [
+        {
+         "source": "Badge access kiosk intermittently blocks employees at courtyard entrance | jira issue | status: In Progress | updated: 2025-03-09",
+         "passages": [
+          {
+           "alias": "C42",
+           "text": "Issue summary: Since 2025-03-03 courtyard badge kiosk intermittently shows 'Card read error' or 'Access denied' and becomes unresponsive for ~2-3 minutes before auto-recovering. Impact: employees are temporarily blocked from the courtyard entrance, front-desk is issuing manual overrides and escorts, causing arrival delays and operational overhead. Steps to reproduce: 1) Approach courtyard kiosk with a valid Redwood employee badge 2) Tap badge to reader 3) Observe: occasionally the kiosk returns 'Card read error' or the green light does not appear; kiosk touchscreen becomes unresponsive for a short period. Frequency: roughly 1-3 occurrences per day across multiple staff; higher rate during morning peak. Observed after vendor firmware update v1.4.2 deployed 2025-03-02. Hypothesis: NFC firmware change interacts poorly with certain badge batches; possible retry logic regression. Temporary workaround: front-desk manual override and using adjacent side door. Logs & evidence: attached log stub access_kiosk_logs_20250305.txt (see attachments list). Requested next steps: vendor firmware rollback or debug build, collect more logs (full syslog and NFC trace), schedule vendor onsite if root cause not found within 48 hours."
+          },
+          {
+           "alias": "C48",
+           "text": "2025-03-07 Alex Chen: Assigned to me. Reproduced issue once in lab with dev badge. Vendor firmware v1.4.2 seems suspect; requesting vendor debug firmware and NFC trace logs."
+          }
+         ]
+        }
+       ]
+      },
+      "output": {
+       "answer": "The suspected cause was that an NFC firmware change in vendor firmware `v1.4.2`, deployed on 2025-03-02, interacted poorly with certain badge batches, potentially due to a retry logic regression. The errors and roughly 2\u20133-minute freezes began on 2025-03-03 [C42]. Alex Chen reproduced the issue once in the lab and requested vendor debug firmware and NFC trace logs [C48]."
+      },
+      "tags": [
+       "enterpriserag",
+       "train"
+      ]
+     },
+     {
+      "sample_id": "qst_0244",
+      "input": {
+       "draft": null,
+       "audit": null,
+       "question": "After our single sign on provider URL changed, access approvals look successful in the internal approval UI but engineers still get a forbidden error when trying to open privileged operational tools; what caused the approval to not actually translate into permissions?",
+       "documents": [
+        {
+         "source": "Access approved but console permissions not provisioned after Okta issuer domain swap | jira issue | status: In Progress | updated: 2026-03-12",
+         "passages": [
+          {
+           "alias": "C26",
+           "text": "In the reported logs, identity-proxy records an issuer mismatch because the token issuer is https://okta-old.redwood/oauth2/default while the expected issuer is https://okta-new.redwood/oauth2/default; console-service records no matching RBAC grants for principal user:12345 with issuer https://okta-old.redwood."
+          },
+          {
+           "alias": "C38",
+           "text": "Users report that Access Request approvals show as \u201cGranted\u201d in the Support Console, but the target internal service (runbook/console) still returns 403 after the recent Okta issuer domain swap from okta-old.redwood to okta-new.redwood. In the reported reproduction, a runbook-elevation Access Request is submitted through the existing Support Console flow, an approver approves it and the UI shows \u201cGranted,\u201d but opening the runbook returns 403 with \u201cmissing RBAC grant\u201d; the reproduction then inspects authentication logs on identity-proxy and console-service."
+          },
+          {
+           "alias": "C41",
+           "text": "Audit logs showed that Access Request approval events authored at 2026-03-09 23:xx still had their 'iss' set to https://okta-old.redwood, while approvals created after 2026-03-10 02:00 had the new issuer."
+          },
+          {
+           "alias": "C45",
+           "text": "Support Console's approval token generator signs a short-lived JWT with an 'iss' claim set to the Okta issuer configured at time of generation. Some queued approvals were created before migration and delivered post-migration."
+          },
+          {
+           "alias": "C46",
+           "text": "The issue started after the Okta issuer-domain migration rolled earlier that week; some tokens and approval links still carry the old issuer in their assertion or redirect flow."
+          }
+         ]
+        }
+       ]
+      },
+      "output": {
+       "answer": "After the Okta issuer-domain swap from `okta-old.redwood` to `okta-new.redwood`, some approvals queued before the migration were delivered afterward with tokens or links still carrying the old issuer. The Support Console approval token generator sets the JWT `iss` claim to the Okta issuer configured when the token is generated [C45][C46].\n\nThe UI therefore showed the request as `Granted`, but the target service returned `403` with `missing RBAC grant` [C38]. In the reported logs, `identity-proxy` saw the old token issuer where it expected the new issuer, and `console-service` found no matching RBAC grants for principal `user:12345` with the old issuer [C26]. Audit logs showed approvals authored at `2026-03-09 23:xx` still had the old `iss`; approvals created after `2026-03-10 02:00` had the new issuer [C41]."
+      },
+      "tags": [
+       "enterpriserag",
+       "train"
+      ]
+     },
+     {
+      "sample_id": "qst_0162",
+      "input": {
+       "draft": null,
+       "audit": null,
+       "question": "What caused the brief period where a few tenants were not being throttled correctly after a shard reassignment happened at the same time as a runtime policy reload?",
+       "documents": [
+        {
+         "source": "Conditional multitenant rate limiter priority skew causing transient under-enforcement | linear issue | status: In Progress | updated: 2026-03-14",
+         "passages": [
+          {
+           "alias": "C32",
+           "text": "A race between sticky-shard mapping update and policy hot-reload causes fast-path cache entries (priority and credit pointers) to be re-keyed incorrectly. Per-key overrides store a pointer to a tenant-scoped credit bucket; during reassignment we are dereferencing a stale pointer and applying credits to the wrong tenant's bucket. Enforcement uses the fast-path decision if cache present, so the wrong credits cause an allow where a deny should occur."
+          },
+          {
+           "alias": "C1",
+           "text": "Intermittent combinations of per-key priority overrides with per-organization and per-route policies can result in transient under-enforcement, with requests allowed when they should be throttled. The issue was observed as short windows of elevated usage for a small set of tenants after shard reassignment and policy hot-reload. A separate causal account says that during fast-path credit application, the sticky-shard pointer is validated by shard id but not tenant id; policy hot-reload can mutate route/priority indices while shard transfer copies pointers, and together these actions can produce a transient pointer to an unrelated tenant's bucket, which the enforcement fast path accepts without full tenant-level validation. This account does not state that the transient pointer occurs in every instance."
+          },
+          {
+           "alias": "C46",
+           "text": "In a staging replay using the shard-reassign harness, the issue did not occur without a policy reload; when a timed policy reload coincided with reassignment, the over-allow was reproduced consistently. Enabling stronger pointer validation as a temporary patch eliminated the over-allows in the harness."
+          }
+         ]
+        }
+       ]
+      },
+      "output": {
+       "answer": "A race between sticky-shard mapping updates and policy hot-reload incorrectly re-keyed fast-path priority and credit-pointer cache entries. Per-key priority overrides pointed to tenant-scoped credit buckets; during reassignment, a stale pointer was dereferenced and credits were applied to the wrong tenant\u2019s bucket. With a cache entry present, enforcement accepted the fast-path decision, allowing requests that should have been throttled [C32].\n\nThe issue involved per-key priority overrides combined with per-organization and per-route policies. One causal account says the sticky-shard pointer was validated by shard ID but not tenant ID, while reloads could mutate route and priority indices as shard transfer copied pointers. This could produce a pointer to an unrelated tenant\u2019s bucket, which the fast path accepted without full tenant-level validation [C1].\n\nIn staging, reassignment without a policy reload did not reproduce the issue; a timed reload coinciding with reassignment reproduced the over-allow consistently. Stronger pointer validation eliminated it in the harness [C46]."
+      },
+      "tags": [
+       "enterpriserag",
+       "train"
+      ]
+     }
+    ]
+   },
+   "n": 30,
+   "mean": 0.7275,
+   "per_stratum": {
+    "basic": 0.7727,
+    "completeness": 1.0,
+    "conflicting_info": 1.0,
+    "constrained": 1.0,
+    "high_level": 1.0,
+    "info_not_found": 1.0,
+    "intra_document_reasoning": 0.8333,
+    "miscellaneous": 0.0,
+    "project_related": 0.3462,
+    "semantic": 0.6208
+   },
+   "cost_microusd_mean": 1565.9,
+   "latency_p50_ms": 2322,
+   "latency_p95_ms": 4136,
+   "grounding_vetoes": 0,
+   "errors": 0,
+   "model_latency_ms": {
+    "p50": 4600,
+    "p95": 6224
+   },
+   "replay_mean": 0.6942,
+   "delta_vs_teacher": -0.0771
+  }
+ ],
+ "chosen": {
+  "values": {
+   "screen.confidence_threshold": 0.8
+  },
+  "n": 30,
+  "mean": 0.7713,
+  "per_stratum": {
+   "basic": 0.7955,
+   "completeness": 1.0,
+   "conflicting_info": 1.0,
+   "constrained": 0.9583,
+   "high_level": 0.0,
+   "info_not_found": 1.0,
+   "intra_document_reasoning": 1.0,
+   "miscellaneous": 1.0,
+   "project_related": 0.4615,
+   "semantic": 0.6937
+  },
+  "cost_microusd_mean": 5956.4,
+  "latency_p50_ms": 111,
+  "latency_p95_ms": 149,
+  "grounding_vetoes": 0,
+  "errors": 1,
+  "model_latency_ms": {
+   "p50": 4254,
+   "p95": 7244
+  },
+  "delta_vs_teacher": -0.0333
+ },
+ "chosen_rule": "fit",
+ "chosen_vs_teacher_val": {
+  "mean_delta": -0.03333333333333333,
+  "ci_low": -0.1,
+  "ci_high": 0.0,
+  "p_ge_zero": 0.17575,
+  "n": 30,
+  "verdict": "Yellow"
+ },
+ "chosen_spec_digest": "72019b88991d1dc710dd31629c4718aa6d18c0c6efed3b4063025a6adfe00b7d",
+ "fit_spent_microusd_incl_replayed": 895436,
+ "live_spend": {
+  "microusd": 1071735,
+  "new_effects": {
+   "llm": 384,
+   "knowledge_query": 751,
+   "decision": 160
+  },
+  "search_lexical_fallbacks": 1
+ },
+ "fit_judge_cost_microusd": 30342,
+ "leak_check": {
+  "plan.task": [],
+  "plan.rules": [
+   "gold number '25'",
+   "text longer than 280"
+  ],
+  "plan.examples": [
+   "example from non-train sample None",
+   "example from non-train sample None"
+  ],
+  "screen.axes": [],
+  "answer.loop.body.writer.task": [],
+  "answer.loop.body.writer.rules": [
+   "text longer than 280"
+  ],
+  "answer.loop.body.writer.examples": [
+   "example from non-train sample None"
+  ]
+ },
+ "events": [
+  {
+   "type": "candidate",
+   "stage": "calibration",
+   "values": {
+    "screen.confidence_threshold": 0.8
+   },
+   "mean": 0.8046581196581196,
+   "delta": 0.0
+  },
+  {
+   "type": "promoted",
+   "stage": "calibration",
+   "values": {
+    "screen.confidence_threshold": 0.8
+   }
+  },
+  {
+   "type": "candidate",
+   "path": "answer.loop.body.writer.config",
+   "mean": 0.7275213675213675,
+   "delta": -0.07713675213675213,
+   "cost_cut": 0.7335379100278504
+  },
+  {
+   "type": "rejected",
+   "path": "answer.loop.body.writer.config",
+   "delta": -0.07713675213675213,
+   "cost_cut": 0.7335379100278504,
+   "vetoed": false
+  },
+  {
+   "type": "candidate",
+   "path": "answer.loop.body.writer.config",
+   "mean": 0.7302991452991453,
+   "delta": -0.07435897435897436,
+   "cost_cut": -0.004078298799199187
+  },
+  {
+   "type": "rejected",
+   "path": "answer.loop.body.writer.config",
+   "delta": -0.07435897435897436,
+   "cost_cut": -0.004078298799199187,
+   "vetoed": false
+  },
+  {
+   "type": "candidate",
+   "path": "plan.config",
+   "mean": 0.7335042735042735,
+   "delta": -0.07115384615384615,
+   "cost_cut": 0.15415288799142357
+  },
+  {
+   "type": "rejected",
+   "path": "plan.config",
+   "delta": -0.07115384615384615,
+   "cost_cut": 0.15415288799142357,
+   "vetoed": false
+  },
+  {
+   "type": "candidate",
+   "path": "plan.config",
+   "mean": 0.6753846153846154,
+   "delta": -0.12927350427350429,
+   "cost_cut": -0.0014690951168185862
+  },
+  {
+   "type": "rejected",
+   "path": "plan.config",
+   "delta": -0.12927350427350429,
+   "cost_cut": -0.0014690951168185862,
+   "vetoed": false
+  },
+  {
+   "type": "done",
+   "val_history": [
+    0.8046581196581196,
+    0.8046581196581196,
+    0.7275213675213675,
+    0.7302991452991453,
+    0.7335042735042735,
+    0.6753846153846154
+   ],
+   "spent_microusd": 895436,
+   "diffs": [
+    "screen.confidence_threshold"
+   ]
+  }
+ ]
+}

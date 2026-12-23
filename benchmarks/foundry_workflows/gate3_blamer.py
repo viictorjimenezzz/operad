@@ -5,6 +5,7 @@
     ... run --suites t2-ragbench    # plant every case, run it, blame each failing trace -> w3_gate3_cases.<suite>.json
     ... repair --suites t2-ragbench # wf.repair() on the actionable cases picked by `repair_pick` -> w3_gate3_repair.<suite>.json
     ... report                      # merged cases / repair + metrics -> w3_gate3_{cases,repair,report}.json
+    --tag after_fix   # run / repair / report: re-measure the originally failing cases into w3_gate3_<name>.after_fix.json
 
 Only `train` samples are used, and only this script's cassette copies `cassettes/w3_gate3.<suite>.jsonl` (copied
 from `cassettes/<suite>.jsonl`; everything recorded once replays at $0). Ground truth per case:
@@ -72,6 +73,15 @@ STYLE = {  # purely stylistic complaints for `no_fault` cases (the answers are c
     "t2-ragbench": "User: correct, but I would prefer the figure written out in words with a friendlier tone.",
     "enterpriserag": "User: right content, but please format it as a bulleted list with a bold headline next time.",
 }
+
+
+TAG = ""  # `--tag`: suffix of the cases / repair / report files a phase writes (and the report reads)
+
+
+def res(name: str, tag: str | None = None) -> str:
+    """`w3_gate3_cases` -> `w3_gate3_cases<.tag>.json`."""
+    tag = TAG if tag is None else tag
+    return f"{name}{'.' + tag if tag else ''}.json"
 
 
 def cassette_path(suite: str) -> Path:
@@ -433,14 +443,16 @@ async def _one(case: dict, wf: Any, base: dict, s: Sample, crit: Any, blamer: Bl
 async def run(a: argparse.Namespace) -> None:
     blamer = Blamer(llm=BlamerAgent(config=HELPER), pass_threshold=PASS)
     for suite in a.suites:
-        name = f"w3_gate3_cases.{suite}.json"
+        name = res(f"w3_gate3_cases.{suite}")
         done = _read(name, {})
+        first = _read(res(f"w3_gate3_cases.{suite}", ""), {})  # a tagged re-measure keeps the original failing cases
         samples, canary = plan(suite)
         print(suite, "case samples", samples, "canary", canary, flush=True)
         wf, train = await seed_wf(suite), {s.id: s for s in datasets.load(suite, "train")}
         base, start = snapshot(wf), _lines(cassette_path(suite))
         todo = [c for c in catalog(suite, samples) if a.force or c["id"] not in done]
         todo = [c for c in todo if not a.only or any(k in c["id"] for k in a.only)]
+        todo = [c for c in todo if not TAG or first.get(c["id"], {}).get("failing")]
         async with harness.criterion(suite, MODULES[suite].to_record) as crit:
             with cassette_context(cassette_path(suite), "record_missing"):
                 for c in todo:
@@ -474,17 +486,17 @@ def repair_pick(cases: list[dict[str, Any]], n: int = REPAIR_N) -> list[str]:
     return out
 
 
-def _all_cases() -> dict[str, dict[str, Any]]:
-    return {k: v for s in SUITES for k, v in _read(f"w3_gate3_cases.{s}.json", {}).items()}
+def _all_cases(tag: str | None = None) -> dict[str, dict[str, Any]]:
+    return {k: v for s in SUITES for k, v in _read(res(f"w3_gate3_cases.{s}", tag), {}).items()}
 
 
 async def do_repair(a: argparse.Namespace) -> None:
-    cases = _all_cases()
+    cases = _all_cases("")  # a tagged re-run repairs the same cases as the original
     pick = set(a.ids or repair_pick(list(cases.values())))
     blamer = Blamer(llm=BlamerAgent(config=HELPER), pass_threshold=PASS)
     rewriter = RewriteAgent(config=HELPER)
     for suite in a.suites:
-        name = f"w3_gate3_repair.{suite}.json"
+        name = res(f"w3_gate3_repair.{suite}")
         done = _read(name, {})
         _, canary_ids = plan(suite)
         train = datasets.load(suite, "train")
@@ -586,7 +598,7 @@ def _heuristic(c: dict[str, Any]) -> dict[str, Any]:
 
 def report(a: argparse.Namespace) -> None:
     cases = _all_cases()
-    _write("w3_gate3_cases.json", cases)
+    _write(res("w3_gate3_cases"), cases)
     allc = list(cases.values())
     ran = [c for c in allc if "crash" not in c]
     blamed = [c for c in ran if c.get("failing")]
@@ -594,8 +606,8 @@ def report(a: argparse.Namespace) -> None:
                "target": (c["verdict"]["target_paths"] or [None])[0], "tag": c["verdict"]["failure_tag"],
                "evidence_lacks_gold": c["evidence_lacks_gold"], "why": c["verdict"]["rationale"][:240]}
               for c in blamed if (c["truth"] == "node" and not c["top1"]) or (c["truth"] != "node" and c["pred"] != c["truth"])]
-    rp = {k: v for s in SUITES for k, v in _read(f"w3_gate3_repair.{s}.json", {}).items()}
-    _write("w3_gate3_repair.json", rp)
+    rp = {k: v for s in SUITES for k, v in _read(res(f"w3_gate3_repair.{s}"), {}).items()}
+    _write(res("w3_gate3_repair"), rp)
     rp_ok = [r for r in rp.values() if "crash" not in r]
     # live spend = every LLM/decision effect recorded into the copies since `cp` (seed, runs, repairs) + logged
     # enterpriserag judge calls; budget-capped control_flow runs are unrecorded (live, <= their cap each)
@@ -632,7 +644,7 @@ def report(a: argparse.Namespace) -> None:
         },
         "spend_microusd": spend,
     }  # fmt: skip
-    _write("w3_gate3_report.json", out)
+    _write(res("w3_gate3_report"), out)
     print(json.dumps({k: v for k, v in out.items() if k != "misses"}, indent=1))
     for m in misses:
         print(json.dumps(m))
@@ -652,6 +664,8 @@ if __name__ == "__main__":
     ap.add_argument("--force", action="store_true")
     ap.add_argument("--only", nargs="*", default=[])
     ap.add_argument("--ids", nargs="*", default=[])
+    ap.add_argument("--tag", default="")
     args = ap.parse_args()
+    TAG = args.tag
     SLOTS.limits["knowledge"] = 2
     asyncio.run(PHASES[args.phase](args))

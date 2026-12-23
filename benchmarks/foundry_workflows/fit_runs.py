@@ -248,7 +248,7 @@ async def quality(suite: str, a: argparse.Namespace) -> None:
     best_sc = next(c.scorecard for c in rep.pareto_front if c.assignment == best)
     check, _ = await split_run(wf, suite, "val", "fit_quality_best", baseline=seed_sc, concurrency=8)
     a_scores = harness.baseline_a_scores(suite)
-    n_rest = len(val) - min(8, len(val))
+    n_rest = len(val) - min(len(val), max(8, len({s.stratum for s in val})))  # fit's canary size
     _write(f"fit_quality.{suite}.json", {
         "suite": suite, "mode": "quality", "steps": a.steps, "minibatch": 8, "max_cost_microusd": a.budget,
         "helper_config": HELPER, "trainable": [p for p, q in wf.named_parameters() if q.requires_grad],
@@ -259,9 +259,10 @@ async def quality(suite: str, a: argparse.Namespace) -> None:
         "canary_rejections": sum(e["type"] == "rejected" and e.get("stage") == "canary" for e in events),
         "canary_val_rest_samples_skipped": n_rest * sum(e["type"] == "rejected" and e.get("stage") == "canary" for e in events),
         "diffs": [{"path": d.path, "old": d.old, "new": d.new} for d in rep.diffs], "final_values": best,
-        "bootstrapped_examples_count": rep.bootstrapped_examples_count, "data_gaps": rep.data_gaps,
+        "bootstrapped_examples_count": rep.bootstrapped_examples_count, "data_gaps": rep.data_gaps, "val_verdict": rep.val_verdict,
         "fit_spent_microusd_incl_replayed": rep.spent_microusd, "live_spend": live_spend(suite, start),
-        "fit_judge_cost_microusd": fit_judge, "leak_check": leak_check(wf, train), "spec_digest": wf._digest(),
+        "fit_judge_cost_microusd": fit_judge, "leak_check": (lc := leak_check(wf, train)), "spec_digest": wf._digest(),
+        "leak_check_edited": {d.path: lc[d.path] for d in rep.diffs if d.path in lc},
         "archive": [{"paths": sorted(c.assignment), **card(c.scorecard)} for c in rep.pareto_front], "events": events,
     })  # fmt: skip
 
@@ -287,6 +288,9 @@ async def pareto(suite: str, a: argparse.Namespace) -> None:
     await prep(suite)
     t_sc, t_side = await split_run(await teacher(suite), suite, "val", "pareto_teacher", concurrency=8)
     wf, events = (await teacher(suite)).mark_trainable(*PARETO_TRAINABLE), []
+    for _, q in wf.named_parameters():  # s1-decision configs have no lower tier; their effort knob is a no-op
+        if q.kind == "config" and resolve_model(q.read().model) == "s1-decision":
+            q.requires_grad = False
     blamer = Blamer(llm=BlamerAgent(config=HELPER)) if a.pareto_blamer == "llm" else Blamer()  # heuristic: $0 blame counts
     async with harness.criterion(suite, _module(suite).to_record) as crit:
         rep = await fit(wf, train, val, crit, mode="pareto", steps=a.steps, blamer=blamer, seed=0, max_cost_microusd=a.budget,
@@ -358,7 +362,7 @@ async def replay(suite: str, a: argparse.Namespace) -> None:
     o_sum, r_sum = _read(f"{a.name}.{suite}.holdout.json"), _read(f"{tag}.{suite}.holdout.json")
     o_sc, r_sc = strip(orig["scorecard"]), strip(side["scorecard"])
     o_tr, r_tr = orig["traces"], side["traces"]
-    _write(f"replay_parity.h{HASHSEED}.{suite}.json", {
+    _write(f"replay_parity.{a.name}.h{HASHSEED}.{suite}.json", {
         "suite": suite, "name": a.name, "excluded_fields": sorted(VOLATILE), "pythonhashseed": HASHSEED,
         "recorded_pythonhashseed": orig.get("pythonhashseed"),
         "summary_identical": json.dumps(strip(o_sum), sort_keys=True) == json.dumps(strip(r_sum), sort_keys=True),
@@ -372,7 +376,7 @@ async def replay(suite: str, a: argparse.Namespace) -> None:
                             if "CassetteMiss" in o["gradient"]["message"]},
         "replay_live_spend": side["live_spend"],
     })  # fmt: skip
-    print((RESULTS / f"{PREFIX}replay_parity.h{HASHSEED}.{suite}.json").read_text())
+    print((RESULTS / f"{PREFIX}replay_parity.{a.name}.h{HASHSEED}.{suite}.json").read_text())
 
 
 PHASES = {"quality": quality, "holdout-quality": holdout_quality, "pareto": pareto, "holdout-pareto": holdout_pareto,

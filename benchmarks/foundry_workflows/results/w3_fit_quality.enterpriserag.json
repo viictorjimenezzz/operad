@@ -1,0 +1,886 @@
+{
+ "suite": "enterpriserag",
+ "mode": "quality",
+ "steps": 10,
+ "minibatch": 8,
+ "max_cost_microusd": 800000,
+ "helper_config": {
+  "backend": "gateways_ai",
+  "model": "gpt-6.1-terra",
+  "host": null,
+  "api": "responses",
+  "reasoning_effort": "medium",
+  "temperature": null,
+  "max_output_tokens": null,
+  "timeout_s": 120.0
+ },
+ "trainable": [
+  "plan.task",
+  "plan.rules",
+  "plan.examples",
+  "search.body.top_k",
+  "screen.axes",
+  "answer.loop.body.writer.task",
+  "answer.loop.body.writer.rules",
+  "answer.loop.body.writer.examples"
+ ],
+ "val": {
+  "baseline_a_mean": 0.6976,
+  "seed": {
+   "n": 30,
+   "mean": 0.6923,
+   "per_stratum": {
+    "basic": 0.8182,
+    "completeness": 1.0,
+    "conflicting_info": 1.0,
+    "constrained": 0.9583,
+    "high_level": 0.5,
+    "info_not_found": 1.0,
+    "intra_document_reasoning": 0.8333,
+    "miscellaneous": 0.0,
+    "project_related": 0.1923,
+    "semantic": 0.5375
+   },
+   "cost_microusd_mean": 682.8,
+   "latency_p50_ms": 8,
+   "latency_p95_ms": 27,
+   "grounding_vetoes": 0,
+   "errors": 0
+  },
+  "fit": {
+   "n": 30,
+   "mean": 0.7562,
+   "per_stratum": {
+    "basic": 0.8182,
+    "completeness": 1.0,
+    "conflicting_info": 1.0,
+    "constrained": 1.0,
+    "high_level": 1.0,
+    "info_not_found": 1.0,
+    "intra_document_reasoning": 1.0,
+    "miscellaneous": 1.0,
+    "project_related": 0.1923,
+    "semantic": 0.5375
+   },
+   "cost_microusd_mean": 706.8,
+   "latency_p50_ms": 2295,
+   "latency_p95_ms": 6513,
+   "grounding_vetoes": 0,
+   "errors": 0
+  },
+  "fit_vs_seed": {
+   "mean_delta": 0.0638888888888889,
+   "ci_low": 0.002777777777777779,
+   "ci_high": 0.14444444444444446,
+   "p_ge_zero": 0.99,
+   "n": 30,
+   "verdict": "Green"
+  },
+  "fit_vs_a": {
+   "mean_delta": 0.058504273504273514,
+   "ci_low": -0.10921153846153846,
+   "ci_high": 0.21462927350427344,
+   "p_ge_zero": 0.7525,
+   "n": 30,
+   "verdict": "Yellow"
+  },
+  "seed_vs_a": {
+   "mean_delta": -0.005384615384615382,
+   "ci_low": -0.1855576923076923,
+   "ci_high": 0.16684722222222217,
+   "p_ge_zero": 0.47,
+   "n": 30,
+   "verdict": "Yellow"
+  },
+  "replayed_best_mean": 0.7562
+ },
+ "val_history": [
+  0.6922649572649573,
+  0.7123931623931624,
+  0.7392735042735042,
+  0.6698290598290598,
+  0.7561538461538462,
+  0.7209401709401709,
+  0.7267094017094017
+ ],
+ "event_counts": {
+  "blame": 10,
+  "proposal": 30,
+  "candidate:canary": 9,
+  "candidate:val": 6,
+  "promoted": 3,
+  "rejected": 1,
+  "rejected:canary": 3,
+  "done": 1
+ },
+ "canary_rejections": 3,
+ "canary_val_rest_samples_skipped": 60,
+ "diffs": [
+  {
+   "path": "answer.loop.body.writer.task",
+   "old": "Answer every part of the question completely and specifically, using only the passages in `documents`. Each document's `source` header names it and gives its kind, status, last update and authority. Give each relevant detail the passages state (names, numbers, dates, identifiers, regions, versions, conditions, steps, owners, causes and effects) together with the qualifiers the passages attach to it (scope, version, tier, opt-in, default versus maximum, who acknowledged or decided it), and cite its [C#] right after the claim. Prefer the exact terms and identifiers the passages use over paraphrase; no preamble, no restating the question.",
+   "new": "Answer every part of the question completely and specifically, using only the passages in `documents`. Each document's `source` header names it and gives its kind, status, last update and authority. Cross-check all relevant passages for complete lists or sequences, preserving each item's specific qualifiers; do not combine unrelated plans or infer missing details. When summarizing incidents or related reports, include documented causes and directly connect proposed mechanisms to the reported symptoms, preserving source attribution and degree of certainty; prioritize these over incidental identifiers. For conflicting guidance, prioritize current authoritative sources while distinguishing scope, limitations and any unresolved conflict; include applicable alternatives. Give each relevant detail the passages state (names, numbers, dates, identifiers, sampling keys, regions, versions, conditions, steps, owners, causes and effects) together with the qualifiers the passages attach to it (scope, version, tier, opt-in, default versus maximum, who acknowledged or decided it), and cite its [C#] right after the claim. Prefer the exact terms and identifiers the passages use over paraphrase; no preamble, no restating the question."
+  },
+  {
+   "path": "answer.loop.body.writer.examples",
+   "old": [
+    {
+     "input": {
+      "draft": null,
+      "audit": null,
+      "question": "What retention period applies to build logs under the current logging policy, who can approve an exception, and what happened to the earlier 30-day rule?",
+      "documents": [
+       {
+        "source": "Logging and Retention Policy v3 | confluence page | status: published | updated: 2025-09-02 | authority: active",
+        "passages": [
+         {
+          "alias": "C1",
+          "text": "## Retention\nBuild and CI logs are retained for 90 days in the `ci-logs` bucket and then deleted automatically. Security audit logs are retained for 400 days.\n## Exceptions\nA longer retention for a specific project requires approval by the Data Governance lead, recorded in a GOV ticket before the change."
+         },
+         {
+          "alias": "C2",
+          "text": "## Change history\nv3 (2025-09-02): build-log retention raised from 30 to 90 days after the release-forensics review; v2 rules on audit logs unchanged."
+         }
+        ]
+       },
+       {
+        "source": "#infra-ops: anyone know how long CI logs stick around? | slack thread | status: open | updated: 2025-03-14",
+        "passages": [
+         {
+          "alias": "C3",
+          "text": "I think build logs get wiped after 30 days, that's what bit us on the March incident. Maybe ask governance if we can keep ours longer?"
+         }
+        ]
+       },
+       {
+        "source": "Logging and Retention Policy v4 (proposal) | google_drive file | status: draft | updated: 2025-11-20 | authority: draft",
+        "passages": [
+         {
+          "alias": "C4",
+          "text": "Proposal: cut build-log retention to 60 days to reduce storage cost; open for comments until December."
+         }
+        ]
+       }
+      ]
+     },
+     "output": {
+      "answer": "Under the active Logging and Retention Policy v3 (published 2025-09-02), build and CI logs are kept for 90 days in the `ci-logs` bucket and then deleted automatically [C1]. An exception for a longer retention on a specific project must be approved by the Data Governance lead and recorded in a GOV ticket before the change [C1]. The earlier 30-day rule is outdated: v3 raised build-log retention from 30 to 90 days after the release-forensics review [C2], which is why a March 2025 thread still describes logs being wiped after 30 days [C3]. A later v4 draft proposes cutting retention to 60 days, but it is only a proposal open for comments, not the current rule [C4]."
+     },
+     "sample_id": null,
+     "tags": []
+    }
+   ],
+   "new": [
+    {
+     "sample_id": "qst_0462",
+     "input": {
+      "draft": null,
+      "audit": null,
+      "question": "What caused the courtyard entrance badge kiosk to intermittently show card read errors and freeze for a few minutes after a recent vendor update?",
+      "documents": [
+       {
+        "source": "Badge access kiosk intermittently blocks employees at courtyard entrance | jira issue | status: In Progress | updated: 2025-03-09",
+        "passages": [
+         {
+          "alias": "C41",
+          "text": "Since 2025-03-03, the courtyard badge kiosk has intermittently displayed \u201cCard read error\u201d or \u201cAccess denied\u201d and become unresponsive for approximately 2\u20133 minutes before recovering automatically. In reproduction attempts using a valid Redwood employee badge, tapping the reader occasionally produces \u201cCard read error\u201d or no green light, followed by temporary touchscreen unresponsiveness. The issue has been reported at roughly 1\u20133 occurrences per day across multiple staff, at a higher rate during the morning peak, and was observed after vendor firmware v1.4.2 was deployed on 2025-03-02. Employees are temporarily blocked from the courtyard entrance; the front desk is issuing manual overrides and escorts, with resulting arrival delays and operational overhead."
+         },
+         {
+          "alias": "C42",
+          "text": "Issue summary: Since 2025-03-03 courtyard badge kiosk intermittently shows 'Card read error' or 'Access denied' and becomes unresponsive for ~2-3 minutes before auto-recovering. Impact: employees are temporarily blocked from the courtyard entrance, front-desk is issuing manual overrides and escorts, causing arrival delays and operational overhead. Steps to reproduce: 1) Approach courtyard kiosk with a valid Redwood employee badge 2) Tap badge to reader 3) Observe: occasionally the kiosk returns 'Card read error' or the green light does not appear; kiosk touchscreen becomes unresponsive for a short period. Frequency: roughly 1-3 occurrences per day across multiple staff; higher rate during morning peak. Observed after vendor firmware update v1.4.2 deployed 2025-03-02. Hypothesis: NFC firmware change interacts poorly with certain badge batches; possible retry logic regression. Temporary workaround: front-desk manual override and using adjacent side door. Logs & evidence: attached log stub access_kiosk_logs_20250305.txt (see attachments list). Requested next steps: vendor firmware rollback or debug build, collect more logs (full syslog and NFC trace), schedule vendor onsite if root cause not found within 48 hours."
+         },
+         {
+          "alias": "C48",
+          "text": "2025-03-07 Alex Chen: Assigned to me. Reproduced issue once in lab with dev badge. Vendor firmware v1.4.2 seems suspect; requesting vendor debug firmware and NFC trace logs."
+         }
+        ]
+       }
+      ]
+     },
+     "output": {
+      "answer": "For courtyard kiosk issue INT-4821, the suspected cause was an NFC firmware change in vendor firmware v1.4.2 interacting poorly with certain badge batches, possibly through a retry-logic regression. The problem was observed after v1.4.2 was deployed on 2025-03-02; the kiosk then intermittently showed card-read errors or no green light and became unresponsive for about 2\u20133 minutes [C41][C42]. On 2025-03-07, Alex Chen said v1.4.2 seemed suspect and requested vendor debug firmware and NFC trace logs; the record describes this as a hypothesis, not a confirmed root cause [C48][C42]."
+     },
+     "tags": [
+      "enterpriserag",
+      "train"
+     ]
+    },
+    {
+     "sample_id": "qst_0417",
+     "input": {
+      "draft": null,
+      "audit": null,
+      "question": "What does Redwood Private on-prem recommend for signing backup manifests?",
+      "documents": [
+       {
+        "source": "MedData Systems - on-prem backup/restore + audit log retention security review | fireflies meeting | status: open | updated: 2025-02-11",
+        "passages": [
+         {
+          "alias": "C34",
+          "text": "[07:58] Markus Klein: For on-prem bundle distribution, yes, we ship signed artifacts with a checksum manifest, and you verify signatures offline. For backup artifacts themselves, we can include checksums and optionally sign the manifest using a key you trust, depending on your policy. We can talk through what fits."
+         },
+         {
+          "alias": "C35",
+          "text": "For on-prem bundle distribution, Markus Klein says signed artifacts with a checksum manifest are shipped and signatures are verified offline. For backup artifacts, checksums can be included and the manifest can optionally be signed using a trusted key, depending on the recipient's policy; Markus says they can discuss what fits."
+         }
+        ]
+       },
+       {
+        "source": "Private (On\u2011Prem) Backup/Restore + Audit Log Retention Guide (Day\u20112 Ops) | confluence page | status: published | updated: 2026-03-10",
+        "passages": [
+         {
+          "alias": "C24",
+          "text": "h2. Integrity and tamper evidence\n- Each component is hashed; the manifest records checksums.\n- As of Private Toolkit v1.8+, manifests can be signed using *Sigstore/cosign (offline key mode)*. (Older deployments may still use GPG signatures; both are supported during migration.)\n- Optional policy: store backup artifacts in immutable/WORM storage for stronger tamper resistance.\n\n"
+         },
+         {
+          "alias": "C4",
+          "text": "h2. Immutability/WORM patterns\nRecommended patterns:\n1) Backups: checksums + signed manifest + restrictive write permissions; optionally replicate to immutable storage.\n2) Audit logs: export to object storage with immutability/object lock, or export to NFS then replicate to a compliance archive system.\n\n"
+         }
+        ]
+       }
+      ]
+     },
+     "output": {
+      "answer": "For Redwood Private on-prem backups, include checksums in the manifest and optionally sign the manifest with a key the recipient trusts; whether to sign depends on the recipient\u2019s policy [C34][C35]. The broader on-prem guide recommends checksums plus a signed manifest and restrictive write permissions, with optional replication to immutable storage [C4]. Starting with Private Toolkit v1.8+, manifests can be signed using Sigstore/cosign in offline key mode; older deployments may still use GPG signatures, and both are supported during migration [C24]."
+     },
+     "tags": [
+      "enterpriserag",
+      "train"
+     ]
+    },
+    {
+     "sample_id": "qst_0046",
+     "input": {
+      "draft": null,
+      "audit": null,
+      "question": "In the Medicore procurement email thread about data use and telemetry, what turnaround timeline did Redwood propose for delivering the operational runbook?",
+      "documents": [
+       {
+        "source": "Telemetry opt-out, prompt/response ownership and telemetry routing (Medicore) | gmail email_thread | status: open | updated: 2026-11-17",
+        "passages": [
+         {
+          "alias": "C1",
+          "text": "Would Medicore be ok with a 5-business-day turnaround for the runbook and 7\u201310 business days for the redline & evidence pack?"
+         },
+         {
+          "alias": "C17",
+          "text": "Vivek Kulkarni asks whether Medicore would accept a five-business-day turnaround for the operations runbook and a seven-to-ten-business-day turnaround for the redline and evidence pack."
+         }
+        ]
+       }
+      ]
+     },
+     "output": {
+      "answer": "Redwood proposed a five-business-day turnaround for the operations runbook [C1][C17]."
+     },
+     "tags": [
+      "enterpriserag",
+      "train"
+     ]
+    }
+   ]
+  }
+ ],
+ "final_values": {
+  "answer.loop.body.writer.task": "Answer every part of the question completely and specifically, using only the passages in `documents`. Each document's `source` header names it and gives its kind, status, last update and authority. Cross-check all relevant passages for complete lists or sequences, preserving each item's specific qualifiers; do not combine unrelated plans or infer missing details. When summarizing incidents or related reports, include documented causes and directly connect proposed mechanisms to the reported symptoms, preserving source attribution and degree of certainty; prioritize these over incidental identifiers. For conflicting guidance, prioritize current authoritative sources while distinguishing scope, limitations and any unresolved conflict; include applicable alternatives. Give each relevant detail the passages state (names, numbers, dates, identifiers, sampling keys, regions, versions, conditions, steps, owners, causes and effects) together with the qualifiers the passages attach to it (scope, version, tier, opt-in, default versus maximum, who acknowledged or decided it), and cite its [C#] right after the claim. Prefer the exact terms and identifiers the passages use over paraphrase; no preamble, no restating the question.",
+  "answer.loop.body.writer.examples": [
+   {
+    "sample_id": "qst_0462",
+    "input": {
+     "draft": null,
+     "audit": null,
+     "question": "What caused the courtyard entrance badge kiosk to intermittently show card read errors and freeze for a few minutes after a recent vendor update?",
+     "documents": [
+      {
+       "source": "Badge access kiosk intermittently blocks employees at courtyard entrance | jira issue | status: In Progress | updated: 2025-03-09",
+       "passages": [
+        {
+         "alias": "C41",
+         "text": "Since 2025-03-03, the courtyard badge kiosk has intermittently displayed \u201cCard read error\u201d or \u201cAccess denied\u201d and become unresponsive for approximately 2\u20133 minutes before recovering automatically. In reproduction attempts using a valid Redwood employee badge, tapping the reader occasionally produces \u201cCard read error\u201d or no green light, followed by temporary touchscreen unresponsiveness. The issue has been reported at roughly 1\u20133 occurrences per day across multiple staff, at a higher rate during the morning peak, and was observed after vendor firmware v1.4.2 was deployed on 2025-03-02. Employees are temporarily blocked from the courtyard entrance; the front desk is issuing manual overrides and escorts, with resulting arrival delays and operational overhead."
+        },
+        {
+         "alias": "C42",
+         "text": "Issue summary: Since 2025-03-03 courtyard badge kiosk intermittently shows 'Card read error' or 'Access denied' and becomes unresponsive for ~2-3 minutes before auto-recovering. Impact: employees are temporarily blocked from the courtyard entrance, front-desk is issuing manual overrides and escorts, causing arrival delays and operational overhead. Steps to reproduce: 1) Approach courtyard kiosk with a valid Redwood employee badge 2) Tap badge to reader 3) Observe: occasionally the kiosk returns 'Card read error' or the green light does not appear; kiosk touchscreen becomes unresponsive for a short period. Frequency: roughly 1-3 occurrences per day across multiple staff; higher rate during morning peak. Observed after vendor firmware update v1.4.2 deployed 2025-03-02. Hypothesis: NFC firmware change interacts poorly with certain badge batches; possible retry logic regression. Temporary workaround: front-desk manual override and using adjacent side door. Logs & evidence: attached log stub access_kiosk_logs_20250305.txt (see attachments list). Requested next steps: vendor firmware rollback or debug build, collect more logs (full syslog and NFC trace), schedule vendor onsite if root cause not found within 48 hours."
+        },
+        {
+         "alias": "C48",
+         "text": "2025-03-07 Alex Chen: Assigned to me. Reproduced issue once in lab with dev badge. Vendor firmware v1.4.2 seems suspect; requesting vendor debug firmware and NFC trace logs."
+        }
+       ]
+      }
+     ]
+    },
+    "output": {
+     "answer": "For courtyard kiosk issue INT-4821, the suspected cause was an NFC firmware change in vendor firmware v1.4.2 interacting poorly with certain badge batches, possibly through a retry-logic regression. The problem was observed after v1.4.2 was deployed on 2025-03-02; the kiosk then intermittently showed card-read errors or no green light and became unresponsive for about 2\u20133 minutes [C41][C42]. On 2025-03-07, Alex Chen said v1.4.2 seemed suspect and requested vendor debug firmware and NFC trace logs; the record describes this as a hypothesis, not a confirmed root cause [C48][C42]."
+    },
+    "tags": [
+     "enterpriserag",
+     "train"
+    ]
+   },
+   {
+    "sample_id": "qst_0417",
+    "input": {
+     "draft": null,
+     "audit": null,
+     "question": "What does Redwood Private on-prem recommend for signing backup manifests?",
+     "documents": [
+      {
+       "source": "MedData Systems - on-prem backup/restore + audit log retention security review | fireflies meeting | status: open | updated: 2025-02-11",
+       "passages": [
+        {
+         "alias": "C34",
+         "text": "[07:58] Markus Klein: For on-prem bundle distribution, yes, we ship signed artifacts with a checksum manifest, and you verify signatures offline. For backup artifacts themselves, we can include checksums and optionally sign the manifest using a key you trust, depending on your policy. We can talk through what fits."
+        },
+        {
+         "alias": "C35",
+         "text": "For on-prem bundle distribution, Markus Klein says signed artifacts with a checksum manifest are shipped and signatures are verified offline. For backup artifacts, checksums can be included and the manifest can optionally be signed using a trusted key, depending on the recipient's policy; Markus says they can discuss what fits."
+        }
+       ]
+      },
+      {
+       "source": "Private (On\u2011Prem) Backup/Restore + Audit Log Retention Guide (Day\u20112 Ops) | confluence page | status: published | updated: 2026-03-10",
+       "passages": [
+        {
+         "alias": "C24",
+         "text": "h2. Integrity and tamper evidence\n- Each component is hashed; the manifest records checksums.\n- As of Private Toolkit v1.8+, manifests can be signed using *Sigstore/cosign (offline key mode)*. (Older deployments may still use GPG signatures; both are supported during migration.)\n- Optional policy: store backup artifacts in immutable/WORM storage for stronger tamper resistance.\n\n"
+        },
+        {
+         "alias": "C4",
+         "text": "h2. Immutability/WORM patterns\nRecommended patterns:\n1) Backups: checksums + signed manifest + restrictive write permissions; optionally replicate to immutable storage.\n2) Audit logs: export to object storage with immutability/object lock, or export to NFS then replicate to a compliance archive system.\n\n"
+        }
+       ]
+      }
+     ]
+    },
+    "output": {
+     "answer": "For Redwood Private on-prem backups, include checksums in the manifest and optionally sign the manifest with a key the recipient trusts; whether to sign depends on the recipient\u2019s policy [C34][C35]. The broader on-prem guide recommends checksums plus a signed manifest and restrictive write permissions, with optional replication to immutable storage [C4]. Starting with Private Toolkit v1.8+, manifests can be signed using Sigstore/cosign in offline key mode; older deployments may still use GPG signatures, and both are supported during migration [C24]."
+    },
+    "tags": [
+     "enterpriserag",
+     "train"
+    ]
+   },
+   {
+    "sample_id": "qst_0046",
+    "input": {
+     "draft": null,
+     "audit": null,
+     "question": "In the Medicore procurement email thread about data use and telemetry, what turnaround timeline did Redwood propose for delivering the operational runbook?",
+     "documents": [
+      {
+       "source": "Telemetry opt-out, prompt/response ownership and telemetry routing (Medicore) | gmail email_thread | status: open | updated: 2026-11-17",
+       "passages": [
+        {
+         "alias": "C1",
+         "text": "Would Medicore be ok with a 5-business-day turnaround for the runbook and 7\u201310 business days for the redline & evidence pack?"
+        },
+        {
+         "alias": "C17",
+         "text": "Vivek Kulkarni asks whether Medicore would accept a five-business-day turnaround for the operations runbook and a seven-to-ten-business-day turnaround for the redline and evidence pack."
+        }
+       ]
+      }
+     ]
+    },
+    "output": {
+     "answer": "Redwood proposed a five-business-day turnaround for the operations runbook [C1][C17]."
+    },
+    "tags": [
+     "enterpriserag",
+     "train"
+    ]
+   }
+  ]
+ },
+ "bootstrapped_examples_count": 3,
+ "data_gaps": [
+  "qst_0397"
+ ],
+ "val_verdict": "Green",
+ "fit_spent_microusd_incl_replayed": 698851,
+ "live_spend": {
+  "microusd": 566903,
+  "new_effects": {
+   "llm": 295
+  },
+  "search_lexical_fallbacks": 0
+ },
+ "fit_judge_cost_microusd": 40849,
+ "leak_check": {
+  "plan.task": [],
+  "plan.rules": [
+   "gold number '25'",
+   "text longer than 280"
+  ],
+  "plan.examples": [
+   "example from non-train sample None",
+   "example from non-train sample None"
+  ],
+  "screen.axes": [],
+  "answer.loop.body.writer.task": [],
+  "answer.loop.body.writer.rules": [
+   "text longer than 280"
+  ],
+  "answer.loop.body.writer.examples": []
+ },
+ "spec_digest": "1108e1ceedb6485631f55bbef7ff7e470cb26fba24ce0b544d01ac4ca6b18343",
+ "leak_check_edited": {
+  "answer.loop.body.writer.task": [],
+  "answer.loop.body.writer.examples": []
+ },
+ "archive": [
+  {
+   "paths": [
+    "answer.loop.body.writer.examples",
+    "answer.loop.body.writer.task"
+   ],
+   "n": 30,
+   "mean": 0.7562,
+   "per_stratum": {
+    "basic": 0.8182,
+    "completeness": 1.0,
+    "conflicting_info": 1.0,
+    "constrained": 1.0,
+    "high_level": 1.0,
+    "info_not_found": 1.0,
+    "intra_document_reasoning": 1.0,
+    "miscellaneous": 1.0,
+    "project_related": 0.1923,
+    "semantic": 0.5375
+   },
+   "cost_microusd_mean": 706.8,
+   "latency_p50_ms": 2295,
+   "latency_p95_ms": 6513,
+   "grounding_vetoes": 0,
+   "errors": 0
+  },
+  {
+   "paths": [
+    "answer.loop.body.writer.examples",
+    "answer.loop.body.writer.rules",
+    "answer.loop.body.writer.task"
+   ],
+   "n": 30,
+   "mean": 0.7393,
+   "per_stratum": {
+    "basic": 0.8227,
+    "completeness": 1.0,
+    "conflicting_info": 1.0,
+    "constrained": 1.0,
+    "high_level": 0.5,
+    "info_not_found": 1.0,
+    "intra_document_reasoning": 0.8333,
+    "miscellaneous": 1.0,
+    "project_related": 0.2308,
+    "semantic": 0.5625
+   },
+   "cost_microusd_mean": 716.4,
+   "latency_p50_ms": 2455,
+   "latency_p95_ms": 5578,
+   "grounding_vetoes": 0,
+   "errors": 0
+  },
+  {
+   "paths": [
+    "answer.loop.body.writer.examples",
+    "answer.loop.body.writer.rules",
+    "answer.loop.body.writer.task"
+   ],
+   "n": 30,
+   "mean": 0.7209,
+   "per_stratum": {
+    "basic": 0.8182,
+    "completeness": 1.0,
+    "conflicting_info": 1.0,
+    "constrained": 1.0,
+    "high_level": 0.5,
+    "info_not_found": 1.0,
+    "intra_document_reasoning": 1.0,
+    "miscellaneous": 1.0,
+    "project_related": 0.2308,
+    "semantic": 0.4583
+   },
+   "cost_microusd_mean": 724.5,
+   "latency_p50_ms": 2676,
+   "latency_p95_ms": 5191,
+   "grounding_vetoes": 0,
+   "errors": 0
+  },
+  {
+   "paths": [
+    "answer.loop.body.writer.examples",
+    "answer.loop.body.writer.rules",
+    "answer.loop.body.writer.task"
+   ],
+   "n": 30,
+   "mean": 0.7124,
+   "per_stratum": {
+    "basic": 0.7727,
+    "completeness": 1.0,
+    "conflicting_info": 1.0,
+    "constrained": 0.875,
+    "high_level": 1.0,
+    "info_not_found": 1.0,
+    "intra_document_reasoning": 0.8333,
+    "miscellaneous": 1.0,
+    "project_related": 0.2692,
+    "semantic": 0.4896
+   },
+   "cost_microusd_mean": 744.8,
+   "latency_p50_ms": 2274,
+   "latency_p95_ms": 7107,
+   "grounding_vetoes": 0,
+   "errors": 0
+  }
+ ],
+ "events": [
+  {
+   "type": "blame",
+   "node": "answer.loop.body.writer",
+   "failing": 5,
+   "blamed": 4,
+   "data_gaps": 0
+  },
+  {
+   "type": "proposal",
+   "path": "answer.loop.body.writer.task"
+  },
+  {
+   "type": "proposal",
+   "path": "answer.loop.body.writer.rules"
+  },
+  {
+   "type": "proposal",
+   "path": "answer.loop.body.writer.examples"
+  },
+  {
+   "type": "candidate",
+   "stage": "canary",
+   "mean": 0.8557692307692308,
+   "delta": 0.11666666666666665
+  },
+  {
+   "type": "candidate",
+   "stage": "val",
+   "mean": 0.7123931623931624,
+   "verdict": "Yellow"
+  },
+  {
+   "type": "promoted",
+   "mean": 0.7123931623931624,
+   "verdict": "Yellow",
+   "paths": [
+    "answer.loop.body.writer.examples",
+    "answer.loop.body.writer.rules",
+    "answer.loop.body.writer.task"
+   ]
+  },
+  {
+   "type": "blame",
+   "node": "answer.loop.body.writer",
+   "failing": 3,
+   "blamed": 2,
+   "data_gaps": 0
+  },
+  {
+   "type": "proposal",
+   "path": "answer.loop.body.writer.task"
+  },
+  {
+   "type": "proposal",
+   "path": "answer.loop.body.writer.rules"
+  },
+  {
+   "type": "proposal",
+   "path": "answer.loop.body.writer.examples"
+  },
+  {
+   "type": "candidate",
+   "stage": "canary",
+   "mean": 0.8474358974358974,
+   "delta": -0.008333333333333326
+  },
+  {
+   "type": "candidate",
+   "stage": "val",
+   "mean": 0.7392735042735042,
+   "verdict": "Yellow"
+  },
+  {
+   "type": "promoted",
+   "mean": 0.7392735042735042,
+   "verdict": "Yellow",
+   "paths": [
+    "answer.loop.body.writer.examples",
+    "answer.loop.body.writer.rules",
+    "answer.loop.body.writer.task"
+   ]
+  },
+  {
+   "type": "blame",
+   "node": "answer.loop.body.writer",
+   "failing": 4,
+   "blamed": 3,
+   "data_gaps": 0
+  },
+  {
+   "type": "proposal",
+   "path": "answer.loop.body.writer.task"
+  },
+  {
+   "type": "proposal",
+   "path": "answer.loop.body.writer.rules"
+  },
+  {
+   "type": "proposal",
+   "path": "answer.loop.body.writer.examples"
+  },
+  {
+   "type": "candidate",
+   "stage": "canary",
+   "mean": 0.7474358974358974,
+   "delta": -0.1
+  },
+  {
+   "type": "candidate",
+   "stage": "val",
+   "mean": 0.6698290598290598,
+   "verdict": "Red"
+  },
+  {
+   "type": "blame",
+   "node": "answer.loop.body.writer",
+   "failing": 4,
+   "blamed": 3,
+   "data_gaps": 0
+  },
+  {
+   "type": "proposal",
+   "path": "answer.loop.body.writer.task"
+  },
+  {
+   "type": "proposal",
+   "path": "answer.loop.body.writer.rules"
+  },
+  {
+   "type": "proposal",
+   "path": "answer.loop.body.writer.examples"
+  },
+  {
+   "type": "rejected",
+   "reason": "rewrite",
+   "path": "answer.loop.body.writer.rules",
+   "error": "answer.loop.body.writer.rules: text longer than 280"
+  },
+  {
+   "type": "candidate",
+   "stage": "canary",
+   "mean": 0.923076923076923,
+   "delta": 0.07564102564102564
+  },
+  {
+   "type": "candidate",
+   "stage": "val",
+   "mean": 0.7561538461538462,
+   "verdict": "Yellow"
+  },
+  {
+   "type": "promoted",
+   "mean": 0.7561538461538462,
+   "verdict": "Yellow",
+   "paths": [
+    "answer.loop.body.writer.examples",
+    "answer.loop.body.writer.task"
+   ]
+  },
+  {
+   "type": "blame",
+   "node": "answer.loop.body.writer",
+   "failing": 2,
+   "blamed": 2,
+   "data_gaps": 0
+  },
+  {
+   "type": "proposal",
+   "path": "answer.loop.body.writer.task"
+  },
+  {
+   "type": "proposal",
+   "path": "answer.loop.body.writer.rules"
+  },
+  {
+   "type": "proposal",
+   "path": "answer.loop.body.writer.examples"
+  },
+  {
+   "type": "candidate",
+   "stage": "canary",
+   "mean": 0.6641025641025641,
+   "delta": -0.258974358974359
+  },
+  {
+   "type": "rejected",
+   "stage": "canary",
+   "delta": -0.258974358974359
+  },
+  {
+   "type": "blame",
+   "node": "answer.loop.body.writer",
+   "failing": 2,
+   "blamed": 1,
+   "data_gaps": 0
+  },
+  {
+   "type": "proposal",
+   "path": "answer.loop.body.writer.task"
+  },
+  {
+   "type": "proposal",
+   "path": "answer.loop.body.writer.rules"
+  },
+  {
+   "type": "proposal",
+   "path": "answer.loop.body.writer.examples"
+  },
+  {
+   "type": "candidate",
+   "stage": "canary",
+   "mean": 0.739102564102564,
+   "delta": -0.183974358974359
+  },
+  {
+   "type": "rejected",
+   "stage": "canary",
+   "delta": -0.183974358974359
+  },
+  {
+   "type": "blame",
+   "node": "answer.loop.body.writer",
+   "failing": 3,
+   "blamed": 1,
+   "data_gaps": 1
+  },
+  {
+   "type": "proposal",
+   "path": "answer.loop.body.writer.task"
+  },
+  {
+   "type": "proposal",
+   "path": "answer.loop.body.writer.rules"
+  },
+  {
+   "type": "proposal",
+   "path": "answer.loop.body.writer.examples"
+  },
+  {
+   "type": "blame",
+   "node": "answer.loop.body.writer",
+   "failing": 3,
+   "blamed": 2,
+   "data_gaps": 1
+  },
+  {
+   "type": "proposal",
+   "path": "answer.loop.body.writer.task"
+  },
+  {
+   "type": "proposal",
+   "path": "answer.loop.body.writer.rules"
+  },
+  {
+   "type": "proposal",
+   "path": "answer.loop.body.writer.examples"
+  },
+  {
+   "type": "candidate",
+   "stage": "canary",
+   "mean": 0.8474358974358974,
+   "delta": -0.07564102564102564
+  },
+  {
+   "type": "candidate",
+   "stage": "val",
+   "mean": 0.7209401709401709,
+   "verdict": "Red"
+  },
+  {
+   "type": "blame",
+   "node": "answer.loop.body.writer",
+   "failing": 3,
+   "blamed": 3,
+   "data_gaps": 1
+  },
+  {
+   "type": "proposal",
+   "path": "answer.loop.body.writer.task"
+  },
+  {
+   "type": "proposal",
+   "path": "answer.loop.body.writer.rules"
+  },
+  {
+   "type": "proposal",
+   "path": "answer.loop.body.writer.examples"
+  },
+  {
+   "type": "candidate",
+   "stage": "canary",
+   "mean": 0.7307692307692307,
+   "delta": -0.19230769230769232
+  },
+  {
+   "type": "rejected",
+   "stage": "canary",
+   "delta": -0.19230769230769232
+  },
+  {
+   "type": "blame",
+   "node": "answer.loop.body.writer",
+   "failing": 3,
+   "blamed": 3,
+   "data_gaps": 1
+  },
+  {
+   "type": "proposal",
+   "path": "answer.loop.body.writer.task"
+  },
+  {
+   "type": "proposal",
+   "path": "answer.loop.body.writer.rules"
+  },
+  {
+   "type": "proposal",
+   "path": "answer.loop.body.writer.examples"
+  },
+  {
+   "type": "candidate",
+   "stage": "canary",
+   "mean": 0.8974358974358975,
+   "delta": -0.025641025641025644
+  },
+  {
+   "type": "candidate",
+   "stage": "val",
+   "mean": 0.7267094017094017,
+   "verdict": "Red"
+  },
+  {
+   "type": "done",
+   "val_history": [
+    0.6922649572649573,
+    0.7123931623931624,
+    0.7392735042735042,
+    0.6698290598290598,
+    0.7561538461538462,
+    0.7209401709401709,
+    0.7267094017094017
+   ],
+   "spent_microusd": 698851,
+   "diffs": [
+    "answer.loop.body.writer.task",
+    "answer.loop.body.writer.examples"
+   ]
+  }
+ ]
+}
