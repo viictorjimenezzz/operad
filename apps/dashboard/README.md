@@ -43,7 +43,7 @@ The engine variables (tokens, tenant, timeouts, caches) are in the [root README]
 | Rail | Routes | Content |
 | --- | --- | --- |
 | Workflows | `/workflows`, `/workflows/:digest` | Registry list with envelope chips, build from intent (Knowledge database chips), bundle import/export, graph, run form, fit start. |
-| Runs | `/runs`, `/runs/:runId` | Run list; compound graph with fired/unfired edges; frame timeline grouped by Map/Loop item; lazy full prompt; `[C#]` evidence drawer; Blame -> Fix -> Verify. A paused run shows a `paused` pill, the gate prompt, a collapsible payload and citations, and Approve / Reject (sends the run's tenant and an `Idempotency-Key`; resumes in place). |
+| Runs | `/runs`, `/runs/:runId` | Run list; compound graph with fired/unfired edges; frame timeline grouped by Map/Loop item; lazy full prompt; `[C#]` evidence drawer; Blame -> Fix -> Verify. A paused run shows a `paused` pill, the gate prompt, a collapsible payload and citations, and Approve / Reject (sends the run's tenant, its caller scope and an `Idempotency-Key`; resumes in place). |
 | Optimize | `/fit`, `/fit/:jobId` | Fit job progress (SSE) and Pareto scatter (cost vs quality). |
 | Benchmarks | `/benchmarks` | Suite x arm scorecards (`verified_acc` gate column for t2), optimizer runs, Pareto scatter per suite, Vision Gates 1–5 from the latest wave's evidence files. Gate 5 replays must be cross-seed, miss-free and $0; a fit attaches to its own split (e.g. `val60`). |
 | Cassettes | `/cassettes` | Cassette list and entries. |
@@ -98,7 +98,7 @@ whitespace or control characters. A client disconnect on `/invoke` does not canc
 
 ## Foundry service (`/workflows/v1`)
 
-`create_app()` mounts `workflows_router(store)` over the Studio `Store`, before the SPA catch-all. `/api/*` does not change.
+`create_app()` mounts `workflows_router(store)` over the Studio `Store`, before the SPA catch-all. `create_app(studio=False)` (`--service-only`) mounts only the service routes: `/api/*` has no ownership checks, so never expose it to tenants.
 Full contract (headers, `ErrorResponse` codes, idempotency, SSE resume): [`operad/README.md` section 16](../../operad/README.md#16-foundry-service-operadplatformservice).
 
 | Method | Path | `operation_id` |
@@ -120,7 +120,7 @@ Full contract (headers, `ErrorResponse` codes, idempotency, SSE resume): [`opera
 | model names | `models`. |
 | `cascade`, `loop` | `has_cascades`; `has_loops` (tooltip `max_hops`). |
 
-The envelope has `has_checkpoints` (an `ApprovalGate`). A paused run has `status="paused"` and a `checkpoint`; resume it with `POST .../resume` `{approved, comment?, override?}` (tenant and caller scope must match, else `404`; `409` when not paused). Its SSE log stays open: `run_paused`, then `run_resumed` ... `run_end`. Rules: [`operad/README.md` section 16](../../operad/README.md#16-foundry-service-operadplatformservice).
+The envelope has `has_checkpoints` (an `ApprovalGate`). A paused run has `status="paused"` and a `checkpoint`; resume it with `POST .../resume` `{approved, comment?, override?}` (tenant and caller scope must match, else the unknown-run `404`; `409` when not paused). Its SSE log stays open: `run_paused`, then `run_resumed` ... `run_end`. Rules: [`operad/README.md` section 16](../../operad/README.md#16-foundry-service-operadplatformservice).
 
 `operad openapi [--out FILE]` prints the OpenAPI 3.1 JSON of these routes.
 

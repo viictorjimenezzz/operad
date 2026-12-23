@@ -85,14 +85,14 @@ print(wf.summary())  # Markdown table: path, class, kind, model, trainable, pinn
 | --- | --- |
 | `operad inspect BUNDLE [--mermaid]` | Print summary, `spec_digest`, pinned-rules hash, static execution `envelope` (call bounds, `per_item` kind -> paths, models, databases; `Module.envelope()` offline), Mermaid graph. |
 | `operad replay BUNDLE CASSETTE --input '{...}' [--json]` | $0 deterministic replay from a cassette. |
-| `operad studio [--host] [--port] [--data-dir]` | Start the Studio (needs `operad[dashboard]`). |
+| `operad studio [--host] [--port] [--data-dir] [--service-only]` | Start the Studio (needs `operad[dashboard]`). `--service-only` serves only `/workflows/v1`, `/healthz`, `/readyz`: Foundry deploys this mode. |
 | `operad openapi [--out FILE]` | Print the OpenAPI 3.1 JSON of the `/workflows/v1` service (needs `operad[dashboard]`; no network). Example: `operad openapi --out workflows-v1.json`. |
 
 Bundles with classes outside `operad.` need `--trust PREFIX` or `OPERAD_TRUSTED_IMPORTS`.
 
 ## Foundry service
 
-The Studio mounts `/healthz`, `/readyz` and `/workflows/v1/*` (list, import, invoke, runs, resume, resumable SSE events, otel).
+The Studio mounts `/healthz`, `/readyz` and `/workflows/v1/*` (list, import, invoke, runs, resume, resumable SSE events, otel) beside its `/api/*`. Foundry deploys `operad studio --service-only`: only the service routes, no `/api/*`.
 A run that reaches an `ApprovalGate` answers `status: "paused"`; `POST /workflows/v1/runs/{run_id}/resume` decides it (same `run_id`, prefix replayed at $0).
 Each route has an `operation_id` (`workflows_<noun>_<verb>`); each error is `ErrorResponse{code, message, details}`.
 Routes, headers, error codes and idempotency rules: [`operad/README.md` section 16](operad/README.md#16-foundry-service-operadplatformservice).

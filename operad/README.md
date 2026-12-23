@@ -239,7 +239,7 @@ Import every name from `operad.agents`. Retrieval patterns, `QueryPlanner`, `SQL
 | --- | --- | --- |
 | `SelfRefine` | `(generator, critic, refiner, *, stop_score=0.85, max_iter=3)` | Generate, then Loop(critique -> Guard(score >= `stop_score`)). A passing first draft costs 0 refiner calls. |
 | `BestOfN` | `(generator, judge, *, n=3)` | Map(generate -> judge) over one generator; argmax `score`, first max wins. |
-| `VerifiedSynthesizer` | `(draft_agent, patch_agent=None, *, max_iter=2)` | Loop(write -> `DraftAuditor`) until `audit.ok`. The writer input subclasses `PatchIn[Out]` (`draft`, `audit`). |
+| `VerifiedSynthesizer` | `(draft_agent, patch_agent=None, *, max_iter=2, check_completeness=False, completeness_criteria=DEFAULT_COMPLETENESS, completeness_threshold=0.75)` | Loop(write -> `DraftAuditor`) until `audit.ok`. The writer input subclasses `PatchIn[Out]` (`draft`, `audit`). `check_completeness`: see "Completeness audit". |
 | `DraftAuditor` | `()` | $0. Errors: unknown `[C#]`/`[T#]`, no citation while evidence exists, quote (>= 20 chars) not verbatim. Warnings: typed conflicts. |
 | `Debate` | `(proposers, critic, synthesizer, *, rounds=1)` | Loop(Parallel proposers -> critic) -> synthesizer. Proposer input declares `feedback: str`. |
 | `ReAct` | `(reasoner, tools, *, max_steps=4)` | Reasoner output: `label: Literal[<tools>, "finish"]`, `args_json: str`. Returns the last decision. |
@@ -266,6 +266,24 @@ Import every name from `operad.agents`. Retrieval patterns, `QueryPlanner`, `SQL
 | --- | --- | --- |
 | `frames`, 10 questions | base vs `dual_search` + `per_source=2` | `gold_recall_r10` 0.619 -> 0.589; judge 3/10 -> 2/10; Knowledge calls +48%. |
 | `enterpriserag`, 10 hard questions | base / `min_keep` / `min_keep` + `per_source` | `retrieved_recall` 1.00 on every arm; `min_keep` backfilled once in 20 runs; `fact_score` 0.564 / 0.573 / 0.491. |
+| `frames`, 10 questions (after the over-fetch fix) | base vs `per_source` | `gold_recall_r10` 0.617 -> 0.622; `all_support_r10` 0.40 -> 0.20; judge 4/10 -> 3/10. |
+
+### Completeness audit
+
+`check_completeness=True` adds `loop.body.completeness` after the `DraftAuditor`. Default off: digests and the $0 fast path stay unchanged.
+
+| Rule | Detail |
+| --- | --- |
+| Call | One `/v1/decisions` call (a `_Verify` subclass). `VerifyOut` = min P(pass) over `completeness_criteria`; per-criterion scores are kept. |
+| Threshold | `loop.body.completeness.confidence_threshold` (default `completeness_threshold`); `pareto` calibrates it after `mark_trainable`. A criterion below it becomes an audit error. |
+| Evidence | All cited aliases first, then shown-but-uncited ones, up to 12 x 1200 chars. Only bracketed `[C#]`/`[T#]` markers or alias fields count. A `question` field is never truncated. |
+| No call | On the last round, or without evidence. |
+| Patch | Each issue names the criterion and the uncited aliases to check. One shared-prefix `PatchIn` turn patches all errors. Use `max_iter >= 3` to also repair the grounding of a coverage patch. |
+
+| Live result (keep it off) | Arms | Outcome |
+| --- | --- | --- |
+| `enterpriserag`, 10 hardest questions, identical retrieval | base vs `check_completeness` (first version) | `fact_score` 0.693 -> 0.720 (0.660 with one grounding veto); cost +60%. A defect hid cited evidence from the audit; fixed. |
+| Same 10 questions, audit with the evidence fix | base vs `check_completeness` (`max_iter=3`) | `fact_score` 0.703 -> 0.682; gate fires 6/10; cost +1,148 µ$/q (+68%). The audit sees 12 windows, the writer about 43; where it saw an omitted fact it passed the draft or the patch did not add it. |
 
 | `tabular_mode` | SQL branch runs when |
 | --- | --- |
@@ -424,7 +442,7 @@ slots=None, approvals=None, tenant=None, caller_scope=None, caller=None, tracepa
 | Tenant | `tenant` (`ctx.tenant`): the Uthereal tenant of this run. `GatewaysAI` and the Knowledge client send `X-Uthereal-Tenant: <t>` and `x-uth-attribution: tenant=<t>;operation=<op>`. `None`: the client's `tenant=` / `UTHEREAL_TENANT` / default. A nested `run_context` without `tenant` inherits the outer one. Knowledge coalescing, LRU and disk-cache keys hold the effective tenant; `knowledge_*` effect keys hold it only when `ctx.tenant` is set; `llm` keys never do. |
 | Caller context | `caller_scope`, `caller`, `traceparent`, `tracestate` (all `None` by default; control characters: `ValueError`; a nested run inherits them). Clients send them as `X-Uthereal-Caller-Scope`, `x-uthereal-caller`, `traceparent`, `tracestate` (`outbound_headers()`), only when set. They never enter effect or cassette keys. `caller_scope` keys the in-process Knowledge caches (coalescing, LRU, disk): two scopes never share an answer. |
 | Budget | `BudgetMeter` reserves before a priced call (`operad.runtime.effects.PRICED`: `llm`, `decision`, `predict`, `solve`, `office`) and settles after. Over the cap: `BudgetExceeded`. A priced call without a reported cost under a cap fails closed: it is charged its reservation. Until a kind has settled once, its first call runs alone and reserves `FIRST_RESERVE_MICROUSD` (`predict` 10 000, `solve` 50 000, `office` 50 000 micro-USD; `llm`, `decision` 0). A cap below that reserve fails before the call. |
-| Cassettes | `cassette_context(path, mode)`, JSONL `{key, kind, response}`. See the mode table. |
+| Cassettes | `cassette_context(path, mode, *, replay_errors=False)`, JSONL `{key, kind, response}`. See the mode table. |
 | Trace | `WorkflowTrace{run_id, spec_digest, tenant, frames, edges, prompt_registry}`. `full_prompt(frame)` = registered prefix + `"\n\n"` + `rendered_prompt`. Also `by_path`, `unfired`, cost and token totals. |
 | `TraceFrame` | `node_path`, `node_kind`, `iteration_or_item_index`, `input_dump`, `output_dump`, `model`, `tool_calls`, `minted_citations`, `effect_keys`, usage, `status`, `error`, `fired_branches`, `converged`, `seq`, `parent_seq`. `seq` is the start order of the frame in its run. `parent_seq` is the `seq` of the enclosing frame (`None` at the root); it is exact for concurrent `Map` items and `Loop` iterations. |
 | Stream | `Module.stream`. See the next table. |
@@ -506,7 +524,7 @@ asyncio.run(main())
 | --- | --- | --- | --- |
 | `record` | not read | live call, append | not read |
 | `replay` | replayed, $0 | `CassetteMiss` | re-raises the recorded `GatewayError` / `KnowledgeError` (a subclass under its base name); an unknown name replays as `GatewayError` |
-| `record_missing` (default) | replayed, $0 | live call, append | retried live; a success overwrites it |
+| `record_missing` (default) | replayed, $0 | live call, append | retried live; a success overwrites it. `replay_errors=True`: replayed like `replay` (no upstream call, no write) |
 
 In every mode, a live `GatewayError` or `KnowledgeError` is recorded (base class name) as an envelope and then raised. `OutputTruncated` is raised by the agent after its effects return, so it is never recorded.
 A failing tool body is recorded as `{"__tool_error__": msg}`, so replay reproduces the failure.
@@ -549,7 +567,7 @@ with cassette_context("calc.jsonl", mode="replay"):
 | --- | --- | --- |
 | `operad inspect BUNDLE [--mermaid] [--trust PREFIX]` | Summary, `spec_digest`, pinned-rules SHA-256, `envelope` (JSON), optional Mermaid graph. | 0; 1 `BuildError`; 2 file or JSON error |
 | `operad replay BUNDLE CASSETTE --input JSON [--json] [--trust PREFIX]` | $0 replay in `replay` mode. Prints response, digest, recorded cost, `replayed_cost_microusd` (the share served at $0), latency, tokens. | 0; 1 cassette miss or `BuildError`; 2 file or input error |
-| `operad studio [--host] [--port] [--data-dir]` | Starts the Studio. Needs `operad[dashboard]`. | 2 when Studio is not installed |
+| `operad studio [--host] [--port] [--data-dir] [--service-only]` | Starts the Studio. `--service-only` serves only `/workflows/v1`, `/healthz`, `/readyz` (`create_app(studio=False)`): the mode Foundry deploys. Studio's `/api/*` is a local developer view without ownership checks. Needs `operad[dashboard]`. | 2 when Studio is not installed |
 | `operad openapi [--out FILE]` | Prints the OpenAPI 3.1 JSON of the `/workflows/v1` router (sorted keys; no network, no provider). Needs `operad[dashboard]`. | 0; 2 FastAPI missing |
 
 Example (no network): `operad openapi --out workflows-v1.json`.
@@ -608,7 +626,7 @@ Example (no network): `operad openapi --out workflows-v1.json`.
 | Cassette | A workflow with an `ApprovalGate` always records to its own `runs/<run_id>.jsonl` (`record_missing`). A request cassette is copied in, never written. |
 | Pause | A run that reaches a gate answers `200 RunResult` with `status="paused"` (invoke, sync) and emits `run_paused`. The SSE log stays open for the resume. |
 | Resume | `POST /workflows/v1/runs/{run_id}/resume`, body `{approved, comment?, override?}`. Same `run_id`, same digest and input. The prefix replays at $0; later nodes run live. The run ends `ok`, `rejected` or `paused` (next gate). Accepts `Idempotency-Key` and `Prefer: respond-async`. |
-| Access | The run's tenant and caller scope must match the request (`X-Uthereal-Tenant`, `X-Uthereal-Caller-Scope`; absent matches absent), else `404`. |
+| Access | GET run, events stream, otel and resume: the run's tenant and caller scope must match the request (`X-Uthereal-Tenant`, `X-Uthereal-Caller-Scope`; absent matches absent). Any other tenant or scope gets the unknown-run `404`. |
 | Budget | The cap continues across resumes: cap less earlier live spend. `X-Uth-Cost-Microusd` = live spend only. |
 | Events | `run_paused`, then after a resume `run_resumed`, node events, `run_end` (or `run_paused`), on the same `seq` line. Re-open the stream from the cursor after you resume. |
 | Not paused | `409`. |
@@ -643,7 +661,7 @@ A failed run answers `ErrorResponse` with `details.run_id`.
 
 | Rule | Detail |
 | --- | --- |
-| Idempotency | `Idempotency-Key` on import and invoke; scope: operation + `X-Uthereal-Tenant`; last 1024 keys, in memory. Same key + same request: replay of the first response; nothing runs or publishes again (a failed run included). Same key + different request: `409`. A request rejected before any work (`404`, `422`) forgets its key. A client disconnect never cancels the work. |
+| Idempotency | `Idempotency-Key` on import and invoke; scope: (operation, tenant, caller scope); last 1024 keys, in memory. Same key + same request: replay of the first response; nothing runs or publishes again (a failed run included). Same key + different request: `409`. A request rejected before any work (`404`, `422`) forgets its key. A client disconnect never cancels the work. |
 | Async | `Prefer: respond-async`: `202 {run_id, status: "running"}` + `Location`. Poll `runs_get` or stream the events. |
 | SSE frames | `id: <seq>\nevent: node_start\|node_end\|run_paused\|run_resumed\|run_end\ndata: <json>\n\n`. `seq` starts at 1. |
 | SSE resume | Only events with `seq > max(?after, Last-Event-ID)`. `: keepalive` every 15 s while quiet. The stream ends after `run_end` or `run_paused`. A finished or paused run with the cursor at or past its last `seq`: `204` (stops `EventSource` reconnects). A retired run whose log is gone: only `run_end`, with its original `seq`. |
