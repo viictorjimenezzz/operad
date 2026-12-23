@@ -50,7 +50,7 @@ Prompt layout: the system prefix holds `role`, `pinned_rules`, `output_schema`, 
 `rules`, `examples` in this order. Its hash gives `prompt_cache_key` (`operad:<Class>:<sha16>`). The user
 message is `<input>{sorted JSON}</input>`. Fields that the input model lists in `render_last` go last.
 To run offline, override `async def forward(self, x)`; the root README quickstart does this.
-Output parsing: the reply text is cut to its first JSON value (`raw_decode`); trailing text is ignored.
+Output parsing: the reply text is cut to its first JSON object (`raw_decode` from the first `{`); markdown fences, preamble and trailing text are ignored. A reply that still fails validation gets one repair turn (the validation errors as a user message; a new, charged effect), then raises `ValidationError`.
 
 ### Images (`ImagePart`)
 
@@ -222,7 +222,7 @@ Write a sync `def forward(self, x)`. `build()` calls it once with a `PortProxy`.
 | `FactFilter` | `FilterIn{query, facts}` -> `FilterOut{rationale, keep}` | `keep`: 0-based indices. |
 | `EvidencePlanner` | `QuestionIn` -> `EvidencePlan{rationale, queries}` | - |
 | `Critic` | `CritiqueIn{question, candidate}` -> `Critique{critique, score}` | `score` in [0, 1]. |
-| `HopAuditor` | `HopAuditIn{question, evidence, searched}` -> `HopAudit{missing_bridge, sufficient, next_query}` | `luna`, `reasoning_effort="none"`. |
+| `HopAuditor` | `HopAuditIn{question, evidence, searched}` -> `HopAudit{missing_bridge, sufficient, next_query}` | `luna`, `reasoning_effort="none"`. A reply unparsable after the repair turn returns `sufficient=True` (the loop stops and keeps its evidence) and stamps the frame `external_service: hop audit unparsable` (status ok). |
 | `Safeguard` | `TextIn` -> `SafetyVerdict{reason, category, allowed}` | - |
 | `DecisionAgent` | `TextIn` (or `input=`) -> `DecisionOut` | One `/v1/decisions` choice. Parameters: `task`, `rules`, `criteria` (label -> description), `confidence_threshold` (0.70), `config` (`decision`). |
 | `DecisionBatchScorer` | `BatchIn{items, context}` -> `ScoredBatchOut` | Items x `axes` (`{axis: {instructions, criteria}}`), <= 64 questions per call, chunks concurrent. |
@@ -239,7 +239,7 @@ Import every name from `operad.agents`. Retrieval patterns, `QueryPlanner`, `SQL
 | --- | --- | --- |
 | `SelfRefine` | `(generator, critic, refiner, *, stop_score=0.85, max_iter=3)` | Generate, then Loop(critique -> Guard(score >= `stop_score`)). A passing first draft costs 0 refiner calls. |
 | `BestOfN` | `(generator, judge, *, n=3)` | Map(generate -> judge) over one generator; argmax `score`, first max wins. |
-| `VerifiedSynthesizer` | `(draft_agent, patch_agent=None, *, max_iter=2, check_completeness=False, completeness_criteria=DEFAULT_COMPLETENESS, completeness_threshold=0.75)` | Loop(write -> `DraftAuditor`) until `audit.ok`. The writer input subclasses `PatchIn[Out]` (`draft`, `audit`). `check_completeness`: see "Completeness audit". |
+| `VerifiedSynthesizer` | `(draft_agent, patch_agent=None, *, max_iter=2)` | Loop(write -> `DraftAuditor`) until `audit.ok`. The writer input subclasses `PatchIn[Out]` (`draft`, `audit`). |
 | `DraftAuditor` | `()` | $0. Errors: unknown `[C#]`/`[T#]`, no citation while evidence exists, quote (>= 20 chars) not verbatim. Warnings: typed conflicts. |
 | `Debate` | `(proposers, critic, synthesizer, *, rounds=1)` | Loop(Parallel proposers -> critic) -> synthesizer. Proposer input declares `feedback: str`. |
 | `ReAct` | `(reasoner, tools, *, max_steps=4)` | Reasoner output: `label: Literal[<tools>, "finish"]`, `args_json: str`. Returns the last decision. |
@@ -267,23 +267,6 @@ Import every name from `operad.agents`. Retrieval patterns, `QueryPlanner`, `SQL
 | `frames`, 10 questions | base vs `dual_search` + `per_source=2` | `gold_recall_r10` 0.619 -> 0.589; judge 3/10 -> 2/10; Knowledge calls +48%. |
 | `enterpriserag`, 10 hard questions | base / `min_keep` / `min_keep` + `per_source` | `retrieved_recall` 1.00 on every arm; `min_keep` backfilled once in 20 runs; `fact_score` 0.564 / 0.573 / 0.491. |
 | `frames`, 10 questions (after the over-fetch fix) | base vs `per_source` | `gold_recall_r10` 0.617 -> 0.622; `all_support_r10` 0.40 -> 0.20; judge 4/10 -> 3/10. |
-
-### Completeness audit
-
-`check_completeness=True` adds `loop.body.completeness` after the `DraftAuditor`. Default off: digests and the $0 fast path stay unchanged.
-
-| Rule | Detail |
-| --- | --- |
-| Call | One `/v1/decisions` call (a `_Verify` subclass). `VerifyOut` = min P(pass) over `completeness_criteria`; per-criterion scores are kept. |
-| Threshold | `loop.body.completeness.confidence_threshold` (default `completeness_threshold`); `pareto` calibrates it after `mark_trainable`. A criterion below it becomes an audit error. |
-| Evidence | All cited aliases first, then shown-but-uncited ones, up to 12 x 1200 chars. Only bracketed `[C#]`/`[T#]` markers or alias fields count. A `question` field is never truncated. |
-| No call | On the last round, or without evidence. |
-| Patch | Each issue names the criterion and the uncited aliases to check. One shared-prefix `PatchIn` turn patches all errors. Use `max_iter >= 3` to also repair the grounding of a coverage patch. |
-
-| Live result (keep it off) | Arms | Outcome |
-| --- | --- | --- |
-| `enterpriserag`, 10 hardest questions, identical retrieval | base vs `check_completeness` (first version) | `fact_score` 0.693 -> 0.720 (0.660 with one grounding veto); cost +60%. A defect hid cited evidence from the audit; fixed. |
-| Same 10 questions, audit with the evidence fix | base vs `check_completeness` (`max_iter=3`) | `fact_score` 0.703 -> 0.682; gate fires 6/10; cost +1,148 µ$/q (+68%). The audit sees 12 windows, the writer about 43; where it saw an omitted fact it passed the draft or the patch did not add it. |
 
 | `tabular_mode` | SQL branch runs when |
 | --- | --- |
