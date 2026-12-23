@@ -17,8 +17,9 @@ __getattr__, __dir__, __all__ = lazy_exports(__name__, {
     ".core": "Agent ApprovalGate Configuration Example Fn Guard ImagePart Loop Map Module Parallel Router Select "
              "Sequential Workflow WorkflowOutput",
     ".ir": "WorkflowBundle WorkflowSpec from_spec to_spec",
-    ".platform": "ArtifactSidecar KnowledgeAsk KnowledgeRead KnowledgeRetrieve KnowledgeSearch KnowledgeTabular "
-                 "OfficeNode PredictNode SolveNode VerifiedCitationBinding WorkflowRegistry matches_quote",
+    ".platform": "ArtifactSidecar FoundryServiceError KnowledgeAsk KnowledgeRead KnowledgeRetrieve KnowledgeSearch "
+                 "KnowledgeTabular OfficeNode PredictNode SolveNode VerifiedCitationBinding WorkflowClient WorkflowRegistry "
+                 "matches_quote",
     ".runtime": "WorkflowTrace run_context",
     ".tools": "Tool ToolNode tool",
     ".utils.cassette": "cassette_context",

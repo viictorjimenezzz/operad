@@ -24,7 +24,7 @@ DEFAULT_TENANT = "722917c9-4a07-8cea-8136-a856c1e7254c"
 PLACEHOLDER_TOKEN = "local-benchmark-token"
 # `httpx.Limits` per service `kind` (the first client opened for a base URL sets its pool's limits).
 _LIMITS = {kind: {"max_connections": n, "max_keepalive_connections": n // 2, "keepalive_expiry": 60.0}
-           for kind, n in (("gateways_ai", 256), ("knowledge", 64), ("foundry", 64))}  # fmt: skip
+           for kind, n in (("gateways_ai", 256), ("knowledge", 64), ("foundry", 64), ("otlp", 8))}  # fmt: skip
 _POOLS_MAX = 32  # base URLs pooled per loop (spec hosts are open-ended): the oldest is dropped beyond
 _POOLS: WeakKeyDictionary[asyncio.AbstractEventLoop, dict[str, httpx.AsyncClient]] = WeakKeyDictionary()
 
@@ -69,6 +69,18 @@ def tenant_key(key: dict[str, Any]) -> dict[str, Any]:
     return key if (tenant := current_tenant()) is None else {**key, "tenant": tenant}
 
 
+def pooled(kind: str, base: str) -> httpx.AsyncClient:
+    """The running loop's HTTP/1.1 keep-alive client of `base` (`kind`'s limits), opened on first use."""
+    import httpx
+
+    pools = _POOLS.setdefault(asyncio.get_running_loop(), {})
+    if (http := pools.get(base)) is None or http.is_closed:
+        if len(pools) >= _POOLS_MAX:  # in-flight calls keep their client
+            del pools[next(iter(pools))]
+        http = pools[base] = httpx.AsyncClient(base_url=base, limits=httpx.Limits(**_LIMITS[kind]))
+    return http
+
+
 async def send(
     kind: str, base: str, lane: str, method: str, path: str, *, retry: Callable[[httpx.Response | None, Exception | None], bool],
     delays: Iterable[float], error: type[Exception], budget_s: float = math.inf, **kw: Any,
@@ -83,13 +95,8 @@ async def send(
     while True:
         resp, exc = None, None
         async with current_slots().acquire(kind, base, lane):
-            pools = _POOLS.setdefault(asyncio.get_running_loop(), {})
-            if (http := pools.get(base)) is None or http.is_closed:
-                if len(pools) >= _POOLS_MAX:  # in-flight calls keep their client
-                    del pools[next(iter(pools))]
-                http = pools[base] = httpx.AsyncClient(base_url=base, limits=httpx.Limits(**_LIMITS[kind]))
             try:
-                resp = await http.request(method, path, **kw)
+                resp = await pooled(kind, base).request(method, path, **kw)
             except httpx.TransportError as e:
                 exc = e
         if resp is not None and resp.status_code < 400:

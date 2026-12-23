@@ -3,6 +3,7 @@
 from operad.utils.lazy import lazy_exports
 
 __getattr__, __dir__, __all__ = lazy_exports(__name__, {
+    ".client": "FoundryServiceError WorkflowClient",
     ".foundry": "OfficeNode OfficeOut PredictNode PredictOut SolveNode SolveOut",
     ".gateways": "GatewaysAI client_for",
     ".knowledge": "AskOut AskQuery Evidence EvidenceSet KnowledgeAsk KnowledgeClient KnowledgeExpand KnowledgeQuery "
