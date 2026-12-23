@@ -236,6 +236,9 @@ def _bind(ctx: Any) -> None:
     ('It says "upon ninety days written notice" [C1].', False, "quote not verbatim", None),
     ('Listed as "Preferred regimen for stage II disease" [T1].', True, None, None),
     ('Query `a_total{code=~"5.."}`, then `b_total{instance=~"<host>"}` per notice [C1].', True, None, None),  # code: no quote
+    *[(f"Notice {m}.", False, f"own bracketed tag (e.g. [C38] [C39]), never ranges or comma/semicolon lists: {m}.", None)
+      for m in ("[C1-C2]", "[C1–C2]", "[C1, T1]", "[C1,T1]", "[T1-T2]", "[C1; T1]", "[C1-C2] [C1, T1]")],
+    ("Notice [C1] [T1], syntax `[C1-C2]`.", True, None, None),  # separate tags; a code span is no marker
 ])  # fmt: skip
 async def test_draft_auditor(text, ok, error, warning):
     async with run_context() as ctx:
@@ -263,6 +266,18 @@ async def test_verified_synthesizer_fast_finalize_patch_exhaustion(text, calls, 
         out = await vs(Draft(text=text))
     assert writer._calls == calls and out.trace.by_path("loop")[0].converged is converged
     assert out.response.text == {1: text, 2: f"{text} [C1]"}[calls]
+
+
+@pytest.mark.parametrize("marker", ["[C1-C2]", "[C1–C2]", "[C1, T1]", "[T1-T2]"])
+async def test_verified_synthesizer_repairs_compound_markers(marker):
+    def write(x: Draft) -> dict[str, Any]:  # the patch turn splits only the marker its audit names
+        return {"text": x.text if x.audit is None else x.draft.text.replace(marker, "[C1] [T1]" if marker in x.audit.errors[0] else marker)}
+
+    writer = FakeLeaf(write, input=Draft, output=A)
+    async with run_context() as ctx:
+        _bind(ctx)
+        out = await VerifiedSynthesizer(writer)(Draft(text=f"Notice {marker}."))
+    assert writer._calls == 2 and out.response.text == "Notice [C1] [T1]."
 
 
 async def test_verified_synthesizer_patch_agent_round_trip():
@@ -640,8 +655,9 @@ async def test_straggler_grace_trims_slow_searches_and_reads(kn, monkeypatch, tm
             with cassette_context(tmp_path / f"{q}.jsonl", mode):
                 out = await m.invoke(KnowledgeQuery(query=q))
             assert time.perf_counter() - start < 0.25
-            runs.append((out.response.model_dump_json(), [f.node_path for f in out.trace.frames if f.error == "external_service: trimmed stragglers: 1"]))
+            runs.append((out.response.model_dump_json(), [f.node_path for f in out.trace.frames if f.error == "degraded: trimmed stragglers: 1"]))
         assert runs[0] == runs[1] and runs[0][1] == (["search.body"] if m is ssr else ["loop.body.read"])
+        assert all(s["status"] == {"code": 1} for s in out.trace.to_otel_spans())  # a `degraded:` trim is no OTLP error
         windows = out.response.windows if m is ssr else out.response.evidence.windows
         assert [w.alias for w in windows] == want
         back = Workflow.from_spec(m.to_spec())

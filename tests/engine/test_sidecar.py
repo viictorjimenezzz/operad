@@ -39,9 +39,9 @@ def test_markers_resolve_and_fabricated():
     sc.bind(PIN, ref(1), text="x")
     sc.bind(PIN, ref(2), text="y")
     sc.add_table(PIN, "SELECT 1", [[1]], ["one"])
-    text = "Yes [C2]. Also [C1, C2] and [T1]; but [C9] and [T4] are made up. [C0] [c1] are not markers."
-    assert [b.alias for b in sc.resolve_markers(text)] == ["C2", "C1"]
-    assert sc.unknown_markers(text) == ["C9", "T4"]
+    text = "Yes [C2]. Also [C1, C2] and [T1]; but [C9], [T4] and [C1-C2] are made up. [C0] [c1] are not markers."
+    assert [b.alias for b in sc.resolve_markers(text)] == ["C2", "C1"]  # a range binds no alias
+    assert sc.unknown_markers(text) == ["C9", "T4", "C1-C2"]
 
 
 def test_receipts_bounded_and_deterministic():
