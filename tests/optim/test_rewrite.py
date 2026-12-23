@@ -111,6 +111,18 @@ async def test_propose_is_contrastive_and_parses_rules() -> None:
     assert leaf.seen[0].anchors == ["a1", "a2"] and leaf.seen[0].failures == ["f1"]
 
 
+async def test_propose_caps_task_text_and_passes_length_contrasts() -> None:
+    from operad.optim import RewriteAgent
+
+    task, grad = Param("w.task", "text", "Answer." * 50), TextualGradient(message="too long")  # 350 chars
+    ok = ScriptedLeaf(lambda _: {"text": "x" * 630})  # min(max(2 * 350, 400), growth max(1.2 * 350, 350 + 280))
+    assert await propose(ok, task, grad, failures=[], anchors=[], contrasts=[("pads", 900, 300)]) == "x" * 630
+    assert ok.seen[0].contrasts == ["pads | failure output 900 chars | anchors 300 chars"] and "630" in ok.seen[0].constraint
+    with pytest.raises(RewriteRejected, match="cap of 400"):  # 150 chars: the 400-char task cap binds
+        await propose(ScriptedLeaf(lambda _: {"text": "x" * 401}), Param("w.task", "text", "A" * 150), grad, failures=[], anchors=[])
+    assert any(r.startswith("Prefer tightening, replacing, or pruning") for r in RewriteAgent.rules)
+
+
 def test_guard_subspans_connectors_and_nested_values() -> None:
     g = LeakageGuard.from_samples(
         [Sample(id="a", input="Does the Acme Gold Plan cover Bank of America loans at Mayo. Zeta Health?")]

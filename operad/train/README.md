@@ -6,8 +6,8 @@
 
 | Name | Kind | What it does | Key arguments |
 |---|---|---|---|
-| `fit` | async function | Optimizes a workflow on `train`. Selects on `val`. Returns a `FitReport`. | `wf`, `train`, `val`, `criterion`, `mode="quality"`, `steps`, `blamer`, `rewriter`, `minibatch=8`, `seed=0`, `max_cost_microusd`, `downshift`, `parity="strict"`, `pass_threshold`, `cassette_path`, `on_event`, `concurrency=8`, `train_canary=0` |
-| `FitReport` | dataclass | Result of `fit`. | `best_workflow`, `pareto_front`, `val_history`, `diffs`, `bootstrapped_examples_count`, `data_gaps`, `spent_microusd`, `val_verdict` |
+| `fit` | async function | Optimizes a workflow on `train`. Selects on `val`. Returns a `FitReport`. | `wf`, `train`, `val`, `criterion`, `mode="quality"`, `steps`, `blamer`, `rewriter`, `minibatch=8`, `seed=0`, `max_cost_microusd`, `downshift`, `parity="strict"`, `pass_threshold`, `cassette_path`, `on_event`, `concurrency=8`, `train_canary=12` |
+| `FitReport` | dataclass | Result of `fit`. | `best_workflow`, `pareto_front`, `val_history`, `diffs`, `bootstrapped_examples_count`, `data_gaps`, `spent_microusd`, `val_verdict`, `abstained`, `abstain_reason` |
 | `ParetoCandidate` | dataclass | One candidate: its parameter values and its `val` scorecard. | `assignment`, `scorecard` |
 | `repair` | async function | Fixes one failing sample. Returns a `RepairReport`. | `wf`, `sample`, `criterion`, `blamer`, `rewriter`, `guard`, `canary`, `critique`, `pass_threshold`, `cassette_path`, `on_event` |
 | `RepairReport` | dataclass | Result of `repair`. | `patched_workflow`, `blame`, `diff`, `before_out`, `after_out`, `canary_scorecard`, `abstained` |
@@ -20,14 +20,28 @@
 
 | Mode | Search | Changes |
 |---|---|---|
-| `quality` | Blames failing train runs. Proposes edits at the worst node, all parameters at the same time. Mines demos from passing train runs. | `task`, `rules`, `criteria`, bounded knobs, `examples` |
+| `quality` | Blames failing train runs. Proposes one edit at a time at the worst node. Mines demos from passing train runs as a separate candidate. | `task`, `rules`, `criteria`, bounded knobs, `examples` |
 | `pareto` | Calibrates thresholds. Moves expensive nodes to cheaper model tiers. Adds mined demos. | `config`, `confidence_threshold`, `examples` |
 
 Without a `rewriter`, quality mode only mines examples.
 
 Each quality step draws a new train minibatch. Its random seed is `(seed, step)`, and it visits the strata in a random order. Thus each step can find new failing strata. The same `seed` gives the same minibatches.
 
-The train canary is off by default. Set `train_canary=k` to turn it on. Before the `val` canary, a candidate then runs `k` train samples that are not in the step's minibatch. These samples come from the strata in turn, and the strata of the blamed failures come last. Thus the slice has 2 strata or more, and some of its strata did not cause the edit. The check uses the same rule as the `val` canary, against the current best on the same ids. A rule that fixes only the failing topic and breaks other topics is rejected before it costs a `val` run. The slice uses the random seed `(seed, step)`. `fit` keeps the train results of the current best, so it runs again only the ids that the best has not run. If the slice cannot have 2 strata outside the failing strata, `fit` skips the check.
+Quality mode step by step:
+
+1. **Split val.** If `val` has 50 samples or more, `fit` splits it once into `val_dev` (60% of each stratum) and `val_confirm` (40%). The split uses `seed`. The loop selects on `val_dev` only. `val_confirm` stays untouched until the end. A smaller `val` is all `val_dev`.
+2. **Blame clusters.** Node verdicts collect across steps, by `(node, failure_tag)` and by train sample id. A later pass of a sample removes its id. `fit` edits a node only when 2 or more different train failures blame the same node and tag. Otherwise the step sends `skipped` with `reason: "min_blamed"`. With 1 train sample, 1 failure is enough. A cluster is cleared when it gives a text edit. If the rewriter's proposal is rejected or fails, the cluster stays for a later step.
+3. **One axis per candidate.** `fit` proposes one parameter of the node: `rules` first, then `criteria`, then `task` (`text`), then bounded knobs. It never changes `task` and `rules` in the same candidate. The rewriter gets anchors from all passing train runs so far (all steps), and one contrast per failure: the critique, the failure output length and the mean anchor output length.
+4. **Prompt growth.** `propose` rejects a `task` or `rules` proposal whose text is longer than the parent's text plus 20% or plus 280 characters (one rule), whichever is more. For `rules`, the text is the rules joined by newlines, not their JSON. The rewriter's constraint states this cap. A rejected proposal sends `rejected` with `reason: "rewrite"` and an `error` that starts with the path and `prompt growth`. Thus a seed with `rules=()` can gain one full 280-character rule per step.
+5. **Separate demos.** Mined demos are their own candidate (parent plus demos). They never ride on a text edit. Demos and contrastive anchors never come from the train samples that the train canary holds out at this step.
+
+The train canary is on by default (`train_canary=12`; set 0 to turn it off). Before the `val` canary, a candidate runs `k` train samples outside the step's minibatch and outside the blamed cluster. The samples come from the strata in turn, and the strata of the blamed failures come last. This slice is always used, also when the failures cover every stratum. The candidate also runs the blamed failures. It is rejected (`rejected`, `stage: "train"`) if one of these is true:
+
+- It adds a grounding veto, or its mean delta against the current best on the same ids is below `-1/k` (`reason: "train_canary"`). Thus one net loss is allowed and two are not. A binary score moves in steps of `1/k`, so a smaller floor such as -0.01 at k=12 rejects on one flipped sample. Judge noise alone can flip one sample.
+- Its answers are more than 20% longer and its delta is 0 or less (`reason: "length"`).
+- It passes fewer than half of the blamed failures (`reason: "cluster_fix_rate"`). A crossover candidate has no cluster, so this check does not apply to it.
+
+The slice uses the random seed `(seed, step)`. `fit` keeps the train results of the current best, so it runs again only the ids that the best has not run. The cost is up to `k` plus the cluster size per candidate, plus the best's runs on new ids. A candidate that fails here never costs a `val` run, and fewer candidates reach `val`, so `val` selection is less biased.
 
 Pareto mode tries the zero-reasoning tiers first, cheapest first. `LIVE_PRICE` in `pareto.py` holds the measured live price per call: `gpt-6-luna(none)` 20 µ$, `gpt-5.4-nano(none)` 66 µ$, `gpt-6.1-terra(low)` 189 µ$, `gpt-6.1-sol(low)` 398 µ$. A fast move never goes to a model with a higher price than the current model.
 
@@ -37,7 +51,7 @@ Pareto mode tries the zero-reasoning tiers first, cheapest first. `LIVE_PRICE` i
 2. Make disjoint `train` and `val` lists of `Sample`.
 3. Create a criterion, a `Blamer` and a rewriter.
 4. Call `fit`. Set a cost cap.
-5. Read `val_verdict` and `diffs`. Judge the result once on a locked holdout.
+5. Read `val_verdict`, `abstained` and `diffs`. If `fit` abstained, the workflow is the seed. Judge a non-empty result once on a locked holdout.
 
 ```python
 from operad.eval import Sample
@@ -66,15 +80,17 @@ For `repair`, build a `LeakageGuard` with `LeakageGuard.from_samples(train)`. Pa
 | In-place edit | `fit` and `repair` change the workflow you pass. `repair` restores the old values on rejection or error. |
 | Guarded writes | Every edit goes through `apply_rewrite`. Pinned rules never change. `LeakageGuard` rejects train-derived content. |
 | Train-only demos | Demos come from passing train runs only. `fit` raises if `train` and `val` share an id. |
-| Canary | `repair` promotes a patch only if the sample improves, the canary mean does not drop, and no grounding veto appears. `repair` runs the canary only after the sample improves. `fit` runs a canary slice of `val` first. It rejects a candidate that adds a grounding veto or drops below the noise floor. With `train_canary=k`, a held-out train slice comes first, with the same rule (`rejected`, `reason: "train_canary"`). |
-| Strict report | The loop promotes leniently. `FitReport.val_verdict` is a strict paired bootstrap (B=2000) of best against seed on `val`. |
+| Canary | `repair` promotes a patch only if the sample improves, the canary mean does not drop, and no grounding veto appears. `repair` runs the canary only after the sample improves. `fit` runs a canary slice of `val_dev` first. It rejects a candidate that adds a grounding veto, drops below the noise floor (one changed sample), or has answers more than 20% longer with a delta of 0 or less (`reason: "length"`). The train canary comes before it (see above). |
+| Promotion | A candidate becomes best only with statistical support on `val_dev` against the current best: P(delta >= 0) >= 0.90 and the lower CI bound > 0, for every sample count. A larger mean alone never promotes. Thus on a small `val`, only a large and consistent gain promotes (for example, 2 wins and 0 losses on 24 samples do not). |
+| Final abstention | At the end, the best must pass the promotion rule again, against the seed on `val_confirm` (or on the full `val` if there is no split). If not, `fit` goes back to the seed: `diffs` is empty, `abstained` is true, `abstain_reason` tells why (for example `"val_confirm: Yellow"`, or `"val_confirm: budget"` if the confirm runs do not fit the cap), and an `abstained` event is sent. `val_verdict` is the verdict of this final comparison (None if nothing was promoted). |
+| Outages | Every paired delta drops a sample on which either run failed with an upstream outage (an `error` outcome whose text is an `external_service` error, see the blamer). Such a sample is not paired. It does not count as 0.0. |
 | Abstention | A `data_gap`, `control_flow`, `external_service` or `no_fault` verdict leads to no edit. `fit` lists `data_gap` ids in `data_gaps`. |
-| Budget | `max_cost_microusd` counts live cost only. Cassette-replayed cost is $0. Helper-agent cost counts. The cost of a criterion's `judge` leaf (`RubricJudgeLoss`, also inside `CompositeCriterion`) counts. `FitReport.spent_microusd` is this live spend. The cap is fail-closed; one evaluation can overshoot it. `cap <= 0` runs nothing. |
+| Budget | `max_cost_microusd` counts live cost only. Cassette-replayed cost is $0. Helper-agent cost counts. The cost of a criterion's `judge` leaf (`RubricJudgeLoss`, also inside `CompositeCriterion`) counts. `FitReport.spent_microusd` is this live spend. The cap is fail-closed; one evaluation can overshoot it. `cap <= 0` runs nothing. The projected cost per sample includes the judge's cost. Every budget check in the loop keeps back the cost of the final `val_confirm` runs (2 x its size), so the final check is not lost to the cap. |
 | Pareto gate | A move needs quality parity with the teacher on `val`, a cost cut of at least 0.15, and a lower p95 model latency. Cost and latency cuts use train and val runs. The search never retries a rejected move. |
 | Parity | `val` with fewer than 50 samples: the mean drop is at most 0.010. A distilled move that saves 40% or more can drop more. 50 samples or more, `parity="strict"` (deterministic metric): the lower CI bound is -0.010 or more. 50 samples or more, `parity="noisy"` (LLM-judged metric): the lower CI bound is -0.030 or more, and P(delta >= -0.010) is 0.50 or more, or the mean drop is at most 0.025 with an upper CI bound of 0 or more. With `parity="strict"` and 50 samples or more, the gate is a non-inferiority test on the bootstrap lower bound (`ci_low >= -1 pp`). This is the same bar as the Studio Gate 5 holdout check, so a candidate that loses samples on a small binary split rarely passes. Below 50 samples, the gate uses the mean delta. |
 | Images | `repair` and `fit` run the workflow on `Sample.input`. They never run it on a trace's redacted `input_dump`. |
 | Replay | Pass `cassette_path` to run in `record_missing` mode with `replay_errors=True`. Recorded effects replay at $0. A recorded error also replays. It is not tried again, and it is not overwritten. In `replay` mode, the same workflow and inputs give the same traces and scorecard, also across processes. A missing recording raises `CassetteMiss` with the effect kind and key digest. |
-| Events | `on_event` receives JSON-safe dicts with `type` one of `blame`, `proposal`, `candidate`, `promoted`, `rejected`, `skipped`, `done`. A blamer error on one sample sends `rejected` with `reason: "blame"`. That sample abstains (`external_service`). |
+| Events | `on_event` receives JSON-safe dicts with `type` one of `blame`, `proposal`, `candidate`, `promoted`, `rejected`, `skipped`, `abstained`, `done`. A blamer error on one sample sends `rejected` with `reason: "blame"`. That sample abstains (`external_service`). A rewriter error (for example a `GatewayError`) drops only that proposal: `rejected` with `reason: "rewrite"` and the error text. |
 
 ## See also
 

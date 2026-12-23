@@ -21,8 +21,8 @@ Conventions (shared with `pullback`, `rewrite`, `bootstrap`):
   error, or a run paused at an `ApprovalGate` (`ctx.error` starts with `seam.PAUSED`; checked first:
   never a node's fault). A capped loop with a downstream cognitive consumer (e.g. a bounded retrieval
   loop feeding a writer) is no stop: blame goes on, and the LLM critique notes the cap. External:
-  `frame.error` (or, for a frame-less run, `ctx.error`) starting with the engine's fail-soft
-  `external_service:` stamp or matching 500/502/503/504/429/ReadError/timeout/connection;
+  `frame.error` (or, for a frame-less run, `ctx.error`) being the engine's fail-soft
+  `external_service:` stamp or the `error_text` of an `is_external_error` failure (status 0/408/429/5xx, timeout, transport);
   the verdict targets the first failing leaf (frames are parents-first, so the root
   composite that re-raised it comes earlier).
 - Gold key content comes from `gold_answer_text(expected)` only (answer-bearing fields,
@@ -44,7 +44,7 @@ Conventions (shared with `pullback`, `rewrite`, `bootstrap`):
   per-fact verdicts) as `Per field: k: v; ...` (head/tail(400)).
 
 Decision (deterministic first, LLM second):
-1. passing outcome -> `no_fault`; `error` frame (or run error) matching `_EXTERNAL` ->
+1. passing outcome -> `no_fault`; `error` frame (or run error) `_external` ->
    `external_service`, even when the node then returned an empty result; terminal loop cap, guard,
    budget stop or approval pause -> `control_flow`; answer-novel gold key content < 50% covered by all retrieval outputs
    (`_evidence_lacks`) -> `data_gap` unless the LLM blames a node other than a wide search
@@ -72,6 +72,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field
 
 from operad.core.agent import Agent
+from operad.utils.errors import GatewayError, KnowledgeError, is_external_error
 from operad.eval.seam import PAUSED, EvalContext, EvalOutcome, Leaf, TraceFrame, WorkflowTrace, all_text, as_text
 
 VerdictKind = Literal["node", "data_gap", "control_flow", "external_service", "no_fault"]
@@ -87,7 +88,8 @@ STOPWORDS = frozenset(
     "from have has there their they these those will would should shall into than then "
     "about also only such each any all".split()
 )
-_EXTERNAL = re.compile(r"^external_service:|\b(?:500|502|503|504|429|ReadError)\b|time[d ]?\s?out|connection", re.I)
+_UPSTREAM = re.compile(r"^(GatewayError|KnowledgeError): (?:gateways_ai|knowledge) (\d+): ")  # `error_text` of a raised outage
+_TRANSPORT = re.compile(r"^(?:TimeoutError|\w*(?:Timeout|ReadError|ConnectError|WriteError|NetworkError|RemoteProtocolError)): ")
 _TRIMMED = "external_service: trimmed stragglers"  # `fanout.note_trimmed` on an ok frame: partial results, not an outage
 _NUMBER = re.compile(r"\d[\d,]*(?:\.\d+)?")
 _WORD = re.compile(r"[a-z][a-z0-9-]*")
@@ -246,11 +248,11 @@ class Blamer:
             return abstain("no_fault", why="unrated outcome: no rating, no blame")
         if ctx.error and ctx.error.startswith(PAUSED):  # awaiting a human decision: no node failed
             return abstain("control_flow", why=ctx.error)
-        hits = [f for f in frames if f.error and not f.error.startswith(_TRIMMED) and _EXTERNAL.search(f.error)]
+        hits = [f for f in frames if f.error and not f.error.startswith(_TRIMMED) and _external(f.error)]
         if hits:
             f = next((h for h in hits if h.node_kind != "composite"), hits[-1])
             return abstain("external_service", [f.node_path], f.error)
-        if ctx.error and _EXTERNAL.search(ctx.error):  # raised before any frame recorded it
+        if ctx.error and _external(ctx.error):  # raised before any frame recorded it
             return abstain("external_service", why=ctx.error)
         capped = [f for f in frames if _capped(f)]
         for f in frames:
@@ -324,6 +326,16 @@ def _resolve(path: str | None, trace: WorkflowTrace, tag: str) -> str | None:
     ):
         path = upstream(path, trace, ("cognitive",)) or path
     return path
+
+
+def _external(error: str) -> bool:
+    """A frame / run `error` text for an upstream outage: the engine's fail-soft `external_service:` stamp, or the
+    `error_text` of a raised error that `is_external_error` (status 0/408/429/5xx, timeout, transport)."""
+    if error.startswith("external_service:"):
+        return True
+    if m := _UPSTREAM.match(error):
+        return is_external_error((GatewayError if m[1] == "GatewayError" else KnowledgeError)(int(m[2]), ""))
+    return bool(_TRANSPORT.match(error))
 
 
 def _capped(f: TraceFrame) -> bool:

@@ -1,0 +1,335 @@
+{
+ "suite": "graphrag-medical",
+ "mode": "quality",
+ "steps": 8,
+ "minibatch": 8,
+ "max_cost_microusd": 900000,
+ "helper_config": {
+  "backend": "gateways_ai",
+  "model": "gpt-6.1-terra",
+  "host": null,
+  "api": "responses",
+  "reasoning_effort": "medium",
+  "temperature": null,
+  "max_output_tokens": null,
+  "timeout_s": 120.0
+ },
+ "pass_threshold": null,
+ "trainable": [
+  "answer.loop.body.writer.task",
+  "answer.loop.body.writer.rules",
+  "answer.loop.body.writer.examples"
+ ],
+ "val_split": "val",
+ "variant": null,
+ "judge_votes": 3,
+ "train_canary": null,
+ "val": {
+  "seed": {
+   "n": 40,
+   "mean": 0.4955,
+   "per_stratum": {
+    "complex_reasoning": 0.5288,
+    "contextual_summarization": 0.4043,
+    "creative_generation": 0.4145,
+    "fact_retrieval": 0.6345
+   },
+   "cost_microusd_mean": 629.2,
+   "latency_p50_ms": 7,
+   "latency_p95_ms": 9,
+   "grounding_vetoes": 0,
+   "errors": 0
+  },
+  "fit": {
+   "n": 40,
+   "mean": 0.4955,
+   "per_stratum": {
+    "complex_reasoning": 0.5288,
+    "contextual_summarization": 0.4043,
+    "creative_generation": 0.4145,
+    "fact_retrieval": 0.6345
+   },
+   "cost_microusd_mean": 629.2,
+   "latency_p50_ms": 45,
+   "latency_p95_ms": 79,
+   "grounding_vetoes": 0,
+   "errors": 0
+  },
+  "fit_vs_seed": {
+   "mean_delta": 0.0,
+   "ci_low": 0.0,
+   "ci_high": 0.0,
+   "p_ge_zero": 0.5,
+   "n": 40,
+   "verdict": "Yellow"
+  }
+ },
+ "val_history": [
+  0.49552836641753306
+ ],
+ "event_counts": {
+  "blame": 8,
+  "proposal": 7,
+  "candidate:train": 6,
+  "rejected:train": 6,
+  "rejected": 3,
+  "done": 1
+ },
+ "canary_rejections": 0,
+ "train_canary_rejections": 0,
+ "diffs": [],
+ "final_values": {},
+ "bootstrapped_examples_count": 0,
+ "data_gaps": [
+  "med_all_1904",
+  "med_all_1964"
+ ],
+ "val_verdict": null,
+ "abstained": false,
+ "abstain_reason": null,
+ "fit_spent_microusd": 481603,
+ "live_spend": {
+  "microusd": 481603,
+  "new_effects": {
+   "llm": 172,
+   "knowledge_query": 40,
+   "decision": 8
+  },
+  "search_lexical_fallbacks": 0
+ },
+ "fit_judge_cost_microusd": 0,
+ "leak_check": {
+  "retrieve.planner.task": [],
+  "retrieve.planner.rules": [],
+  "retrieve.planner.examples": [],
+  "retrieve.screen.axes": [],
+  "answer.loop.body.writer.task": [],
+  "answer.loop.body.writer.rules": [],
+  "answer.loop.body.writer.examples": []
+ },
+ "spec_digest": "ba3825a1eb2063005407ce4aac64786e42183e746488973099774889c954efc4",
+ "leak_check_edited": {},
+ "archive": [
+  {
+   "paths": [],
+   "n": 40,
+   "mean": 0.4955,
+   "per_stratum": {
+    "complex_reasoning": 0.5288,
+    "contextual_summarization": 0.4043,
+    "creative_generation": 0.4145,
+    "fact_retrieval": 0.6345
+   },
+   "cost_microusd_mean": 629.2,
+   "latency_p50_ms": 13,
+   "latency_p95_ms": 16,
+   "grounding_vetoes": 0,
+   "errors": 0
+  }
+ ],
+ "events": [
+  {
+   "type": "blame",
+   "node": "answer.loop.body.writer",
+   "tag": "capacity",
+   "failing": 8,
+   "blamed": 3,
+   "data_gaps": 1
+  },
+  {
+   "type": "proposal",
+   "path": "answer.loop.body.writer.rules"
+  },
+  {
+   "type": "candidate",
+   "stage": "train",
+   "delta": -0.0175574921229749,
+   "cluster_fix_rate": 0.0,
+   "strata": 4
+  },
+  {
+   "type": "rejected",
+   "stage": "train",
+   "reason": "length",
+   "delta": -0.0175574921229749,
+   "cluster_fix_rate": 0.0
+  },
+  {
+   "type": "blame",
+   "node": "answer.loop.body.writer",
+   "tag": "capacity",
+   "failing": 8,
+   "blamed": 4,
+   "data_gaps": 1
+  },
+  {
+   "type": "rejected",
+   "reason": "rewrite",
+   "path": "answer.loop.body.writer.rules",
+   "error": "answer.loop.body.writer.rules: prompt growth: 751 characters, over the cap of 715"
+  },
+  {
+   "type": "blame",
+   "node": "answer.loop.body.writer",
+   "tag": "capacity",
+   "failing": 8,
+   "blamed": 8,
+   "data_gaps": 2
+  },
+  {
+   "type": "proposal",
+   "path": "answer.loop.body.writer.rules"
+  },
+  {
+   "type": "candidate",
+   "stage": "train",
+   "delta": -0.08310066876536155,
+   "cluster_fix_rate": 0.0,
+   "strata": 4
+  },
+  {
+   "type": "rejected",
+   "stage": "train",
+   "reason": "length",
+   "delta": -0.08310066876536155,
+   "cluster_fix_rate": 0.0
+  },
+  {
+   "type": "blame",
+   "node": "answer.loop.body.writer",
+   "tag": "capacity",
+   "failing": 8,
+   "blamed": 4,
+   "data_gaps": 2
+  },
+  {
+   "type": "rejected",
+   "reason": "rewrite",
+   "path": "answer.loop.body.writer.rules",
+   "error": "answer.loop.body.writer.rules: prompt growth: 757 characters, over the cap of 715"
+  },
+  {
+   "type": "blame",
+   "node": "answer.loop.body.writer",
+   "tag": "capacity",
+   "failing": 7,
+   "blamed": 7,
+   "data_gaps": 2
+  },
+  {
+   "type": "rejected",
+   "reason": "rewrite",
+   "path": "answer.loop.body.writer.rules",
+   "error": "answer.loop.body.writer.rules: prompt growth: 774 characters, over the cap of 715"
+  },
+  {
+   "type": "proposal",
+   "path": "answer.loop.body.writer.examples"
+  },
+  {
+   "type": "candidate",
+   "stage": "train",
+   "delta": 0.03168253131074892,
+   "cluster_fix_rate": 0.0,
+   "strata": 4
+  },
+  {
+   "type": "rejected",
+   "stage": "train",
+   "reason": "cluster_fix_rate",
+   "delta": 0.03168253131074892,
+   "cluster_fix_rate": 0.0
+  },
+  {
+   "type": "blame",
+   "node": "answer.loop.body.writer",
+   "tag": "capacity",
+   "failing": 7,
+   "blamed": 10,
+   "data_gaps": 2
+  },
+  {
+   "type": "proposal",
+   "path": "answer.loop.body.writer.rules"
+  },
+  {
+   "type": "proposal",
+   "path": "answer.loop.body.writer.examples"
+  },
+  {
+   "type": "candidate",
+   "stage": "train",
+   "delta": -0.03236427755657562,
+   "cluster_fix_rate": 0.1,
+   "strata": 4
+  },
+  {
+   "type": "rejected",
+   "stage": "train",
+   "reason": "length",
+   "delta": -0.03236427755657562,
+   "cluster_fix_rate": 0.1
+  },
+  {
+   "type": "candidate",
+   "stage": "train",
+   "delta": 0.027329157614817006,
+   "cluster_fix_rate": 0.1,
+   "strata": 4
+  },
+  {
+   "type": "rejected",
+   "stage": "train",
+   "reason": "cluster_fix_rate",
+   "delta": 0.027329157614817006,
+   "cluster_fix_rate": 0.1
+  },
+  {
+   "type": "blame",
+   "node": "answer.loop.body.writer",
+   "tag": "capacity",
+   "failing": 7,
+   "blamed": 4,
+   "data_gaps": 2
+  },
+  {
+   "type": "proposal",
+   "path": "answer.loop.body.writer.rules"
+  },
+  {
+   "type": "proposal",
+   "path": "answer.loop.body.writer.examples"
+  },
+  {
+   "type": "candidate",
+   "stage": "train",
+   "delta": 0.018314592809709707,
+   "cluster_fix_rate": 0.0,
+   "strata": 4
+  },
+  {
+   "type": "rejected",
+   "stage": "train",
+   "reason": "cluster_fix_rate",
+   "delta": 0.018314592809709707,
+   "cluster_fix_rate": 0.0
+  },
+  {
+   "type": "blame",
+   "node": "retrieve.screen",
+   "tag": "decision_boundary",
+   "failing": 6,
+   "blamed": 2,
+   "data_gaps": 2
+  },
+  {
+   "type": "done",
+   "val_history": [
+    0.49552836641753306
+   ],
+   "spent_microusd": 481603,
+   "diffs": [],
+   "abstained": false
+  }
+ ]
+}

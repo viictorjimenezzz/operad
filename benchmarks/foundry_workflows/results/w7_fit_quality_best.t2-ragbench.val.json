@@ -1,0 +1,76 @@
+{
+ "name": "w7_fit_quality_best",
+ "suite": "t2-ragbench",
+ "split": "val",
+ "n": 24,
+ "primary_metric": "verified_acc",
+ "primary_mean": 0.9167,
+ "per_stratum": {
+  "ConvFinQA": 0.8571,
+  "FinQA": 1.0,
+  "TAT-DQA": 0.875
+ },
+ "secondary": {
+  "alt_gold_match": 0.7083,
+  "any_candidate_match": 0.7083,
+  "cited_recall": 0.9167,
+  "empty_or_error": 0.0,
+  "merged_r10": 0.9583,
+  "missing_record": 0.0,
+  "mrr": 0.9167,
+  "mrr_full": 0.9167,
+  "numerical_accuracy_tol": 0.7083,
+  "primary": 0.913,
+  "retrieval_r1": 0.875,
+  "retrieval_r10": 0.9583,
+  "verified_acc": 0.913
+ },
+ "citation_grounding_rate": 1.0,
+ "veto_rate": 0.0,
+ "errors": 0,
+ "cost_microusd_mean": 356.0,
+ "cost_microusd_total": 8544,
+ "judge_cost_microusd": 0,
+ "latency_p50_ms": 12,
+ "latency_p95_ms": 16,
+ "vs_baseline": {
+  "mean_delta": 0.4583333333333333,
+  "ci_low": 0.25,
+  "ci_high": 0.6666666666666666,
+  "p_ge_zero": 1.0,
+  "n": 24,
+  "verdict": "Green"
+ },
+ "wall_s": 0.1,
+ "scores": {
+  "t2rag_002": 1.0,
+  "t2rag_008": 1.0,
+  "t2rag_009": 1.0,
+  "t2rag_013": 1.0,
+  "t2rag_015": 1.0,
+  "t2rag_023": 1.0,
+  "t2rag_026": 1.0,
+  "t2rag_029": 1.0,
+  "t2rag_031": 1.0,
+  "t2rag_035": 1.0,
+  "t2rag_037": 1.0,
+  "t2rag_038": 1.0,
+  "t2rag_044": 1.0,
+  "t2rag_045": 1.0,
+  "t2rag_047": 0.0,
+  "t2rag_052": 1.0,
+  "t2rag_064": 1.0,
+  "t2rag_066": 1.0,
+  "t2rag_067": 1.0,
+  "t2rag_071": 1.0,
+  "t2rag_074": 0.0,
+  "t2rag_075": 1.0,
+  "t2rag_084": 1.0,
+  "t2rag_089": 1.0
+ },
+ "tags": {
+  "t2rag_009": [
+   "unrated"
+  ]
+ }
+}

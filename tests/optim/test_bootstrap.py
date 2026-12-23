@@ -60,3 +60,14 @@ def test_over_budget_writer_demo_is_projected_onto_cited_evidence() -> None:
     assert [[p["alias"] for p in d["passages"]] for d in demo.input["documents"]] == [["C2"], ["C7"]]
     assert demo.input["evidence"].startswith("[T3]") and "[T1]" not in demo.input["evidence"]
     assert demo.tokens <= BootstrapExampleMiner().writer_max_tokens
+
+
+def test_hard_anchors_fill_from_other_strata_when_the_failing_stratum_has_no_pass() -> None:
+    from operad.optim import hard_anchors
+
+    def r(sid, stratum, score):
+        return Sample(id=sid, input=sid, stratum=stratum), Trace(frames=[Frame("x", input_dump={"q": sid})]), EvalOutcome(score=score)
+
+    passing = [r("p1", "b", 1.0), r("p2", "c", 0.9)]  # no pass in the failing strata `a` and `d`
+    anchors = hard_anchors("x", passing, [r("f1", "a", 0.0), r("f2", "d", 0.0)], k=3)
+    assert [a["input"]["q"] for a in anchors] == ["p2", "p1"]  # each run once, hardest first

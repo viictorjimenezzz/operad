@@ -74,6 +74,19 @@ class SuiteCriterion:
         self.judge_votes = judge_votes
         self.details: dict[str, dict[str, Any]] = {}
         self.judge_usage = Usage()
+        self._grb0 = self._grb_cost()  # the gateways are process-wide and cumulative: this criterion's spend is the delta
+
+    def _grb_cost(self) -> int:
+        """Spend so far of the graphrag judge's own gateway clients (one per vote): the official scorer reads no cost from
+        the `uth` block the gateway never returns, so `judge_usage` stays 0 for it."""
+        if self.suite != "graphrag-medical":
+            return 0
+        loop = asyncio.get_running_loop()
+        return sum(scorers._grb_gateway(loop, i).cost_microusd for i in range(self.judge_votes))
+
+    @property
+    def judge_cost_microusd(self) -> int:
+        return self.judge_usage.cost_microusd + self._grb_cost() - self._grb0
 
     async def _judge(self, sample: Sample, answer: str, vote: int) -> dict[str, Any]:
         key = "judge:" + hashlib.sha256(json.dumps([sample.id, answer, *([vote] if vote else [])]).encode()).hexdigest()
@@ -122,7 +135,7 @@ def summary(sc: Scorecard, crit: SuiteCriterion, *, suite: str, split: str, name
         "secondary": secondary, "citation_grounding_rate": round(sc.citation_grounding_rate, 4), "veto_rate": sc.veto_rate,
         "errors": sum("error" in o.tags for o in sc.outcomes.values()),
         "cost_microusd_mean": round(sc.cost_microusd_mean, 1), "cost_microusd_total": sc.cost_microusd_total,
-        "judge_cost_microusd": crit.judge_usage.cost_microusd,
+        "judge_cost_microusd": crit.judge_cost_microusd,
         "latency_p50_ms": _ms(sc.latency_p50_ms), "latency_p95_ms": _ms(sc.latency_p95_ms),
         "vs_baseline": None if sc.vs_baseline is None else sc.vs_baseline.model_dump(), "wall_s": round(wall_s, 1),
         "scores": sc.scores, "tags": {i: o.tags for i, o in sc.outcomes.items() if o.tags},

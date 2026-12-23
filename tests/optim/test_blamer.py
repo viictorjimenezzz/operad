@@ -41,7 +41,7 @@ def llm(**decision) -> ScriptedLeaf:
 
 
 async def test_external_service_screen() -> None:
-    err = "HTTP 503 Service Unavailable"  # parents-first: the root composite re-raised the leaf's error
+    err = "GatewayError: gateways_ai 503: Service Unavailable"  # parents-first: the root composite re-raised the leaf's error
     root = Frame("", node_kind="composite", composite_kind="sequential", error=err)
     trace = Trace(frames=[root, Frame("planner", error=err), Frame("answer")])
     v = await Blamer(llm(node_path="answer")).blame(ctx(trace), FAIL)
@@ -179,8 +179,8 @@ async def test_summaries_use_full_prompt_and_head_tail_clip() -> None:
 
 async def test_wave3_external_first_novel_gap_screen_guardrail_and_screen_summary() -> None:
     loop = Frame("refine", node_kind="composite", composite_kind="loop", output_dump={"converged": False})
-    down = Frame("search", node_kind="platform", output_dump={"items": []}, error="KnowledgeError: HTTP 503")
-    for trace, err in ((Trace(frames=[loop]), "HTTP 503"), (Trace(frames=[down, loop]), None)):  # outage beats the stop
+    down = Frame("search", node_kind="platform", output_dump={"items": []}, error="KnowledgeError: knowledge 503: unavailable")
+    for trace, err in ((Trace(frames=[loop]), "GatewayError: gateways_ai 503: down"), (Trace(frames=[down, loop]), None)):  # outage beats the stop
         run = EvalContext(sample_id="s", input="q", predicted="", expected="x", trace=trace, error=err)
         assert (await Blamer().blame(run, FAIL)).kind == "external_service"
 

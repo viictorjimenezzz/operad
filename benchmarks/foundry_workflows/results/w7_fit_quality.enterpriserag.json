@@ -1,0 +1,400 @@
+{
+ "suite": "enterpriserag",
+ "mode": "quality",
+ "steps": 10,
+ "minibatch": 8,
+ "max_cost_microusd": 2000000,
+ "helper_config": {
+  "backend": "gateways_ai",
+  "model": "gpt-6.1-terra",
+  "host": null,
+  "api": "responses",
+  "reasoning_effort": "medium",
+  "temperature": null,
+  "max_output_tokens": null,
+  "timeout_s": 120.0
+ },
+ "pass_threshold": null,
+ "trainable": [
+  "answer.loop.body.writer.task",
+  "answer.loop.body.writer.rules",
+  "answer.loop.body.writer.examples"
+ ],
+ "val_split": "val100",
+ "variant": "generic",
+ "judge_votes": 3,
+ "train_canary": null,
+ "val": {
+  "seed": {
+   "n": 100,
+   "mean": 0.6617,
+   "per_stratum": {
+    "basic": 0.8271,
+    "completeness": 0.6042,
+    "conflicting_info": 0.6732,
+    "constrained": 0.7104,
+    "high_level": 0.125,
+    "info_not_found": 0.75,
+    "intra_document_reasoning": 0.7604,
+    "miscellaneous": 1.0,
+    "project_related": 0.1824,
+    "semantic": 0.5222
+   },
+   "cost_microusd_mean": 777.1,
+   "latency_p50_ms": 8,
+   "latency_p95_ms": 11,
+   "grounding_vetoes": 3,
+   "errors": 0
+  },
+  "fit": {
+   "n": 100,
+   "mean": 0.6617,
+   "per_stratum": {
+    "basic": 0.8271,
+    "completeness": 0.6042,
+    "conflicting_info": 0.6732,
+    "constrained": 0.7104,
+    "high_level": 0.125,
+    "info_not_found": 0.75,
+    "intra_document_reasoning": 0.7604,
+    "miscellaneous": 1.0,
+    "project_related": 0.1824,
+    "semantic": 0.5222
+   },
+   "cost_microusd_mean": 777.1,
+   "latency_p50_ms": 30,
+   "latency_p95_ms": 61,
+   "grounding_vetoes": 3,
+   "errors": 0
+  },
+  "fit_vs_seed": {
+   "mean_delta": 0.0,
+   "ci_low": 0.0,
+   "ci_high": 0.0,
+   "p_ge_zero": 0.5,
+   "n": 100,
+   "verdict": "Yellow"
+  }
+ },
+ "val_history": [
+  0.6353131802284344
+ ],
+ "event_counts": {
+  "skipped:blame": 4,
+  "blame": 6,
+  "rejected": 3,
+  "proposal": 9,
+  "candidate:train": 8,
+  "rejected:train": 8,
+  "done": 1
+ },
+ "canary_rejections": 0,
+ "train_canary_rejections": 2,
+ "diffs": [],
+ "final_values": {},
+ "bootstrapped_examples_count": 0,
+ "data_gaps": [
+  "qst_0474",
+  "qst_0363",
+  "qst_0441",
+  "qst_0468",
+  "qst_0262",
+  "qst_0096"
+ ],
+ "val_verdict": null,
+ "abstained": false,
+ "abstain_reason": null,
+ "fit_spent_microusd": 424281,
+ "live_spend": {
+  "microusd": 424281,
+  "new_effects": {
+   "llm": 175
+  },
+  "search_lexical_fallbacks": 0
+ },
+ "fit_judge_cost_microusd": 90743,
+ "leak_check": {
+  "plan.task": [],
+  "plan.rules": [],
+  "plan.examples": [],
+  "screen.axes": [],
+  "answer.loop.body.writer.task": [],
+  "answer.loop.body.writer.rules": [],
+  "answer.loop.body.writer.examples": []
+ },
+ "spec_digest": "fb74cbbb2e89eff46e3972ecedcc673b172962ad972879a160ec1d16b97bea91",
+ "leak_check_edited": {},
+ "archive": [
+  {
+   "paths": [],
+   "n": 59,
+   "mean": 0.6353,
+   "per_stratum": {
+    "basic": 0.7913,
+    "completeness": 0.8333,
+    "conflicting_info": 0.875,
+    "constrained": 0.6639,
+    "high_level": 0.0,
+    "info_not_found": 0.5,
+    "intra_document_reasoning": 0.6167,
+    "miscellaneous": 1.0,
+    "project_related": 0.1827,
+    "semantic": 0.5198
+   },
+   "cost_microusd_mean": 783.0,
+   "latency_p50_ms": 13,
+   "latency_p95_ms": 18,
+   "grounding_vetoes": 3,
+   "errors": 0
+  }
+ ],
+ "events": [
+  {
+   "type": "skipped",
+   "stage": "blame",
+   "reason": "min_blamed",
+   "failing": 6
+  },
+  {
+   "type": "skipped",
+   "stage": "blame",
+   "reason": "min_blamed",
+   "failing": 6
+  },
+  {
+   "type": "blame",
+   "node": "answer.loop.body.writer",
+   "tag": "capacity",
+   "failing": 7,
+   "blamed": 4,
+   "data_gaps": 4
+  },
+  {
+   "type": "rejected",
+   "reason": "rewrite",
+   "path": "answer.loop.body.writer.rules",
+   "error": "answer.loop.body.writer.rules: prompt growth: 281 characters, over the cap of 280"
+  },
+  {
+   "type": "proposal",
+   "path": "answer.loop.body.writer.examples"
+  },
+  {
+   "type": "candidate",
+   "stage": "train",
+   "delta": 0.08518518518518518,
+   "cluster_fix_rate": 0.25,
+   "strata": 9
+  },
+  {
+   "type": "rejected",
+   "stage": "train",
+   "reason": "cluster_fix_rate",
+   "delta": 0.08518518518518518,
+   "cluster_fix_rate": 0.25
+  },
+  {
+   "type": "blame",
+   "node": "answer.loop.body.writer",
+   "tag": "capacity",
+   "failing": 7,
+   "blamed": 5,
+   "data_gaps": 4
+  },
+  {
+   "type": "proposal",
+   "path": "answer.loop.body.writer.rules"
+  },
+  {
+   "type": "proposal",
+   "path": "answer.loop.body.writer.examples"
+  },
+  {
+   "type": "candidate",
+   "stage": "train",
+   "delta": 0.041666666666666664,
+   "cluster_fix_rate": 0.2,
+   "strata": 9
+  },
+  {
+   "type": "rejected",
+   "stage": "train",
+   "reason": "cluster_fix_rate",
+   "delta": 0.041666666666666664,
+   "cluster_fix_rate": 0.2
+  },
+  {
+   "type": "candidate",
+   "stage": "train",
+   "delta": -0.013888888888888895,
+   "cluster_fix_rate": 0.2,
+   "strata": 9
+  },
+  {
+   "type": "rejected",
+   "stage": "train",
+   "reason": "cluster_fix_rate",
+   "delta": -0.013888888888888895,
+   "cluster_fix_rate": 0.2
+  },
+  {
+   "type": "skipped",
+   "stage": "blame",
+   "reason": "min_blamed",
+   "failing": 5
+  },
+  {
+   "type": "skipped",
+   "stage": "blame",
+   "reason": "min_blamed",
+   "failing": 5
+  },
+  {
+   "type": "blame",
+   "node": "answer.loop.body.writer",
+   "tag": "decision_boundary",
+   "failing": 7,
+   "blamed": 2,
+   "data_gaps": 5
+  },
+  {
+   "type": "rejected",
+   "reason": "rewrite",
+   "path": "answer.loop.body.writer.rules",
+   "error": "answer.loop.body.writer.rules: prompt growth: 291 characters, over the cap of 280"
+  },
+  {
+   "type": "proposal",
+   "path": "answer.loop.body.writer.examples"
+  },
+  {
+   "type": "candidate",
+   "stage": "train",
+   "delta": -0.002777777777777782,
+   "cluster_fix_rate": 0.0,
+   "strata": 9
+  },
+  {
+   "type": "rejected",
+   "stage": "train",
+   "reason": "train_canary",
+   "delta": -0.002777777777777782,
+   "cluster_fix_rate": 0.0
+  },
+  {
+   "type": "blame",
+   "node": "answer.loop.body.writer",
+   "tag": "capacity",
+   "failing": 4,
+   "blamed": 3,
+   "data_gaps": 5
+  },
+  {
+   "type": "rejected",
+   "reason": "rewrite",
+   "path": "answer.loop.body.writer.rules",
+   "error": "answer.loop.body.writer.rules: prompt growth: 285 characters, over the cap of 280"
+  },
+  {
+   "type": "proposal",
+   "path": "answer.loop.body.writer.examples"
+  },
+  {
+   "type": "candidate",
+   "stage": "train",
+   "delta": 0.0005952380952380978,
+   "cluster_fix_rate": 0.0,
+   "strata": 9
+  },
+  {
+   "type": "rejected",
+   "stage": "train",
+   "reason": "cluster_fix_rate",
+   "delta": 0.0005952380952380978,
+   "cluster_fix_rate": 0.0
+  },
+  {
+   "type": "blame",
+   "node": "answer.loop.body.writer",
+   "tag": "capacity",
+   "failing": 4,
+   "blamed": 4,
+   "data_gaps": 5
+  },
+  {
+   "type": "proposal",
+   "path": "answer.loop.body.writer.rules"
+  },
+  {
+   "type": "proposal",
+   "path": "answer.loop.body.writer.examples"
+  },
+  {
+   "type": "candidate",
+   "stage": "train",
+   "delta": -0.08333333333333333,
+   "cluster_fix_rate": 0.25,
+   "strata": 9
+  },
+  {
+   "type": "rejected",
+   "stage": "train",
+   "reason": "train_canary",
+   "delta": -0.08333333333333333,
+   "cluster_fix_rate": 0.25
+  },
+  {
+   "type": "candidate",
+   "stage": "train",
+   "delta": 0.013095238095238096,
+   "cluster_fix_rate": 0.0,
+   "strata": 9
+  },
+  {
+   "type": "rejected",
+   "stage": "train",
+   "reason": "cluster_fix_rate",
+   "delta": 0.013095238095238096,
+   "cluster_fix_rate": 0.0
+  },
+  {
+   "type": "blame",
+   "node": "answer.loop.body.writer",
+   "tag": "decision_boundary",
+   "failing": 5,
+   "blamed": 2,
+   "data_gaps": 6
+  },
+  {
+   "type": "proposal",
+   "path": "answer.loop.body.writer.rules"
+  },
+  {
+   "type": "proposal",
+   "path": "answer.loop.body.writer.examples"
+  },
+  {
+   "type": "candidate",
+   "stage": "train",
+   "delta": -0.07673611111111112,
+   "cluster_fix_rate": 0.0,
+   "strata": 9
+  },
+  {
+   "type": "rejected",
+   "stage": "train",
+   "reason": "cluster_fix_rate",
+   "delta": -0.07673611111111112,
+   "cluster_fix_rate": 0.0
+  },
+  {
+   "type": "done",
+   "val_history": [
+    0.6353131802284344
+   ],
+   "spent_microusd": 424281,
+   "diffs": [],
+   "abstained": false
+  }
+ ]
+}

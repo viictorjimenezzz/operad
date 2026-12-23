@@ -12,12 +12,13 @@
               kind-filtered enumeration); one in-document search per document, windows <= WINDOW chars, under its panel header
     answer    VerifiedSynthesizer(luna low writer with a >= 1024-token static prefix, $0 DraftAuditor, fast-finalize)
 
-    uv run --no-sync python -m benchmarks.foundry_workflows.workflows.enterprise --split train --limit 10 [--variant minimal]
+    uv run --no-sync python -m benchmarks.foundry_workflows.workflows.enterprise --split train --limit 10 [--variant minimal|generic]
 
 Every prompt is a generic goal charter; the illustrations in the planner's and writer's `style` (static, not
 trainable: they keep each prefix >= 1024 tokens across task/rule rewrites) are invented and name nothing in the
 corpus. `variant="minimal"` is the same graph with 1-line tasks, <= 1 generic rule per leaf, no style, no examples
-(the Gate 4 starting point; never tune it by hand).
+(the Gate 4 starting point; never tune it by hand). `variant="generic"` keeps the `minimal` planner (so its retrieval
+is the same) and gives the writer only a bare 1-line task, no rules, no style, no examples (the Vision section 1 start).
 """
 
 from __future__ import annotations
@@ -400,7 +401,13 @@ MINIMAL: tuple[dict[str, Any], dict[str, Any]] = (
 )  # fmt: skip
 
 
-Variant = Literal["v2", "minimal"]
+# `variant="generic"`: the `minimal` planner (same retrieval) and a bare writer: 1-line task, no rules. Never tune.
+GENERIC: tuple[dict[str, Any], dict[str, Any]] = (
+    MINIMAL[0], {"style": "", "task": "Answer the question using the retrieved evidence and cite sources.", "rules": ()},
+)
+
+
+Variant = Literal["v2", "minimal", "generic"]
 
 
 class EnterprisePolicyWorkflow(Workflow[Question, Answer]):
@@ -408,7 +415,7 @@ class EnterprisePolicyWorkflow(Workflow[Question, Answer]):
                  straggler_grace_s: float | None = None) -> None:
         super().__init__()
         self.straggler_grace_s = straggler_grace_s
-        plan_kw, answer_kw = MINIMAL if variant == "minimal" else ({}, {})
+        plan_kw, answer_kw = {"minimal": MINIMAL, "generic": GENERIC}.get(variant, ({}, {}))
         self.plan = Planner(context=catalog, **plan_kw)
         self.fanout = Fn(fan_out, input=FanIn, output=MapIn[KnowledgeQuery])
         self.search = Map(KnowledgeSearch(database, top_k=TOP_K, fail_soft=True))
@@ -492,6 +499,6 @@ if __name__ == "__main__":
     ap.add_argument("--limit", type=int)
     ap.add_argument("--name", default="b2_seed")
     ap.add_argument("--concurrency", type=int, default=2)
-    ap.add_argument("--variant", default="v2", choices=("v2", "minimal"))
+    ap.add_argument("--variant", default="v2", choices=("v2", "minimal", "generic"))
     a = ap.parse_args()
     asyncio.run(main(a.split, a.limit, a.name, a.concurrency, a.variant))
