@@ -34,6 +34,7 @@ Runs execute in the server process: `asyncio.create_task` inside `run_context(ob
 | `OPERAD_BENCHMARKS_DIR` | `benchmarks/foundry_workflows` | Root of `GET /api/benchmarks` (`baselines/`, `results/`). |
 | `GATEWAYS_AI_URL` | `http://127.0.0.1:18443` | Model calls; shown by `/api/health`. |
 | `KNOWLEDGE_QUERY_URL` | `http://127.0.0.1:18500` | Knowledge calls, `/api/knowledge/databases` (`/healthz`, 2 s timeout); shown by `/api/health`. |
+| `OPERAD_MAX_RUNS` | unset | Keep at most this many finished runs on disk: after a run ends, the oldest finished ones (with their cassette) go. Running and paused runs stay. |
 | `OPERAD_TRUSTED_IMPORTS` | unset | Extra import prefixes that specs may load (`operad` is always trusted). |
 | `OPERAD_STUDIO_HOSTS` | unset | Comma-separated extra `Host` names Studio answers. Always allowed: `localhost`, `127.0.0.1`, `::1` and the `--host` it binds. |
 

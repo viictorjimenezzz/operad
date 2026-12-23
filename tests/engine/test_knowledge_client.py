@@ -494,3 +494,13 @@ async def test_outbound_headers_are_sent_but_never_key_caches(respx_mock, client
     with cassette_context(tmp_path / "k.jsonl", "replay"):
         await search(**TRACE)  # same effect key: the cassette never keys on caller context
     assert route.call_count == 3 and all(h not in route.calls[2].request.headers for h in OUTBOUND)
+
+
+@respx.mock(base_url=URL)
+async def test_releases_are_bounded(respx_mock, client, monkeypatch):
+    monkeypatch.setattr(knowledge, "RELEASES_MAX", 2)
+    for i in range(3):
+        pub = {**HEAD["scope"]["publication"], "publication_id": f"pub-{i}"}
+        respx_mock.get(f"/knowledge/databases/db{i}/head").respond(200, json={**HEAD, "scope": {"publication": pub}})
+        await client.head(f"db{i}")
+    assert list(client._releases) == ["pub-1", "pub-2"]

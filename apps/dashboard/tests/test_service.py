@@ -450,3 +450,16 @@ def test_launcher_bounds_graceful_shutdown_so_open_streams_never_block_the_drain
     monkeypatch.setattr(cli.uvicorn, "run", lambda app, **kw: seen.update(kw))
     cli.main(["--service-only", "--data-dir", str(tmp_path)])
     assert seen["timeout_graceful_shutdown"] == cli.GRACE_S > 0
+
+
+def test_max_runs_evicts_oldest_terminal_only(tmp_path, monkeypatch):
+    monkeypatch.setenv("OPERAD_MAX_RUNS", "3")
+    store = Store(tmp_path)
+    run = lambda i, status: store.save({"run_id": f"r{i}", "digest": "d", "status": status, "started_at": i}, None)  # noqa: E731
+    run(0, "paused")
+    for i in range(1, 6):
+        run(i, "ok")
+        (store.runs_dir / f"r{i}.jsonl").write_text("")
+    assert sorted(p.stem for p in store.runs_dir.glob("*.json")) == ["r0", "r3", "r4", "r5"]
+    assert not (store.runs_dir / "r1.jsonl").exists() and (store.runs_dir / "r3.jsonl").exists()
+    assert {s["run_id"] for s in store.runs()} == {"r0", "r3", "r4", "r5"}

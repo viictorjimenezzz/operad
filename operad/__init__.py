@@ -13,7 +13,7 @@ if TYPE_CHECKING:
     from operad.core import Module
 
 __getattr__, __dir__, __all__ = lazy_exports(__name__, {
-    ".agents": "ConfidenceCascade DecisionAgent DecisionBatchScorer",
+    ".agents": "ConfidenceCascade DecisionAgent DecisionBatchScorer Scratchpad",
     ".core": "Agent ApprovalGate Configuration Example Fn Guard ImagePart Loop Map Module Parallel Router Select "
              "Sequential Workflow WorkflowOutput",
     ".ir": "WorkflowBundle WorkflowSpec from_spec to_spec",

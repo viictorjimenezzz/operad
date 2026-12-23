@@ -60,6 +60,7 @@ HEDGE_AFTER_S = _env_seconds("OPERAD_HEDGE_AFTER_S", 10.0)
 READ_TIMEOUT_S = 30.0
 LOCAL_TIMEOUT_S = 15.0
 LRU_MAX = 256
+RELEASES_MAX = 1024
 POLL_S = 0.5
 COLD_START_DELAYS = (2.0, 5.0, 10.0)  # last delay repeats
 COLD_START_BUDGET_S = 60.0
@@ -167,7 +168,7 @@ class KnowledgeClient:
         self._inflight: dict[str, asyncio.Task[str]] = {}
         self._waiters: dict[asyncio.Task[str], int] = {}  # in-flight fetch -> callers awaiting it
         self._lru: OrderedDict[str, str] = OrderedDict()  # key -> response JSON (each hit parses its own copy)
-        self._releases: dict[str, tuple[str, str]] = {}  # publication_id -> (revision, source_snapshot_sha256)
+        self._releases: OrderedDict[str, tuple[str, str]] = OrderedDict()  # publication_id -> (revision, source_snapshot_sha256)
 
     def __repr__(self) -> str:
         return f"KnowledgeClient({self.base_url!r})"
@@ -178,6 +179,8 @@ class KnowledgeClient:
         pub = data["scope"]["publication"]
         release = pub["release"]
         self._releases[pub["publication_id"]] = (release["revision"], release["source_snapshot_sha256"])
+        if len(self._releases) > RELEASES_MAX:
+            self._releases.popitem(last=False)
         return Pin(database_id=database, publication_id=pub["publication_id"], revision=release["revision"],
                    source_snapshot_sha256=release["source_snapshot_sha256"])  # fmt: skip
 

@@ -25,6 +25,7 @@ def test_every_export_resolves_past_submodule_imports() -> None:
     for pkg in (operad, *pkgs):  # bind every submodule first: none may shadow a same-named export
         for m in pkgutil.iter_modules(pkg.__path__):
             import_module(f"{pkg.__name__}.{m.name}")
+    assert operad.Scratchpad is operad.agents.Scratchpad
     assert {"ApprovalGate", "ApprovalRejected", "WorkflowPaused"} <= set(operad.__all__)
     assert operad.core.ApprovalGate is operad.ApprovalGate and operad.utils.WorkflowPaused is operad.WorkflowPaused
     for pkg in (operad, *pkgs):

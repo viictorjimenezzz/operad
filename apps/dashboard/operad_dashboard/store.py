@@ -35,6 +35,9 @@ Namespace = str | None | EllipsisType  # a registry namespace: a tenant's, the s
 _NODE_KEYS = ("node_path", "node_kind", "status", "latency_ms", "cost_microusd")  # `Module.stream` node event subset
 
 
+TERMINAL = ("ok", "error", "cancelled", "rejected")
+
+
 def _retire(done: deque[str], key: str, *tables: dict[str, Any]) -> None:
     """Mark `key` finished; drop the oldest finished entry of `tables` beyond `FINISHED_MAX` (live ones stay). A
     dropped signal is set: a follower of that (paused) log wakes up (`Store.follow`)."""
@@ -209,6 +212,13 @@ class Store:
         path = self._run_path(summary["run_id"])
         atomic_write(path, json.dumps(doc))
         self._index[path.stem] = (path.stat().st_mtime_ns, dict(summary))
+        if summary["status"] in TERMINAL and (cap := os.environ.get("OPERAD_MAX_RUNS")):
+            done = sorted((p for p in self.runs_dir.glob("*.json") if p != path and json.loads(p.read_text(encoding="utf-8"))["summary"]["status"] in TERMINAL),
+                          key=lambda p: p.stat().st_mtime_ns)  # oldest first; the run just saved always stays
+            for old in done[: max(0, len(done) + 1 - int(cap))]:
+                old.unlink(missing_ok=True)
+                old.with_suffix(".jsonl").unlink(missing_ok=True)
+                self._index.pop(old.stem, None)
 
     def publish(self, name: str, spec: WorkflowSpec, alias: str = "draft", tenant: str | None = None) -> str:
         """Publish to `tenant`'s namespace; an empty `spec_digest` is computed, a forged one is a ValueError."""
