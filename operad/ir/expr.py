@@ -65,12 +65,8 @@ def as_predicate(x: Any) -> PredicateExpr:
     raise BuildError("trace_failed", f"expected a symbolic predicate, got {type(x).__name__}")
 
 
-def _key(ref: RefExpr) -> str:
-    return ref.step if ref.source == "step" else ref.source  # type: ignore[return-value]
-
-
 def resolve(ref: RefExpr, env: dict[str, Any]) -> Any:
-    v = env[_key(ref)]
+    v = env[ref.step if ref.source == "step" else ref.source]
     for p in ref.path:
         v = v[p] if isinstance(p, int) or isinstance(v, dict) else getattr(v, p)
     return v

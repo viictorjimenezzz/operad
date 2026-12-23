@@ -9,7 +9,7 @@ import pytest
 import respx
 from pydantic import BaseModel
 
-from operad.core.llm import LLMRequest
+from operad.core.llm import ImagePart, LLMRequest
 from operad.platform import gateways
 from operad.platform.gateways import GatewaysAI, strict_schema
 from operad.runtime import run_context
@@ -228,3 +228,61 @@ async def test_agent_retries_truncation_once_at_double_cap(respx_mock, tmp_path)
     route.side_effect = [httpx.Response(200, json=cut), httpx.Response(200, json=cut)]
     with pytest.raises(OutputTruncated, match=r"Inner output truncated at max_output_tokens=200 \(output_tokens=12\)"):
         await agent.invoke(Ask(q="!"))
+
+
+# -- images (ImagePart) + per-request tenant ---------------------------------------------------------
+B64 = "iVBORw0KGgo" * 4096  # ~45 KB: must never reach key material or the cassette
+
+
+class See(BaseModel):
+    note: str
+    photo: ImagePart
+    more: list[ImagePart] = []
+
+
+@respx.mock(base_url=URL)
+async def test_image_inputs_wire_forms_hashed_keys_and_cassette_parity(respx_mock, tmp_path):
+    from operad.core import Agent
+    from operad.utils.errors import BuildError, CassetteMiss
+
+    with pytest.raises(ValueError, match="exactly one"):
+        ImagePart(url="https://x/a.png", data_base64=B64)
+    with pytest.raises(BuildError, match="input-only"):
+        Agent(input=Ask, output=See).build()
+    route = respx_mock.post("/v1/responses").respond(200, json=responses_payload([message('{"name":"red","score":1}')]))
+    agent = Agent(input=See, output=Inner)
+    agent.__dict__["_client"] = GatewaysAI(URL)
+    x = See(note="n", photo=ImagePart(data_base64=B64), more=[ImagePart(url="https://x/a.png", detail="low")])
+    content = agent.build().request(x).messages[1]["content"]
+    text = content[0]["text"]  # sorted fields: `more` renders (and numbers) before `photo`
+    assert '"more":["<image 1>"]' in text and '"photo":"<image 2>"' in text and B64 not in text
+    assert content[1:] == [{"type": "image", "url": "https://x/a.png", "detail": "low"},
+                           {"type": "image", "url": f"data:image/png;base64,{B64}", "detail": "auto"}]  # fmt: skip
+    assert B64 not in json.dumps(gateways._input_material(agent.request(x).messages))
+    chat = gateways._chat_body(agent.request(x), "m")["messages"][1]["content"]
+    assert chat[0] == {"type": "text", "text": text} and chat[1] == {"type": "image_url", "image_url": {"url": "https://x/a.png", "detail": "low"}}
+    path = tmp_path / "c.jsonl"
+    with cassette_context(path, "record_missing"):
+        out = await agent.invoke(x)
+    assert body_of(route)["input"][1]["content"] == [{"type": "input_text", "text": text},
+        {"type": "input_image", "image_url": "https://x/a.png", "detail": "low"},
+        {"type": "input_image", "image_url": f"data:image/png;base64,{B64}", "detail": "auto"}]  # fmt: skip
+    assert B64[:64] not in path.read_text() and path.stat().st_size < 2000
+    with cassette_context(path, "replay"):
+        assert (await agent.invoke(x)).response == out.response and route.call_count == 1
+        with pytest.raises(CassetteMiss):  # another image is another key
+            await agent.invoke(x.model_copy(update={"photo": ImagePart(data_base64=B64 + "AA")}))
+
+
+@respx.mock(base_url=URL)
+async def test_tenant_headers_follow_the_active_run(respx_mock):
+    route = respx_mock.post("/v1/responses").respond(200, json=responses_payload([message("ok")]))
+    client = GatewaysAI(URL, tenant="env-t")
+    req = LLMRequest(model="gpt-6-luna", messages=[{"role": "user", "content": "u"}], operation="op")
+    async with run_context(tenant="t-a"):
+        await client.generate(req)
+        async with run_context():  # a nested run keeps the tenant
+            await client.generate(req)
+    await client.generate(req)
+    seen = [(c.request.headers["x-uthereal-tenant"], c.request.headers["x-uth-attribution"]) for c in route.calls]
+    assert seen == [("t-a", "tenant=t-a;operation=op")] * 2 + [("env-t", "tenant=env-t;operation=op")]

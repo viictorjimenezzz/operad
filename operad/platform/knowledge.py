@@ -30,7 +30,7 @@ from pydantic import BaseModel, Field
 
 from operad.core.module import Module
 from operad.core.parameters import hyper
-from operad.platform._http import Secret, credentials, pool
+from operad.platform._http import Secret, credentials, pool, tenant_headers
 from operad.platform.sidecar import (
     ArtifactSidecar,
     BindTicket,
@@ -38,7 +38,7 @@ from operad.platform.sidecar import (
     Pin,
     VerifiedCitationBinding,
 )
-from operad.runtime.context import current_context, current_frame, current_slots
+from operad.runtime.context import current_context, current_frame, current_slots, current_tenant
 from operad.runtime.effects import effect
 from operad.runtime.fanout import gather
 from operad.utils.errors import BuildError, KnowledgeError
@@ -366,10 +366,11 @@ class KnowledgeClient:
     ) -> dict:
         request = {"method": method, "path": path, "params": params, "json": json}
         key = self._key(path, database, publication_id, {"params": params, "json": json})
+        tenant = current_tenant(self._tenant)  # tenants never share coalesced, LRU or disk answers
 
         def slot(req: dict[str, Any]) -> tuple[str, Path | None]:  # (coalescing/LRU key, disk cache path)
-            share = sha256_hex({"url": self.base_url, "tenant": self._tenant, "token": self._token.fingerprint(), **req})
-            return share, self._disk_path(path, publication_id, req)
+            share = sha256_hex({"url": self.base_url, "tenant": tenant, "token": self._token.fingerprint(), **req})
+            return share, self._disk_path(path, publication_id, req, tenant)
 
         async def fetch() -> dict[str, Any]:
             if path == "/knowledge/search":
@@ -383,7 +384,7 @@ class KnowledgeClient:
         call = lambda: self._shared(share, publication_id, fetch, disk, lexical)  # noqa: E731
         return await effect("knowledge_query", request, call, key=key)
 
-    def _disk_path(self, route: str, publication_id: str | None, request: dict[str, Any]) -> Path | None:
+    def _disk_path(self, route: str, publication_id: str | None, request: dict[str, Any], tenant: str) -> Path | None:
         """Cache file for a pinned immutable answer, keyed by the release `head` reported for the publication."""
         root = os.environ.get(CACHE_DIR_ENV)
         release = self._releases.get(publication_id) if publication_id else None
@@ -391,7 +392,7 @@ class KnowledgeClient:
             return None
         revision, snapshot = release
         material = {"revision": revision, "source_snapshot_sha256": snapshot, "route": route, "request": request,
-                    "tenant": self._tenant}  # fmt: skip
+                    "tenant": tenant}  # fmt: skip
         digest = sha256_hex(material)
         return Path(root) / digest[:2] / f"{digest}.json"
 
@@ -453,12 +454,18 @@ class KnowledgeClient:
 
     @staticmethod
     def _key(route: str, database: str, publication_id: str | None, material: Any) -> dict[str, Any]:
-        return {
+        """Effect key; a per-request `run_context(tenant=...)` joins it (answers are tenant-scoped data), while
+        runs without one keep the client-default-tenant keys."""
+        key = {
             "route": route,
             "database": database,
             "publication_or_snapshot": publication_id,
             "input_hash": sha256_hex(material),
         }
+        ctx = current_context()
+        if ctx is not None and ctx.tenant is not None:
+            key["tenant"] = ctx.tenant
+        return key
 
     async def _send(
         self,
@@ -475,8 +482,8 @@ class KnowledgeClient:
         """One request on its route's lane (or `lane`); 503 retried when `retry` (slot released before each sleep)."""
         import httpx
 
-        headers = {"Authorization": f"Bearer {self._token.get()}", "X-Uthereal-Tenant": self._tenant}
         route_lane, route_timeout = _route(path)
+        headers = {"Authorization": f"Bearer {self._token.get()}", **tenant_headers(self._tenant, route_lane)}
         timeout = route_timeout if timeout is None else timeout or None  # explicit 0: no timeout
         lane = lane or route_lane
         deadline = time.monotonic() + COLD_START_BUDGET_S

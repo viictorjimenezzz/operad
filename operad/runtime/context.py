@@ -99,6 +99,7 @@ class ExecutionContext:
     bus: ObserverBus = field(default_factory=ObserverBus)
     slots: SlotRegistry = SLOTS
     cassette: CassetteSession | None = None
+    tenant: str | None = None  # per-request Uthereal tenant; None: each client's env/default tenant
     trace: WorkflowTrace = field(init=False)
     _occurrences: dict[str, int] = field(default_factory=dict, init=False, repr=False)
     _sidecar: ArtifactSidecar | None = field(default=None, init=False, repr=False)
@@ -128,6 +129,12 @@ def current_frame() -> TraceFrame | None:
     return _FRAME.get()
 
 
+def current_tenant(default: str) -> str:
+    """The active run's `tenant`, else `default` (a client's env/default tenant)."""
+    ctx = _CONTEXT.get()
+    return default if ctx is None or ctx.tenant is None else ctx.tenant
+
+
 def current_slots() -> SlotRegistry:
     """Lane semaphores of the active run (`run_context(slots=...)`), else the process-wide `SLOTS`."""
     ctx = _CONTEXT.get()
@@ -143,8 +150,10 @@ async def run_context(
     observers: Iterable[Observer] = (),
     cassette: CassetteSession | None = None,
     slots: SlotRegistry | None = None,
+    tenant: str | None = None,
 ) -> AsyncIterator[ExecutionContext]:
-    """Open a fresh run; `cassette` defaults to the active `cassette_context()` session, `slots` to `SLOTS`.
+    """Open a fresh run; `cassette` defaults to the active `cassette_context()` session, `slots` to `SLOTS`,
+    `tenant` to the enclosing run's (a nested run never falls back to the default tenant).
 
     Enclosing `trace_sink()`s are hidden: a nested run's frames never feed an outer invoke's trace.
     """
@@ -154,6 +163,7 @@ async def run_context(
         bus=ObserverBus(list(observers)),
         slots=slots if slots is not None else SLOTS,
         cassette=cassette if cassette is not None else current_cassette(),
+        tenant=tenant if tenant is not None or (outer := _CONTEXT.get()) is None else outer.tenant,
     )
     ctx_token, frame_token, sinks_token = _CONTEXT.set(ctx), _FRAME.set(None), _SINKS.set(())
     try:

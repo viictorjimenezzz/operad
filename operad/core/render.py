@@ -8,10 +8,12 @@ the whole earlier prompt, which `user_message` keeps byte-identical up to the pe
 from __future__ import annotations
 
 import json
-from typing import TYPE_CHECKING, Any
+from functools import cache
+from typing import TYPE_CHECKING, Any, get_args
 
 from pydantic import BaseModel
 
+from operad.core.llm import ImagePart
 from operad.ir.spec import type_spec
 from operad.utils.hashing import sha256_hex
 
@@ -64,10 +66,36 @@ def prompt_cache_key(agent: Agent) -> str:
     return static_prefix(agent)[1]
 
 
+@cache
+def _image_fields(cls: type[BaseModel]) -> frozenset[str]:
+    """Top-level fields whose annotation mentions `ImagePart` (`ImagePart`, `list[ImagePart]`, optionals)."""
+
+    def has(t: Any) -> bool:
+        return t is ImagePart or any(has(a) for a in get_args(t))
+
+    return frozenset(k for k, f in cls.model_fields.items() if has(f.annotation))
+
+
 def user_message(agent: Agent, x: BaseModel) -> str:
-    """Sorted input fields, except `type(x).render_last` (per-turn fields) at the end: turns that differ only
-    there share the cached prefix through every other field."""
+    return user_parts(agent, x)[0]
+
+
+def user_parts(agent: Agent, x: BaseModel) -> tuple[str, list[ImagePart]]:
+    """(text, images): sorted input fields, except `type(x).render_last` (per-turn fields) at the end: turns that
+    differ only there share the cached prefix through every other field. Top-level `ImagePart` / `list[ImagePart]`
+    values leave the text as `"<image n>"` placeholders (numbered in render order) and come back as `images`."""
     last = getattr(x, "render_last", ())
     data = x.model_dump(mode="json")
     order = [*(k for k in sorted(data) if k not in last), *(k for k in last if k in data)]
-    return _section("input", "{" + ",".join(f"{_json(k)}:{_json(data[k])}" for k in order) + "}")
+    images: list[ImagePart] = []
+    if fields := _image_fields(type(x)):
+        for k in (k for k in order if k in fields):
+            v, n = getattr(x, k), len(images)
+            if isinstance(v, ImagePart):
+                images.append(v)
+                data[k] = f"<image {n + 1}>"
+            elif isinstance(v, list):
+                images += v
+                data[k] = [f"<image {n + i}>" for i in range(1, len(v) + 1)]
+    text = _section("input", "{" + ",".join(f"{_json(k)}:{_json(data[k])}" for k in order) + "}")
+    return text, images

@@ -6,12 +6,8 @@ Pure Python, no network. One `ArtifactSidecar` per `ExecutionContext` (`ctx.side
 from __future__ import annotations
 
 import asyncio
-import hashlib
-import json
 import re
-import unicodedata
 from collections.abc import Awaitable, Callable, Hashable, Iterable
-from functools import lru_cache
 from typing import Any, TypeVar
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -28,31 +24,13 @@ _TYPED_EDGES = frozenset(
     {"supersedes", "superseded_by", "replaces", "replaced_by", "amends", "amended_by", "restates", "restated_by"}
 )
 _RESTATEMENTS = frozenset({"restates", "restated_by"})
-_ASCII = str.maketrans(
-    {
-        **dict.fromkeys("‘’‚‛′", "'"),
-        **dict.fromkeys("“”„‟″", '"'),
-        **dict.fromkeys("‐‑‒–—―−", "-"),
-    }
-)
 
 
 def citation_handle(revision: str, source_snapshot_sha256: str, reference: dict[str, Any]) -> str:
-    """Knowledge service handle formula (`knowledge-citations.v1`), byte-identical to the service."""
-    payload = {
-        "version": CITATION_VERSION,
-        "revision": revision,
-        "source_snapshot_sha256": source_snapshot_sha256,
-        "reference": reference,
-    }
-    data = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
-    return "knowledge-cite-" + hashlib.sha256(data.encode("utf-8")).hexdigest()[:24]
-
-
-@lru_cache(maxsize=4096)
-def normalize_text(text: str) -> str:
-    """NFKC, ascii quotes/dashes, collapsed whitespace, casefolded (cached: sources are re-checked often)."""
-    return " ".join(unicodedata.normalize("NFKC", text).translate(_ASCII).split()).casefold()
+    """Knowledge service handle formula (`knowledge-citations.v1`): sha256 of the canonical JSON, byte-identical."""
+    payload = {"version": CITATION_VERSION, "revision": revision, "source_snapshot_sha256": source_snapshot_sha256,
+               "reference": reference}  # fmt: skip
+    return "knowledge-cite-" + sha256_hex(payload)[:24]
 
 
 def typed_conflict(data: dict[str, Any] | list[dict[str, Any]] | None) -> str | None:

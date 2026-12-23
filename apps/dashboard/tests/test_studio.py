@@ -36,6 +36,14 @@ class Upper(Agent):  # FakeLeaf-style: never touches a provider
         return coerce(self.output, {"text": x.text.upper()})
 
 
+class Tenant(Agent):  # answers with the run's tenant; spends nothing, but a 0 cap trips the budget check
+    input, output = Q, Q
+
+    async def forward(self, x: Q) -> Q:
+        current_context().budget.check()
+        return coerce(self.output, {"text": str(current_context().tenant)})
+
+
 class Cite(Agent):
     """Mints one verified citation, then answers with a verified quote, a fabricated marker and a bad quote."""
 
@@ -103,15 +111,34 @@ async def test_run_workflow_streams_sse_node_events(client):
     assert (await client.get("/api/runs/nope/otel")).status_code == 404
 
 
+async def test_invoke_is_synchronous_persisted_and_tenant_scoped(client):
+    digest = (await client.post("/api/workflows", json={"name": "who", "spec": Tenant().to_spec().model_dump(mode="json")})).json()["digest"]
+    url, tenant = f"/api/workflows/{digest}/invoke", {"X-Uthereal-Tenant": "t-a"}
+    r = await client.post(url, json={"input": {"text": "hi"}}, headers=tenant)
+    run_id = r.headers["x-operad-run-id"]
+    assert r.status_code == 200 and r.json()["response"] == {"text": "t-a"} and r.json()["run_id"] == run_id
+    assert r.headers["x-uth-cost-microusd"] == "0" and (await client.get(f"/api/runs/{run_id}")).json()["status"] == "ok"
+    assert (await client.get(f"/api/runs/{run_id}/otel")).status_code == 200
+    assert (await client.post(url, json={"input": {"text": "hi"}})).json()["response"] == {"text": "None"}  # local default
+    queued = (await client.post(f"/api/workflows/{digest}/runs", json={"input": {"text": "hi"}}, headers=tenant)).json()
+    await client.get(f"/api/runs/{queued['run_id']}/events")
+    assert (await client.get(f"/api/runs/{queued['run_id']}")).json()["output"] == {"text": "t-a"}
+    for body, status in (({"input": {"text": "hi"}, "max_cost_microusd": 0}, 402), ({"input": {"nope": 1}}, 422)):
+        r = await client.post(url, json=body)
+        assert r.status_code == status and r.json()["run_id"] == r.headers["x-operad-run-id"]
+        assert (await client.get(f"/api/runs/{r.json()['run_id']}")).json()["status"] == "error"
+    assert (await client.post(f"/api/workflows/{'0' * 64}/invoke", json={})).status_code == 404
+
+
 async def test_from_intent_registry_promote_and_listing(client, monkeypatch):
     from operad.ir import intent
 
     async def fake_from_intent(goal, *, knowledge=(), **kw):
-        assert goal == "shout it" and list(knowledge) == ["db"]
+        assert goal == "shout it" and list(knowledge) == ["db"] and current_context().tenant == "t-x"
         return Sequential(Upper(), Upper())
 
     monkeypatch.setattr(intent, "from_intent", fake_from_intent)
-    r = (await client.post("/api/workflows/from_intent", json={"goal": "shout it", "knowledge": ["db"], "name": "w"})).json()
+    r = (await client.post("/api/workflows/from_intent", json={"goal": "shout it", "knowledge": ["db"], "name": "w"}, headers={"X-Uthereal-Tenant": "t-x"})).json()
     assert r["name"] == "w" and len(r["graph"]["nodes"]) == 3
     assert (await client.post("/api/workflows/w/promote", json={"ref": "draft"})).json()["digest"] == r["digest"]
     (row,) = (await client.get("/api/workflows")).json()

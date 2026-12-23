@@ -9,10 +9,10 @@ from typing import TYPE_CHECKING, Any, Self
 from pydantic import BaseModel
 
 from operad.core.config import Configuration, check_reasoning, resolve_model
-from operad.core.llm import LLMRequest, LLMResponse
+from operad.core.llm import ImagePart, LLMRequest, LLMResponse
 from operad.core.module import In, Module, Out
 from operad.core.parameters import config, examples, rules, text
-from operad.core.render import static_prefix, user_message
+from operad.core.render import static_prefix, user_parts
 from operad.ir.spec import NodeSpec, import_path, load, type_spec
 from operad.runtime.context import current_context, current_frame
 from operad.runtime.fanout import gather
@@ -22,6 +22,13 @@ if TYPE_CHECKING:
     from operad.tools import Tool
 
 _TYPE_ATTRS = ("input", "output")
+
+
+def _content(text: str, images: list[ImagePart]) -> str | list[dict[str, Any]]:
+    """Neutral user content (`LLMRequest`): the text alone, or text + image blocks."""
+    if not images:
+        return text
+    return [{"type": "text", "text": text}, *({"type": "image", "url": i.src, "detail": i.detail} for i in images)]
 
 
 class Leaf(Module[In, Out]):
@@ -102,7 +109,10 @@ class Agent(Leaf[In, Out]):
             check_reasoning(self.config.model, self.config.reasoning_effort)
         except ValueError as exc:
             raise BuildError("invalid_spec", str(exc)) from exc
-        bad = strict_violation(type_spec(self.output).json_schema)
+        schema = type_spec(self.output).json_schema
+        if self.output is ImagePart or "ImagePart" in schema.get("$defs", ()):
+            raise BuildError("port_mismatch", f"{self.output.__name__}: ImagePart is input-only")
+        bad = strict_violation(schema)
         if bad is not None:
             msg = f"strict structured output cannot express {self.output.__name__}.{bad}; use list of pairs"
             raise BuildError("port_mismatch", msg)
@@ -110,7 +120,7 @@ class Agent(Leaf[In, Out]):
     def request(self, x: BaseModel) -> LLMRequest:
         """Render `x` into a provider-neutral request; stamps the prompt onto the current frame."""
         prefix, key = static_prefix(self)
-        user = user_message(self, x)
+        user, images = user_parts(self, x)
         cfg: Configuration = self.config
         model = resolve_model(cfg.model)
         frame, ctx = current_frame(), current_context()
@@ -122,7 +132,7 @@ class Agent(Leaf[In, Out]):
         # model_construct: no re-validation, and the cached schema dict keeps its identity (gateway memo keys)
         return LLMRequest.model_construct(
             model=model,
-            messages=[{"role": "system", "content": prefix}, {"role": "user", "content": user}],
+            messages=[{"role": "system", "content": prefix}, {"role": "user", "content": _content(user, images)}],
             json_schema=type_spec(self.output).json_schema,
             schema_name=self.output.__name__,
             tools=[],  # explicit: model_construct resolving a default_factory costs an inspect.signature call

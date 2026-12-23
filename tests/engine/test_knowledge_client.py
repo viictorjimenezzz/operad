@@ -12,7 +12,7 @@ import respx
 from operad.platform import knowledge
 from operad.platform._http import DEFAULT_TENANT
 from operad.platform.knowledge import KnowledgeClient
-from operad.runtime import SLOTS
+from operad.runtime import SLOTS, run_context
 from operad.utils.cassette import cassette_context
 from operad.utils.errors import CassetteMiss, KnowledgeError
 
@@ -413,3 +413,29 @@ async def test_both_legs_failing_raise_the_hedge_error(respx_mock, monkeypatch, 
     with pytest.raises(KnowledgeError) as err:
         await client.search("legalbench-rag", "t", publication_id="pub-1")
     assert err.value.status == 500 and slots_free()
+
+
+@respx.mock(base_url=URL)
+async def test_tenants_never_share_headers_caches_or_effect_keys(respx_mock, client, tmp_path, monkeypatch):
+    monkeypatch.setenv(knowledge.CACHE_DIR_ENV, str(tmp_path / "disk"))
+    respx_mock.get("/knowledge/databases/legalbench-rag/head").respond(200, json=HEAD)
+    route = respx_mock.post("/knowledge/search").respond(200, json=HITS)
+    await client.head("legalbench-rag")  # the release pin enables the disk cache
+
+    async def search(tenant: str | None) -> None:
+        async with run_context(tenant=tenant):
+            await client.search("legalbench-rag", "termination", mode="lexical", publication_id="pub-1")
+
+    for tenant in ("t-a", "t-b", "t-a", None):  # t-a's repeat is an LRU hit
+        await search(tenant)
+    sent = [(c.request.headers["x-uthereal-tenant"], c.request.headers["x-uth-attribution"]) for c in route.calls]
+    assert sent == [(t, f"tenant={t};operation=knowledge") for t in ("t-a", "t-b", DEFAULT_TENANT)]
+    client._lru.clear()
+    await search("t-b")  # disk hit, still per tenant
+    assert route.call_count == 3 and len(list((tmp_path / "disk").rglob("*.json"))) == 3
+    with cassette_context(tmp_path / "k.jsonl", "record"):
+        await search("t-a")
+    with cassette_context(tmp_path / "k.jsonl", "replay"):
+        await search("t-a")
+        with pytest.raises(CassetteMiss):  # per-request tenants key their knowledge effects
+            await search("t-b")

@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING, Any, Literal, TypeVar
 
 from operad.core.config import supports_reasoning
 from operad.core.llm import DecisionResponse, LLMRequest, LLMResponse, ToolCall
-from operad.platform._http import credentials, pool
+from operad.platform._http import credentials, pool, tenant_headers
 from operad.runtime.context import current_slots
 from operad.runtime.effects import effect
 from operad.utils.errors import GatewayError
@@ -102,6 +102,34 @@ def strict_violation(schema: dict[str, Any]) -> str | None:
     return walk(schema, "")
 
 
+def _wire_content(content: Any, api: Api) -> Any:
+    """Neutral content (text, or `text` / `image` blocks: `LLMRequest`) in `api`'s wire form."""
+    if isinstance(content, str):
+        return content
+    return [_wire_block(b, api) for b in content]
+
+
+def _wire_block(b: dict[str, Any], api: Api) -> dict[str, Any]:
+    if b["type"] == "text":
+        return {"type": "input_text" if api == "responses" else "text", "text": b["text"]}
+    if api == "responses":
+        return {"type": "input_image", "image_url": b["url"], "detail": b["detail"]}
+    return {"type": "image_url", "image_url": {"url": b["url"], "detail": b["detail"]}}
+
+
+def _input_material(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Non-system messages; image `data:` URLs become `sha256:<hex>`, so key material never holds raw base64."""
+
+    def block(b: dict[str, Any]) -> dict[str, Any]:
+        return {**b, "url": f"sha256:{sha256_hex(b['url'])}"} if b.get("url", "").startswith("data:") else b
+
+    return [
+        {**m, "content": [block(b) for b in m["content"]]} if isinstance(m.get("content"), list) else m
+        for m in messages
+        if m["role"] != "system"
+    ]
+
+
 def _responses_body(req: LLMRequest, model: str) -> dict[str, Any]:
     items: list[dict[str, Any]] = []
     for m in req.messages:
@@ -109,7 +137,7 @@ def _responses_body(req: LLMRequest, model: str) -> dict[str, Any]:
             items.append({"type": "function_call_output", "call_id": m["tool_call_id"], "output": m["content"]})
             continue
         if m.get("content"):
-            items.append({"role": m["role"], "content": m["content"]})
+            items.append({"role": m["role"], "content": _wire_content(m["content"], "responses")})
         for tc in m.get("tool_calls", ()):
             items.append(
                 {
@@ -151,6 +179,8 @@ def _chat_body(req: LLMRequest, model: str) -> dict[str, Any]:
     messages: list[dict[str, Any]] = []
     for m in req.messages:
         m = dict(m)
+        if isinstance(m.get("content"), list):
+            m["content"] = _wire_content(m["content"], "chat")
         if m.get("tool_calls"):
             m["tool_calls"] = [
                 {
@@ -292,7 +322,7 @@ class GatewaysAI:
                 }
             ),
             "prompt_hash": _prompt_hash(req),
-            "input_hash": sha256_hex([m for m in req.messages if m["role"] != "system"]),
+            "input_hash": sha256_hex(_input_material(req.messages)),
         }
 
         async def call() -> dict[str, Any]:
@@ -349,7 +379,7 @@ class GatewaysAI:
         headers = {
             "Authorization": f"Bearer {self._token.get()}",
             "Content-Type": "application/json",
-            "x-uth-attribution": f"tenant={self._tenant};operation={operation}",
+            **tenant_headers(self._tenant, operation),
         }
         delays = iter(_RETRY_DELAYS)
         while True:

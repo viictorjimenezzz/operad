@@ -106,25 +106,12 @@ class WorkflowTrace(BaseModel):
     def _leaf_sum(self, attr: str) -> int:
         return sum(getattr(f, attr) for f in self.frames if f.node_kind != "composite")
 
-    @property
-    def cost_microusd(self) -> int:
-        return self._leaf_sum("cost_microusd")
-
-    @property
-    def replayed_cost_microusd(self) -> int:
-        return self._leaf_sum("replayed_cost_microusd")
-
-    @property
-    def input_tokens(self) -> int:
-        return self._leaf_sum("input_tokens")
-
-    @property
-    def cached_input_tokens(self) -> int:
-        return self._leaf_sum("cached_input_tokens")
-
-    @property
-    def output_tokens(self) -> int:
-        return self._leaf_sum("output_tokens")
+    # Run totals over leaf frames (composites only aggregate their children).
+    cost_microusd = property(lambda self: self._leaf_sum("cost_microusd"))
+    replayed_cost_microusd = property(lambda self: self._leaf_sum("replayed_cost_microusd"))
+    input_tokens = property(lambda self: self._leaf_sum("input_tokens"))
+    cached_input_tokens = property(lambda self: self._leaf_sum("cached_input_tokens"))
+    output_tokens = property(lambda self: self._leaf_sum("output_tokens"))
 
     def to_otel_spans(self) -> list[dict[str, Any]]:
         """Zero-dependency OTLP/JSON spans, one per frame (see `to_otlp` for the export envelope).

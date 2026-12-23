@@ -11,11 +11,13 @@ from collections import deque
 from datetime import UTC, datetime
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
+from collections.abc import Coroutine
 from typing import Any
 
 from operad import WorkflowOutput, WorkflowRegistry, WorkflowSpec, cassette_context, from_spec
 from operad.ir.spec import WorkflowBundle
 from operad.platform.registry import _check
+from operad.runtime.context import BudgetMeter
 from operad.utils.files import atomic_write
 
 FINISHED_MAX = 256  # finished runs' SSE logs and finished jobs kept in memory
@@ -138,19 +140,22 @@ class Store:
             "budget_cap_microusd": cap, "error": None,
         }  # fmt: skip
 
-    def start_run(self, digest: str, x: dict[str, Any], cap: int | None, cassette: dict[str, Any] | None) -> str:
+    def new_run(
+        self, digest: str, x: dict[str, Any], cap: int | None, cassette: dict[str, Any] | None, tenant: str | None
+    ) -> tuple[str, Coroutine[Any, Any, tuple[dict[str, Any], WorkflowOutput | None, Exception | None]]]:
+        """(run_id, execute): awaiting (or `spawn`ing) `execute` runs and persists the run -> (summary, output, error)."""
         name, spec = self.find(digest)
         module = from_spec(spec)
         run_id = uuid.uuid4().hex
         summary = self.live[run_id] = self._summary(run_id, digest, name, cap)
         self._events[run_id], self._signal[run_id] = [], asyncio.Event()
 
-        async def execute() -> None:
-            out = None
+        async def execute() -> tuple[dict[str, Any], WorkflowOutput | None, Exception | None]:
+            out, error, budget = None, None, BudgetMeter(cap)
             try:
                 tape = cassette_context(cassette["path"], cassette["mode"]) if cassette else contextlib.nullcontext()
                 with tape:
-                    async for ev in module.stream(x, run_id=run_id, max_cost_microusd=cap):
+                    async for ev in module.stream(x, run_id=run_id, budget=budget, tenant=tenant):
                         if ev["type"] == "run_end":
                             out = ev["output"]
                         else:
@@ -159,8 +164,10 @@ class Store:
             except BaseException as e:  # the run fails (or is cancelled), the server does not
                 cancelled = isinstance(e, asyncio.CancelledError)
                 summary["status"], summary["error"] = "cancelled" if cancelled else "error", f"{type(e).__name__}: {e}"
+                summary["cost_microusd"] = budget.spent_microusd  # spent before the failure
                 if not isinstance(e, Exception):
                     raise
+                error = e
             finally:
                 try:
                     self.save(summary, out)
@@ -169,9 +176,9 @@ class Store:
                     self.emit(run_id, "run_end", node_path="", node_kind=None, status=summary["status"],
                               latency_ms=summary["latency_ms"], cost_microusd=summary["cost_microusd"])  # fmt: skip
                     _retire(self._done_runs, run_id, self._events)
+            return summary, out, error
 
-        self.spawn(execute())
-        return run_id
+        return run_id, execute()
 
     def spawn(self, coro: Any) -> None:
         task = asyncio.create_task(coro)

@@ -11,6 +11,8 @@ import os
 from typing import TYPE_CHECKING, Any
 from weakref import WeakKeyDictionary
 
+from operad.runtime.context import current_tenant
+
 if TYPE_CHECKING:
     import httpx
 
@@ -44,6 +46,12 @@ def credentials(token: str | None, token_env: str, tenant: str | None = None) ->
     """(bearer, tenant): explicit args, else env (`token_env`, `UTHEREAL_TENANT`), else the local defaults."""
     secret = Secret(token or os.environ.get(token_env) or PLACEHOLDER_TOKEN)
     return secret, tenant or os.environ.get("UTHEREAL_TENANT") or DEFAULT_TENANT
+
+
+def tenant_headers(default: str, operation: str) -> dict[str, str]:
+    """Per-request tenant headers: the active run's `tenant`, else the client's `default`."""
+    tenant = current_tenant(default)
+    return {"X-Uthereal-Tenant": tenant, "x-uth-attribution": f"tenant={tenant};operation={operation}"}
 
 
 def pool(base_url: str, limits: dict[str, Any]) -> httpx.AsyncClient:

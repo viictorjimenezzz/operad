@@ -3,7 +3,7 @@
 from operad.core.agent import Agent
 from operad.core.build import PortProxy, Workflow
 from operad.core.config import TIERS, Configuration, resolve_model
-from operad.core.llm import DecisionResponse, LLMRequest, LLMResponse, ModelClient, ToolCall
+from operad.core.llm import DecisionResponse, ImagePart, LLMRequest, LLMResponse, ModelClient, ToolCall
 from operad.core.module import CompositeKind, Module, NodeKind, OperadOutput, WorkflowOutput
 from operad.core.operators import Fn, Guard, Loop, Map, MapIn, MapOut, Parallel, Router, Select, Sequential
 from operad.core.parameters import (
@@ -45,6 +45,7 @@ __all__ = [
     "Fn",
     "Guard",
     "HyperParameter",
+    "ImagePart",
     "LLMRequest",
     "LLMResponse",
     "ListConstraint",

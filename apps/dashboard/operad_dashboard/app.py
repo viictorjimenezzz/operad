@@ -19,10 +19,11 @@ from pydantic import BaseModel, Field
 
 from operad import WorkflowOutput, WorkflowSpec, from_spec
 from operad.ir.spec import WorkflowBundle
-from operad.utils.errors import BuildError
+from operad.utils.errors import BudgetExceeded, BuildError, GatewayError, KnowledgeError
 from operad.ir import intent, to_io_graph, to_mermaid
 from operad.platform import gateways, knowledge
 from operad.platform.registry import _check
+from operad.runtime import run_context
 from operad_dashboard import optimize
 from operad_dashboard.evidence import evidence
 from operad_dashboard.optimize import FitBody, RepairBody
@@ -31,6 +32,7 @@ from operad_dashboard.store import Store
 
 DIST = Path(__file__).resolve().parents[1] / "frontend" / "dist"
 IMPORT_MAX_BYTES = 5 * 1024 * 1024  # bundle upload cap (413 beyond)
+TENANT_HEADER = "X-Uthereal-Tenant"  # per-request tenant (run_context(tenant=...)); absent: the env/default tenant
 
 
 class IntentBody(BaseModel):
@@ -114,6 +116,15 @@ def _row(line: str) -> dict[str, Any] | None:
     return row if isinstance(row, dict) and "key" in row else None
 
 
+def _status(exc: Exception) -> int:
+    """`/invoke` failure status: 402 budget, 422 invalid input/spec, 502 Gateways/Knowledge service, else 500."""
+    if isinstance(exc, BudgetExceeded):
+        return 402
+    if isinstance(exc, (ValueError, BuildError)):  # pydantic ValidationError is a ValueError
+        return 422
+    return 502 if isinstance(exc, (GatewayError, KnowledgeError)) else 500
+
+
 def _sse(stream: AsyncIterator[dict[str, Any]]) -> StreamingResponse:
     async def body() -> AsyncIterator[str]:
         async for ev in stream:
@@ -187,8 +198,9 @@ def create_app(data_dir: str | Path | None = None) -> FastAPI:
         return {"name": name, "digest": store.publish(name, bundle.spec)}
 
     @app.post("/api/workflows/from_intent")
-    async def build_from_intent(body: IntentBody) -> dict[str, Any]:
-        module = await intent.from_intent(body.goal, knowledge=body.knowledge)
+    async def build_from_intent(body: IntentBody, request: Request) -> dict[str, Any]:
+        async with run_context(tenant=request.headers.get(TENANT_HEADER)):
+            module = await intent.from_intent(body.goal, knowledge=body.knowledge)
         spec = module.to_spec()
         name = body.name or f"intent-{spec.spec_digest[:8]}"
         return {"name": name, "digest": store.publish(name, spec), "graph": to_io_graph(spec)}
@@ -202,10 +214,26 @@ def create_app(data_dir: str | Path | None = None) -> FastAPI:
         return {"name": name, "digest": _get(lambda: store.registry.promote(name, body.ref, body.to), "workflow ref")}
 
     # -- runs ---------------------------------------------------------------------------------
-    @app.post("/api/workflows/{digest}/runs", status_code=202)
-    async def start_run(digest: str, body: RunBody) -> dict[str, str]:
+    def new_run(digest: str, body: RunBody, request: Request) -> tuple[str, Any]:
         cassette = {"path": str(tapes(body.cassette.path)), "mode": body.cassette.mode} if body.cassette else None
-        return {"run_id": _get(lambda: store.start_run(digest, body.input, body.max_cost_microusd, cassette), "workflow")}
+        args = (digest, body.input, body.max_cost_microusd, cassette, request.headers.get(TENANT_HEADER))
+        return _get(lambda: store.new_run(*args), "workflow")
+
+    @app.post("/api/workflows/{digest}/runs", status_code=202)
+    async def start_run(digest: str, body: RunBody, request: Request) -> dict[str, str]:
+        run_id, execute = new_run(digest, body, request)
+        store.spawn(execute)
+        return {"run_id": run_id}
+
+    @app.post("/api/workflows/{digest}/invoke")
+    async def invoke(digest: str, body: RunBody, request: Request) -> JSONResponse:
+        """Synchronous run (persisted like `/runs`): the WorkflowOutput JSON, or `{detail, run_id}` with `_status`."""
+        run_id, execute = new_run(digest, body, request)
+        summary, out, error = await execute
+        headers = {"X-Uth-Cost-Microusd": str(summary["cost_microusd"]), "X-Operad-Run-Id": run_id}
+        if error is not None:
+            return JSONResponse({"detail": summary["error"], "run_id": run_id}, _status(error), headers=headers)
+        return JSONResponse(out.model_dump(mode="json"), headers=headers)  # type: ignore[union-attr]
 
     @app.post("/api/runs")
     def ingest(body: IngestBody) -> dict[str, str]:

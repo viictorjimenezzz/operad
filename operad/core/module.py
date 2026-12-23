@@ -76,6 +76,7 @@ class Module(Generic[In, Out]):
     composite_kind: ClassVar[CompositeKind | None] = None
     _param_fields: ClassVar[dict[str, ParamField]] = {}
     _back_edges: ClassVar[tuple[str, ...]] = ()
+    _spec_paths: ClassVar[tuple[str, ...]] = ()  # `_spec_attrs` keys holding import paths: the default `_from_spec` loads them
     _predicate: PredicateExpr | None = None
 
     def __init_subclass__(cls, **kw: Any) -> None:
@@ -167,11 +168,7 @@ class Module(Generic[In, Out]):
         return [p for _, p in self.named_parameters()]
 
     def all_pinned_rules(self) -> dict[str, tuple[str, ...]]:
-        return {
-            p: tuple(m.pinned_rules)
-            for p, m in self.named_modules()
-            if getattr(m, "pinned_rules", ())
-        }
+        return {p: tuple(m.pinned_rules) for p, m in self.named_modules() if getattr(m, "pinned_rules", ())}
 
     def mark_trainable(self, *patterns: str) -> Self:
         return self._set_grad(True, patterns)
@@ -407,7 +404,9 @@ class Module(Generic[In, Out]):
 
     @classmethod
     def _from_spec(cls, node: NodeSpec, children: dict[str, Module]) -> Self:
-        m = cls(**node.attrs)
+        from operad.ir.spec import load
+
+        m = cls(**{k: load(v) if k in cls._spec_paths else v for k, v in node.attrs.items()})
         for n, c in children.items():
             setattr(m, n, c)
         return m

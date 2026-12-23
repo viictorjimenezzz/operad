@@ -7,9 +7,8 @@ import json
 import pytest
 import respx
 
-from operad.agents.patterns import (
-    HybridEvidence, HybridTabularRetrieve, IterativeRetrieve, SearchScreenRead, VerifiedSynthesizer,
-)  # fmt: skip
+from operad.agents.patterns import VerifiedSynthesizer
+from operad.agents.retrieval import HybridEvidence, HybridTabularRetrieve, IterativeRetrieve, SearchScreenRead
 from operad.core.agent import Agent
 from operad.core.build import Workflow
 from operad.core.llm import LLMResponse

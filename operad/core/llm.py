@@ -2,9 +2,30 @@
 
 from __future__ import annotations
 
-from typing import Any, Protocol
+from typing import Any, Literal, Protocol, Self
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
+
+
+class ImagePart(BaseModel):
+    """An image in an `Agent` input (a top-level field, or a list of them): sent as an image content block, its
+    place in the text JSON taking a `"<image n>"` placeholder. Exactly one of `url` / `data_base64` is set."""
+
+    url: str | None = None
+    data_base64: str | None = None
+    media_type: str = "image/png"
+    detail: Literal["low", "high", "auto"] = "auto"
+
+    @model_validator(mode="after")
+    def _one_source(self) -> Self:
+        if (self.url is None) == (self.data_base64 is None):
+            raise ValueError("ImagePart needs exactly one of url / data_base64")
+        return self
+
+    @property
+    def src(self) -> str:
+        """`url`, or a `data:` URL of the base64 payload."""
+        return self.url or f"data:{self.media_type};base64,{self.data_base64}"
 
 
 class ToolCall(BaseModel):
@@ -14,6 +35,9 @@ class ToolCall(BaseModel):
 
 
 class LLMRequest(BaseModel):
+    """`messages` are provider-neutral; a user `content` with images is a block list:
+    `{"type": "text", "text"}` and `{"type": "image", "url": <URL or data: URL>, "detail"}`."""
+
     model: str
     messages: list[dict[str, Any]]
     json_schema: dict[str, Any] | None = None

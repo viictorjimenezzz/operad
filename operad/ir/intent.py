@@ -11,15 +11,8 @@ from typing import Any, Literal, get_args, get_origin
 from pydantic import BaseModel, Field, create_model
 
 from operad.agents.leaves import DecisionBatchScorer, ScoredItem
-from operad.agents.patterns import (
-    PATCH_RULE,
-    HybridEvidence,
-    HybridTabularRetrieve,
-    IterativeRetrieve,
-    PatchIn,
-    SearchScreenRead,
-    VerifiedSynthesizer,
-)
+from operad.agents.patterns import PATCH_RULE, PatchIn, VerifiedSynthesizer
+from operad.agents.retrieval import HybridEvidence, HybridTabularRetrieve, IterativeRetrieve, SearchScreenRead
 from operad.core.agent import Agent
 from operad.core.build import PortProxy, Workflow
 from operad.core.config import Configuration
@@ -242,19 +235,9 @@ def _ident(name: str, where: str) -> str:
 
 
 def _node(
-    s: PlanStep,
-    env: dict[str, Any],
-    tables: Mapping[str, str],
-    *,
-    verify: bool,
-    calc: bool,
-    exceptions: bool,
-    expand: bool,
-    deep: bool,
-    reasoning: bool,
-    hop: bool,
-    numeric: bool,
-) -> Module:
+    s: PlanStep, env: dict[str, Any], tables: Mapping[str, str], screen: dict[str, bool], *, verify: bool, calc: bool,
+    hop: bool, numeric: bool,
+) -> Module:  # fmt: skip
     if s.archetype in ("Agent", "VerifiedSynthesizer"):
         inputs = [(_ident(b.field, s.id), _encode(_source(env, b.source, s.id)._type, s.id), "") for b in s.inputs]
         outputs = [(_ident(f.name, s.id), f.type, f.description) for f in s.output_fields]
@@ -281,7 +264,7 @@ def _node(
     if s.archetype == "IterativeRetrieve":
         return IterativeRetrieve(s.database, tabular=tables[s.database] or None, tabular_mode="routed" if numeric else "fallback")
     if s.archetype == "SearchScreenRead":
-        return SearchScreenRead(s.database, exceptions=exceptions, expand=expand, deep=deep, reasoning=reasoning)
+        return SearchScreenRead(s.database, **screen)
     return getattr(kn, s.archetype)(s.database)
 
 
@@ -320,10 +303,10 @@ def compile_plan(plan: WorkflowPlanSpec, tables: Mapping[str, str], *, goal: str
     grounded = any(s.archetype in _DATABASE for s in plan.steps)
     calc, policy = needs_calc(plan, goal), bool(_EXCEPTIONS.search(goal))
     hybrid = any(s.archetype == "HybridTabularRetrieve" for s in plan.steps)
-    exceptions = policy and (not hybrid or bool(_AUTHORITY.search(goal)))
-    expand = policy or bool(_MULTI.search(goal))
-    deep = bool(_DEEP.search(goal)) and not _SHALLOW.search(goal)
-    reasoning, hops = bool(_REASONING.search(goal)), any(s.archetype == "IterativeRetrieve" for s in plan.steps)
+    screen = {"exceptions": policy and (not hybrid or bool(_AUTHORITY.search(goal))),  # `SearchScreenRead` flags
+              "expand": policy or bool(_MULTI.search(goal)), "deep": bool(_DEEP.search(goal)) and not _SHALLOW.search(goal),
+              "reasoning": bool(_REASONING.search(goal))}  # fmt: skip
+    hops = any(s.archetype == "IterativeRetrieve" for s in plan.steps)
     inputs = [(_ident(f.name, "input"), f.type, f.description) for f in plan.input_fields]
     steps = [(s.id, {b.field: b.source for b in s.inputs}) for s in plan.steps]
     wf = PlannedWorkflow(input_fields=inputs, steps=steps, output_step=plan.output_step)
@@ -332,10 +315,8 @@ def compile_plan(plan: WorkflowPlanSpec, tables: Mapping[str, str], *, goal: str
         if s.id in env or hasattr(PlannedWorkflow, _ident(s.id, "steps")):
             raise BuildError("invalid_spec", f"step id {s.id!r} is duplicated or reserved", path=s.id)
         last = s.id == plan.output_step
-        node = _node(
-            s, env, tables, verify=grounded and last, calc=(calc or hops) and last, exceptions=exceptions, expand=expand,
-            deep=deep, reasoning=reasoning, hop=hops and last, numeric=numeric(plan, goal),
-        )  # fmt: skip
+        node = _node(s, env, tables, screen, verify=grounded and last, calc=(calc or hops) and last, hop=hops and last,
+                     numeric=numeric(plan, goal))  # fmt: skip
         setattr(wf, s.id, node)
         env[s.id] = PortProxy(RefExpr(source="step", step=s.id), wf._children[s.id].output)
     if plan.output_step not in wf._children:
