@@ -1,4 +1,4 @@
-"""Structural operators. All are composites except the zero-LLM transforms `Select` and `Fn`."""
+"""Structural operators. All are composites except the zero-LLM transforms `Select`, `Fn` and `ApprovalGate`."""
 
 from __future__ import annotations
 
@@ -21,8 +21,10 @@ from operad.ir.expr import PredicateExpr, RefExpr, evaluate, resolve
 from operad.ir.spec import NodeSpec, import_path, join, load
 from operad.runtime.context import current_context, current_frame
 from operad.runtime.fanout import gather
+from operad.runtime.trace import trace_dump
 from operad.utils.cassette import current_cassette
-from operad.utils.errors import BuildError
+from operad.utils.errors import ApprovalRejected, BuildError, WorkflowPaused
+from operad.utils.hashing import sha256_hex
 
 I = TypeVar("I")  # noqa: E741
 O = TypeVar("O")  # noqa: E741
@@ -137,6 +139,41 @@ class Fn(Module):
 
     def _spec_attrs(self) -> dict[str, Any]:
         return {"func": import_path(self.func), "input": import_path(self.input), "output": import_path(self.output)}
+
+
+class ApprovalGate(Module):
+    """Human checkpoint, `In -> In`: its decision is `run_context(approvals={node_path: decision})`. None (or one
+    whose `checkpoint_id` differs: the payload changed) raises `WorkflowPaused`; `{"approved": True, "override"?:
+    {field: value}}` passes `x` on (with `override` fields, validated as `In`); any other is `ApprovalRejected`.
+
+    Resume: invoke the same workflow on the same input under the paused run's cassette (`record_missing`) with the
+    decision: the prefix replays at $0 and rebinds the same [C#] / [T#]; only the nodes after the gate run live."""
+
+    _spec_paths = ("input",)
+
+    def __init__(self, input: type[BaseModel], *, prompt: str = "Approve to continue.") -> None:
+        super().__init__()
+        self.input = self.output = input
+        self.prompt = prompt
+
+    async def _forward(self, x: BaseModel, path: str) -> BaseModel:
+        payload = trace_dump(x)
+        cid = sha256_hex({"node_path": path, "payload": payload})
+        d = current_context().approvals.get(path)  # type: ignore[union-attr]
+        if d is None or d.get("checkpoint_id", cid) != cid:
+            raise WorkflowPaused(cid, path, payload, self.prompt)
+        if d.get("approved") is not True:
+            raise ApprovalRejected(path, d.get("comment"))
+        return self.input.model_validate({**x.model_dump(), **d["override"]}) if d.get("override") else x
+
+    def _spec_attrs(self) -> dict[str, Any]:
+        return {"input": import_path(self.input), "prompt": self.prompt}
+
+
+def _no_gate(body: Module) -> None:
+    """Approvals are keyed by node_path, which every item / iteration of a body shares."""
+    if any(isinstance(m, ApprovalGate) for _, m in body.named_modules()):
+        raise BuildError("invalid_spec", "an ApprovalGate cannot run inside a Map / Loop body", path="body")
 
 
 class Sequential(Module):
@@ -321,6 +358,9 @@ class Map(Module):
         self.body, self.concurrency = body, concurrency
         self.input, self.output = MapIn[body.input], MapOut[body.output]  # type: ignore[name-defined]
 
+    def _build(self) -> None:
+        _no_gate(self.body)
+
     def _cold_keys(self) -> set[tuple[str, str]]:
         keys = {(resolve_model(m.config.model), prompt_cache_key(m)) for _, m in self.body.named_modules() if isinstance(m, Agent)}
         return keys - _WARM
@@ -384,6 +424,7 @@ class Loop(Module):
 
     def _build(self) -> None:
         body = self.body
+        _no_gate(body)
         _require(compatible(body.output, body.input), "body must map state -> state", "body")
         if self.init is not None:
             _require(compatible(self.init.output, body.input), "init output -> body input", "init")

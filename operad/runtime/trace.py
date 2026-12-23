@@ -38,7 +38,7 @@ class TraceFrame(BaseModel):
     output_tokens: int = 0
     latency_ms: float = 0.0
     started_at: float = 0.0
-    status: Literal["ok", "error"] = "ok"
+    status: Literal["ok", "error", "paused"] = "ok"
     error: str | None = None
     fired_branches: list[str] = Field(default_factory=list)
     unfired_branches: list[str] = Field(default_factory=list)

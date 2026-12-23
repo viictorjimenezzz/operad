@@ -267,6 +267,7 @@ class Envelope(BaseModel):
     has_images: bool
     has_loops: bool
     has_cascades: bool
+    has_checkpoints: bool  # an `ApprovalGate`: a run can pause (`WorkflowPaused`)
     pinned_rules_digest: str
 
 
@@ -332,5 +333,6 @@ def execution_envelope(spec: WorkflowSpec) -> Envelope:
         has_images=any(t.name == "ImagePart" or "ImagePart" in t.json_schema.get("$defs", {}) for t in spec.types.values()),
         has_loops=any(n.composite_kind == "loop" for n in spec.nodes),
         has_cascades=any(n.class_path == "operad.agents.patterns:ConfidenceCascade" for n in spec.nodes),
+        has_checkpoints=any(n.class_path == "operad.core.operators:ApprovalGate" for n in spec.nodes),
         pinned_rules_digest=sha256_hex({n.path: n.pinned_rules for n in spec.nodes if n.pinned_rules}),
     )

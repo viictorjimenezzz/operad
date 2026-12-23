@@ -10,7 +10,7 @@ import asyncio
 import re
 import time
 import uuid
-from collections.abc import AsyncIterator, Callable, Iterable, Iterator
+from collections.abc import AsyncIterator, Callable, Iterable, Iterator, Mapping
 from contextlib import asynccontextmanager, contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
@@ -21,7 +21,7 @@ from pydantic import BaseModel
 from operad.runtime.slots import SLOTS, SlotRegistry
 from operad.runtime.trace import TraceFrame, WorkflowTrace, new_frame, trace_dump
 from operad.utils.cassette import CassetteSession, current_cassette
-from operad.utils.errors import BudgetExceeded, error_text
+from operad.utils.errors import BudgetExceeded, WorkflowPaused, error_text
 
 if TYPE_CHECKING:
     from operad.platform.sidecar import ArtifactSidecar
@@ -106,6 +106,7 @@ class ExecutionContext:
     caller: str | None = None
     traceparent: str | None = None
     tracestate: str | None = None
+    approvals: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)  # `ApprovalGate` node_path -> decision
     trace: WorkflowTrace = field(init=False)
     _occurrences: dict[str, int] = field(default_factory=dict, init=False, repr=False)
     _sidecar: ArtifactSidecar | None = field(default=None, init=False, repr=False)
@@ -194,14 +195,16 @@ async def run_context(
     caller: str | None = None,
     traceparent: str | None = None,
     tracestate: str | None = None,
+    approvals: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> AsyncIterator[ExecutionContext]:
-    """Open a fresh run (defaults: the active cassette, `SLOTS`, the enclosing run's tenant and caller
-    identity); enclosing `trace_sink()`s are hidden, so a nested run's frames never feed an outer invoke's trace."""
+    """Open a fresh run (defaults: the active cassette, `SLOTS`, the enclosing run's tenant, caller identity and
+    approvals); enclosing `trace_sink()`s are hidden, so a nested run's frames never feed an outer invoke's trace."""
     identity = {"tenant": check_tenant(tenant)} | {k: _check_header(k, v) for k, v in (
         ("caller_scope", caller_scope), ("caller", caller), ("traceparent", traceparent), ("tracestate", tracestate))}
     if (outer := _CONTEXT.get()) is not None:  # a nested run keeps the enclosing request's identity
         identity = {k: getattr(outer, k) if v is None else v for k, v in identity.items()}
     ctx = ExecutionContext(
+        approvals=approvals if approvals is not None else outer.approvals if outer is not None else {},
         **identity,
         run_id=run_id or uuid.uuid4().hex,
         budget=budget if budget is not None else BudgetMeter(max_cost_microusd),
@@ -267,7 +270,9 @@ class node_frame:  # noqa: N801  # a context manager, used as `with node_frame(.
 
     def __exit__(self, exc_type: Any, exc: BaseException | None, tb: Any) -> None:
         frame = self.frame
-        if exc is not None:
+        if isinstance(exc, WorkflowPaused):
+            frame.status = "paused"
+        elif exc is not None:
             frame.status, frame.error = "error", error_text(exc)
         frame.latency_ms = (time.perf_counter() - self._t0) * 1000
         _FRAME.reset(self._token)

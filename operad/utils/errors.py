@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Any, Literal
 
 BuildReason = Literal[
     "payload_branch",
@@ -23,13 +23,14 @@ def error_text(e: BaseException) -> str:
 # The Foundry `ErrorResponse.code` set (`/workflows/v1`); `error_code` maps a failed run onto it.
 ErrorCode = Literal["invalid_request", "not_found", "conflict", "budget_exceeded", "upstream_unavailable", "internal_error"]
 _RUN_CODES: dict[str, ErrorCode] = {"BudgetExceeded": "budget_exceeded", "GatewayError": "upstream_unavailable",
-                                    "KnowledgeError": "upstream_unavailable", "OutputTruncated": "upstream_unavailable"}  # fmt: skip
+                                    "KnowledgeError": "upstream_unavailable", "OutputTruncated": "upstream_unavailable",
+                                    "ApprovalRejected": "conflict"}  # fmt: skip
 
 
 def error_code(e: BaseException | str) -> ErrorCode:
     """Foundry code of a failed run (its request already validated), from the exception or its `error_text`:
-    budget_exceeded, upstream_unavailable (any Gateways / Knowledge failure, subclasses by their message) or
-    internal_error."""
+    budget_exceeded, upstream_unavailable (any Gateways / Knowledge failure, subclasses by their message), conflict
+    (`ApprovalRejected`) or internal_error. A `WorkflowPaused` run has not failed: it has no code."""
     name, _, msg = (e if isinstance(e, str) else error_text(e)).partition(": ")
     if name in _RUN_CODES:
         return _RUN_CODES[name]
@@ -77,3 +78,23 @@ class KnowledgeError(RuntimeError):
     def __init__(self, status: int, message: str) -> None:
         self.status = status
         super().__init__(f"knowledge {status}: {message}")
+
+
+class WorkflowPaused(BaseException):
+    """Control flow, not a failure (a BaseException, as `CancelledError`: no `except Exception` swallows it): the
+    `ApprovalGate` at `node_path` has no decision. `payload`: its input's trace dump; `checkpoint_id`: sha256 of
+    `{node_path, payload}`, so a replayed resume reaches the same id. `partial`: the run so far as a `WorkflowOutput`
+    (`response` None: trace, cost, citations, artifacts), set by `Module.invoke`."""
+
+    def __init__(self, checkpoint_id: str, node_path: str, payload: Any, prompt: str) -> None:
+        self.checkpoint_id, self.node_path, self.payload, self.prompt = checkpoint_id, node_path, payload, prompt
+        self.partial: Any = None
+        super().__init__(f"paused at {node_path or '(root)'}: {prompt}")
+
+
+class ApprovalRejected(RuntimeError):
+    """A human rejected the `ApprovalGate` at `node_path`: the run fails closed (nothing downstream runs)."""
+
+    def __init__(self, node_path: str, comment: str | None = None) -> None:
+        self.node_path, self.comment = node_path, comment
+        super().__init__(f"{node_path or '(root)'} rejected" + (f": {comment}" if comment else ""))

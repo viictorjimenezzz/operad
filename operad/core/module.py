@@ -20,7 +20,7 @@ from operad.ir.expr import PredicateExpr
 from operad.runtime.context import current_context, node_frame, run_context, trace_sink
 from operad.runtime.effects import USAGE
 from operad.runtime.trace import CompositeKind, NodeKind, WorkflowTrace, trace_dump
-from operad.utils.errors import BuildError, error_text
+from operad.utils.errors import BuildError, WorkflowPaused, error_text
 from operad.utils.hashing import sha256_hex
 
 if TYPE_CHECKING:
@@ -230,8 +230,9 @@ class Module(Generic[In, Out]):
 
     async def stream(self, x: Any, **ctx_kw: Any) -> AsyncIterator[dict[str, Any]]:
         """`invoke(x)` in its own `run_context(**ctx_kw)`, yielding `node_start` / `node_end` events and a terminal
-        `run_end` (`output` or `error`; a failed run re-raises after it). Closing the generator early cancels the run;
-        without `budget` / `max_cost_microusd` it spends the enclosing run's `BudgetMeter`."""
+        `run_end` (`output` or `error`; a failed run re-raises after it) or `run_paused` (`output`: the partial run,
+        `checkpoint`: the `WorkflowPaused` fields; the generator then ends). Closing the generator early cancels the
+        run; without `budget` / `max_cost_microusd` it spends the enclosing run's `BudgetMeter`."""
         queue: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue()
         run_id = ctx_kw.pop("run_id", None) or uuid.uuid4().hex
         observers = [*ctx_kw.pop("observers", ()), lambda ev: queue.put_nowait(_stream_event(ev))]
@@ -253,6 +254,10 @@ class Module(Generic[In, Out]):
             while (ev := await queue.get()) is not None:
                 yield ev
             error = task.exception()  # CancelledError (cancelled from elsewhere) propagates without `run_end`
+            if isinstance(error, WorkflowPaused):
+                yield {"type": "run_paused", "run_id": run_id, "status": "paused", "output": error.partial,
+                       "checkpoint": {k: getattr(error, k) for k in ("checkpoint_id", "node_path", "prompt", "payload")}}  # fmt: skip
+                return
             out = None if error else task.result()
             msg = None if error is None else error_text(error)
             yield {"type": "run_end", "run_id": run_id, "status": "error" if error else "ok", "output": out, "error": msg}
@@ -275,7 +280,14 @@ class Module(Generic[In, Out]):
     async def _invoke(self, ctx: Any, x: BaseModel) -> WorkflowOutput:
         t0 = time.perf_counter()
         with trace_sink() as frames:  # this invoke's own frames, even when sharing a run with others
-            y = await self._run(x, "")
+            try:
+                y = await self._run(x, "")
+            except WorkflowPaused as p:  # the outermost invoke's view wins
+                p.partial = self._output(ctx, frames, None, t0)
+                raise
+        return self._output(ctx, frames, y, t0)
+
+    def _output(self, ctx: Any, frames: list[Any], y: Any, t0: float) -> WorkflowOutput:
         digest = self._digest()
         ctx.trace.spec_digest = digest
         reg = ctx.trace.prompt_registry
