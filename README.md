@@ -74,10 +74,10 @@ print(wf.summary())  # Markdown table: path, class, kind, model, trainable, pinn
 | Workflow | `Workflow` | Graph composite. Its sync `forward` is traced once to a static dataflow graph. |
 | Operators | `Select`, `Fn`, `Sequential` (`>>`), `Parallel`, `Router`, `Guard`, `Map`, `Loop` | Closed set of structural composites and $0 transforms. |
 | Platform nodes | `KnowledgeSearch`, `KnowledgeRetrieve`, `KnowledgeRead`, `KnowledgeTabular`, `KnowledgeAsk`, `ToolNode` | Knowledge and tool calls as typed nodes; citations bind in `ArtifactSidecar` (`[C#]`, `[T#]`). |
-| Patterns | `SelfRefine`, `BestOfN`, `VerifiedSynthesizer`, `Debate`, `ReAct`, `SearchScreenRead`, `HybridTabularRetrieve`, `IterativeRetrieve` | Higher-order graphs made of operators and leaves. |
+| Patterns | `SelfRefine`, `BestOfN`, `VerifiedSynthesizer`, `Debate`, `ReAct`, `SearchScreenRead`, `HybridTabularRetrieve`, `IterativeRetrieve`, `rrf_fuse` | Higher-order graphs made of operators and leaves; `rrf_fuse` is the $0 rank-fusion function. |
 | Spec | `WorkflowSpec`, `WorkflowBundle`, `WorkflowRegistry`, `from_spec`, `load` | JSON IR, SHA-256 `spec_digest`, bundles, `@alias` registry. |
 | Intent | `Workflow.from_intent(goal, knowledge=...)` | Goal -> 1 architect call -> $0 lint + compile -> built workflow. |
-| Runtime | `run_context`, `cassette_context`, `WorkflowTrace`, `BudgetExceeded`, `CassetteMiss` | Run scope, spend cap, record/replay, per-node trace frames. |
+| Runtime | `run_context`, `cassette_context`, `WorkflowTrace`, `BudgetExceeded`, `CassetteMiss` | Run scope, spend cap, record/replay, per-node trace frames. `Module.stream` yields live node events; `WorkflowTrace.to_otlp` exports OTLP/JSON spans. |
 
 ## CLI
 
