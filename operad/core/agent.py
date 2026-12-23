@@ -12,7 +12,7 @@ from pydantic import BaseModel, ValidationError
 
 from operad.core.build import _require
 from operad.core.config import Configuration, check_reasoning, resolve_model
-from operad.core.llm import LLMRequest, LLMResponse
+from operad.core.llm import LLMRequest, LLMResponse, strict_violation
 from operad.core.module import In, Module, Out
 from operad.core.parameters import config, examples, rules, text
 from operad.core.render import has_image, image_fields, static_prefix, user_parts
@@ -90,7 +90,7 @@ class Agent(Leaf[In, Out]):
             raise BuildError("invalid_spec", str(exc)) from exc
         image_fields(self.input)  # BuildError on an image shape the renderer would leak into the text
         _require(not has_image(self.output), f"{self.output.__name__}: ImagePart is input-only")
-        bad = import_module("operad.platform.gateways").strict_violation(type_spec(self.output).json_schema)
+        bad = strict_violation(type_spec(self.output).json_schema)
         _require(bad is None, f"strict structured output cannot express {self.output.__name__}.{bad}; use list of pairs")
 
     def request(self, x: BaseModel) -> LLMRequest:

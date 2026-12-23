@@ -11,11 +11,10 @@ from pydantic import BaseModel, Field, ValidationError
 
 from operad.core.agent import Agent, Leaf
 from operad.core.config import Configuration, resolve_model
-from operad.core.llm import DecisionResponse
+from operad.core.llm import MAX_QUESTIONS, DecisionResponse
 from operad.core.module import In, Out
 from operad.core.operators import dynamic_model
 from operad.core.parameters import CriteriaParameter, ParamField, config, criteria, floating, rules, text
-from operad.platform.gateways import MAX_QUESTIONS
 from operad.runtime.context import current_frame
 from operad.runtime.fanout import gather
 from operad.utils.errors import OutputTruncated

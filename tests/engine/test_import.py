@@ -22,6 +22,15 @@ def test_import_operad_loads_nothing_heavy() -> None:
     assert out.strip() == "[]"
 
 
+def test_check_of_a_plain_agent_bundle_loads_no_platform_or_intent_module(tmp_path) -> None:
+    from operad.agents.leaves import Critique, TextIn  # leaves too: no `operad.platform` import
+
+    path = operad.Agent(input=TextIn, output=Critique).save(tmp_path / "wf.json")
+    lazy = ("httpx", "fastapi", "operad.platform", "operad.ir.intent", "operad.agents.retrieval")
+    code = f"import sys; from operad.cli import main; main(['check', {str(path)!r}]); print([m for m in sys.modules if m.startswith({lazy!r})])"
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True).stdout
+    assert out.splitlines()[-1] == "[]"
+
 def test_every_export_resolves_past_submodule_imports() -> None:
     pkgs = [import_module(f"operad.{p}") for p in ("agents", "ir", "platform", "runtime", "utils")]
     for pkg in (operad, *pkgs):  # bind every submodule first: none may shadow a same-named export

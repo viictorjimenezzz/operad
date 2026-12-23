@@ -9,7 +9,7 @@ from collections.abc import Callable
 from typing import TYPE_CHECKING, Any, Literal, TypeVar
 
 from operad.core.config import reasoning_efforts, resolve_model
-from operad.core.llm import DecisionResponse, LLMRequest, LLMResponse, ToolCall
+from operad.core.llm import MAX_QUESTIONS, DecisionResponse, LLMRequest, LLMResponse, ToolCall, strict_violation as strict_violation
 from operad.platform._http import PLACEHOLDER_TOKEN, credentials, headers, send
 from operad.runtime.effects import effect
 from operad.utils.errors import GatewayError
@@ -22,13 +22,11 @@ Api = Literal["responses", "chat"]
 T = TypeVar("T")
 
 DEFAULT_URL = "http://127.0.0.1:18443"
-MAX_QUESTIONS = 64
 _RETRY_DELAYS = (0.5, 1.0)  # 3 attempts total
 _CLIENTS: dict[Any, tuple[Any, Any]] = {}
 _MEMO_MAX = 1024
 _STRICT: dict[Any, tuple[Any, Any]] = {}
 _PROMPT_HASH: dict[Any, tuple[Any, Any]] = {}
-_SCHEMA_KEYS = frozenset({"type", "anyOf", "oneOf", "allOf", "$ref", "enum", "const"})
 
 
 def _memo(cache: dict[Any, tuple[Any, Any]], key: Any, anchor: Any, compute: Callable[[], T]) -> T:
@@ -63,23 +61,6 @@ def strict_schema(schema: dict[str, Any]) -> dict[str, Any]:
 def _strict(schema: dict[str, Any]) -> dict[str, Any]:
     """`strict_schema` memoized per schema object (shared result: never mutate it)."""
     return _memo(_STRICT, id(schema), schema, lambda: strict_schema(schema))
-
-
-def strict_violation(schema: dict[str, Any]) -> str | None:
-    """Dotted path of the first node strict mode cannot express (open mapping or untyped/`Any`), else None."""
-
-    def walk(node: Any, path: str) -> str | None:
-        if not isinstance(node, dict):
-            return None
-        if not _SCHEMA_KEYS & node.keys() or node.get("additionalProperties") not in (None, False):
-            return path or "<root>"
-        subs = [(f"{path}.{k}" if path else k, v) for k, v in node.get("properties", {}).items()]
-        subs += [(f"{path}[]", node["items"])] if "items" in node else []
-        subs += [(path, v) for k in ("anyOf", "oneOf", "allOf") for v in node.get(k, ())]
-        subs += [(k, v) for k, v in node.get("$defs", {}).items()]
-        return next((bad for p, v in subs if (bad := walk(v, p)) is not None), None)
-
-    return walk(schema, "")
 
 
 def _wire_content(content: Any, api: Api) -> Any:

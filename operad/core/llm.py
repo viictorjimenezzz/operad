@@ -128,3 +128,24 @@ class ModelClient(Protocol):
     async def decide(
         self, state: dict[str, Any], questions: dict[str, Any], *, model: str = "s1-decision", operation: str = "operad"
     ) -> DecisionResponse: ...
+
+
+MAX_QUESTIONS = 64  # per `/v1/decisions` request (`ModelClient.decide`)
+_SCHEMA_KEYS = frozenset({"type", "anyOf", "oneOf", "allOf", "$ref", "enum", "const"})
+
+
+def strict_violation(schema: dict[str, Any]) -> str | None:
+    """Dotted path of the first node strict mode cannot express (open mapping or untyped/`Any`), else None."""
+
+    def walk(node: Any, path: str) -> str | None:
+        if not isinstance(node, dict):
+            return None
+        if not _SCHEMA_KEYS & node.keys() or node.get("additionalProperties") not in (None, False):
+            return path or "<root>"
+        subs = [(f"{path}.{k}" if path else k, v) for k, v in node.get("properties", {}).items()]
+        subs += [(f"{path}[]", node["items"])] if "items" in node else []
+        subs += [(path, v) for k in ("anyOf", "oneOf", "allOf") for v in node.get(k, ())]
+        subs += [(k, v) for k, v in node.get("$defs", {}).items()]
+        return next((bad for p, v in subs if (bad := walk(v, p)) is not None), None)
+
+    return walk(schema, "")

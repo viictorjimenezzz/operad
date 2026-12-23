@@ -13,6 +13,7 @@ from typing import Any
 from pydantic import BaseModel
 
 from operad.core.config import resolve_model
+from operad.core.llm import MAX_QUESTIONS
 from operad.ir.expr import Const, FieldMap, PredicateExpr, RefExpr, refs
 from operad.ir.spec import OUTPUT_STEP, NodeSpec, WorkflowSpec, join
 from operad.runtime.trace import TraceFrame, WorkflowTrace
@@ -223,7 +224,6 @@ def to_io_graph(spec: WorkflowSpec, trace: WorkflowTrace | None = None) -> dict[
 _KNOWLEDGE = "operad.platform.knowledge:"
 # Knowledge effects per node (default 1; a search: one per `kinds`): Read is sidecar-only, Ask is ask + one batched read.
 _KNOWLEDGE_CALLS = {"KnowledgeRead": 0, "KnowledgeAsk": 2}
-MAX_QUESTIONS = 64  # `gateways.MAX_QUESTIONS` per `/v1/decisions` request (importing it here would be circular)
 _SERVICE = {f"operad.platform.foundry:{c}" for c in ("PredictNode", "SolveNode", "OfficeNode")}
 
 

@@ -14,12 +14,12 @@ from pydantic import BaseModel
 
 from operad.agents.leaves import DecisionOut, _decision, _DecisionLeaf
 from operad.core.build import PortProxy, Workflow, _strip_optional, field_type
+from operad.core.llm import MAX_QUESTIONS
 from operad.core.module import Module
 from operad.core.operators import Fn, Guard, Loop, Map, MapIn, MapOut, Parallel, Router, Select, _same_port, dynamic_model
 from operad.core.parameters import floating, hyper, rules
 from operad.ir.expr import Const, PredicateExpr, RefExpr, as_predicate
 from operad.ir.spec import NodeSpec, load, type_key
-from operad.platform.gateways import MAX_QUESTIONS
 from operad.platform.sidecar import ArtifactSidecar, matches_quote
 from operad.runtime.context import current_context
 from operad.tools import Tool, ToolNode
