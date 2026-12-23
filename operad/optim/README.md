@@ -17,7 +17,7 @@ Import from `operad.optim`.
 | `pullback` | function | Maps one `BlameVerdict` to `{param_path: TextualGradient}`. Only blamed nodes get a gradient. | `verdict`, `trace`, `params` |
 | `PROMPT_KINDS`, `TAG_KINDS` | constants | Parameter kinds a gradient may edit, by default and by failure tag. | none |
 | `TextualGradient` | model | A critique with a severity. Severity 0 means no update. | `message`, `by_field`, `severity`, `target_paths` |
-| `propose` | async function | Asks a rewriter for a new value of one parameter. Rejects a `text` value longer than twice the current value or 400 characters, whichever is more. | `rewriter`, `param`, `gradient`, `failures`, `anchors`, `contrasts` |
+| `propose` | async function | Asks a rewriter for a new value of one parameter. Rejects a `task` or `rules` value whose text grows by more than 20% or one rule (280 characters), whichever is more (`growth_cap`; rules are measured joined by newlines). A `text` value is also at most twice the current value or 400 characters, whichever is more. The rewriter's constraint states the cap. | `rewriter`, `param`, `gradient`, `failures`, `anchors`, `contrasts` |
 | `RewriteAgent`, `RewriteInput`, `RewriteOutput` | agent, models | Default rewriter and its contract. | `config` |
 | `apply_rewrite` | function | The only write path. Checks the guards. Writes. Rolls back on failure. Returns a `Rewrite`. | `wf`, `path`, `new_value`, `guard`, `lock` |
 | `Rewrite` | dataclass | One applied edit. | `path`, `old`, `new` |

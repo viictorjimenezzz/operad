@@ -65,27 +65,29 @@ def restore(wf: Workflow, snap: Assignment) -> None:
 
 
 def rejected(path: str, e: Exception) -> dict[str, Any]:
-    return {"type": "rejected", "reason": "rewrite", "path": path, "error": str(e)}
+    error = str(e) if isinstance(e, RewriteRejected) else error_text(e)
+    return {"type": "rejected", "reason": "rewrite", "path": path, "error": error}
 
 
 async def proposals(
     rewriter: Leaf, params: dict[str, Any], grads: dict[str, TextualGradient], *, failures: Callable[[str], list[Any]],
     anchors: Sequence[Any], on_event: OnEvent, contrasts: Sequence[tuple[str, int, int]] = (),
 ) -> Assignment:  # fmt: skip
-    """`propose` every proposable gradient concurrently; a `RewriteRejected` proposal is emitted and dropped, any
-    other error propagates. `failures(path)` gives the failure payloads for that param; `contrasts` as in `propose`."""
+    """`propose` every proposable gradient concurrently; a rejected proposal or a rewriter error (e.g. a `GatewayError`
+    after retries) is emitted (`rejected`, `reason: "rewrite"`) and dropped, as `blames` does for the blamer.
+    `failures(path)` gives the failure payloads for that param; `contrasts` as in `propose`."""
 
     async def one(path: str) -> Any:
         try:
             return await propose(rewriter, params[path], grads[path], failures=failures(path), anchors=anchors,
                                  contrasts=contrasts, path=path)  # fmt: skip
-        except RewriteRejected as e:  # leaking / over-long / invalid proposal
+        except Exception as e:  # leaking / over-long / invalid proposal, or the rewriter failed: never crash the run
             return e
 
     paths = [p for p in grads if proposable(params[p])]  # e.g. `examples`: mined, never rewritten
     out: Assignment = {}
     for path, new in zip(paths, await asyncio.gather(*map(one, paths))):
-        if isinstance(new, RewriteRejected):
+        if isinstance(new, Exception):
             on_event(rejected(path, new))
         else:
             out[path] = new
@@ -242,7 +244,7 @@ async def _repair(wf, sample, criterion, blamer, rewriter, guard, canary, critiq
     grads = pullback(verdict, before.trace, params)  # sparse: non-target params are never touched
     diff: list[Rewrite] = []
     accepted = False
-    try:  # any exception (rewriter, provider, validation) propagates, but never leaves a partial patch live
+    try:  # any exception (provider, validation; a rewriter error only drops its proposal) propagates, never a partial patch
         views = lambda p: node_views(before, grads[p].target_paths[0])  # noqa: E731
         for path, new in (await proposals(rewriter, params, grads, failures=views, anchors=[], on_event=emit)).items():
             try:
