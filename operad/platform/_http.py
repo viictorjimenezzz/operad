@@ -75,8 +75,9 @@ def pooled(kind: str, base: str) -> httpx.AsyncClient:
 
     pools = _POOLS.setdefault(asyncio.get_running_loop(), {})
     if (http := pools.get(base)) is None or http.is_closed:
-        if len(pools) >= _POOLS_MAX:  # in-flight calls keep their client
-            del pools[next(iter(pools))]
+        if len(pools) >= _POOLS_MAX:  # the oldest closes in 300 s (a sync Foundry read's cap): in-flight calls finish
+            old = pools.pop(next(iter(pools)))
+            asyncio.get_running_loop().call_later(300.0, lambda: asyncio.ensure_future(old.aclose()))
         http = pools[base] = httpx.AsyncClient(base_url=base, limits=httpx.Limits(**_LIMITS[kind]))
     return http
 

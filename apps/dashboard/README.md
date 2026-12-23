@@ -34,7 +34,7 @@ Runs execute in the server process: `asyncio.create_task` inside `run_context(ob
 | `OPERAD_BENCHMARKS_DIR` | `benchmarks/foundry_workflows` | Root of `GET /api/benchmarks` (`baselines/`, `results/`, `evidence/`). |
 | `GATEWAYS_AI_URL` | `http://127.0.0.1:18443` | Model calls; shown by `/api/health`. |
 | `KNOWLEDGE_QUERY_URL` | `http://127.0.0.1:18500` | Knowledge calls, `/api/knowledge/databases` (`/healthz`, 2 s timeout); shown by `/api/health`. |
-| `OPERAD_MAX_RUNS` | unset | Keep at most this many finished runs on disk: when a run ends, the oldest finished ones (run file, cassette, index entry) go. The run that just ended stays. Running and paused runs stay and do not count. |
+| `OPERAD_MAX_RUNS` | unset | Keep at most this many finished runs on disk: when a run ends, the oldest finished ones (run file, cassette, index entry) go. The run that just ended stays. Running and paused runs stay and do not count. Read at startup; a value that is not an integer >= 1 gives a warning and no cap. A failed eviction gives a warning; the run is still saved. |
 | `OPERAD_TRUSTED_IMPORTS` | unset | Extra import prefixes that specs may load (`operad` is always trusted). |
 | `OPERAD_STUDIO_HOSTS` | unset | Comma-separated extra `Host` names Studio answers. Always allowed: `localhost`, `127.0.0.1`, `::1` and the `--host` it binds. |
 
@@ -54,7 +54,7 @@ The engine variables (tokens, tenant, timeouts, caches) are in the [root README]
 
 | Rule | Detail |
 | --- | --- |
-| Wave prefix | `w<N>_`, `w<N>b_`, and run variants of one or more segments (`w4b_axes_`, `w4b_axes_v2_`). The latest wave wins: `w4_` < `w4b_` < `w5_`; run variants of one wave tie. |
+| Wave prefix | `w<N>_`, `w<N>b_`, and run variants of one or more segments (`w4b_axes_`, `w4b_axes_v2_`). The latest wave wins: `w4_` < `w4b_` < `w5_`. Gate evidence: one file per kind, suite and split; of one wave's files (run variants, one name in `results/` and `evidence/`), the one in `evidence/`, then the newest. |
 | Directories | `baselines/`, `results/` and `evidence/`. Each rule applies in all three. |
 | Skipped | `*_probe.json` and `*_probe.<suite>.json` service probes (no result), e.g. `w5_gate1_probe.legalbench-rag.json`. |
 | Blocked fit | `*.blocked.json` lists on its suite as a fit with a `blocked` pill and its reason (`status`, e.g. `0 proposals in 8 steps`); never gate evidence. |
@@ -73,7 +73,7 @@ orch-optim `benchmarks/foundry_workflows/gates.py` writes these files to `eviden
 | 2 | `gate2_build_rejection.json` | `rejected`, `total`, `provider_calls` | `rejected` = `total` > 0 and `provider_calls` = 0. |
 | 2 | arms in `results/` | `citation_grounding_rate` of each val/holdout workflow arm | The minimum is 1.0. |
 | 2 | `holdout_gate4/5.<suite>.json` | `grounding_vetoes` of each run | The sum is 0. |
-| 2 | `gate2_abstention.json` | `clean_abstentions`, `unrecorded`, `fabricated_markers`, `answerable_controls`, `controls_answered` | `clean_abstentions` = `unrecorded` > 0. A second check: `fabricated_markers` = 0. The controls show as text only. |
+| 2 | `gate2_abstention.json` | `clean_abstentions`, `unrecorded`, `fabricated_markers`, `answerable_controls`, `controls_answered` | `clean_abstentions` = `unrecorded` > 0. A second check: `controls_answered` = `answerable_controls` (pending when `answerable_controls` is 0), so an always-abstaining workflow fails. A third check: `fabricated_markers` = 0. |
 | 2 | `gate2_bounded_termination.json` | `bounded`, `total`, `provider_calls` | `bounded` = `total` > 0 and `provider_calls` = 0. |
 | 2 | `gate2_baseline_c.<suite>.<split>.json` | `verified` and `blind`, each `{mean, cost_microusd_mean, model_latency_ms{p50, p95}, veto_rate}`; `bootstrap{..., verdict}` (blind - verified) | Verified < blind on cost, model p50 and model p95. Verified `veto_rate` = 0. `bootstrap.verdict` is not `Green`. |
 

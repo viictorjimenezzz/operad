@@ -26,7 +26,7 @@ __getattr__, __dir__, __all__ = lazy_exports(__name__, {
 __all__ += ["load"]
 
 
-def load(path: str | Path) -> Module:
+def load(path: "str | Path") -> "Module":
     """`operad.load(path)`: a `Module.save`d bundle, digest-verified (`Module.load`)."""
     from operad.core import Module
 

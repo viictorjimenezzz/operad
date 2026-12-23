@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 
 import httpx
@@ -15,6 +16,7 @@ from operad.core.build import Workflow
 from operad.core.operators import ApprovalGate, Fn
 from operad.ir.spec import allow_imports
 from operad.platform import FoundryServiceError
+from operad.platform import client as client_mod
 
 allow_imports(__name__)
 TP = "00-" + "a" * 32 + "-" + "b" * 16 + "-01"
@@ -105,9 +107,59 @@ async def test_bodyless_errors_bearer_token_and_no_reconnect():
     assert [f async for f in c.stream_events("r", reconnect=False)] == [(1, "node_start", {})] and sent == ["Bearer tok"] * 2
 
 
+async def test_stream_reconnects_back_off_and_give_up_and_drops_before_headers_raise(monkeypatch):
+    plan, delays, timeouts = [b"id: 1\nevent: node_start\ndata: {}\n\n", b"id: 2\nevent: node_end\ndata: {}\n\n", *[b""] * 5], [], []
+
+    async def sleep(s: float) -> None:
+        delays.append(s)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        timeouts.append(request.extensions["timeout"])
+        if request.url.path == "/workflows/v1/runs/early/events/stream":
+            raise httpx.RemoteProtocolError("accepted, then dropped")
+        return httpx.Response(200, content=plan.pop(0))
+
+    monkeypatch.setattr(client_mod.asyncio, "sleep", sleep)
+    async with WorkflowClient("http://t", transport=httpx.MockTransport(handler)) as c:
+        got = []
+        with pytest.raises(FoundryServiceError) as e:
+            async for f in c.stream_events("r"):
+                got.append(f[0])
+        assert got == [1, 2] and (e.value.status, e.value.code) == (0, "upstream_unavailable") and not plan
+        assert delays == [0.5, 0.5, 1.0, 2.0, 4.0, 8.0]  # reset by each event, doubled while none arrives
+        with pytest.raises(httpx.RemoteProtocolError):
+            [f async for f in c.stream_events("early")]
+        assert len(timeouts) == 8 and timeouts[0] == {"connect": 10.0, "read": 30.0, "write": 30.0, "pool": 30.0}
+    assert c._own.is_closed
+
+
+async def test_who_keywords_are_validated_and_error_codes_mapped():
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.extensions["timeout"] == {"connect": 10.0, "read": 300.0, "write": 300.0, "pool": 30.0}
+        if request.url.path.endswith("/limited"):
+            return httpx.Response(429, text="slow down")
+        return httpx.Response(403, json={"code": "forbidden_scope", "message": "no", "details": {"scope": "x"}})
+
+    c = WorkflowClient("http://t", transport=httpx.MockTransport(handler))
+    with pytest.raises(TypeError, match="tennant"):
+        await c.list_workflows(tennant="acme")
+    with pytest.raises(ValueError, match="caller"):
+        await c.list_workflows(caller="a\r\nX-Evil: 1")
+    with pytest.raises(ValueError, match="tenant"):
+        await c.list_workflows(tenant="a;b")
+    with pytest.raises(FoundryServiceError) as e:
+        await c.get_run("limited")
+    assert (e.value.status, e.value.code) == (429, "upstream_unavailable")
+    with pytest.raises(FoundryServiceError) as e:
+        await c.list_workflows()
+    assert (e.value.code, e.value.message, e.value.details) == ("forbidden_scope", "no", {"scope": "x"})
+    await c.aclose()
+
+
 async def test_export_otlp_posts_to_the_configured_collector_and_never_raises(monkeypatch):
-    for k in ("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", "OTEL_EXPORTER_OTLP_ENDPOINT"):
+    for k in ("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", "OTEL_EXPORTER_OTLP_ENDPOINT", "OTEL_EXPORTER_OTLP_TRACES_HEADERS"):
         monkeypatch.delenv(k, raising=False)
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_HEADERS", "x-key=env, x-tok=a%3Db")
     trace = WorkflowTrace(run_id="r", traceparent=TP)
     assert await trace.export_otlp() is False  # none configured
     monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://otel:4318/")
@@ -118,4 +170,19 @@ async def test_export_otlp_posts_to_the_configured_collector_and_never_raises(mo
         assert await trace.export_otlp(headers={"x-key": "v"}) is True
         req = ok.calls[0].request
         assert json.loads(req.content) == trace.to_otlp() and req.headers["x-key"] == "v" and "authorization" not in req.headers
+        assert req.headers["x-tok"] == "a=b"  # the env headers, URL-decoded, under explicit `headers`
         assert [await trace.export_otlp(f"http://{h}/v1/traces") for h in ("bad", "down")] == [False, False]
+
+
+async def test_an_evicted_pooled_client_is_closed_later(monkeypatch):
+    from operad.platform import _http
+
+    later = []
+    monkeypatch.setattr(_http, "_POOLS_MAX", 1)
+    monkeypatch.setattr(asyncio.get_running_loop(), "call_later", lambda delay, fn: later.append((delay, fn)))
+    first = _http.pooled("otlp", "http://a")
+    _http.pooled("otlp", "http://b")
+    assert [d for d, _ in later] == [300.0] and not first.is_closed
+    await later[0][1]()
+    assert first.is_closed
+    await _http.aclose_all()

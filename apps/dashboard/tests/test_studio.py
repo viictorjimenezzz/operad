@@ -335,9 +335,9 @@ def test_gates_per_suite_latest_wave_gate5_any_suite_and_guarded():
     parity = lambda s: {"suite": s, "name": "holdout_pareto_candidate", "traces": 2, "traces_replayed": 2, "trace_digest_mismatches": [],  # noqa: E731
                         "scorecard_identical": True, "pythonhashseed": "7", "recorded_pythonhashseed": "1", "replay_live_spend": {"microusd": 0}}  # fmt: skip
     g4 = lambda s, v: {"suite": s, "fit_vs_seed": {**boot(0.05, 0.01), "verdict": v}, "fit_quality": card}  # noqa: E731
-    ev = {"holdout_gate5": [((3, False, "w3_"), g5("a", 0.0)), ((3, False, "w3_"), g5("b", -0.02))],  # b: mean +0.0 but CI low -2 pp
-          "replay_parity": [((3, False, "w3_"), parity("a")), ((3, False, "w3_"), parity("b"))],
-          "holdout_gate4": [((1, False, "w1_"), g4("a", "Green")), ((2, False, "w2_"), g4("a", "Red")), ((0, False, ""), g4("b", "Green"))]}  # fmt: skip
+    ev = {"holdout_gate5": [((3, False, "w3_", True, 0), g5("a", 0.0)), ((3, False, "w3_", True, 0), g5("b", -0.02))],  # b: mean +0.0 but CI low -2 pp
+          "replay_parity": [((3, False, "w3_", True, 0), parity("a")), ((3, False, "w3_", True, 0), parity("b"))],
+          "holdout_gate4": [((1, False, "w1_", True, 0), g4("a", "Green")), ((2, False, "w2_", True, 0), g4("a", "Red")), ((0, False, "", True, 0), g4("b", "Green"))]}  # fmt: skip
     _, _, _, gate4, gate5 = gates([], {}, ev)
     assert [c["label"] for c in gate4["checks"] if c["ok"] is False] == ["a holdout fit vs Day-0 seed"]  # a: wave 2; b: its own wave 0
     assert len(gate4["checks"]) == 10 and gate5["status"] == "pass"  # suite a meets every Gate 5 criterion
@@ -449,7 +449,7 @@ def test_benchmarks_wave5_gate1_and_gate2_evidence(tmp_path):
     assert b["errors"] == [] and [g["status"] for g in b["gates"][:2]] == ["pass", "pending"]
     assert [c["value"] for c in b["gates"][0]["checks"]] == ["0.990 vs 0.900 (+9.0 pp [+4.0 pp, +14.0 pp] Green, n 23/24)",
                                                              "306 vs A 653", "19,274 vs A 31,076", "39,281 vs A 42,959"]  # fmt: skip
-    assert [c["ok"] for c in b["gates"][1]["checks"]] == [True, True, True, True, True, True, None]  # no Baseline C yet
+    assert [c["ok"] for c in b["gates"][1]["checks"]] == [True, True, True, True, True, True, True, None]  # no Baseline C yet
     model = lambda p50, p95: {"p50": p50, "p95": p95}  # noqa: E731
     card = lambda name, cost, lat, veto: {"arm": name, "mean": 0.73, "cost_microusd_mean": cost, "model_latency_ms": lat, "veto_rate": veto}  # noqa: E731
     put("evidence/w5_gate2_baseline_c.enterpriserag.val.json", {"gate": 2, "check": "baseline_c_ablation", "suite": "enterpriserag", "split": "val",
@@ -464,6 +464,25 @@ def test_benchmarks_wave5_gate1_and_gate2_evidence(tmp_path):
     assert [g["status"] for g in b["gates"][:2]] == ["pending", "fail"]
     assert b["gates"][0]["checks"][0]["value"] == "incomplete: 23 paired of A 24, 0 seed errors"
     assert _wave("w4b_gate1_seed_vs_a.x.json") < _wave("w5_gate1_seed_vs_a.x.json")
+
+
+def test_gate2_abstention_needs_answered_controls_and_a_stale_duplicate_never_decides(tmp_path):
+    from operad_dashboard.scorecards import benchmarks
+
+    for sub in ("results", "evidence"):
+        (tmp_path / sub).mkdir()
+    put = lambda name, answered, controls=8: (tmp_path / name).write_text(json.dumps({  # noqa: E731
+        "gate": 2, "check": "abstention", "clean_abstentions": 22, "unrecorded": 22, "fabricated_markers": 0,
+        "answerable_controls": controls, "controls_answered": answered}))  # fmt: skip
+    check = lambda: next(c for c in benchmarks(tmp_path)["gates"][1]["checks"] if c["label"] == "answerable controls answered")  # noqa: E731
+    put("evidence/w5_gate2_abstention.json", 0)  # always abstains: fails
+    assert check()["ok"] is False and check()["value"] == "0/8"
+    put("evidence/w5_gate2_abstention.json", 0, 0)
+    assert check()["ok"] is None  # no controls: pending
+    put("evidence/w5_gate2_abstention.json", 8)
+    put("results/w5_gate2_abstention.json", 0)  # a stale copy of one wave's file: evidence/ wins
+    put("evidence/w5_axes_gate2_abstention.json", 8)  # a run variant of the wave: the newest file wins
+    assert check()["ok"] is True and len([c for c in benchmarks(tmp_path)["gates"][1]["checks"] if c["label"] == check()["label"]]) == 1
 
 
 def test_benchmarks_blocked_fit_row_is_not_gate_evidence(tmp_path):

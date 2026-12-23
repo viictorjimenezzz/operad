@@ -21,8 +21,8 @@ KEEPALIVE_S = 15.0  # SSE `: keepalive` period while a run is quiet
 IDEMPOTENCY_MAX = 1024  # remembered Idempotency-Keys per process (oldest finished dropped first; running ones stay)
 IMPORT_MAX_BYTES = 5 * 1024 * 1024  # bundle import body cap (413 beyond)
 INVOKE_MAX_BYTES = 64 * 1024 * 1024  # any other POST (invoke inputs may carry ImagePart images)
-_CODES: dict[int, ErrorCode] = {**dict.fromkeys((400, 405, 413, 415, 422), "invalid_request"), 402: "budget_exceeded", 404: "not_found",
-                                409: "conflict", **dict.fromkeys((502, 503), "upstream_unavailable")}  # fmt: skip
+_CODES: dict[int, ErrorCode] = {**dict.fromkeys((400, 401, 403, 405, 413, 415, 422), "invalid_request"), 402: "budget_exceeded",
+                                404: "not_found", 409: "conflict", **dict.fromkeys((429, 502, 503), "upstream_unavailable")}  # fmt: skip
 
 
 class ErrorResponse(BaseModel):

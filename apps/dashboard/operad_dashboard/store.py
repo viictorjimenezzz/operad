@@ -10,6 +10,7 @@ import shutil
 import threading
 import time
 import uuid
+import warnings
 from collections import OrderedDict, deque
 from pathlib import Path
 from collections.abc import Coroutine
@@ -98,9 +99,20 @@ def name_ok(name: Any) -> bool:
         return False
 
 
+def max_runs() -> int | None:
+    """`OPERAD_MAX_RUNS`: unset is no cap; anything but an integer >= 1 warns and is no cap."""
+    if not (raw := os.environ.get("OPERAD_MAX_RUNS")):
+        return None
+    if raw.strip().isdigit() and int(raw) >= 1:
+        return int(raw)
+    warnings.warn(f"OPERAD_MAX_RUNS={raw!r} is not an integer >= 1: finished runs are kept", stacklevel=2)
+    return None
+
+
 class Store:
     def __init__(self, root: str | Path) -> None:
         self.root = Path(root)
+        self.max_runs = max_runs()  # read once
         self.registry = WorkflowRegistry(self.root / "registry")
         self.runs_dir = self.root / "runs"
         self.tenants_dir = self.root / "tenants"
@@ -171,17 +183,25 @@ class Store:
             raise ValueError(f"invalid run_id {run_id!r}")
         return self.runs_dir / f"{run_id}.json"
 
-    def runs(self) -> list[dict[str, Any]]:
-        """Live + persisted summaries (copies), newest first. A run file is re-parsed only when its mtime changed or
-        its summary left the `INDEX_MAX` most recently used ones."""
+    def _saved(self) -> dict[str, tuple[int, dict[str, Any]]]:
+        """File stem -> (mtime_ns, summary) of every run file. A file is re-parsed only when its mtime changed or its
+        summary left the `INDEX_MAX` most recently used ones; one evicted meanwhile (or unreadable) is skipped."""
         saved = {}
         for path in self.runs_dir.glob("*.json"):
-            mtime = path.stat().st_mtime_ns
-            if (cached := self._index.get(path.stem)) is None or cached[0] < mtime:
-                cached = (mtime, json.loads(path.read_text(encoding="utf-8"))["summary"])
-                if self._index.get(path.stem, (mtime,))[0] <= mtime:  # else a racing `save` indexed a newer write
-                    self._index[path.stem] = cached
-            saved[path.stem] = cached[1]
+            try:
+                mtime = path.stat().st_mtime_ns
+                if (cached := self._index.get(path.stem)) is None or cached[0] < mtime:
+                    cached = (mtime, json.loads(path.read_text(encoding="utf-8"))["summary"])
+                    if self._index.get(path.stem, (mtime,))[0] <= mtime:  # else a racing `save` indexed a newer write
+                        self._index[path.stem] = cached
+            except (OSError, ValueError, KeyError, TypeError):
+                continue
+            saved[path.stem] = cached
+        return saved
+
+    def runs(self) -> list[dict[str, Any]]:
+        """Live + persisted summaries (copies), newest first (`_saved`)."""
+        saved = {k: s for k, (_, s) in self._saved().items()}
         live = {k: dict(s) for k, s in list(self.live.items())}  # handlers run in a worker thread: snapshot
         done = [dict(s) for k, s in saved.items() if k not in live]  # saved, not yet retired from `live`
         return sorted([*live.values(), *done], key=lambda s: s["started_at"], reverse=True)
@@ -192,12 +212,10 @@ class Store:
         if (live := self.live.get(run_id)) is not None:
             return {"summary": dict(live), "spec_digest": live["digest"], "output": None}
         try:
-            path = self._run_path(run_id)
-        except ValueError:
+            text = self._run_path(run_id).read_text(encoding="utf-8")
+        except (ValueError, FileNotFoundError, IsADirectoryError):  # an unsafe id, no run file, or one evicted meanwhile
             raise KeyError(run_id) from None
-        if not path.is_file():
-            raise KeyError(run_id)
-        return json.loads(path.read_text(encoding="utf-8"))
+        return json.loads(text)
 
     def save(self, summary: dict[str, Any], out: WorkflowOutput | None, x: dict[str, Any] | None = None) -> None:
         if out is not None:
@@ -211,14 +229,16 @@ class Store:
         doc = {"summary": summary, "spec_digest": summary["digest"], "output": out and out.model_dump(mode="json"), "input": x}
         path = self._run_path(summary["run_id"])
         atomic_write(path, json.dumps(doc))
-        self._index[path.stem] = (path.stat().st_mtime_ns, dict(summary))
-        if summary["status"] in TERMINAL and (cap := os.environ.get("OPERAD_MAX_RUNS")):
-            done = sorted((p for p in self.runs_dir.glob("*.json") if p != path and json.loads(p.read_text(encoding="utf-8"))["summary"]["status"] in TERMINAL),
-                          key=lambda p: p.stat().st_mtime_ns)  # oldest first; the run just saved always stays
-            for old in done[: max(0, len(done) + 1 - int(cap))]:
-                old.unlink(missing_ok=True)
-                old.with_suffix(".jsonl").unlink(missing_ok=True)
-                self._index.pop(old.stem, None)
+        try:  # the run is saved: indexing and `max_runs` retention never fail it
+            self._index[path.stem] = (path.stat().st_mtime_ns, dict(summary))
+            if summary["status"] in TERMINAL and self.max_runs:  # oldest finished first; the run just saved stays
+                done = sorted((m, k) for k, (m, s) in self._saved().items() if k != path.stem and s.get("status") in TERMINAL)
+                for _, stem in done[: max(0, len(done) + 1 - self.max_runs)]:
+                    (self.runs_dir / f"{stem}.json").unlink(missing_ok=True)
+                    (self.runs_dir / f"{stem}.jsonl").unlink(missing_ok=True)
+                    self._index.pop(stem, None)
+        except Exception as e:  # noqa: BLE001
+            warnings.warn(f"run {summary['run_id']} saved; indexing / retention failed: {error_text(e)}", stacklevel=2)
 
     def publish(self, name: str, spec: WorkflowSpec, alias: str = "draft", tenant: str | None = None) -> str:
         """Publish to `tenant`'s namespace; an empty `spec_digest` is computed, a forged one is a ValueError."""
@@ -354,7 +374,10 @@ class Store:
         if self._tasks:
             await asyncio.wait(list(self._tasks), timeout=timeout)
         for run_id in list(self.live):
-            self.save(self.live.pop(run_id) | {"status": "cancelled", "error": "server shutdown"}, None)
+            try:  # one failed save never skips the others
+                self.save(self.live.pop(run_id) | {"status": "cancelled", "error": "server shutdown"}, None)
+            except Exception as e:  # noqa: BLE001
+                warnings.warn(f"run {run_id} not persisted at shutdown: {error_text(e)}", stacklevel=2)
 
     # -- SSE fan-out (runs and jobs: `{seq, event, data}` logs keyed by run/job id) ----------
     def _push(self, key: str, event: str, data: dict[str, Any], end: bool = False) -> None:

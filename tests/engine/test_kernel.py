@@ -395,6 +395,23 @@ async def test_cyclic_or_dangling_spec_edges_are_invalid_spec_before_any_provide
     assert (await loop(Q(text="Ab"))).response == A(text="Q", score=3)
 
 
+@pytest.mark.parametrize("case", ["path", "parent", "gap"])
+def test_loaded_spec_port_types_edge_parents_and_call_ids_are_checked_at_load(case):
+    spec = Chain().to_spec().model_dump(mode="json")
+    post, out = (next(e for e in spec["edges"] if e["step"] == s) for s in ("post", "__output__"))
+    if case == "path":  # a binding into a field the source port lacks
+        post["binding"]["path"] = ["nope"]
+    elif case == "parent":  # an edge of no node (it would be dropped silently)
+        spec["edges"].append({**post, "parent": "ghost"})
+    else:  # `post#7` with no `post` .. `post#6` before it
+        post["step"] = out["binding"]["step"] = "post#7"
+        out["depends_on"] = ["post#7"]
+    spec["spec_digest"] = ""
+    with pytest.raises(BuildError) as e:
+        from_spec(spec)
+    assert e.value.reason == ("port_mismatch" if case == "path" else "invalid_spec")
+
+
 async def test_bundle_save_load_round_trip_and_tamper_is_schema_drift(tmp_path):
     wf = Big()
     wf.diamond.up.task, wf.diamond.up.rules = "Trained.", ["Cite receipts."]

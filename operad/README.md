@@ -211,7 +211,7 @@ Write a sync `def forward(self, x)`. `build()` calls it once with a `PortProxy`.
 | Control flow | `if`, `for`, `len`, `str`, `in` on a proxy raise `payload_branch`. Use `Router`, `Guard`, `Map` or `Loop`. |
 | Predicates | `==`, `<`, `>=` ... on proxies build `PredicateExpr`; combine with `&`, `\|`, `~`. |
 | Reuse | A second call of one child is step `name#2`. |
-| Graph check | `from_spec` and `build` reject a graph whose steps form a cycle, name an unknown step, repeat a step, or whose `depends_on` differs from its bindings (or names a later step): `BuildError("invalid_spec", path=<step>)`, before any provider call. `Loop` back-edges are legal. |
+| Graph check | `from_spec` and `build` reject a graph whose steps form a cycle, name an unknown step, repeat a step, number a reused child out of order (`a#3` needs `a`, `a#2` before it), read `state`, or whose `depends_on` differs from its bindings (or names a later step): `BuildError("invalid_spec", path=<step>)`. `from_spec` also rejects edges whose `parent` is no node (`invalid_spec`). Every binding (loaded ones too) passes the tracer's port checks: a missing field, an incompatible type or an invalid constant is `port_mismatch`. All before any provider call. `Loop` back-edges are legal. |
 | Execution | Independent steps run concurrently; a step with one producer that feeds only it runs in the same task. |
 
 `BuildError.reason` values: `payload_branch`, `port_mismatch`, `router_miss`, `not_serializable`,
@@ -387,7 +387,7 @@ Foundry mesh nodes (`from operad import PredictNode, SolveNode`; `OfficeNode` fr
 | Client | Timeouts and retries | Sharing and caches |
 | --- | --- | --- |
 | `knowledge_client()` | Lanes: `knowledge` (search), `knowledge-hedge`, `knowledge-read` (read, harness), `knowledge-local` (head, tabular); limits in section 12 (Slots). Search `KNOWLEDGE_TIMEOUT_S`, read 30 s, head/tabular 15 s. A 503 retries after 2, 5, 10, 10 ... s, for <= 60 s. Hybrid/dense: `OPERAD_HYBRID_DEADLINE_S`; a lexical hedge starts after `OPERAD_HEDGE_AFTER_S`. A lexical answer sets `fallback_mode="lexical"`. | Identical concurrent requests share one call. Pinned answers: LRU (256); release memo (`_releases`): LRU (1,024); disk cache with `OPERAD_KNOWLEDGE_CACHE_DIR`. |
-| `client_for(config)` (GatewaysAI) | `timeout_s`; 429, 5xx and connect errors retry after 0.5 s and 1 s (3 attempts). `GATEWAYS_AI_TOKEN` goes only to the env/default gateway; any other `config.host` gets the local placeholder token. A reported cost below 0 counts as 0. | One client per (host, api, timeout, tenant, token fingerprint), at most 1024; at most 32 pooled base URLs per event loop. |
+| `client_for(config)` (GatewaysAI) | `timeout_s`; 429, 5xx and connect errors retry after 0.5 s and 1 s (3 attempts). `GATEWAYS_AI_TOKEN` goes only to the env/default gateway; any other `config.host` gets the local placeholder token. A reported cost below 0 counts as 0. | One client per (host, api, timeout, tenant, token fingerprint), at most 1024; at most 32 pooled base URLs per event loop (the oldest is dropped and closed 300 s later). |
 
 ## 10. `ArtifactSidecar` (per-run evidence ledger)
 
@@ -489,7 +489,7 @@ A `None` value drops the attribute. `to_otlp()` wraps the spans in an `ExportTra
 | --- | --- |
 | Endpoint | The `endpoint` argument, else `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`, else `OTEL_EXPORTER_OTLP_ENDPOINT` + `/v1/traces`. |
 | Result | `True` on a 2xx. `False` with no endpoint or on any failure; it never raises. |
-| Headers | Only `headers`. No platform token is sent. |
+| Headers | `headers`, over `OTEL_EXPORTER_OTLP_TRACES_HEADERS`, else `OTEL_EXPORTER_OTLP_HEADERS` (`k=v,k2=v2`, URL-encoded). No platform token is sent. |
 
 ```python
 import asyncio
@@ -695,7 +695,7 @@ A failed run answers `ErrorResponse` with `details.run_id`.
 
 `from operad import WorkflowClient, FoundryServiceError` (also `operad.platform`). Async; one method per route above. It returns the service models (`Status`, `WorkflowInfo`, `Imported`, `RunResult`, `Accepted`).
 
-`WorkflowClient(base_url, *, token=None, transport=None)`. `token` becomes `Authorization: Bearer`. `transport` (an `httpx.AsyncBaseTransport`) gives the client its own connection pool; tests use it. Without `transport`, it uses the loop's pooled client. No timeout, except on event streams.
+`WorkflowClient(base_url, *, token=None, transport=None)`. `token` becomes `Authorization: Bearer`. `transport` (an `httpx.AsyncBaseTransport`) gives the client its own connection pool; tests use it; `await client.aclose()` or `async with` closes it. Without `transport`, it uses the loop's pooled client. Timeouts (`client.TIMEOUT`): connect 10 s, pool wait 30 s, read and write 300 s (a sync invoke can be long); event streams read and write 30 s.
 
 | Method | Route | Returns |
 | --- | --- | --- |
@@ -716,13 +716,13 @@ A failed run answers `ErrorResponse` with `details.run_id`.
 | `traceparent`, `tracestate` | same name |
 | `idempotency_key` | `Idempotency-Key` |
 
-A `None` value sends no header. `healthz` and `readyz` take no `**who`.
+A `None` or `""` value sends no header. Another keyword is a `TypeError`. A value that the service rejects (CR/LF or other non-printable ASCII, over its length cap, a tenant with `;` `,` `=` or spaces) is a `ValueError` before the request. `healthz` and `readyz` take no `**who`.
 
 | Rule | Detail |
 | --- | --- |
 | `stream_events` end | Stops after `run_end` or `run_paused`, or on `204`. |
-| `stream_events` reconnect | A read error, remote protocol error or read timeout (30 s: two keepalives) re-opens the stream with `Last-Event-ID` = the last `seq`. `reconnect=False` stops instead. A connect error raises. |
-| Error | A non-2xx answer raises `FoundryServiceError(status, code, message, details)`. A body that is not an `ErrorResponse` gives the status's code and the first 500 characters of the body. |
+| `stream_events` reconnect | After a `200`, a read error, remote protocol error, read timeout (30 s: two keepalives) or an end without `run_end` / `run_paused` re-opens the stream with `Last-Event-ID` = the last `seq`, after 0.5 s, doubling to 8 s; an event resets the wait. 5 re-opens in a row without an event raise `FoundryServiceError(0, "upstream_unavailable", ...)`. `reconnect=False` stops instead. Any error before the response headers (connect included) raises. |
+| Error | A non-2xx answer raises `FoundryServiceError(status, code, message, details)`. A JSON body with `code` and `message` keeps them as sent (also a code that the client does not know). Another body gives the status's code (`401`, `403`: `invalid_request`; `429`: `upstream_unavailable`; unknown: `internal_error`) and the first 500 characters of the body. |
 
 ```python
 import asyncio

@@ -227,10 +227,7 @@ def to_spec(module: Module) -> WorkflowSpec:
 
 def from_spec(spec: WorkflowSpec | dict[str, Any] | str) -> Module:
     """Rebuild a module tree from JSON; graphs come from `edges` (forward is not re-run)."""
-    if isinstance(spec, str):
-        spec = WorkflowSpec.model_validate_json(spec)
-    elif isinstance(spec, dict):
-        spec = WorkflowSpec.model_validate(spec)
+    spec = WorkflowSpec.model_validate_json(spec) if isinstance(spec, str) else WorkflowSpec.model_validate(spec)  # an instance as is
     if spec.spec_digest and spec.spec_digest != spec.compute_digest():
         raise BuildError("schema_drift", "spec_digest does not match content")
     kids: dict[str | None, list[NodeSpec]] = {}
@@ -239,6 +236,8 @@ def from_spec(spec: WorkflowSpec | dict[str, Any] | str) -> Module:
     graph: dict[str, list[EdgeSpec]] = {}
     for e in spec.edges:
         graph.setdefault(e.parent, []).append(e)
+    if stray := graph.keys() - (by_path := {n.path: n for n in spec.nodes}).keys():
+        raise BuildError("invalid_spec", f"edges of an unknown node {min(stray)!r}")
 
     from operad.core.module import Module
 
@@ -258,7 +257,6 @@ def from_spec(spec: WorkflowSpec | dict[str, Any] | str) -> Module:
 
     (root_node,) = kids[None]
     root = make(root_node).build()
-    by_path = {n.path: n for n in spec.nodes}
     for path, m in root.named_modules():
         node = by_path[path]
         for cls, key in ((m.input, node.input_type), (m.output, node.output_type)):

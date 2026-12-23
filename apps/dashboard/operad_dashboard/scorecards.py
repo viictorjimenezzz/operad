@@ -1,7 +1,7 @@
 """`GET /api/benchmarks`: result JSONs under `{baselines,results,evidence}/` as suite x arm rows, optimizer runs, Vision Gates.
 
 A file name may carry a wave prefix (`w3_`, `w4b_`, or with a run variant `w4b_axes_`, `w4b_axes_v2_`): arm names keep
-it; per (evidence kind, suite[, split]) the latest wave wins (`w4_` < `w4b_` < `w5_`; run variants of one wave tie). Gate 4 pairs with the `fit_quality` run of its prefix, Gate 5 with the
+it; per (evidence kind, suite[, split]) the latest wave wins (`w4_` < `w4b_` < `w5_`; of one wave's files, `evidence/` then the newest). Gate 4 pairs with the `fit_quality` run of its prefix, Gate 5 with the
 replays of its prefix. Arm files: Baseline A per-suite summaries (`day0_monolithic.json` -> `baseline_a`), harness summaries
 (`<name>.<suite>.<split>[.limitN].json`: `b_seed`, `baseline_c`, `pareto_front0`, ...) and raw `Scorecard` dumps.
 Optimizer runs: `fit_quality.<suite>.json` / `pareto_fit.<suite>.json` (on their declared `split` / `val_split`, else the
@@ -57,6 +57,7 @@ GATES = {
        "byte-identical cassette replay",
 }
 Row = tuple[str, str, dict[str, Any]]  # suite, split, arm
+Ev = tuple[tuple[tuple[int, str], bool, str, bool, int], dict[str, Any]]  # ((wave, after_fix, prefix, in evidence/, mtime_ns), doc)
 
 
 def _stem(name: str) -> tuple[str, str]:
@@ -186,10 +187,12 @@ def _build(d: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 def _abstention(d: dict[str, Any]) -> list[dict[str, Any]]:
-    """`gate2_abstention`: every unrecorded fact abstained without a `[C#]`, 0 fabricated markers in all cases."""
+    """`gate2_abstention`: every unrecorded fact abstained without a `[C#]`, every answerable control answered (an
+    always-abstaining workflow fails; no controls: pending), 0 fabricated markers in all cases."""
+    answered, controls = d["controls_answered"], d["answerable_controls"]
     return [
-        _check("clean abstention on unrecorded facts", f"{d['clean_abstentions']}/{d['unrecorded']} "
-               f"({d['controls_answered']}/{d['answerable_controls']} answerable controls answered)", d["clean_abstentions"] == d["unrecorded"] > 0),
+        _check("clean abstention on unrecorded facts", f"{d['clean_abstentions']}/{d['unrecorded']}", d["clean_abstentions"] == d["unrecorded"] > 0),
+        _check("answerable controls answered", f"{answered}/{controls}", answered == controls if controls else None),
         _check("fabricated [C#] (abstention cases)", d["fabricated_markers"], d["fabricated_markers"] == 0),
     ]  # fmt: skip
 
@@ -301,12 +304,14 @@ def _gate5(d: dict[str, Any], replays: list[dict[str, Any]]) -> list[dict[str, A
     ]  # fmt: skip
 
 
-def _latest(items: list[tuple[tuple[tuple[int, str], bool, str], dict[str, Any]]], key: Any = lambda d: d["suite"]) -> list[tuple[str, dict[str, Any]]]:
-    """(prefix, doc) of the latest wave per `key` (the suite)."""
-    top: dict[Any, tuple[int, str]] = {}
-    for (w, *_), d in items:
-        top[key(d)] = max(w, top.get(key(d), w))
-    return [(pre, d) for (w, _, pre), d in items if w == top[key(d)]]
+def _latest(items: list[Ev], key: Any = lambda d: d["suite"]) -> list[tuple[str, dict[str, Any]]]:
+    """(prefix, doc) of one file per `key` (the suite): the latest wave; of its files (one name in `results/` and
+    `evidence/`, run variants) the one in `evidence/`, then the newest, so a stale duplicate never decides a gate."""
+    best: dict[Any, tuple[tuple[Any, ...], str, dict[str, Any]]] = {}
+    for (w, _, pre, in_ev, mtime), d in items:
+        if (k := key(d)) not in best or (w, in_ev, mtime) > best[k][0]:
+            best[k] = ((w, in_ev, mtime), pre, d)
+    return [(pre, d) for _, pre, d in best.values()]
 
 
 def _status(checks: list[dict[str, Any]]) -> str:
@@ -345,7 +350,7 @@ def gates(suites: list[dict[str, Any]], fits: dict[str, list[dict[str, Any]]], e
 def benchmarks(root: Path) -> dict[str, Any]:
     suites: dict[tuple[str, str], dict[str, Any]] = {}
     fits: dict[str, list[dict[str, Any]]] = {}
-    ev: dict[str, list[tuple[tuple[tuple[int, str], bool, str], dict[str, Any]]]] = {}
+    ev: dict[str, list[Ev]] = {}
     validate = {"gate1_seed_vs_a": _seed_vs_a, **{k: f for k, (_, f) in _G2.items()}, "gate3_report": _gate3,
                 "holdout_gate4": lambda d: _gate4(d, None), "holdout_gate5": lambda d: _gate5(d, []), "replay_parity": _parity}  # fmt: skip
     errors = []
@@ -362,7 +367,8 @@ def benchmarks(root: Path) -> dict[str, Any]:
                 if kind not in SUITELESS and not isinstance(doc.get("suite"), str):
                     raise ValueError("gate evidence without a `suite`")
                 validate[kind](doc)  # a malformed evidence file is an error here, not a broken gate later
-                ev.setdefault(kind, []).append(((_wave(path.name), ".after_fix." in bare, _stem(path.name)[0]), doc))
+                key = (_wave(path.name), ".after_fix." in bare, _stem(path.name)[0], path.parent.name == "evidence", path.stat().st_mtime_ns)
+                ev.setdefault(kind, []).append((key, doc))
                 continue
             if bare.endswith(".blocked.json"):
                 fits.setdefault(doc["suite"], []).append(_blocked(doc, source))

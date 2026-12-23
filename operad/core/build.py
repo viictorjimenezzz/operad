@@ -15,7 +15,7 @@ from typing import Any, Literal, Union, get_args, get_origin
 from pydantic import BaseModel, TypeAdapter, ValidationError
 
 from operad.core.module import TRACER, In, Module, Out
-from operad.ir.expr import Const, FieldMap, PredicateExpr, RefExpr, as_predicate, evaluate, step_deps
+from operad.ir.expr import Const, FieldMap, PredicateExpr, RefExpr, as_predicate, evaluate, refs, step_deps
 from operad.ir.spec import OUTPUT_STEP, EdgeSpec, from_spec, join
 from operad.runtime.fanout import gather
 from operad.utils.errors import BuildError
@@ -251,17 +251,27 @@ class Workflow(Module[In, Out]):
 
     def _set_graph(self, graph: tuple[Step, ...]) -> None:
         from operad.core.operators import _no_gate  # lazy: operators imports this module
-        seen: set[str] = set()
+        seen, calls = set[str](), Counter[str]()
         for s in graph:  # topological dataflow (a loaded spec too): each step reads only earlier, known steps
-            last = s is graph[-1]
-            ok = (s.id == OUTPUT_STEP) == last and (last or s.child in self._children) and s.id not in seen
-            if not ok or not seen >= set(s.deps) == set(step_deps(s.binding)):
-                raise BuildError("invalid_spec", "unknown step, or a cyclic / out-of-order dataflow edge", path=s.id)
+            calls[s.child] += 1
+            last, n = s is graph[-1], calls[s.child]
+            known = (s.id == OUTPUT_STEP) == last and (last or s.child in self._children)
+            reads = {r.step for r in refs(s.binding) if r.source != "input"}  # no `state` refs
+            if not known or s.id != (f"{s.child}#{n}" if n > 1 else s.child) or not seen >= set(s.deps) == reads:
+                raise BuildError("invalid_spec", "unknown step, a `#n` gap, or a cyclic / out-of-order edge", path=s.id)
             seen.add(s.id)
+            b, port = s.binding, self.output if last else self._children[s.child].input  # port-checked as traced
+            fields = {k: v.value if isinstance(v, Const) else self._port(v) for k, v in getattr(b, "fields", {}).items()}
+            _binding(port, self._port(b) if isinstance(b, RefExpr) else None, fields, s.id)
             if "#" in s.id:  # a child called again runs at the same node_path
                 _no_gate(self._children[s.child], s.id)
         self._graph = graph
         self.__dict__["_chains"] = _task_chains(list(graph[:-1]))
+
+    def _port(self, ref: RefExpr) -> PortProxy:
+        """A binding's ref as the traced port it reads: the input's or a step's output type, along its path."""
+        tp = self.input if ref.source == "input" else self._children[ref.step.split("#")[0]].output  # type: ignore[union-attr]
+        return functools.reduce(PortProxy._at, ref.path, PortProxy(RefExpr(source=ref.source, step=ref.step), tp))
 
     def forward(self, x: Any) -> Any:  # type: ignore[override]
         raise NotImplementedError(f"{type(self).__name__}.forward")

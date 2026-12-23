@@ -1,6 +1,6 @@
-"""Typed async client of the Foundry `/workflows/v1` routes (`service.py`, README section 16). `**who` keywords set the
-request headers: tenant, caller_scope, caller, traceparent, tracestate, idempotency_key."""
+"""Typed async client of the Foundry `/workflows/v1` routes (`service.py`; `**who` headers, rules: README section 16)."""
 
+import asyncio
 import contextlib
 import json
 from collections.abc import AsyncIterator
@@ -9,41 +9,54 @@ from typing import Any
 import httpx
 
 from operad.platform import _http
-from operad.platform.service import _CODES, KEEPALIVE_S, Accepted, ErrorResponse, Imported, RunResult, Status, WorkflowBundle, WorkflowInfo
+from operad.platform.service import _CODES, KEEPALIVE_S, Accepted, Imported, RunResult, Status, WorkflowBundle, WorkflowInfo
+from operad.runtime.context import _check_header, check_tenant
 
 V1 = "/workflows/v1"
 _HEADERS = {"tenant": "X-Uthereal-Tenant", "caller_scope": "X-Uthereal-Caller-Scope", "caller": "x-uthereal-caller",
             "traceparent": "traceparent", "tracestate": "tracestate", "idempotency_key": "Idempotency-Key"}  # fmt: skip
+TIMEOUT = httpx.Timeout(300.0, connect=10.0, pool=30.0)  # a sync invoke may read long; connect / pool waits stay bounded
 
 
 class FoundryServiceError(Exception):
-    """A non-2xx answer: its `ErrorResponse`; a body that is none: the status's code and the body text."""
+    """A non-2xx answer: its `ErrorResponse` (any `code`), else the status's code and the body text; status 0: no answer."""
 
     def __init__(self, status: int, code: str, message: str, details: dict[str, Any] | None = None) -> None:
         super().__init__(f"{status} {code}: {message}")
         self.status, self.code, self.message, self.details = status, code, message, details
 
 
-class WorkflowClient:
+class WorkflowClient(contextlib.AbstractAsyncContextManager):
     """Over the running loop's pooled keep-alive client of `base_url`, or a client of its own over `transport` (tests).
-    No timeout but on event streams: a sync run takes what it takes. `invoke` / `resume` with `async_`: 202 `Accepted`."""
+    `TIMEOUT` (event streams: read 2 keepalives). `invoke` / `resume` with `async_`: 202 `Accepted`. `aclose()`: own pool."""
 
     def __init__(self, base_url: str, *, token: str | None = None, transport: httpx.AsyncBaseTransport | None = None) -> None:
         self.base_url, self._token = base_url.rstrip("/"), token and _http.Secret(token)
         self._own = transport and httpx.AsyncClient(base_url=self.base_url, transport=transport)
 
-    async def _call(self, method: str, path: str, who: dict[str, Any], *, headers: Any = (), timeout: float | None = None,
+    async def __aexit__(self, *_: object) -> None:
+        await self.aclose()
+
+    async def aclose(self) -> None:
+        if self._own:  # the loop's pooled client stays (`_http.aclose_all`)
+            await self._own.aclose()
+
+    async def _call(self, method: str, path: str, who: dict[str, Any], *, headers: Any = (), timeout: httpx.Timeout = TIMEOUT,
                     stream: bool = False, **kw: Any) -> httpx.Response:  # fmt: skip
+        if bad := who.keys() - _HEADERS.keys():
+            raise TypeError(f"unknown header keyword {min(bad)!r}: one of {', '.join(_HEADERS)}")
         http = self._own or _http.pooled("foundry", self.base_url)
         auth = {"Authorization": f"Bearer {self._token.get()}"} if self._token else {}
-        headers = auth | {_HEADERS[k]: v for k, v in who.items() if v is not None} | dict(headers)
-        resp = await http.send(http.build_request(method, path, headers=headers, timeout=timeout, **kw), stream=stream)
+        sent = {_HEADERS[k]: h for k, v in who.items() if (h := check_tenant(v) if k == "tenant" else _check_header(k, v))}
+        req = http.build_request(method, path, headers=auth | sent | dict(headers), timeout=timeout, **kw)
+        resp = await http.send(req, stream=stream)
         if resp.is_success:
             return resp
         await resp.aread()
         err = {"code": _CODES.get(resp.status_code, "internal_error"), "message": resp.text[:500]}
-        with contextlib.suppress(ValueError):
-            err = ErrorResponse.model_validate_json(resp.content).model_dump()
+        with contextlib.suppress(ValueError, TypeError, KeyError):  # an `ErrorResponse`; an unknown `code` stays verbatim
+            body = resp.json()
+            err = {"code": str(body["code"]), "message": str(body["message"]), "details": body.get("details")}
         raise FoundryServiceError(resp.status_code, **err)
 
     async def healthz(self) -> Status:
@@ -56,7 +69,8 @@ class WorkflowClient:
         return [WorkflowInfo.model_validate(w) for w in (await self._call("GET", V1, who)).json()]
 
     async def import_bundle(self, bundle: WorkflowBundle, *, name: str | None = None, **who: str | None) -> Imported:
-        resp = await self._call("POST", f"{V1}/import", who, json=bundle.model_dump(mode="json"), params={"name": name} if name else None)
+        params = {"name": name} if name else None
+        resp = await self._call("POST", f"{V1}/import", who, json=bundle.model_dump(mode="json"), params=params)
         return Imported.model_validate(resp.json())
 
     async def invoke(self, digest: str, input: dict[str, Any], *, max_cost_microusd: int | None = None, async_: bool = False,
@@ -65,8 +79,8 @@ class WorkflowClient:
 
     async def resume(self, run_id: str, *, approved: bool, comment: str | None = None, override: dict[str, Any] | None = None,
                      async_: bool = False, **who: str | None) -> RunResult | Accepted:  # fmt: skip
-        body = {"approved": approved, "comment": comment, "override": override}
-        return await self._run(f"{V1}/runs/{run_id}/resume", body, async_, who)
+        return await self._run(f"{V1}/runs/{run_id}/resume", {"approved": approved, "comment": comment, "override": override},
+                               async_, who)
 
     async def _run(self, path: str, body: dict[str, Any], async_: bool, who: dict[str, Any]) -> RunResult | Accepted:
         resp = await self._call("POST", path, who, json=body, headers={"Prefer": "respond-async"} if async_ else {})
@@ -79,25 +93,28 @@ class WorkflowClient:
         return (await self._call("GET", f"{V1}/runs/{run_id}/otel", who)).json()
 
     async def stream_events(self, run_id: str, *, after: int = 0, reconnect: bool = True, **who: str | None) -> AsyncIterator[tuple[int, str, Any]]:
-        """`(seq, event, data)` after `after` until `run_end`, `run_paused` or a 204. A dropped stream (or one quiet over
-        two keepalives) re-opens with `Last-Event-ID` = the last seq; `reconnect=False` stops instead. Connect errors raise."""
+        """`(seq, event, data)` after `after` until `run_end`, `run_paused` or a 204; re-opens: README section 16."""
+        tries = 0
         while True:
-            with contextlib.suppress(httpx.ReadError, httpx.ReadTimeout, httpx.RemoteProtocolError):
-                resp = await self._call("GET", f"{V1}/runs/{run_id}/events/stream", who, headers={"Last-Event-ID": str(after)},
-                                        timeout=2 * KEEPALIVE_S, stream=True)  # fmt: skip
-                async with contextlib.aclosing(resp):
-                    if resp.status_code == 204:
-                        return
-                    frame: dict[str, str] = {}
+            resp = await self._call("GET", f"{V1}/runs/{run_id}/events/stream", who, headers={"Last-Event-ID": str(after)},
+                                    timeout=httpx.Timeout(2 * KEEPALIVE_S, connect=10.0, pool=30.0), stream=True)  # fmt: skip
+            async with contextlib.aclosing(resp):
+                if resp.status_code == 204:
+                    return
+                frame: dict[str, str] = {}
+                with contextlib.suppress(httpx.ReadError, httpx.ReadTimeout, httpx.RemoteProtocolError):
                     async for line in resp.aiter_lines():
                         if line:  # `id: <seq>` / `event: <name>` / `data: <json>`, or a `: keepalive` comment
                             key, _, value = line.partition(": ")
                             frame[key] = value
                         elif "id" in frame:
-                            after = int(frame["id"])
+                            after, tries = int(frame["id"]), 0
                             yield after, frame["event"], json.loads(frame["data"])
                             if frame["event"] in ("run_end", "run_paused"):
                                 return
                             frame = {}
             if not reconnect:
                 return
+            if (tries := tries + 1) > 5:  # re-opens in a row without an event, after 0.5 s doubling to 8 s
+                raise FoundryServiceError(0, "upstream_unavailable", f"event stream of run {run_id}: 5 re-opens without an event")
+            await asyncio.sleep(min(0.5 * 2 ** (tries - 1), 8.0))

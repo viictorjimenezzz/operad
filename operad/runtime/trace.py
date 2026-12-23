@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import re
 from typing import Any, Literal
+from urllib.parse import unquote
 
 from pydantic import BaseModel, Field
 
@@ -147,14 +148,15 @@ class WorkflowTrace(BaseModel):
         return {"resourceSpans": [{"resource": resource, "scopeSpans": [{"scope": {"name": "operad"}, "spans": self.to_otel_spans()}]}]}
 
     async def export_otlp(self, endpoint: str | None = None, *, headers: dict[str, str] | None = None, timeout_s: float = 5.0) -> bool:
-        """POST `to_otlp()` to `endpoint`, else `$OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`, else `$OTEL_EXPORTER_OTLP_ENDPOINT` +
-        `/v1/traces`, with `headers` only (never a platform token) -> a 2xx; False with no endpoint or on any failure."""
+        """POST `to_otlp()` (endpoint, headers: README section 12) -> a 2xx; False with no endpoint or on any failure."""
         from operad.platform._http import pooled
-
+        env = os.environ.get("OTEL_EXPORTER_OTLP_TRACES_HEADERS") or os.environ.get("OTEL_EXPORTER_OTLP_HEADERS") or ""
         base = os.environ.get("OTEL_EXPORTER_OTLP_ENDPOINT")
         url = endpoint or os.environ.get("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT") or base and f"{base.rstrip('/')}/v1/traces"
-        try:
-            return bool(url) and (await pooled("otlp", url).post(url, json=self.to_otlp(), headers=headers, timeout=timeout_s)).is_success
+        try:  # `k=v,k2=v2`, URL-encoded
+            pairs = (h.partition("=") for h in env.split(",") if "=" in h)
+            sent = {unquote(k).strip(): unquote(v).strip() for k, _, v in pairs} | (headers or {})
+            return bool(url) and (await pooled("otlp", url).post(url, json=self.to_otlp(), headers=sent, timeout=timeout_s)).is_success
         except Exception:  # noqa: BLE001 - telemetry never fails a run
             return False
 

@@ -463,3 +463,38 @@ def test_max_runs_evicts_oldest_terminal_only(tmp_path, monkeypatch):
     assert sorted(p.stem for p in store.runs_dir.glob("*.json")) == ["r0", "r3", "r4", "r5"]
     assert not (store.runs_dir / "r1.jsonl").exists() and (store.runs_dir / "r3.jsonl").exists()
     assert {s["run_id"] for s in store.runs()} == {"r0", "r3", "r4", "r5"}
+
+
+def test_retention_and_drain_never_fail_a_save_and_reads_survive_evicted_files(tmp_path, monkeypatch):
+    from pathlib import Path
+
+    from operad_dashboard import store as store_mod
+
+    monkeypatch.setenv("OPERAD_MAX_RUNS", "x")
+    with pytest.warns(UserWarning, match="OPERAD_MAX_RUNS"):
+        assert Store(tmp_path / "a").max_runs is None  # invalid: warned once, no cap
+    monkeypatch.setenv("OPERAD_MAX_RUNS", "1")
+    store = Store(tmp_path)
+    (store.runs_dir / "torn.json").write_text("{")
+    run = lambda i: store.save({"run_id": f"r{i}", "digest": "d", "status": "ok", "started_at": i}, None)  # noqa: E731
+    run(0), run(1)  # the torn file is skipped, never a failed save
+    assert sorted(p.stem for p in store.runs_dir.glob("*.json")) == ["r1", "torn"]
+    ghost, glob = store.runs_dir / "ghost.json", Path.glob  # listed, then evicted before it is read
+    monkeypatch.setattr(Path, "glob", lambda self, pat: [*glob(self, pat), ghost])
+    assert [s["run_id"] for s in store.runs()] == ["r1"]
+    with pytest.raises(KeyError):
+        store.run("ghost")
+    def fail(*_, **__):
+        raise PermissionError("read-only")
+
+    monkeypatch.setattr(Path, "unlink", fail)
+    with pytest.warns(UserWarning, match="retention failed"):
+        run(2)  # saved; the failed eviction only warns
+    monkeypatch.undo()
+    write = store_mod.atomic_write
+    monkeypatch.setattr(store_mod, "atomic_write", lambda p, t: write(p, t) if "live1" in str(p) else fail())
+    for i in range(2):
+        store.live[f"live{i}"] = Store._summary(f"live{i}", "d", "n", None)
+    with pytest.warns(UserWarning, match="live0 not persisted"):
+        asyncio.run(store.drain())
+    assert store.run("live1")["summary"]["status"] == "cancelled" and not store.live
