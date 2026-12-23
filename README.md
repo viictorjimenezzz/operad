@@ -1,93 +1,141 @@
 # operad
 
-**Typed, compiled, self-improving cognitive workflows over Uthereal Knowledge.**
+`operad` is a Python library for typed, compiled cognitive workflows over Uthereal Knowledge.
+You compose `Module[In, Out]` nodes as `torch.nn` composes layers. `build()` checks every port at zero
+token cost, and each workflow compiles 1:1 to a pure-JSON, content-addressed `WorkflowSpec` (no `pickle`).
 
-`operad` composes `Module[In, Out]` nodes the way `torch.nn` composes layers: cognitive leaves
-(`Agent`, `DecisionAgent`, `DecisionBatchScorer`), platform nodes (`KnowledgeSearch`, `KnowledgeRetrieve`,
-`KnowledgeRead`, `KnowledgeTabular`, `KnowledgeAsk`, `ToolNode`), zero-LLM transforms (`Select`, `Fn`), and
-closed structural operators (`Sequential`/`>>`, `Parallel`, `Router`, `Guard`, `Map`, `Loop`). `build()`
-verifies every port statically at zero token cost, and any module compiles 1:1 to a pure-JSON,
-content-addressed `WorkflowSpec` (zero `pickle`).
-
-Program docs: [`.conductor/foundry-workflows/`](.conductor/foundry-workflows/) (vision, contracts, design spec).
+Reference: [`operad/README.md`](operad/README.md) (SDK) · [`apps/dashboard/README.md`](apps/dashboard/README.md)
+(Studio) · [`operad/optim/README.md`](operad/optim/README.md) (optimizer).
 
 ## Install
 
-```bash
-uv sync
-```
+| Step | Command |
+| --- | --- |
+| Engine (Python >= 3.12; runtime dependencies `pydantic` v2, `httpx`) | `uv sync` |
+| Engine + Studio | `uv sync --extra dashboard` |
+| Import check | `uv run python -c "import operad"` |
 
-Python 3.12+. Runtime deps: `pydantic` v2 and `httpx`. Models are served by GatewaysAI
-(`GATEWAYS_AI_URL`, default `http://127.0.0.1:18443`); Knowledge by `KNOWLEDGE_QUERY_URL`
-(default `http://127.0.0.1:18500`).
+## Quickstart (offline)
 
-## Tour
+This example runs with no provider. `Writer.forward` replaces the LLM call. Remove the override to call
+GatewaysAI with the prompt that `role`, `task` and `pinned_rules` render.
 
 ```python
+import asyncio
 from pydantic import BaseModel
-from operad import Agent, KnowledgeSearch, Workflow, cassette_context
-from operad.platform import Evidence
+from operad import Agent, Fn, Workflow, load
+from operad.ir.spec import allow_imports
 
 class Question(BaseModel):
     question: str
 
+class Draft(BaseModel):
+    text: str
+
 class Answer(BaseModel):
     answer: str
+    words: int
 
-class SynthIn(BaseModel):
-    question: str
-    evidence: list[Evidence]
+class Writer(Agent[Question, Draft]):
+    role = "You answer questions in one sentence."
+    task = "Answer the question."
+    pinned_rules = ("Never invent facts.",)  # immutable; never trained
 
-class Synth(Agent[SynthIn, Answer]):
-    input, output = SynthIn, Answer
-    role = "You answer contract questions from evidence receipts."
-    task = "Answer in one sentence and cite receipts as [C#]."
-    pinned_rules = ("Never cite a marker that is not in the evidence.",)  # immutable, never trained
+    async def forward(self, x: Question) -> Draft:  # offline: replaces the LLM call
+        return Draft(text=f"operad answers: {x.question}")
 
-class Audit(Workflow[Question, Answer]):
+def count(d: Draft) -> Answer:
+    return Answer(answer=d.text, words=len(d.text.split()))
+
+class QA(Workflow[Question, Answer]):
     def __init__(self):
         super().__init__()
-        self.search = KnowledgeSearch("legalbench-rag", mode="lexical")
-        self.answer = Synth()
+        self.writer = Writer()
+        self.count = Fn(count, input=Draft, output=Answer)
 
-    def forward(self, x):                     # traced once at build(); never re-run per call
-        hits = self.search(query=x.question)  # kwargs build a typed FieldMap
-        return self.answer(question=x.question, evidence=hits.items)
+    def forward(self, x):  # traced once at build(); x is a PortProxy
+        return self.count(self.writer(question=x.question))
 
-wf = Audit().build()                          # zero-token port verification
-spec = wf.to_spec()                           # pure JSON, SHA-256 spec_digest
-with cassette_context("audit.jsonl", mode="record_missing"):
-    out = await wf(Question(question="Can either party terminate for convenience?"))
-out.response, out.cost_microusd, out.cached_input_tokens, out.citations, out.trace
-print(wf.summary())                           # Markdown table: kinds, models, trainable/pinned counts
-wf.save("audit.json")                         # zero-pickle WorkflowBundle (spec + metadata), atomic
-wf = Workflow.load("audit.json")              # or operad.load(); BuildError("schema_drift") if tampered
+allow_imports("__main__")  # from_spec imports classes by path: trust this script
+wf = QA().build()  # zero-token port checks
+out = asyncio.run(wf.invoke(Question(question="What is operad?")))
+print(out.response)  # answer='operad answers: What is operad?' words=5
+wf.save("qa.json")  # zero-pickle WorkflowBundle
+assert load("qa.json").spec_digest == wf.spec_digest  # BuildError("schema_drift") if edited
+print(wf.summary())  # Markdown table: path, class, kind, model, trainable, pinned
 ```
+
+## Concepts
+
+| Concept | Symbols | Purpose |
+| --- | --- | --- |
+| Module | `Module[In, Out]` | Base node: child registry, parameters, `build`, `invoke`, `to_spec`, `save`/`load`, `summary`. |
+| Agent | `Agent`, `DecisionAgent`, `DecisionBatchScorer` | Cognitive leaves: one structured LLM call, or one `/v1/decisions` call (`s1-decision`). |
+| Workflow | `Workflow` | Graph composite. Its sync `forward` is traced once to a static dataflow graph. |
+| Operators | `Select`, `Fn`, `Sequential` (`>>`), `Parallel`, `Router`, `Guard`, `Map`, `Loop` | Closed set of structural composites and $0 transforms. |
+| Platform nodes | `KnowledgeSearch`, `KnowledgeRetrieve`, `KnowledgeRead`, `KnowledgeTabular`, `KnowledgeAsk`, `ToolNode` | Knowledge and tool calls as typed nodes; citations bind in `ArtifactSidecar` (`[C#]`, `[T#]`). |
+| Patterns | `SelfRefine`, `BestOfN`, `VerifiedSynthesizer`, `Debate`, `ReAct`, `SearchScreenRead`, `HybridTabularRetrieve`, `IterativeRetrieve` | Higher-order graphs made of operators and leaves. |
+| Spec | `WorkflowSpec`, `WorkflowBundle`, `WorkflowRegistry`, `from_spec`, `load` | JSON IR, SHA-256 `spec_digest`, bundles, `@alias` registry. |
+| Intent | `Workflow.from_intent(goal, knowledge=...)` | Goal -> 1 architect call -> $0 lint + compile -> built workflow. |
+| Runtime | `run_context`, `cassette_context`, `WorkflowTrace`, `BudgetExceeded`, `CassetteMiss` | Run scope, spend cap, record/replay, per-node trace frames. |
 
 ## CLI
 
-```bash
-operad inspect audit.json --mermaid                  # summary, spec_digest, pinned-rules hash, graph
-operad replay audit.json run.jsonl --input '{...}'   # $0 deterministic replay from a cassette
-operad studio --port 8420                            # Studio (needs `operad[dashboard]`)
-```
-Bundles with non-`operad.` classes need `--trust PREFIX` or `OPERAD_TRUSTED_IMPORTS`.
+| Command | Purpose |
+| --- | --- |
+| `operad inspect BUNDLE [--mermaid]` | Print summary, `spec_digest`, pinned-rules hash, Mermaid graph. |
+| `operad replay BUNDLE CASSETTE --input '{...}' [--json]` | $0 deterministic replay from a cassette. |
+| `operad studio [--host] [--port] [--data-dir]` | Start the Studio (needs `operad[dashboard]`). |
+
+Bundles with classes outside `operad.` need `--trust PREFIX` or `OPERAD_TRUSTED_IMPORTS`.
+
+## Environment variables
+
+| Variable | Default | Read by | Effect |
+| --- | --- | --- | --- |
+| `GATEWAYS_AI_URL` | `http://127.0.0.1:18443` | model client | GatewaysAI base URL. `Configuration.host` overrides it. |
+| `GATEWAYS_AI_TOKEN` | `local-benchmark-token` | model client | Bearer token. Never in effect keys or cassettes. |
+| `KNOWLEDGE_QUERY_URL` | `http://127.0.0.1:18500` | Knowledge client, Studio | Knowledge query bridge. |
+| `KNOWLEDGE_HARNESS_URL` | `http://127.0.0.1:18500` | Knowledge client | Harness for `KnowledgeAsk`. |
+| `KNOWLEDGE_TOKEN` | `local-benchmark-token` | Knowledge client | Bearer token. |
+| `UTHEREAL_TENANT` | `722917c9-4a07-8cea-8136-a856c1e7254c` | both clients | Tenant header. |
+| `KNOWLEDGE_TIMEOUT_S` | `90` | Knowledge client (import) | Timeout of one search attempt. |
+| `OPERAD_HYBRID_DEADLINE_S` | `18` | Knowledge client (import) | Hybrid/dense attempt deadline; `0`: no deadline. Invalid value: default. |
+| `OPERAD_HEDGE_AFTER_S` | `10` | Knowledge client (import) | Start a lexical hedge after this delay; `0`: no hedge. Invalid value: default. |
+| `OPERAD_KNOWLEDGE_CACHE_DIR` | unset (off) | Knowledge client | Disk cache of pinned search, read-objects, tabular answers. |
+| `OPERAD_TRUSTED_IMPORTS` | unset | `from_spec`, `load` | Comma-separated import prefixes to trust (`operad` is always trusted). |
+| `OPERAD_PRIMER_MS` | `400` | `Map` | Wait of items 1..n for item 0 to warm the prompt cache; `0`: off. |
+| `OPERAD_DATA_DIR` | `.operad-studio` | Studio `create_app()` | Studio data directory. |
+| `OPERAD_BENCHMARKS_DIR` | `benchmarks/foundry_workflows` | Studio | Scorecard JSON root. |
+| `OPERAD_CASSETTE_DIR` | `<data-dir>/cassettes` | Studio | Cassette root. |
+
+"(import)" means: the value is read once, when `operad.platform.knowledge` is imported.
 
 ## Layout
 
-| Package | Contents |
+| Path | Contents |
 | --- | --- |
-| `operad/core` | `Module`, `Agent`, parameters (`ParameterStore`), tracing (`Workflow`, `PortProxy`), operators |
-| `operad/ir` | `RefExpr`/`FieldMap`/`PredicateExpr`, `WorkflowSpec`/`WorkflowBundle`, views, `from_intent` |
-| `operad/runtime` | `ExecutionContext`, `WorkflowTrace`, effects + cassettes, model-lane slots, budgets |
-| `operad/platform` | `GatewaysAI`, Knowledge client + nodes, `ArtifactSidecar` (`[C#]` citations), registry |
-| `operad/agents` | Cognitive leaves and lifted patterns (`SelfRefine`, `BestOfN`, `VerifiedSynthesizer`, `Debate`, `ReAct`, `SearchScreenRead`, `HybridTabularRetrieve`, `IterativeRetrieve`) |
-| `operad/tools` | `Tool`, `@tool`, `ToolNode`; `calc.NumericCalcTool` ($0 exact Decimal arithmetic) |
+| `operad/core` | `Module`, `Agent`, parameters, `Configuration` + tiers, `Workflow` + `PortProxy`, operators, prompt rendering |
+| `operad/ir` | `RefExpr`/`FieldMap`/`PredicateExpr`, `WorkflowSpec`/`WorkflowBundle`, views (`to_mermaid`, `to_io_graph`), `from_intent` |
+| `operad/runtime` | `run_context`, `BudgetMeter`, effects, `WorkflowTrace`, model-lane slots |
+| `operad/platform` | `GatewaysAI`, Knowledge client + nodes, `ArtifactSidecar`, `WorkflowRegistry` |
+| `operad/agents` | Leaves (`leaves.py`) and patterns (`patterns.py`) |
+| `operad/tools` | `Tool`, `@tool`, `ToolNode`, `calc.calculate` |
+| `operad/utils` | Cassettes, errors, hashing, atomic files |
+| `operad/eval`, `operad/optim`, `operad/train` | Evaluation, textual-gradient optimizer, `repair`/`fit` |
+| `apps/dashboard` | Studio: FastAPI backend + React SPA |
+| `apps/uthereal` | Uthereal integration app (workspace member) |
+| `benchmarks/foundry_workflows` | Benchmark harness, baselines, results |
+| `tests/engine`, `tests/optim`, `tests/train` | Offline tests (`FakeLeaf`, cassettes) |
 
-`wf.evaluate()`, `wf.repair()` and `wf.fit()` dispatch lazily to `operad.eval` / `operad.train`.
+## Tests and verification
 
-## Tests
+| Command | Scope |
+| --- | --- |
+| `uv run --no-sync pytest tests/engine -q` | Engine invariants, offline |
+| `uv run --no-sync pytest apps/dashboard/tests -q` | Studio backend, offline (`make test-dashboard`) |
+| `uv run pytest tests/ -q` | Full offline suite (`make test`) |
+| `bash scripts/verify.sh` | Engine + Studio tests, then frontend typecheck and build when `pnpm` and `node_modules` exist (`make verify`) |
 
-```bash
-uv run pytest tests/engine -q          # offline invariants (FakeLeaf + cassettes)
-```
+Offline tests use `FakeLeaf` (`tests/engine/conftest.py`). Keep live provider tests under `tests/integration`,
+gated by `OPERAD_INTEGRATION`.

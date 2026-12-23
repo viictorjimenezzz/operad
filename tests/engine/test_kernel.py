@@ -208,6 +208,19 @@ def test_config_write_rebinds_client():
     assert a._client is None and a.config.model == "nano"
 
 
+def test_reasoning_effort_is_checked_per_model():
+    assert Configuration(model="sol", reasoning_effort="max").reasoning_effort == "max"
+    assert Configuration(model="other-llm", reasoning_effort="low")  # no effort table: the gateway drops it
+    for model, effort in (("sol", "none"), ("mini", "max"), ("gpt-6.2-sol", "none")):  # by family, not version
+        with pytest.raises(ValueError, match=f"reasoning_effort={effort!r} is not supported"):
+            Configuration(model=model, reasoning_effort=effort)
+    with pytest.raises(ValueError, match="literal_error"):  # no model accepts "minimal"
+        Configuration(model="gpt-6-luna", reasoning_effort="minimal")
+    bad = Upper(config=Configuration(model="terra", reasoning_effort="none").model_copy(update={"model": "sol"}))
+    with pytest.raises(BuildError, match="invalid_spec.*'gpt-6.1-sol'"):  # `model_copy` skips validation: `build()` re-checks
+        bad.build()
+
+
 # -- tracing ----------------------------------------------------------------------------------
 async def test_fieldmap_multi_ancestor_wiring_runs_in_parallel():
     wf = Diamond().build()

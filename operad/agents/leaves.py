@@ -189,7 +189,7 @@ class HopAuditor(Agent):
         "in `searched` or a rewording of one.",
     )
     pinned_rules = ("Never answer the question.",)
-    config = Configuration(model="luna", reasoning_effort="low")
+    config = Configuration(model="luna", reasoning_effort="none")  # a yes/no + one query: no reasoning tokens needed
 
 
 class Safeguard(Agent):

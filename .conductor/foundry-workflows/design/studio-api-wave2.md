@@ -33,8 +33,8 @@ moved from `apps/frontend/`). `apps/studio/` and `apps/frontend/` are deleted. B
 | Runs | `GET /api/runs/{run_id}/trace` | `{run_id, digest, status, totals: {latency_ms, cost_microusd, budget_cap_microusd, input_tokens, cached_input_tokens, output_tokens}, frames: TraceFrame[], graph: to_io_graph(spec, trace), citations: [{alias, handle, title, section_path, receipt, window, quote_verified, conflict}], grounding_audit: {verified_markers, unverified_markers, quote_mismatches, veto}, pinned_snapshots: [Pin]}` |
 | Runs | `GET /api/runs/{run_id}/events` (SSE) | `event: node_start|node_end|run_end`, `data: {run_id, node_path, node_kind, status, latency_ms, cost_microusd}` |
 | Runs | `POST /api/runs` | ingest an externally executed run: `{spec, output: WorkflowOutput JSON}` → `{run_id}` |
-| Repair | `POST /api/runs/{run_id}/blame`, `POST /api/runs/{run_id}/repair` | delegates to `operad.train`/`operad.optim` when importable, else `501 {"detail": "operad.train not available"}`; repair → `202 {job_id}` + `GET /api/jobs/{job_id}` |
-| Optimize | `POST /api/workflows/{digest}/fit` → `202 {job_id}`; `GET /api/jobs/{job_id}` | `{status, events: [...], result}`; 501 when `operad.train` is missing |
+| Repair | `POST /api/runs/{run_id}/blame`, `POST /api/runs/{run_id}/repair` | delegates to `operad.train`/`operad.optim` (always importable); repair → `202 {job_id}` + `GET /api/jobs/{job_id}` |
+| Optimize | `POST /api/workflows/{digest}/fit` → `202 {job_id}`; `GET /api/jobs/{job_id}` | `{status, events: [...], result}` |
 | Benchmarks | `GET /api/benchmarks` | scorecard JSON files under `$OPERAD_BENCHMARKS_DIR` (default `benchmarks/foundry_workflows/`), read-only |
 | Cassettes | `GET /api/cassettes`, `GET /api/cassettes/{name}` | list JSONL cassettes under `$OPERAD_CASSETTE_DIR`; entries `[{key, kind, response_preview}]` |
 | Meta | `GET /api/health` | `{ok, version, gateways_url, knowledge_url}` |
@@ -47,7 +47,7 @@ with an `ObserverBus` observer that fans `node_start/node_end` dicts into per-ru
 `/workflows` (list + Build-from-intent form + graph), `/runs` + `/runs/:runId` (compound graph with fired/unfired
 edges, s1-decision teal cards, `🔒 N pinned` badges, `$0` transform pills, Map/Loop containers; frame timeline;
 `<CitationText>` clickable `[C#]` chips → `<EvidenceDrawer>` with receipt + verbatim window + handle; Blame→Fix→Verify
-drawer calling blame/repair and showing 501 gracefully), `/fit/:jobId` (Pareto scatter cost vs quality from job
+drawer calling blame/repair), `/fit/:jobId` (Pareto scatter cost vs quality from job
 result), `/benchmarks` (scorecards table), `/cassettes` (list + entries). Data via TanStack Query; SSE via EventSource.
 
 ## Wave 3 additions (backend ⇄ frontend; authoritative)

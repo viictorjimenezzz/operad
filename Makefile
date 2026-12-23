@@ -24,7 +24,7 @@ DASHBOARD_HOST      ?= 127.0.0.1
         dashboard \
         test test-dashboard \
         verify \
-        cassettes-refresh cassettes-check \
+        cassettes-check \
         frontend-install frontend-typecheck \
         build-frontend dev-frontend
 
@@ -56,7 +56,6 @@ help:
 	@printf '    make test               Full offline suite\n'
 	@printf '    make test-dashboard     Just the dashboard tests\n'
 	@printf '    make verify             scripts/verify.sh — tests + app test suites\n'
-	@printf '    make cassettes-refresh  Re-record all offline cassettes (needs a live backend)\n'
 	@printf '    make cassettes-check    Report cassettes older than their agent source files\n\n'
 
 # ------------------------------------------------------------------
@@ -130,9 +129,6 @@ test-dashboard:
 
 verify:
 	bash scripts/verify.sh
-
-cassettes-refresh:
-	OPERAD_CASSETTE=record uv run pytest tests/ -v -k "cassette"
 
 cassettes-check:
 	uv run python scripts/cassettes_check.py

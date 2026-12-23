@@ -5,7 +5,6 @@ from __future__ import annotations
 from typing import Literal
 
 BuildReason = Literal[
-    "not_built",
     "payload_branch",
     "port_mismatch",
     "router_miss",

@@ -22,7 +22,7 @@ import re
 import time
 import uuid
 from collections import OrderedDict
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from pathlib import Path
 from typing import Any, Literal
 
@@ -40,7 +40,8 @@ from operad.platform.sidecar import (
 )
 from operad.runtime.context import current_context, current_frame, current_slots
 from operad.runtime.effects import effect
-from operad.utils.errors import KnowledgeError
+from operad.runtime.fanout import gather
+from operad.utils.errors import BuildError, KnowledgeError
 from operad.utils.hashing import canonical_json, sha256_hex
 
 SearchMode = Literal["hybrid", "lexical", "dense"]
@@ -49,9 +50,6 @@ DEFAULT_URL = "http://127.0.0.1:18500"
 # Wave 2 profile (loaded host, saturated Cloud Compass: ~70% upstream 503s): search p50 ~55 s in every
 # mode/limit, hybrid tail > 100 s; head/tabular p95 < 0.1 s. The bridge never cancels abandoned requests,
 # so the hedge and deadline guard the tail (together at most one extra lexical request), not the median.
-SEARCH_TIMEOUT_S = float(os.environ.get("KNOWLEDGE_TIMEOUT_S", "90"))
-
-
 def _env_seconds(name: str, default: float) -> float:
     """Seconds from `name`; unparsable, non-finite or negative -> `default`."""
     try:
@@ -59,6 +57,9 @@ def _env_seconds(name: str, default: float) -> float:
     except ValueError:
         return default
     return v if math.isfinite(v) and v >= 0 else default
+
+
+SEARCH_TIMEOUT_S = _env_seconds("KNOWLEDGE_TIMEOUT_S", 90.0)
 
 
 # hybrid/dense attempt (0: none); timeout/503/504 -> one lexical retry (`fallback_mode`) unless a hedge is in flight
@@ -97,7 +98,7 @@ class KnowledgeObject(BaseModel):
             reference=obj["reference"],
             record_kind=obj.get("record_kind"),
             content=obj.get("content") or ser.get("content") or "",
-            title=ser.get("title") or (headers[0] if headers else ""),
+            title=ser.get("title") or (ser.get("metadata") or {}).get("title") or (headers[0] if headers else ""),
             section_path=ser.get("section_path"),
             context=next(iter(src.get("renditions") or ()), None),
             metadata=ser.get("metadata") or {},
@@ -602,20 +603,38 @@ def _sidecar() -> ArtifactSidecar:
     return current_context().sidecar  # type: ignore[union-attr]  # nodes always run inside invoke()
 
 
+# Every empty-output field across EvidenceSet / VerbatimSet / TableOut / AskOut (pydantic ignores the rest).
+_EMPTY: dict[str, Any] = {"items": [], "windows": [], "alias": "", "columns": [], "rows": [], "truncated": False,
+                          "text": "", "aliases": []}  # fmt: skip
+
+
+def empty_table(error: str | None = None) -> TableOut:
+    """The empty table of a text-only route, rejected SQL or a fail-soft service error (registered nowhere)."""
+    return TableOut.model_validate({**_EMPTY, "error": error})
+
+
+def source_filter(doc: Sequence[str]) -> dict[str, str]:
+    """A source document `(id_database, id_datasource)` (`source_of`) as the search `source` filter."""
+    return dict(zip(("id_database", "id_datasource"), doc, strict=True))
+
+
 class _KnowledgeNode(Module):
     """Platform node over one database: `hyper` knobs only, offline constructor, run-pinned publication.
 
-    Binding subclasses implement `_answer`; their binds wait for the ticket taken at call start.
+    Binding subclasses implement `_answer`; their binds wait for the ticket taken at call start. `fail_soft`: a
+    terminal service `KnowledgeError` (status 0/408/429/5xx; a client 4xx still raises) marks the frame
+    `status="error"`, `error="external_service: KnowledgeError: ..."` (Blamer: external_service) and returns the
+    empty output (a `TableOut` carries the same `error`).
     """
 
     node_kind = "platform"
 
-    def __init__(self, database: str, **hypers: Any) -> None:
+    def __init__(self, database: str, *, fail_soft: bool = False, **hypers: Any) -> None:
         super().__init__(**hypers)
-        self.database = database
+        self.database, self.fail_soft = database, fail_soft
 
     def _spec_attrs(self) -> dict[str, Any]:
-        return {"database": self.database}
+        return {"database": self.database, **({"fail_soft": True} if self.fail_soft else {})}
 
     async def _pin(self, sc: ArtifactSidecar) -> Pin:
         """Head pin, fetched once per run per database (concurrent first calls share one request)."""
@@ -627,6 +646,13 @@ class _KnowledgeNode(Module):
         ticket = sc.ticket()
         try:
             return await self._answer(sc, ticket, x)
+        except KnowledgeError as exc:
+            if not self.fail_soft or _client_error(exc):
+                raise
+            msg = f"external_service: {type(exc).__name__}: {exc}"
+            if (frame := current_frame()) is not None:  # `node_frame` exit keeps it: no exception escapes
+                frame.status, frame.error = "error", msg
+            return self.output.model_validate({**_EMPTY, "error": msg})  # only TableOut keeps `error`
         finally:
             ticket.release()
 
@@ -648,15 +674,36 @@ class _KnowledgeNode(Module):
 
 
 class _SearchNode(_KnowledgeNode):
+    """`source`: one source document as `(id_database, id_datasource)` (what `source_of(binding)` returns); `kinds`:
+    object models to keep (one search per kind, interleaved rank by rank across kinds, first-seen, then cut to
+    `top_k`: every kind's best hits survive). Static filters, not trainable knobs."""
+
     top_k = hyper(8, (4, 8, 16, 32))
     mode = hyper("hybrid", ("hybrid", "lexical", "dense"))
 
+    def __init__(self, database: str, *, source: Sequence[str] | None = None, kinds: Sequence[str] | None = None,
+                 fail_soft: bool = False, **hypers: Any) -> None:  # fmt: skip
+        super().__init__(database, fail_soft=fail_soft, **hypers)
+        if source is not None and (isinstance(source, str) or len(source) != 2):
+            raise BuildError("invalid_spec", f"source must be (id_database, id_datasource), got {source!r}")
+        self.source = tuple(source) if source else None
+        self.kinds = tuple(kinds) if kinds else None
+
+    def _spec_attrs(self) -> dict[str, Any]:
+        return {**super()._spec_attrs(), **({"source": list(self.source)} if self.source else {}),
+                **({"kinds": list(self.kinds)} if self.kinds else {})}  # fmt: skip
+
     async def _search(self, sc: ArtifactSidecar, ticket: BindTicket, query: str) -> list[VerifiedCitationBinding]:
-        pin = await self._pin(sc)
-        hits = await knowledge_client().search(
-            self.database, query, mode=self.mode, limit=self.top_k, publication_id=pin.publication_id
-        )
-        return await self._bind(ticket, sc, pin, hits.objects)
+        pin, client = await self._pin(sc), knowledge_client()
+        kw: dict[str, Any] = {"mode": self.mode, "limit": self.top_k, "publication_id": pin.publication_id}
+        if self.source:
+            kw["source"] = source_filter(self.source)
+        kinds = [{"model": k} for k in self.kinds] if self.kinds else [{}]
+        parts = await gather(client.search(self.database, query, **kw, **k) for k in kinds)
+        merged: dict[str, KnowledgeObject] = {}
+        for o in (o for rank in itertools.zip_longest(*(p.objects for p in parts)) for o in rank if o is not None):
+            merged.setdefault(canonical_json(o.reference), o)
+        return await self._bind(ticket, sc, pin, list(merged.values())[: self.top_k])
 
 
 class KnowledgeSearch(_SearchNode):
@@ -740,7 +787,7 @@ class KnowledgeExpand(_KnowledgeNode):
         client = knowledge_client()
 
         async def read(doc: tuple[str, str]) -> list[KnowledgeObject]:  # pinned: the client shares and caches it
-            kw = {"limit": self.per_doc, "publication_id": pin.publication_id, "source": dict(zip(("id_database", "id_datasource"), doc))}
+            kw = {"limit": self.per_doc, "publication_id": pin.publication_id, "source": source_filter(doc)}
             hits = (await client.search(db, query, model=ELEMENT_MODEL, **kw)).objects
             if len(hits) <= FEW_ELEMENTS and sum(len(o.content) for o in hits) < self.window_chars / 2:
                 seen = {canonical_json(o.reference) for o in hits}
@@ -784,7 +831,7 @@ class KnowledgeTabular(_KnowledgeNode):
         except KnowledgeError as exc:
             if not 400 <= exc.status < 500:
                 raise
-            return TableOut(alias="", columns=[], rows=[], truncated=False, error=str(exc)[:300])
+            return empty_table(str(exc)[:300])
         await ticket.turn()
         ref = sc.add_table(pin, res.sql, res.rows, res.columns)
         limit = _LIMIT.search(res.sql)

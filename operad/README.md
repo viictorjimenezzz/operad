@@ -1,0 +1,287 @@
+# `operad` SDK reference
+
+Install and quickstart: [root README](../README.md). Optimizer: [`optim/README.md`](optim/README.md).
+Terms: a **module** is a `Module[In, Out]` instance; a **node** is one module in a workflow tree; a **port** is the
+`input` or `output` pydantic model of a module; a **run** is one `run_context`.
+
+## 1. `Module` API (all nodes inherit it)
+
+| Member | Behavior |
+| --- | --- |
+| `build() -> Self` | Recursive and idempotent. Does zero-token checks: port types, router labels, strict output schemas, reasoning effort. A `Workflow` traces its `forward` here. |
+| `await invoke(x)` | Calls `build()`, validates `x` (model or dict), runs in the current `run_context` (else opens one). Returns `WorkflowOutput`. |
+| `await m(x)` / `await m(**fields)` | Outside a trace: same as `invoke`. Inside `Workflow.forward`: records a step and returns a `PortProxy`. |
+| `to_spec()` / `spec_digest` | Pure-JSON `WorkflowSpec`, SHA-256 `spec_digest`. Cached per change version. |
+| `Workflow.from_spec(spec)`, `operad.from_spec` | Rebuild from a spec, dict or JSON string. Checks a present digest and each port JSON schema (`schema_drift`). |
+| `save(path, **metadata) -> Path` | Atomic zero-pickle `WorkflowBundle` (spec + `operad_version`, `created_at`). |
+| `Module.load(path)`, `operad.load` | Rebuild a saved bundle. A missing or wrong digest raises `BuildError("schema_drift")`. |
+| `summary()` | Markdown table: path, class, kind, resolved model, trainable/total parameters, pinned rule count. |
+| `to_mermaid()` / `to_io_graph()` | Mermaid flowchart / Studio graph (`operad.ir.views`). |
+| `named_parameters()`, `parameters()` | Dotted paths (`loop.body.search.top_k`) to `Parameter` objects. |
+| `mark_trainable(*globs)` / `freeze_parameters(*globs)` | Set `requires_grad` on paths that match an `fnmatch` glob (no glob: all). Return `self`. |
+| `all_pinned_rules()` | `{path: pinned_rules}` for nodes that have pinned rules. |
+| `await evaluate(...)`, `await repair(...)`, `await fit(...)` | Lazy calls to `operad.eval.evaluate`, `operad.train.repair`, `operad.train.fit`. |
+| `a >> b` | `Sequential(a, b)`. |
+
+`WorkflowOutput` (alias `OperadOutput`) fields: `response` (also `.output`), `run_id`, `spec_digest`,
+`hash_content`, `latency_ms`, `input_tokens`, `cached_input_tokens`, `output_tokens`, `cost_microusd`,
+`citations` (`VerifiedCitationBinding` list), `artifacts` (`{"tables": [...]}` when tables exist), `trace`.
+
+## 2. `Agent` (cognitive leaf)
+
+One structured LLM call per invocation. Set fields as class attributes or as constructor keywords.
+
+| Field | Default | Trainable | Notes |
+| --- | --- | --- | --- |
+| `input`, `output` | from `Agent[In, Out]` | no | Pydantic models. Open dicts or `Any` in `output` fail `build()` (strict output). |
+| `role`, `style`, `context` | `""` | no | Static prompt sections. |
+| `task` | `""` | `text` | Static prompt section. |
+| `rules` | `()` | `rules` | Bullet list. |
+| `examples` | `()` | `examples` | `Example(input, output, sample_id, tags)`. |
+| `pinned_rules` | `()` | never | Copied to a tuple at construction. A later write raises `AttributeError`. |
+| `config` | `Configuration()` | `config` | A write drops the bound model client. |
+| `tools` | `()` | no | `Tool` objects. See section 13. |
+| `max_tool_rounds` | `4` | no | Tool rounds, then one tool-free call. |
+
+Prompt layout: the system prefix holds `role`, `pinned_rules`, `output_schema`, `style`, `context`, `task`,
+`rules`, `examples` in this order. Its hash gives `prompt_cache_key` (`operad:<Class>:<sha16>`). The user
+message is `<input>{sorted JSON}</input>`. Fields that the input model lists in `render_last` go last.
+To run offline, override `async def forward(self, x)`; the root README quickstart does this.
+
+## 3. Parameters
+
+| Factory | Parameter class | `kind` | Constraint keywords |
+| --- | --- | --- | --- |
+| `text(default)` | `TextParameter` | `text` | `max_length` (`TextConstraint`) |
+| `rules(default)` | `RuleListParameter` (tuple) | `rules` | `max_count`, `item` (`ListConstraint`) |
+| `examples(default)` | `ExampleListParameter` | `examples` | - |
+| `config(default)` | `ConfigurationParameter` | `config` | - |
+| `floating(default)` | `FloatParameter` | `float` | `min`, `max` (`NumericConstraint`) |
+| `hyper(default, choices)` | `HyperParameter` | `hyper` | `choices` (`ChoiceConstraint`) |
+| `criteria(default)` | `CriteriaParameter` | `criteria` | - |
+
+Declare a parameter as a class attribute (`top_k = hyper(8, (4, 8, 16))`). A plain subclass value
+(`task = "..."`) changes the default. Write with `p.set(v)`; a constraint violation raises `ValueError`.
+`requires_grad` is `False` by default and is not part of `spec_digest`.
+
+## 4. `Configuration`
+
+Frozen pydantic model, `extra="forbid"`. Fields (default): `backend` (`"gateways_ai"`), `model` (`"gpt-6-luna"`;
+name or tier alias), `host` (`None`: `GATEWAYS_AI_URL`), `api` (`"responses"` or `"chat"`), `reasoning_effort`
+(`None`), `temperature` (`None`; ignored for `gpt-6-luna*`), `max_output_tokens` (`None`), `timeout_s` (`120.0`).
+
+| Tier alias (`TIERS`) | Model | Accepted `reasoning_effort` |
+| --- | --- | --- |
+| `decision` | `s1-decision` | none accepted: the client drops the field |
+| `nano` | `gpt-5.4-nano` | `none` to `xhigh` |
+| `fast`, `mini` | `gpt-5.4-mini` | `none` to `xhigh` |
+| `balanced`, `luna`, `thinking_low` | `gpt-6-luna` | `none` to `max` |
+| `thinking_high`, `terra` | `gpt-6.1-terra` | `none` to `max` |
+| `frontier`, `sol` | `gpt-6.1-sol` | `low` to `max` (no `none`) |
+
+An effort that the model does not accept raises `ValueError` at construction and at `build()`.
+
+## 5. Operators
+
+| Operator | Signature | Semantics |
+| --- | --- | --- |
+| `Select` | `Select(In, Out, **paths)` | $0 projection. `paths` are dotted paths into the input (`"a.0.b"`). |
+| `Fn` | `Fn(func, *, input, output)` | $0 sync or async function. Serialized by import path. |
+| `Sequential` | `Sequential(*modules)`, `a >> b` | Runs in order. `build()` checks each output against the next input. |
+| `Parallel` | `Parallel(merge=None, **branches)` | Same input to all branches, concurrent. Output `{branch: out}` or `merge` of it. |
+| `Router` | `Router(selector, routes, merge=None)` | Selector output `label: Literal[...]` runs one route; `labels: list[Literal[...]]` runs several (then `merge`). Labels must equal route names (`router_miss`). |
+| `Guard` | `Guard(when, then, otherwise)` | `when` is a lambda traced to a `PredicateExpr`. Both branches share ports. |
+| `Map` | `Map(body, *, concurrency=None)` | `MapIn{items}` to `MapOut{items}`. Same body, no clones. Item 0 warms the prompt cache (`OPERAD_PRIMER_MS`). |
+| `Loop` | `Loop(body, *, until, max_iter, init=None, finalize=None)` | Do-while over `body: S -> S` until `until(state)`. A loop that hits `max_iter` sets `converged=False` on its frame. |
+
+A failing branch cancels its siblings; the first error propagates unwrapped.
+
+## 6. `Workflow` tracing rules
+
+Write a sync `def forward(self, x)`. `build()` calls it once with a `PortProxy`. Later calls do not run it.
+
+| Rule | Detail |
+| --- | --- |
+| Ports | `class W(Workflow[In, Out])` sets `input` and `output`. |
+| Children | Assign modules as attributes. A call to an unregistered module raises `trace_failed`. |
+| Whole port | `self.a(x)` binds a `RefExpr`; types must be compatible. |
+| Keywords | `self.a(q=x.question, k=5)` builds a `FieldMap`; constants must be plain JSON valid for the field. Do not mix both forms. |
+| Proxy access | `.field` and `[i]` extend the reference; a missing field raises `port_mismatch`. |
+| Output | Return a proxy, or a dict that maps output fields to proxies or constants. |
+| Control flow | `if`, `for`, `len`, `str`, `in` on a proxy raise `payload_branch`. Use `Router`, `Guard`, `Map` or `Loop`. |
+| Predicates | `==`, `<`, `>=` ... on proxies build `PredicateExpr`; combine with `&`, `\|`, `~`. |
+| Reuse | A second call of one child is step `name#2`. |
+| Execution | Independent steps run concurrently; a step with one producer that feeds only it runs in the same task. |
+
+`BuildError.reason` values: `payload_branch`, `port_mismatch`, `router_miss`, `not_serializable`,
+`schema_drift`, `invalid_spec`, `trace_failed`.
+
+## 7. Leaves (`operad.agents`)
+
+| Leaf | Ports | Notes |
+| --- | --- | --- |
+| `Reasoner`, `Extractor` | caller sets `input`/`output` | Generic reasoning / faithful extraction. |
+| `Classifier(labels)`, `RouteClassifier(routes)` | `TextIn` -> `{rationale, label: Literal}` | `RouteClassifier` is a `Router` selector. |
+| `FactFilter` | `FilterIn{query, facts}` -> `FilterOut{rationale, keep}` | `keep`: 0-based indices. |
+| `EvidencePlanner` | `QuestionIn` -> `EvidencePlan{rationale, queries}` | - |
+| `Critic` | `CritiqueIn{question, candidate}` -> `Critique{critique, score}` | `score` in [0, 1]. |
+| `HopAuditor` | `HopAuditIn{question, evidence, searched}` -> `HopAudit{missing_bridge, sufficient, next_query}` | `luna`, `reasoning_effort="none"`. |
+| `Safeguard` | `TextIn` -> `SafetyVerdict{reason, category, allowed}` | - |
+| `DecisionAgent` | `TextIn` (or `input=`) -> `DecisionOut` | One `/v1/decisions` choice. Parameters: `task`, `rules`, `criteria` (label -> description), `confidence_threshold` (0.70), `config` (`decision`). |
+| `DecisionBatchScorer` | `BatchIn{items, context}` -> `ScoredBatchOut` | Items x `axes` (`{axis: {instructions, criteria}}`), <= 64 questions per call, chunks concurrent. |
+
+`DecisionOut`: `choice`, `confidence`, `probabilities`, `entropy` (nats), `needs_escalation`
+(`confidence < confidence_threshold`).
+
+## 8. Patterns (`operad.agents`, `operad.agents.patterns`)
+
+Each pattern is a traced graph (`composite_kind="pattern"`) of plain operators. Leaves are never cloned.
+`QueryPlanner` is in `operad.agents.patterns` only; the other names are also in `operad.agents`.
+
+| Pattern | Constructor | Behavior and knobs |
+| --- | --- | --- |
+| `SelfRefine` | `(generator, critic, refiner, *, stop_score=0.85, max_iter=3)` | Generate, then Loop(critique -> Guard(score >= `stop_score`)). A passing first draft costs 0 refiner calls. |
+| `BestOfN` | `(generator, judge, *, n=3)` | Map(generate -> judge) over one generator; argmax `score`, first max wins. |
+| `VerifiedSynthesizer` | `(draft_agent, patch_agent=None, *, max_iter=2)` | Loop(write -> `DraftAuditor`) until `audit.ok`. The writer input subclasses `PatchIn[Out]` (`draft`, `audit`). |
+| `DraftAuditor` | `()` | $0. Errors: unknown `[C#]`/`[T#]`, no citation while evidence exists, quote (>= 20 chars) not verbatim. Warnings: typed conflicts. |
+| `Debate` | `(proposers, critic, synthesizer, *, rounds=1)` | Loop(Parallel proposers -> critic) -> synthesizer. Proposer input declares `feedback: str`. |
+| `ReAct` | `(reasoner, tools, *, max_steps=4)` | Reasoner output: `label: Literal[<tools>, "finish"]`, `args_json: str`. Returns the last decision. |
+| `SearchScreenRead` | `(database, *, top_k=16, keep_k=8, exceptions=False, expand=False, deep=False, reasoning=False, source=None, kinds=None, primary_axis=None)` | Search -> 1 `DecisionBatchScorer` screen -> approve <= `keep_k` -> read. See flags below. |
+| `HybridTabularRetrieve` | `(database, *, catalog="", tabular_mode="always")` | `KnowledgeRetrieve` windows `[C#]` + `SQLPlanner` -> `KnowledgeTabular` rows `[T#]`. Output `HybridEvidence{evidence, table}`. |
+| `IterativeRetrieve` | `(database, *, max_hops=3, top_k=8, per_hop_keep=4, tabular=None, tabular_mode="fallback")` | Loop(search -> drop seen -> screen -> `KnowledgeExpand` -> merge -> `HopAuditor`) until sufficient or a repeated query. Output `HybridEvidence`. |
+| `QueryPlanner` | `(*, reasoning=False)` | `fast` model. `Queries{lexical, conceptual}`; with `reasoning`: `MechanismQueries{mechanisms, lexical}` on `luna`/`low`. |
+| `SQLPlanner` | `()` | One DuckDB `SELECT` over the catalog in `context`. |
+
+| `SearchScreenRead` flag | Effect |
+| --- | --- |
+| `exceptions` | Adds the `authority_or_exception` screen axis. Exceptions rank first. |
+| `expand` | Searches the question + 2 `QueryPlanner` queries (`Map`), merges hits. |
+| `reasoning` | Implies `expand`. Mechanism queries; screens on `transferable_mechanism`. |
+| `deep` | Reads with `KnowledgeExpand` around approved hits; approval ranks source documents (`approve.min_docs`). |
+
+| `tabular_mode` | SQL branch runs when |
+| --- | --- |
+| `always` | Always, concurrent with the text search. |
+| `routed` | A `DecisionAgent` labels the query `tabular`, or is uncertain. |
+| `fallback` | No text window is confidently relevant (`IterativeRetrieve`: hop 1's screen has no confidently relevant hit; SQL runs after the hops). |
+
+Trainable knob paths (examples): `search.top_k`, `approve.keep_k`, `max_hops`, `loop.body.read.max_docs`.
+Use `named_parameters()` for the full list.
+
+## 9. Platform nodes (`operad.platform`)
+
+All take `database` (slug or UUID) and `fail_soft=False`. With `fail_soft`, a terminal service error (status 0,
+408, 429 or 5xx) sets the frame `status="error"` and `error="external_service: ..."` and returns the empty output
+(`TableOut.error` carries the same text). Client errors (other 4xx) always raise. A run fetches each database head
+pin once.
+
+| Node | Ports | Hyper knobs (default, choices) | Notes |
+| --- | --- | --- | --- |
+| `KnowledgeSearch` | `KnowledgeQuery{query}` -> `EvidenceSet{items, receipts}` | `top_k` (8; 4/8/16/32), `mode` (`hybrid`; `lexical`, `dense`) | Tier 1: receipts only. `source=(id_database, id_datasource)`, `kinds=(model, ...)` filters. |
+| `KnowledgeRetrieve` | `KnowledgeQuery` -> `VerbatimSet{windows}` | `top_k` (4), `mode` | Tier 2 windows of the top hits in one call. |
+| `KnowledgeRead` | `ReadRequest{aliases, focus}` -> `VerbatimSet` | - | No network. Drops unknown aliases. |
+| `KnowledgeExpand` | `ReadRequest` -> `VerbatimSet` | `per_doc` (12), `max_docs` (6), `window_chars` (2400) | Import from `operad.platform.knowledge`. One source-scoped search per document. |
+| `KnowledgeTabular` | `TabularQuery{sql}` -> `TableOut{alias, columns, rows, truncated, error}` | `max_rows` (200; 50/200/1000) | Rejected SQL (4xx) returns `error`, not an exception. |
+| `KnowledgeAsk` | `AskQuery{question}` -> `AskOut{text, aliases}` | `depth` (`quick`; `standard`) | Harness answer; markers remap to `[C#]`. |
+
+| Client | Timeouts and retries | Sharing and caches |
+| --- | --- | --- |
+| `knowledge_client()` | Search `KNOWLEDGE_TIMEOUT_S`, read 30 s, head/tabular 15 s. A 503 retries after 2, 5, 10, 10 ... s, for <= 60 s. Hybrid/dense: `OPERAD_HYBRID_DEADLINE_S`; a lexical hedge starts after `OPERAD_HEDGE_AFTER_S`. A lexical answer sets `fallback_mode="lexical"`. | Identical concurrent requests share one call. Pinned answers: LRU (256); disk cache with `OPERAD_KNOWLEDGE_CACHE_DIR`. |
+| `client_for(config)` (GatewaysAI) | `timeout_s`; 429, 5xx and connect errors retry after 0.5 s and 1 s (3 attempts). | One client per (host, api, timeout, tenant, token fingerprint). |
+
+## 10. `ArtifactSidecar` (per-run evidence ledger)
+
+`ctx.sidecar` holds every binding of a run. Aliases `C1..` (passages) and `T1..` (tables) follow call-start
+order, so live runs and replays mint the same aliases.
+
+| Member | Behavior |
+| --- | --- |
+| `bind(pin, reference, *, text, title, section_path, metadata)` | Mint or return a `VerifiedCitationBinding`. Handle: `knowledge-cite-` + 24 hex (`citation_handle`). |
+| `receipt(alias)` | <= 250 chars: `[C#] \| title \| section \| authority/date \| "quote"`. |
+| `window(alias, focus=None, max_chars=1200)` | `FocusedVerbatimWindow` on the exact phrase, else the densest token hit, else the head. |
+| `add_table(pin, sql, rows, columns)` | `KnowledgeTableRef`, alias `T#`. |
+| `markers`, `resolve_markers`, `unknown_markers` | Parse `[C1]`, `[C1, T2]`; list known bindings / fabricated markers. |
+| `matches_quote(quote, source)` | Verbatim test modulo case, whitespace, quote chars; `...` elides; numbers match whole. |
+
+## 11. `Workflow.from_intent`
+
+`await Workflow.from_intent(goal, *, knowledge=(), config=None)` returns a built workflow.
+
+| Stage | Cost | Detail |
+| --- | --- | --- |
+| 0. Catalog | $0 LLM | Head pin, tables and top enum values of each database (`catalog_digest`). |
+| 1. Architect | 1 call | `IntentArchitect` (`thinking_high`) returns a `WorkflowPlanSpec`. |
+| 2. Lint + compile | $0 | `lint_plan`, `compile_plan` to `PlannedWorkflow`. |
+| 3. Repair | <= 1 call | Errors go back verbatim. The repaired plan wins only if it compiles and lints no worse. |
+
+Archetypes: `SearchScreenRead`, `HybridTabularRetrieve`, `IterativeRetrieve`, `KnowledgeSearch`,
+`KnowledgeRetrieve`, `KnowledgeRead`, `KnowledgeTabular`, `KnowledgeAsk`, `DecisionBatchScorer`, `Agent`,
+`VerifiedSynthesizer`. A Knowledge-backed plan ends in one `VerifiedSynthesizer` (`reasoning_effort="low"`);
+it gets the `calculate` tool when the goal or plan needs arithmetic, or the plan uses `IterativeRetrieve`.
+Lint errors: empty task; task > 300 chars or > 3 procedure lines; no retrieval over given databases;
+final step not a synthesizer; numeric goal on a database with tables but no SQL step; multi-document goal
+with one unscreened step; multi-hop goal without one `IterativeRetrieve`; reasoning goal with `IterativeRetrieve`.
+
+## 12. Runtime (`operad.runtime`)
+
+`async with run_context(*, run_id=None, max_cost_microusd=None, budget=None, observers=(), cassette=None,
+slots=None) as ctx:` opens one run. Context variables isolate concurrent runs.
+
+| Concept | Detail |
+| --- | --- |
+| Effects | `effect(kind, request, call, key=)` is the only side-effect boundary. Kinds: `llm`, `decision`, `knowledge_query`, `knowledge_ask`, `tool`. Key: `sha256(sha256({kind, **key}) + ":" + n)`; `n` counts earlier identical effects in the run. |
+| Budget | `BudgetMeter` reserves before a priced call (`llm`, `decision`) and settles after. Over the cap: `BudgetExceeded`. A priced call without a reported cost under a cap fails closed. |
+| Cassettes | `cassette_context(path, mode)`, JSONL `{key, kind, response}`. See the mode table. |
+| Trace | `WorkflowTrace{run_id, spec_digest, frames, edges, prompt_registry}`. `full_prompt(frame)` = registered prefix + `"\n\n"` + `rendered_prompt`. Also `by_path`, `unfired`, cost and token totals. |
+| `TraceFrame` | `node_path`, `node_kind`, `iteration_or_item_index`, `input_dump`, `output_dump`, `model`, `tool_calls`, `minted_citations`, `effect_keys`, usage, `status`, `error`, `fired_branches`, `converged`. |
+| Observers | Callables that receive `{"type": "node_start" \| "node_end", "run_id", "frame"}`. |
+| Slots | One semaphore per (backend, host, lane) per event loop. `DEFAULT_LIMITS`: `s1-decision` 32; `gpt-6-luna`, `gpt-5.4-mini`, `gpt-5.4-nano` 16; `gpt-6.1-terra`, `gpt-6.1-sol` 8; `knowledge` 4; `knowledge-hedge` 4; other lanes 16. |
+
+| Cassette mode | Hit | Miss | Recorded error envelope `{"__error__", "message", "status"}` |
+| --- | --- | --- | --- |
+| `record` | not read | live call, append | not read |
+| `replay` | replayed, $0 | `CassetteMiss` | re-raises the recorded `GatewayError` / `KnowledgeError` |
+| `record_missing` (default) | replayed, $0 | live call, append | retried live; a success overwrites it |
+
+In every mode, a live `GatewayError` or `KnowledgeError` is recorded as an envelope and then raised.
+A failing tool body is recorded as `{"__tool_error__": msg}`, so replay reproduces the failure.
+
+## 13. Tools (`operad.tools`)
+
+| Symbol | Behavior |
+| --- | --- |
+| `@tool`, `@tool(name=, description=)` | `Tool`: `args` model from the signature, `output` model from the return type (non-models wrap as `result`). Google-style `Args:` give field descriptions. |
+| `Tool.run(args)` | Graph call. A failing body raises `RuntimeError`, also on replay. |
+| `Tool.respond(arguments)` | Model call. Errors return `{"error": "<Type>: <msg>"}`. |
+| `ToolNode(tool)` | A tool as a platform node; serialized by the tool import path. |
+| `operad.tools.calc.calculate` (`NumericCalcTool`) | $0 Decimal (34 digits) `ast`-whitelist evaluator: `+ - * / **`, `abs`, `round(x, d)` (half-up), `min`, `max`, `sum`, `pct_change(old, new)`, `cagr(begin, end, years)`, `ratio(a, b)`. Returns a decimal string. |
+
+Every tool call is one `tool` effect, so cassettes record and replay it:
+
+```python
+from operad import ToolNode, cassette_context
+from operad.tools.calc import calculate
+node = ToolNode(calculate)
+with cassette_context("calc.jsonl", mode="record"):
+    (await node.invoke({"expression": "pct_change(80, 100)"})).response  # result='25' (inside async code)
+with cassette_context("calc.jsonl", mode="replay"):
+    (await node.invoke({"expression": "pct_change(80, 100)"})).response  # $0, no tool body call
+```
+
+## 14. Specs, bundles, registry (`operad.ir`, `operad.platform`)
+
+| Item | Detail |
+| --- | --- |
+| `WorkflowSpec` | `version="operad.workflow.v1"`, `root`, `types` (JSON schemas), `nodes` (`NodeSpec`), `edges` (`EdgeSpec` with `RefExpr`/`FieldMap`), `spec_digest`. |
+| `spec_digest` | SHA-256 of canonical JSON without `requires_grad`. It is an integrity check, not authentication. |
+| `WorkflowBundle` | `{spec, metadata}`; `save` is atomic. |
+| Trusted imports | `from_spec` imports each `class_path`. It loads only `operad.*`, `allow_imports(*prefixes)` and `OPERAD_TRUSTED_IMPORTS` (comma-separated). Other paths raise `invalid_spec`. |
+| `WorkflowRegistry(root)` | `publish(name, module_or_spec, alias="draft")`, `promote(name, ref="draft", to="stable")`, `resolve`, `load(name, ref="stable")`, `versions`. Layout `<root>/<name>/<digest>.json` + `@<alias>` files. |
+
+## 15. CLI
+
+| Command | Behavior | Exit codes |
+| --- | --- | --- |
+| `operad inspect BUNDLE [--mermaid] [--trust PREFIX]` | Summary, `spec_digest`, pinned-rules SHA-256, optional Mermaid graph. | 0; 1 `BuildError`; 2 file or JSON error |
+| `operad replay BUNDLE CASSETTE --input JSON [--json] [--trust PREFIX]` | $0 replay in `replay` mode. Prints response, digest, cost, latency, tokens. | 0; 1 cassette miss or `BuildError`; 2 file or input error |
+| `operad studio [--host] [--port] [--data-dir]` | Starts the Studio. Needs `operad[dashboard]`. | 2 when Studio is not installed |

@@ -1,4 +1,7 @@
-"""Content-addressed JSONL cassette for effects (`{"key", "kind", "response"}` per line)."""
+"""Content-addressed JSONL cassette for effects (`{"key", "kind", "response"}` per line).
+
+A failed service effect's `response` is an error envelope `{"__error__", "message", "status"}` (`operad.runtime.effects`).
+"""
 
 from __future__ import annotations
 

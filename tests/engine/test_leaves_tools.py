@@ -25,7 +25,8 @@ from operad.core.llm import DecisionResponse, LLMResponse, ToolCall
 from operad.ir.spec import from_spec
 from operad.runtime.effects import effect
 from operad.tools import Tool, ToolNode, tool
-from operad.utils.errors import BuildError
+from operad.utils.cassette import cassette_context
+from operad.utils.errors import BuildError, CassetteMiss
 from tests.engine.conftest import FakeLeaf
 
 
@@ -155,6 +156,28 @@ async def test_tool_schema_inference_and_run():
     assert (await add.run({"a": 2, "b": 3})).result == 5
     assert lookup.name == "lookup_statute" and lookup.output is Statute
     assert await lookup.run({"code": "x"}) == Statute(code="x", year=1999)
+
+
+async def test_tool_cassette_key_ignores_import_path(tmp_path):
+    def double(a: int) -> int:
+        return 2 * a
+
+    def as_main(a: int) -> int:  # same tool run as `python script.py`: another module, same qualname
+        raise AssertionError("replayed, never called")
+
+    as_main.__module__, as_main.__qualname__ = "__main__", double.__qualname__
+    with cassette_context(tmp_path / "c.jsonl", "record"):
+        assert (await Tool(double).run({"a": 2})).result == 4
+    with cassette_context(tmp_path / "c.jsonl", "replay"):
+        assert (await Tool(as_main, name="double").run({"a": 2})).result == 4
+        with pytest.raises(CassetteMiss):  # a schema change is a different tool
+            await Tool(lambda a: str(a), name="double").run({"a": 2})
+        def twice(a: int) -> int:
+            return 2 * a
+
+        for other in (Tool(double, description="Triples."), Tool(twice, name="double")):  # description, qualname
+            with pytest.raises(CassetteMiss):
+                await other.run({"a": 2})
 
 
 async def test_tool_node_zero_params_and_serialization():

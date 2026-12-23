@@ -161,10 +161,13 @@ def test_multi_hop_goal_selects_iterative_retrieve_never_a_fixed_chain():
     assert from_spec(wf.to_spec()).spec_digest == wf.spec_digest
     tab = _plan(_step("hop", "IterativeRetrieve", q, database=FIN), ans)
     tables, goal = {FIN: "  table t2_ragbench_financials (9 rows): company"}, "How many years apart? " + goal
-    assert lint_plan(tab, tables, goal) == []  # tabular corpus: routed SQL rows beside the hops satisfy the lint
+    assert lint_plan(tab, tables, goal) == []  # tabular corpus, numeric goal: routed SQL rows satisfy the lint
     wf = compile_plan(tab, tables, goal=goal)
-    assert wf.hop.output is HybridEvidence and wf.hop.table._routes == ("tabular", "text")  # same port on every db
+    assert wf.hop.output is HybridEvidence and wf.hop.tabular_mode == "routed"  # same port on every db
     assert from_spec(wf.to_spec()).spec_digest == wf.spec_digest and wf.answer.loop.body.writer.tools == [NumericCalcTool]
+    wf = compile_plan(tab, tables, goal="Who directed it? " + goal.removeprefix("How many years apart? "))
+    assert wf.hop.tabular_mode == "fallback"  # not numeric: SQL only when hop 1 finds no relevant text
+    assert wf.hop.table.otherwise.planner.context == tables[FIN]
 
 
 def test_reasoning_goal_selects_mechanism_retrieval_only_there():

@@ -32,7 +32,7 @@ from operad.agents.patterns import (
     VerifiedSynthesizer,
     approve,
 )
-from operad.core import Guard, Router, Workflow
+from operad.core import Fn, Guard, Router, Workflow
 from operad.core.agent import Agent
 from operad.core.llm import LLMResponse
 from operad.core.render import user_message
@@ -524,3 +524,78 @@ async def test_hybrid_tabular_modes_gate_the_sql_branch(kn, monkeypatch, mode, l
         back.table.selector.decide.criteria = {"table": "Rows.", "text": "Passages."}  # a trained-in key rename
         with pytest.raises(BuildError, match="port_mismatch.*route labels"):
             Workflow.from_spec(back.to_spec())
+
+
+def test_search_screen_read_primary_axis_filters_and_planner_config_round_trip(monkeypatch, tmp_path):
+    def d(choice: str, p: float) -> DecisionOut:
+        return DecisionOut(choice=choice, confidence=p, probabilities={"relevant": p}, entropy=0.0, needs_escalation=False)
+
+    ev = [Evidence(alias=f"C{i + 1}", handle="h", title="", receipt="") for i in range(2)]
+    scores = [ScoredItem(index=0, scores={"transferable_mechanism": d("irrelevant", 0.2), "relevance": d("relevant", 0.9)}),
+              ScoredItem(index=1, scores={"transferable_mechanism": d("relevant", 0.8), "relevance": d("irrelevant", 0.1)})]
+    x = Screened(query="q", evidence=ev, scores=scores)
+    assert approve(x).aliases == ["C2"] and approve(x, axis="relevance").aliases == ["C1"]  # default: the mechanism axis
+    resorted = [ScoredItem(index=s.index, scores=dict(sorted(s.scores.items()))) for s in scores]  # canonical_json order
+    assert approve(Screened(query="q", evidence=ev, scores=resorted)).aliases == ["C2"]  # never the dict order
+    with pytest.raises(BuildError, match=r"invalid_spec.*primary_axis 'relevance' is not a screened axis"):
+        SearchScreenRead("db", reasoning=True, primary_axis="relevance").build()
+    m = SearchScreenRead("db", reasoning=True, primary_axis="transferable_mechanism")
+    back = Workflow.load(m.save(tmp_path / "ssr.json"))
+    assert back.spec_digest == m.spec_digest and back.approve.primary_axis == "transferable_mechanism"
+    cfg = back.planner.config  # the reasoning planner: luna/low by default, still a trainable config
+    assert (cfg.model, cfg.reasoning_effort) == ("luna", "low") and "planner.config" in dict(m.named_parameters())
+    assert SearchScreenRead("db", expand=True).planner.config.model == "fast"
+    seen: dict[str, Any] = {}
+
+    def search(db: str, **kw: Any) -> knowledge.KnowledgeSearch:  # pass-through to the KnowledgeSearch filters
+        seen.update(kw)
+        return knowledge.KnowledgeSearch(db, top_k=kw["top_k"])
+
+    monkeypatch.setattr(patterns, "KnowledgeSearch", search)
+    SearchScreenRead("db", source="src", kinds=("Element",))
+    assert seen == {"top_k": 16, "source": "src", "kinds": ("Element",)}
+
+
+@pytest.mark.parametrize(("per_hop", "sql"), [
+    (("relevant",), 0), (("irrelevant",), 1),
+    (("relevant?",), 1),  # an uncertain hop-1 hit still runs the SQL
+    (("irrelevant", "relevant"), 1),  # the gate is hop 1's screen: a later relevant hop does not skip the SQL
+])  # fmt: skip
+async def test_iterative_retrieve_runs_sql_only_when_hop_1_finds_no_relevant_text(kn, monkeypatch, tmp_path, per_hop, sql):
+    plans, choices = [], iter(per_hop)
+
+    async def screen(self, x):
+        c = next(choices)
+        return ScoredBatchOut(items=[ScoredItem(index=i, scores={"relevance": _decision(c)}) for i in range(len(x.items))])
+
+    async def plan(self, req):
+        plans.append(req)
+        return LLMResponse(text=json.dumps({"rationale": "", "sql": "SELECT a FROM t"}), model="f")
+
+    async def audit(self, x):
+        done = len(x.searched) >= len(per_hop)
+        return HopAudit(missing_bridge="", sufficient=done, next_query=f"q{len(x.searched)}")
+
+    monkeypatch.setattr(DecisionBatchScorer, "forward", screen)
+    monkeypatch.setattr(Agent, "_generate", plan)
+    monkeypatch.setattr(HopAuditor, "forward", audit)
+    by_query = {"q": hits(0), "q1": hits(1)}
+    kn.post("/knowledge/search").mock(side_effect=lambda r: respx.MockResponse(200, json=by_query[json.loads(r.content)["query"]]))
+    kn.post("/knowledge/tabular/query").respond(200, json={"sql": "", "columns": [{"name": "a"}], "rows": [[1]]})
+    m = IterativeRetrieve(DB, tabular="  table t (1 rows): a")
+    out = await m.invoke(KnowledgeQuery(query="q"))
+    read = sum(c.startswith("relevant") for c in per_hop)
+    assert len(plans) == sql and out.response.table.rows == [[1]] * sql and len(out.response.evidence.windows) == read
+    assert out.trace.by_path("table")[0].fired_branches == [["then", "otherwise"][sql]]
+    back = Workflow.load(m.save(tmp_path / "it.json"))
+    assert back.spec_digest == m.spec_digest and back.tabular_mode == "fallback" and isinstance(back.table, Guard)
+    assert back.loop.body.auditor.config.reasoning_effort == "none"
+    routed = IterativeRetrieve(DB, tabular="  table t (1 rows): a", tabular_mode="routed")
+    assert isinstance(Workflow.from_spec(routed.to_spec()).table, Router)
+    assert IterativeRetrieve(DB).table.input.__name__ == "_Gate"  # text-only: the $0 empty table behind the gate
+    for mode, table in (("routed", Router), ("always", Fn)):  # a pre-Wave 7 spec (no `tabular_mode`) infers it
+        old = IterativeRetrieve(DB, tabular="  table t (1 rows): a" if mode == "routed" else None, tabular_mode=mode)
+        spec = old.to_spec().model_dump(mode="json")
+        next(n for n in spec["nodes"] if n["parent"] is None)["attrs"].pop("tabular_mode")
+        back = Workflow.from_spec({**spec, "spec_digest": ""})
+        assert back.tabular_mode == mode and isinstance(back.table, table)

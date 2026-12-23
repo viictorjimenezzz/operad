@@ -251,6 +251,7 @@ def _node(
     deep: bool,
     reasoning: bool,
     hop: bool,
+    numeric: bool,
 ) -> Module:
     if s.archetype in ("Agent", "VerifiedSynthesizer"):
         inputs = [(_ident(b.field, s.id), _encode(_source(env, b.source, s.id)._type, s.id), "") for b in s.inputs]
@@ -276,7 +277,7 @@ def _node(
             raise BuildError("invalid_spec", f"{s.database} has no tables: use SearchScreenRead", path=s.id)
         return HybridTabularRetrieve(s.database, catalog=tables[s.database], tabular_mode="routed")
     if s.archetype == "IterativeRetrieve":
-        return IterativeRetrieve(s.database, tabular=tables[s.database] or None)
+        return IterativeRetrieve(s.database, tabular=tables[s.database] or None, tabular_mode="routed" if numeric else "fallback")
     if s.archetype == "SearchScreenRead":
         return SearchScreenRead(s.database, exceptions=exceptions, expand=expand, deep=deep, reasoning=reasoning)
     return getattr(kn, s.archetype)(s.database)
@@ -293,6 +294,12 @@ def needs_calc(plan: WorkflowPlanSpec, goal: str = "") -> bool:
     return plan.needs_calc or "%" in text or bool(_CALC.search(text))
 
 
+def numeric(plan: WorkflowPlanSpec, goal: str = "") -> bool:
+    """$0: the goal needs numbers, counts or filters (the plan flag or the narrow `tabular` vocabulary of the goal,
+    never the wide `needs_calc` one): the lint asks for SQL rows and `IterativeRetrieve` routes its SQL."""
+    return plan.needs_calc or bool(_TABULAR.search(goal))
+
+
 def compile_plan(plan: WorkflowPlanSpec, tables: Mapping[str, str], *, goal: str = "") -> PlannedWorkflow:
     """Plan -> built workflow over `tables` (database -> its table digest, "" = text only).
 
@@ -304,7 +311,8 @@ def compile_plan(plan: WorkflowPlanSpec, tables: Mapping[str, str], *, goal: str
     approved hits (`deep`); for reasoning-intensive goals (theorems, data structures, coding problems, scientific laws)
     it searches mechanism-abstracted queries and screens on `transferable_mechanism` (`reasoning`).
     `HybridTabularRetrieve` gates its SQL behind the s1-decision router (`routed`); `IterativeRetrieve` (multi-hop goals)
-    gets the same routed rows on a database with tables, and its plan's synthesizer gets `HOP_RULE` + `calculate`.
+    does too for `numeric` goals, else runs its SQL on a database with tables only when hop 1 finds no confidently
+    relevant text (`fallback`), and its plan's synthesizer gets `HOP_RULE` + `calculate`.
     Every defect is a `BuildError` whose text is fed back for repair.
     """
     grounded = any(s.archetype in _DATABASE for s in plan.steps)
@@ -324,7 +332,7 @@ def compile_plan(plan: WorkflowPlanSpec, tables: Mapping[str, str], *, goal: str
         last = s.id == plan.output_step
         node = _node(
             s, env, tables, verify=grounded and last, calc=(calc or hops) and last, exceptions=exceptions, expand=expand,
-            deep=deep, reasoning=reasoning, hop=hops and last,
+            deep=deep, reasoning=reasoning, hop=hops and last, numeric=numeric(plan, goal),
         )  # fmt: skip
         setattr(wf, s.id, node)
         env[s.id] = PortProxy(RefExpr(source="step", step=s.id), wf._children[s.id].output)
@@ -354,9 +362,10 @@ def lint_plan(plan: WorkflowPlanSpec, tables: Mapping[str, str], goal: str = "")
             errors.append("a knowledge-backed plan must answer in one final VerifiedSynthesizer output step")
         errors += [f"step {s.id}: only the output step may be a VerifiedSynthesizer; never add an Agent after it"
                    for s in plan.steps if s.archetype == "VerifiedSynthesizer" and s.id != plan.output_step]  # fmt: skip
-    sql = ("HybridTabularRetrieve", "IterativeRetrieve", "KnowledgeTabular")  # IterativeRetrieve: routed rows
+    # IterativeRetrieve compiles `routed` for these goals (`numeric`): its SQL can run, so it counts as tabular
+    sql = ("HybridTabularRetrieve", "IterativeRetrieve", "KnowledgeTabular")
     tabular = {s.database for s in retrieval if s.archetype in sql}
-    if plan.needs_calc or _TABULAR.search(goal):  # narrow: never the wide `needs_calc` vocabulary
+    if numeric(plan, goal):
         errors += [f"{db} has DuckDB tables and the goal needs numbers, counts or filters: retrieve with "
                    f"HybridTabularRetrieve on {db}" for db in dict.fromkeys(s.database for s in retrieval)
                    if tables.get(db or "") and db not in tabular]  # fmt: skip
