@@ -70,6 +70,7 @@ class Step(BaseModel, Generic[D]):
 
 
 class Scratchpad(BaseModel, Generic[I, D]):
+    render_last: ClassVar[tuple[str, ...]] = ("steps",)  # a turn = turn 1's prompt + one `<update>` (KV-cache reuse)
     question: I
     steps: list[Step[D]] = []
 
@@ -272,7 +273,7 @@ class _Think(_Graph):
 
 class ReAct(_Pattern):
     """Loop[max_steps](reasoner -> Router{tool..., finish} -> record) until label == "finish"; returns the last decision.
-    The reasoner maps `{question, steps: list[Step[D]]}` to `D{label: Literal[<tools>, "finish"], args_json: str}`."""
+    The reasoner maps `Scratchpad[In, D]` (or a subclass) to `D{label: Literal[<tools>, "finish"], args_json: str}`."""
 
     def __init__(self, reasoner: Module, tools: Sequence[Tool], *, max_steps: int = 4) -> None:
         super().__init__()
@@ -312,7 +313,7 @@ class PatchIn(BaseModel, Generic[O]):
     audit: Audit | None = None
 
 
-PATCH_RULE = "When `audit` is set, return `draft` with exactly its `errors` fixed; keep everything else verbatim."
+PATCH_RULE = "When `audit` is set, copy every unflagged `draft` sentence verbatim; change ONLY the citation/quote/claim its `errors` name."
 _QUOTE = re.compile(r'["“]([^"“”]{20,})["”]')
 _ELLIPSIS = re.compile(r"\s*(?:\.\.\.|…)\s*")
 _MARKER = re.compile(r"\s*\[[CT]\d+(?:\s*,\s*[CT]\d+)*\]")

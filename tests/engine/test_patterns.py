@@ -19,7 +19,7 @@ from operad.agents.leaves import (
 )  # fmt: skip
 from operad.agents.patterns import (
     Audit, BestOfN, ConfidenceCascade, Debate, DraftAuditor, DraftIn, PatchIn,
-    ReAct, SelfRefine, Step, VerifiedSynthesizer,
+    ReAct, Scratchpad, SelfRefine, Step, VerifiedSynthesizer,
 )  # fmt: skip
 from operad.agents.retrieval import (
     HybridTabularRetrieve, IterativeRetrieve, MechanismQueries, Screened, SearchScreenRead, approve, rrf_fuse,
@@ -202,6 +202,19 @@ async def test_react_two_tool_steps_then_finish():
     assert [f.node_kind for f in out.trace.by_path("loop.body.act.add.tool")] == ["platform"]
     capped = await ReAct(Planner(), [add, mul], max_steps=1)(Q(text="x"))
     assert capped.response.label == "add"
+
+
+@respx.mock(base_url=GW)
+async def test_react_turns_extend_the_first_turn_prompt(respx_mock):  # bridge KV cache: message-boundary prefix
+    plan = [{"label": "add", "args_json": '{"a": 2, "b": 3}'}, {"label": "mul", "args_json": '{"a": 5, "b": 4}'},
+            {"label": "finish", "answer": "20"}]  # fmt: skip
+    replies = [httpx.Response(200, json=responses_payload([message(json.dumps({"thought": "t", **d}))])) for d in plan]
+    route = respx_mock.post("/v1/responses").mock(side_effect=replies)
+    reasoner = Agent(input=Scratchpad[Q, Decision], output=Decision)
+    reasoner.__dict__["_client"] = GatewaysAI(GW)
+    assert (await ReAct(reasoner, [add, mul])(Q(text="q"))).response.answer == "20"
+    first, *later = (json.loads(c.request.content)["input"] for c in route.calls)
+    assert len(later) == 2 and all(m[:-1] == first and m[-1]["content"].startswith("<update>") for m in later)
 
 
 # -- grounding: DraftAuditor + VerifiedSynthesizer ----------------------------------------------
