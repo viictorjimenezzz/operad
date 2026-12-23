@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 from collections.abc import Sequence
 from importlib import import_module
@@ -127,7 +128,10 @@ class Agent(Leaf[In, Out]):
         resp = await self._generate(self.request(x))
         if (frame := current_frame()) is not None:
             frame.model = resp.model
-        return self.output.model_validate_json(resp.text)
+        text = resp.text.strip()
+        with contextlib.suppress(ValueError):  # the first complete JSON value: trailing text is ignored
+            text = text[: json.JSONDecoder().raw_decode(text)[1]]
+        return self.output.model_validate_json(text)
 
     async def _generate(self, req: LLMRequest) -> LLMResponse:
         """Single provider hook. With `tools`: <= `max_tool_rounds` concurrent tool rounds, then one tool-free call;

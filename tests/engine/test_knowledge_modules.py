@@ -294,3 +294,11 @@ async def test_search_dual_search_rrf_fuses_modes_and_per_source_caps_sources(kn
     bodies = [json.loads(c.request.content) for c in search.calls]
     assert sorted((b.get("per_source") or 0, b["mode"]) for b in bodies) == [(0, "hybrid"), (0, "lexical"), (1, "hybrid"), (1, "lexical")]
     assert KnowledgeSearch(DB).to_spec().nodes[0].attrs == {"database": DB}  # defaults: spec (digest) unchanged
+
+
+async def test_per_source_over_fetches_so_top_k_hits_survive_the_cap(kn):
+    ranked = lambda r: [element("ABCDEFGH"[i // 3], i, i) for i in range(json.loads(r.content)["limit"])]  # 3 hits per source
+    search = kn.post("/knowledge/search").mock(side_effect=lambda r: respx.MockResponse(200, json={**RELEASE, "objects": ranked(r)}))
+    async with run_context():
+        out = (await KnowledgeSearch(DB, top_k=4, per_source=1).invoke(KnowledgeQuery(query="q"))).response
+    assert len(out.items) == 4 and json.loads(search.calls[0].request.content)["limit"] == 12

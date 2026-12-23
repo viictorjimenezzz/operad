@@ -93,9 +93,10 @@ class RunResult(BaseModel):
 
 class WorkflowStore(Protocol):
     """What the router needs from a backing store (`operad_dashboard.store.Store` implements it). `workflows()` rows
-    are `WorkflowInfo` fields. `run(id)` holds `input` and `summary`: `status`, `digest`, `tenant`,
-    `budget_cap_microusd`, `cassette`, `checkpoint` (while paused) and, once finished or paused, `last_seq` (its
-    `run_end` / `run_paused` seq; absent: 1). `new_run(..., run_id=)` resumes that paused run."""
+    are `WorkflowInfo` fields. `run(id)` holds `input` and `summary`: `status`, `digest`, `tenant`, `caller_scope`,
+    `budget_cap_microusd`, `cassette`, `approvals`, `checkpoint` (while paused) and, once finished or paused, `last_seq`
+    (its `run_end` / `run_paused` seq; absent: 1). `new_run(..., run_id=)` resumes that paused run (its cap less its
+    live spend so far); an override its gate rejects (`ApprovalGate.check_override`) is a ValueError, before any run."""
 
     def ready(self) -> bool: ...
     def workflows(self) -> list[dict[str, Any]]: ...
@@ -292,6 +293,8 @@ def workflows_router(store: WorkflowStore) -> Any:
                         "Location": f"/workflows/v1/runs/{run_id}", "Preference-Applied": "respond-async", "X-Operad-Run-Id": run_id})  # fmt: skip
                 summary, out, exc = await asyncio.shield(store.spawn(execute))
                 headers = {"X-Uth-Cost-Microusd": _live_cost(summary), "X-Operad-Run-Id": run_id}
+                if isinstance(exc, ApiError):
+                    return _error(*exc.args, headers=headers)
                 if exc is not None:
                     return _error(run_status(exc), summary["error"], {"run_id": run_id}, headers)
                 return JSONResponse(_result(summary, out and out.model_dump(mode="json")), headers=headers)
@@ -314,20 +317,34 @@ def workflows_router(store: WorkflowStore) -> Any:
                  responses={202: {"model": Accepted}, **errs(402, 502)})  # fmt: skip
     async def resume(run_id: str, body: ResumeBody, h: dict[str, Any] = run_h) -> Any:
         """Decide a paused run's checkpoint; answered as invoke. The run continues as the same `run_id`: the same input
-        re-runs under its cassette (`record_missing`), so the prefix replays at $0 (`replayed_cost_microusd`) with
-        the same [C#] / [T#], and only the nodes after the gate run live. A rejection ends it `rejected` (nothing
-        downstream runs). 404: unknown run or another tenant's (`X-Uthereal-Tenant`); 409: not paused."""
+        re-runs under its cassette (`record_missing`) with every decision so far, so the prefix replays at $0
+        (`replayed_cost_microusd`) with the same [C#] / [T#] and only the nodes after the gate run live (the budget cap
+        less its live spend so far). A rejection ends it `rejected`. 404: unknown run, or another tenant's / caller
+        scope's (`X-Uthereal-Tenant`, `X-Uthereal-Caller-Scope`; absent matches absent); 409: not paused; 422: an
+        `override` the gate rejects (still paused). 409 `checkpoint_drift` (`details.old` / `new`): it re-paused at a
+        decided gate whose payload changed (a recorded failed / cancelled pre-gate effect re-ran live): now paused at
+        `new`. Re-open the event stream after resuming."""
 
         def start() -> tuple[str, Coroutine[Any, Any, Any]]:
             doc = found(lambda: store.run(run_id), f"run {run_id}")
             s, cp = doc["summary"], doc["summary"].get("checkpoint")
-            if s.get("tenant") != h["tenant"]:
+            if (s.get("tenant"), s.get("caller_scope")) != (h["tenant"], h["context"]["caller_scope"]):
                 raise ApiError(404, f"unknown run {run_id}")
             if s["status"] != "paused":
                 raise ApiError(409, f"run is {s['status']}, not paused", {"run_id": run_id})
             decision = body.model_dump(exclude_none=True) | {"checkpoint_id": cp["checkpoint_id"]}
-            return invalid(store.new_run, s["digest"], doc["input"], s["budget_cap_microusd"], s["cassette"], s["tenant"],
-                           run_id=run_id, approvals={cp["node_path"]: decision}, **h["context"])  # fmt: skip
+            approvals = {**s.get("approvals", {}), cp["node_path"]: decision}
+            _, execute = invalid(store.new_run, s["digest"], doc["input"], s["budget_cap_microusd"], s["cassette"],
+                                 s["tenant"], run_id=run_id, approvals=approvals, **h["context"])  # fmt: skip
+
+            async def checked() -> Any:  # never a silent re-pause
+                summary, out, exc = await execute
+                if exc is None and (new := summary.get("checkpoint")) and (old := approvals.get(new["node_path"])):
+                    exc = ApiError(409, f"checkpoint drift at {new['node_path']}: its payload changed", {"run_id": run_id,
+                                   "reason": "checkpoint_drift", "old": old["checkpoint_id"], "new": new["checkpoint_id"]})  # fmt: skip
+                return summary, out, exc
+
+            return run_id, checked()
 
         return await answer(h, "resume", [run_id, body], start)
 
@@ -338,16 +355,16 @@ def workflows_router(store: WorkflowStore) -> Any:
 
     @router.get("/workflows/v1/runs/{run_id}/events/stream", operation_id="workflows_runs_events_stream",
                 response_class=StreamingResponse, responses={200: {"content": {"text/event-stream": {}}},
-                                                             204: {"description": "finished run: nothing after the cursor"}, **errs()})  # fmt: skip
+                                                             204: {"description": "finished or paused run: nothing after the cursor"}, **errs()})  # fmt: skip
     def stream_events(run_id: str, after: int = Query(0, ge=0),
                       last_event_id: int | None = Header(None, ge=0, alias="Last-Event-ID")) -> Any:  # fmt: skip
         """Resumable SSE `id: <seq>` / `event: node_start|node_end|run_end|run_paused|run_resumed` / `data: <json>`:
         only events after max(`?after`, `Last-Event-ID`); `: keepalive` while quiet; ends after `run_end` or
-        `run_paused`. A finished run with nothing after the cursor: 204 (ends an `EventSource`'s reconnects); a paused
-        one is not finished: a reconnect past `run_paused` waits for its resume (`run_resumed`, its events, `run_end`)."""
+        `run_paused`. A finished or paused run with nothing after the cursor: 204 (ends an `EventSource`'s
+        reconnects); after a resume, re-open it from the cursor: `run_resumed`, its events, `run_end`."""
         summary = found(lambda: store.run(run_id), f"run {run_id}")["summary"]
         start = max(after, last_event_id or 0)
-        if summary["status"] not in ("running", "paused") and start >= summary.get("last_seq", 1):
+        if summary["status"] != "running" and start >= summary.get("last_seq", 1):
             return Response(status_code=204)
 
         async def body() -> AsyncIterator[str]:

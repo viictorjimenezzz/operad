@@ -189,7 +189,7 @@ class KnowledgeClient:
         **filters: Any,
     ) -> KnowledgeHits:
         """Hybrid/dense: deadline + lexical hedge (`_search_call`); a lexical answer carries `fallback_mode="lexical"`
-        and is cached only under the lexical request (which later identical hybrid/dense searches read first)."""
+        and is cached only as this request's fallback (which later identical hybrid/dense searches read first)."""
         body = {"query": query, "mode": mode, "limit": limit, **filters}
         return KnowledgeHits.from_wire(await self._db_post("/knowledge/search", database, publication_id, body))
 
@@ -267,19 +267,16 @@ class KnowledgeClient:
         body = {"database_id": database, **({"publication_id": publication_id} if publication_id else {}), **body}
         return await self._query("POST", path, database, publication_id, json=body)
 
-    async def _search_call(self, body: dict[str, Any]) -> dict[str, Any]:
-        """Hybrid/dense attempt raced by a lexical hedge (first success wins; a 4xx from it is raised, never masked);
-        without a hedge, a timeout/503/504 retries once lexically. The loser is cancelled and awaited."""
+    async def _search_call(self, body: dict[str, Any], lexical: Callable[[str | None], Awaitable[dict]]) -> dict[str, Any]:
+        """Hybrid/dense attempt raced by a lexical hedge `lexical(lane)` (first success wins; a 4xx from it is raised,
+        never masked); without a hedge, a timeout/503/504 retries once lexically. The loser is cancelled and awaited."""
         path = "/knowledge/search"
-        if body["mode"] == "lexical":
-            return await self._send("POST", self.base_url, path, json=body)
-        lexical = {**body, "mode": "lexical"}
         primary = asyncio.create_task(self._send("POST", self.base_url, path, json=body, timeout=HYBRID_DEADLINE_S, retry=False))
         hedge: asyncio.Task[dict[str, Any]] | None = None
         try:
             await asyncio.wait({primary}, timeout=HEDGE_AFTER_S or None)
             if not primary.done():
-                hedge = asyncio.create_task(self._send("POST", self.base_url, path, json=lexical, lane="knowledge-hedge"))
+                hedge = asyncio.create_task(lexical("knowledge-hedge"))
                 pending: set[asyncio.Task[dict[str, Any]]] = {primary, hedge}
                 while pending:
                     done, pending = await asyncio.wait(pending, return_when=asyncio.FIRST_COMPLETED)
@@ -301,7 +298,7 @@ class KnowledgeClient:
             for t in legs:
                 t.cancel()
             await asyncio.gather(*legs, return_exceptions=True)
-        return _fallback(await self._send("POST", self.base_url, path, json=lexical))
+        return _fallback(await lexical(None))
 
     async def _query(
         self, method: str, path: str, database: str, publication_id: str | None = None, *, json: dict | None = None,
@@ -324,24 +321,26 @@ class KnowledgeClient:
                                  "request": {**req, **scope}, "tenant": tenant})
             return share, Path(root) / digest[:2] / f"{digest}.json"
 
-        async def fetch() -> dict[str, Any]:
-            if path == "/knowledge/search":
-                return await self._search_call(json or {})
-            return await self._send(method, self.base_url, path, json=json, params=params)
-
-        lexical = None
+        lexical = fallback = None  # a hybrid/dense search: its lexical leg's slot; its own lexical answers' slot
         if path == "/knowledge/search" and json and json["mode"] != "lexical":
-            lexical = slot({**request, "json": {**json, "mode": "lexical"}})
-        call = lambda: self._shared(slot(request), publication_id, fetch, lexical)  # noqa: E731
+            body = {**json, "mode": "lexical"}
+            lexical, fallback = slot({**request, "json": body}), slot({**request, "fallback": "lexical"})
+
+        async def fetch() -> dict[str, Any]:
+            if lexical is None:
+                return await self._send(method, self.base_url, path, json=json, params=params)
+            send = lambda lane: self._send("POST", self.base_url, path, json=body, lane=lane)  # noqa: E731  # shared (`dual_search`)
+            return await self._search_call(json, lambda lane: self._shared(lexical, publication_id, lambda: send(lane)))  # type: ignore[arg-type]
+        call = lambda: self._shared(slot(request), publication_id, fetch, fallback)  # noqa: E731
         return await effect("knowledge_query", request, call, key=key)
 
     async def _shared(
-        self, slot: Slot, pinned: str | None, fetch: Callable[[], Awaitable[dict]], lexical: Slot | None = None
+        self, slot: Slot, pinned: str | None, fetch: Callable[[], Awaitable[dict]], fallback: Slot | None = None
     ) -> dict[str, Any]:
         """One wire call per identical in-flight request (a shielded task: a cancelled caller never cancels the others;
         the last one leaving cancels and awaits it); pinned answers kept in the LRU (+ disk), a `fallback_mode` one
-        under its `lexical` (key, disk path) instead. Answers travel as JSON text: each caller parses a private copy."""
-        if lexical and (hit := self._cached(*lexical)) is not None:
+        under this request's `fallback` (key, disk path). Answers travel as JSON text: each caller parses a private copy."""
+        if fallback and (hit := self._cached(*fallback)) is not None:
             return _fallback(hit)
         if (hit := self._cached(*slot)) is not None:
             return hit
@@ -352,8 +351,8 @@ class KnowledgeClient:
             async def fetch_text() -> str:
                 data = await fetch()
                 text = json.dumps(data)
-                if pinned and lexical and "fallback_mode" in data:  # the lexical answer it is, never this request's
-                    self._keep(*lexical, json.dumps({k: v for k, v in data.items() if k != "fallback_mode"}))
+                if pinned and fallback and "fallback_mode" in data:  # never under this request's own slot
+                    self._keep(*fallback, json.dumps({k: v for k, v in data.items() if k != "fallback_mode"}))
                 elif pinned and "fallback_mode" not in data:  # degraded answers are never cached under their own key
                     self._keep(*slot, text)
                 return text
@@ -577,7 +576,7 @@ class _KnowledgeNode(ServiceNode):
 class _SearchNode(_KnowledgeNode):
     """Static filters: `source` (one `(id_database, id_datasource)` document, as `source_of`) and `kinds` (object
     models). One search per kind (x `mode` and `lexical` if `dual_search`), `rrf_fuse`d, cut to `top_k`. `per_source`:
-    sent to the bridge (its `groups` hits extend `objects`) and kept per source document (`source_of`) when fused."""
+    sent to the bridge (3x `top_k` requested; its `groups` hits extend `objects`), kept per source when fused."""
 
     top_k = hyper(8, (4, 8, 16, 32))
     mode = hyper("hybrid", ("hybrid", "lexical", "dense"))
@@ -595,8 +594,9 @@ class _SearchNode(_KnowledgeNode):
 
     async def _search(self, sc: ArtifactSidecar, ticket: BindTicket, query: str) -> list[VerifiedCitationBinding]:
         pin, client = await self._pin(sc), knowledge_client()
-        kw: dict[str, Any] = {"limit": self.top_k, "publication_id": pin.publication_id,
-                              **({"per_source": n} if (n := self.per_source) else {})}  # fmt: skip
+        n = self.per_source  # capped per source: over-fetch (3x, the bridge's max 100), so top_k hits survive the cap
+        kw: dict[str, Any] = {"limit": min(3 * self.top_k, 100) if n else self.top_k, "publication_id": pin.publication_id,
+                              **({"per_source": n} if n else {})}  # fmt: skip
         if self.source:
             kw["source"] = source_filter(self.source)
         modes = dict.fromkeys((self.mode, "lexical") if self.dual_search else (self.mode,))

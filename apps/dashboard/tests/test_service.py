@@ -20,6 +20,7 @@ from operad.ir.views import execution_envelope
 from operad.platform import gateways, knowledge
 from operad.platform.knowledge import EvidenceSet, KnowledgeSearch
 from operad.runtime.context import current_context
+from operad.runtime.effects import effect
 
 allow_imports(__name__)
 V1 = "/workflows/v1"
@@ -227,6 +228,7 @@ async def test_pause_resume_replays_prefix_at_zero_rejects_and_is_idempotent(app
         stream = f"{V1}/runs/{run_id}/events/stream"
         before = frames((await c.get(stream)).text)  # ends at run_paused; a paused run never 204s
         assert before[-1][1] == "run_paused"
+        assert (await c.get(stream, headers={"Last-Event-ID": str(before[-1][0])})).status_code == 204  # resume, then re-open
 
         resume = f"{V1}/runs/{run_id}/resume"
         assert (await c.post(resume, json={"approved": True})).status_code == 404  # another tenant's run
@@ -248,6 +250,61 @@ async def test_pause_resume_replays_prefix_at_zero_rejects_and_is_idempotent(app
         again = (await go()).json()
         r = await c.post(f"{V1}/runs/{again['run_id']}/resume", json={"approved": False, "comment": "no"}, headers=t)
         assert (r.json()["status"], r.json()["error"], len(WRITES)) == ("rejected", "ApprovalRejected: gate rejected: no", 1)
+
+
+DRIFT = [0]
+
+
+async def _seven() -> dict:
+    return {"cost_microusd": 7}
+
+
+async def _pay(n: Note) -> Note:  # a priced effect (recorded: a resume replays it at $0), then a non-effect stamp
+    await effect("llm", {"text": n.text}, _seven)
+    return Note(text=f"{n.text}{DRIFT[0]}")
+
+
+def _spend(n: Note) -> Note:
+    current_context().budget.check()
+    WRITES.append(n.text)
+    return n
+
+
+class TwoGates(Workflow[Note, Note]):
+    def __init__(self) -> None:
+        super().__init__()
+        self.pay, self.spend = Fn(_pay, input=Note, output=Note), Fn(_spend, input=Note, output=Note)
+        self.a, self.b = ApprovalGate(Note, prompt="A?"), ApprovalGate(Note, prompt="B?")
+
+    def forward(self, x):
+        return self.spend(self.b(self.a(self.pay(x))))
+
+
+async def test_resume_keeps_decisions_scope_and_budget_validates_overrides_and_reports_drift(app):
+    c, DRIFT[0], WRITES[:], who = app.state.client, 0, [], {"X-Uthereal-Caller-Scope": "s1"}
+    digest = await imported(c, TwoGates())
+    go = lambda cap=None: c.post(f"{V1}/{digest}/invoke", json={"input": {"text": "x"}, "max_cost_microusd": cap}, headers=who)
+    resume = lambda body, h=who: c.post(f"{V1}/runs/{run_id}/resume", json=body, headers=h)
+    run_id = (await go()).json()["run_id"]
+    assert (await resume({"approved": True}, {})).status_code == 404  # another caller scope's run (absent != "s1")
+    for bad in ({"text": None}, {"txt": "typo"}):  # rejected before any run: it stays paused
+        r = await resume({"approved": True, "override": bad})
+        assert (r.status_code, r.json()["code"]) == (422, "invalid_request")
+    old = (await c.get(f"{V1}/runs/{run_id}")).json()["checkpoint"]["checkpoint_id"]
+    DRIFT[0] = 1  # the gate's payload changes on resume: never a silent re-pause
+    r = await resume({"approved": True})
+    new = (await c.get(f"{V1}/runs/{run_id}")).json()["checkpoint"]  # paused at the new checkpoint
+    assert (r.status_code, r.json()["details"]) == (409, {"run_id": run_id, "reason": "checkpoint_drift", "old": old, "new": new["checkpoint_id"]})
+    assert ((await resume({"approved": True})).json()["checkpoint"]["node_path"], WRITES) == ("b", [])
+    done = (await resume({"approved": True, "override": {"text": "edited"}})).json()  # gate a's decision is kept
+    assert (done["status"], done["output"], WRITES) == ("ok", {"text": "edited"}, ["edited"])
+    assert (await c.post(f"/api/runs/{run_id}/repair", json={})).status_code == 400  # gated: never repaired / fit
+    assert (await c.post(f"/api/workflows/{digest}/fit", json={})).status_code == 400
+
+    run_id = (await go(7)).json()["run_id"]  # its prefix spends the whole cap live
+    assert (await resume({"approved": True})).json()["checkpoint"]["node_path"] == "b"
+    r = await resume({"approved": True})  # the cap left is 0, not 7 again
+    assert (r.status_code, r.json()["code"], WRITES) == (402, "budget_exceeded", ["edited"])
 
 
 def test_openapi_is_deterministic(tmp_path):

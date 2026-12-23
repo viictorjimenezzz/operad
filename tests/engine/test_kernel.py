@@ -13,17 +13,19 @@ from pathlib import Path
 from typing import Literal
 
 import pytest
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
 import operad
 from operad.core import Configuration, Fn, Guard, Loop, Map, Parallel, Router, Select, Sequential, Workflow
 from operad.core.build import compatible, field_type
+from operad.core.llm import LLMResponse
 from operad.core.module import Module
 from operad.core.operators import MapIn
 from operad.core.render import static_prefix
 from operad.ir.spec import WorkflowBundle, from_spec, load, type_spec
 from operad.runtime import WorkflowTrace, run_context
 from operad.runtime.context import current_context
+from operad.runtime.effects import effect
 from operad.runtime.fanout import Trimmed, bounded, gather, grace
 from operad.utils.cassette import CassetteSession
 from operad.utils.errors import BuildError, CassetteMiss
@@ -496,6 +498,41 @@ async def test_grace_trims_stragglers_after_a_sibling_hit(s, calls, got):
             await bounded(_call("miss", 0))
     assert time.perf_counter() - start < 0.5
     assert asyncio.all_tasks() == {asyncio.current_task()}  # stragglers cancelled and awaited
+
+
+async def test_agent_output_is_the_first_json_object_trailing_text_ignored(monkeypatch):
+    texts = ['{"text": "a", "score": 1}\nand more text {', '{"text": 1}', "not json"]
+
+    async def generate(self, req):
+        return LLMResponse(text=texts.pop(0), model="f")
+
+    monkeypatch.setattr(operad.Agent, "_generate", generate)
+    leaf = operad.Agent(input=Q, output=A, config=Configuration(model="gpt-5.4-nano", reasoning_effort="none"))
+    assert (await leaf(Q(text="x"))).response == A(text="a", score=1)
+    for _ in range(2):  # a schema failure (or no JSON at all) still fails
+        with pytest.raises(ValidationError):
+            await leaf(Q(text="x"))
+
+
+async def test_tombstones_trim_only_inside_a_grace_scope(tmp_path):
+    async def leg(text: str, delay: float) -> dict:
+        async def call() -> dict:
+            await asyncio.sleep(delay)
+            return {"text": text}
+
+        return await effect("tool", {"text": text}, call)
+
+    async def run(mode: str, s: float | None) -> list:
+        async with run_context(cassette=CassetteSession(tmp_path / "t.jsonl", mode)):  # type: ignore[arg-type]
+            with grace(s):
+                return await gather(bounded(leg(*c)) for c in (("hit", 0), ("slow", 0.2)))
+
+    assert await run("record", 0.01) == [{"text": "hit"}, None]  # the trimmed call left a tombstone
+    assert await run("replay", 0.01) == [{"text": "hit"}, None]  # a graced replay / resume trims it again
+    with pytest.raises(CassetteMiss) as miss:  # outside a grace scope a tombstone is a miss ...
+        await run("replay", None)
+    assert type(miss.value) is CassetteMiss
+    assert await run("record_missing", None) == [{"text": "hit"}, {"text": "slow"}]  # ... run live
 
 
 @pytest.mark.parametrize(("bound", "max_iter", "score", "iters"), [(3, 10, 3, 3), (100, 4, 4, 4)])

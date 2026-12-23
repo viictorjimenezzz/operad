@@ -79,15 +79,23 @@ export function RunsPage() {
   );
 }
 
-/** A paused run: its checkpoint prompt + Approve / Reject (resumes it in place, then refreshes the list). */
+/** A paused run: its checkpoint prompt, payload + citations (collapsed) and Approve / Reject (resumes it in place,
+ * then refreshes the list). */
 function Paused({ r }: { r: RunSummary }) {
   const qc = useQueryClient();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
+  const [open, setOpen] = useState(false);
+  const cp = useQuery({
+    queryKey: ["checkpoint", r.run_id],
+    queryFn: () => api.checkpoint(r.run_id),
+    enabled: open,
+  });
   const decide = async (approved: boolean) => {
     setBusy(true);
+    setError(null);
     try {
-      await api.resume(r.run_id, { approved });
+      await api.resume(r, approved);
     } catch (e) {
       setError(e);
     } finally {
@@ -106,6 +114,19 @@ function Paused({ r }: { r: RunSummary }) {
       <span className="text-xs text-muted" data-testid="checkpoint-prompt">
         {r.checkpoint?.prompt}
       </span>
+      <details
+        className="w-full"
+        data-testid="checkpoint-payload"
+        onToggle={(e) => setOpen(e.currentTarget.open)}
+      >
+        <summary className="cursor-pointer text-[11px] text-muted">Payload · citations</summary>
+        <JsonView value={r.checkpoint?.payload} className="max-h-48" />
+        {(cp.data?.checkpoint?.citations ?? []).map((c) => (
+          <div key={c.alias} className="text-[11px] text-muted">
+            <b className="font-mono">[{c.alias}]</b> {c.title}
+          </div>
+        ))}
+      </details>
       <Button variant="primary" disabled={busy} data-testid="approve" onClick={() => decide(true)}>
         Approve
       </Button>

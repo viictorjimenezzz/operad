@@ -20,6 +20,7 @@ from pydantic import BaseModel, Field
 
 from operad import WorkflowOutput, WorkflowSpec, from_spec
 from operad.ir.spec import WorkflowBundle
+from operad.ir.views import execution_envelope
 from operad.utils.errors import BuildError
 from operad.ir import intent, to_io_graph, to_mermaid
 from operad.platform import gateways, knowledge
@@ -287,6 +288,13 @@ def create_app(data_dir: str | Path | None = None) -> FastAPI:
             raise HTTPException(400, f"runs span tenants {sorted(map(str, tenants))}: one job runs as one tenant")
         return next(iter(tenants), None)
 
+    def ungated(digest: str) -> tuple[str, WorkflowSpec]:
+        """(name, spec) of a workflow a repair / fit job may re-execute: a gated one (its runs pause) is a 400."""
+        name, spec = _get(lambda: store.find(digest), "workflow")
+        if execution_envelope(spec).has_checkpoints:
+            raise HTTPException(400, "gated workflows cannot be fit/repaired: an ApprovalGate pauses their runs")
+        return name, spec
+
     def publisher(name: str, alias: str) -> optimize.Publish:
         return lambda wf: store.publish(name, wf.to_spec(), alias=alias)
 
@@ -306,7 +314,7 @@ def create_app(data_dir: str | Path | None = None) -> FastAPI:
     async def repair(run_id: str, body: RepairBody | None = None) -> dict[str, str]:
         body = body or RepairBody()
         doc, out = output_of(run_id)
-        name, spec = _get(lambda: store.find(doc["spec_digest"]), "workflow")
+        name, spec = ungated(doc["spec_digest"])
         runs = {r: output_of(r) for r in body.canary_run_ids}
         s, canary = optimize.sample(run_id, doc, out, body.expected), optimize.samples(body.canary_run_ids, runs.__getitem__, {})
         tenant = tenant_of([doc, *(d for d, _ in runs.values())])
@@ -315,7 +323,7 @@ def create_app(data_dir: str | Path | None = None) -> FastAPI:
 
     @app.post("/api/workflows/{digest}/fit", status_code=202)
     async def fit(digest: str, body: FitBody) -> dict[str, str]:
-        name, spec = _get(lambda: store.find(digest), "workflow")
+        name, spec = ungated(digest)
         if not body.train_run_ids or not body.val_run_ids:
             raise HTTPException(400, "fit needs train_run_ids and val_run_ids: stored runs whose inputs become Samples")
         if both := sorted(set(body.train_run_ids) & set(body.val_run_ids)):

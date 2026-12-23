@@ -40,6 +40,15 @@ def _echo(a: Answer) -> Answer:
     return a
 
 
+class Twice(Workflow[Answer, Answer]):  # one gate, two calls: one node_path
+    def __init__(self) -> None:
+        super().__init__()
+        self.gate = ApprovalGate(Answer)
+
+    def forward(self, x):
+        return self.gate(self.gate(x))
+
+
 class Flow(Workflow[Q, Answer]):
     def __init__(self) -> None:
         super().__init__()
@@ -79,17 +88,25 @@ async def test_override_parallel_stream_build_envelope_and_spec():
     gate = ApprovalGate(Answer)
     async with run_context(approvals={"": {"approved": True, "override": {"text": "edited"}}}):
         assert (await gate.invoke(Answer(text="draft"))).response.text == "edited"
-    async with run_context(approvals={"": {"approved": True, "override": {"text": 3}}}):
-        with pytest.raises(ValueError):
-            await gate.invoke(Answer(text="draft"))
+    for bad in ({"text": 3}, {"txt": "typo"}):  # an unknown field is never silently dropped
+        async with run_context(approvals={"": {"approved": True, "override": bad}}):
+            with pytest.raises(ValueError):
+                await gate.invoke(Answer(text="draft"))
+            async with run_context():  # approvals belong to the run that set them
+                with pytest.raises(WorkflowPaused):
+                    await gate.invoke(Answer(text="draft"))
     par = Parallel(a=ApprovalGate(Answer), b=Fn(_echo, input=Answer, output=Answer))
     with pytest.raises(WorkflowPaused) as paused:  # never an ExceptionGroup
         await par.invoke(Answer(text="x"))
     assert paused.value.node_path == "a"
     events = [ev async for ev in par.stream(Answer(text="x"))]
     assert events[-1]["type"] == "run_paused" and events[-1]["checkpoint"]["node_path"] == "a"
-    with pytest.raises(BuildError, match="Map / Loop"):
-        Map(gate).build()
+    async with run_context():  # nested in a run: the pause propagates after `run_paused`
+        with pytest.raises(WorkflowPaused):
+            [ev async for ev in par.stream(Answer(text="x"))]
+    for twice in (Map(gate), Twice()):
+        with pytest.raises(BuildError, match="Map / Loop body or a twice-called graph child"):
+            twice.build()
     assert Flow().envelope().has_checkpoints and not par.b.envelope().has_checkpoints
     loaded = from_spec(ApprovalGate(Draft, prompt="Ship?").to_spec())
     assert (loaded.input, loaded.output, loaded.prompt) == (Draft, Draft, "Ship?")

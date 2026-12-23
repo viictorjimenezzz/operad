@@ -253,6 +253,10 @@ class Workflow(Module[In, Out]):
         self._set_graph((*tracer.steps, Step(OUTPUT_STEP, OUTPUT_STEP, binding, tuple(step_deps(binding)))))
 
     def _set_graph(self, graph: tuple[Step, ...]) -> None:
+        from operad.core.operators import _no_gate  # lazy: operators imports this module
+        for s in graph:
+            if "#" in s.id:  # a child called again runs at the same node_path
+                _no_gate(self._children[s.child], s.id)
         self._graph = graph
         self.__dict__["_chains"] = _task_chains(list(graph[:-1]))
 

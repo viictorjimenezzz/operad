@@ -6,6 +6,7 @@ import asyncio
 import contextlib
 import json
 import os
+import shutil
 import time
 import uuid
 from collections import deque
@@ -20,7 +21,7 @@ from operad.ir.views import execution_envelope
 from operad.platform.registry import _check
 from operad.platform.service import jsonable
 from operad.runtime.context import BudgetMeter
-from operad.utils.errors import ApprovalRejected, BuildError, error_text
+from operad.utils.errors import ApprovalRejected, BuildError, WorkflowPaused, error_text
 from operad.utils.files import atomic_write
 
 FINISHED_MAX = 256  # finished runs' SSE logs and finished jobs kept in memory
@@ -205,25 +206,36 @@ class Store:
         run_id: str | None = None, **context: Any,
     ) -> tuple[str, Coroutine[Any, Any, tuple[dict[str, Any], WorkflowOutput | None, Exception | None]]]:
         """(run_id, execute): awaiting (or `spawn`ing) `execute` runs and persists the run -> (summary, output, error).
-        An `x` the workflow input rejects is a ValidationError here, before any run exists. `context`: further
-        `run_context` kwargs (caller_scope, caller, traceparent, tracestate, approvals). A workflow with an
-        `ApprovalGate` and no `cassette` records to `runs/<run_id>.jsonl` (`record_missing`), so a pause can resume
-        at $0. `run_id`: resume that paused run (same id and cassette; its SSE log continues after `run_paused`).
-        The run ends `paused` (`checkpoint` set, its log kept open), `rejected` (not an error), `ok`, `error` or
-        `cancelled`."""
+        An `x` the workflow input rejects, or an `approvals` override its gate rejects, is a ValidationError here,
+        before any run exists. `context`: further `run_context` kwargs (caller_scope, caller, traceparent, tracestate,
+        approvals; the summary keeps caller_scope, caller and approvals). A workflow with an `ApprovalGate` always records to
+        `runs/<run_id>.jsonl` (`record_missing`), so a pause can resume at $0: a user `cassette` only seeds it (never
+        written; its misses run live). `run_id`: resume that paused run (same id and cassette, the cap less its
+        earlier live spend; its SSE log continues after `run_paused`). The run ends `paused` (`checkpoint` set),
+        `rejected` (not an error), `ok`, `error` or `cancelled`."""
         name, spec = self.find(digest)
         module = from_spec(spec)
         model = module.input.model_validate(x)
+        gates = {p: m for p, m in module.named_modules() if isinstance(m, ApprovalGate)}
+        for path, d in context.get("approvals", {}).items():
+            gates[path].check_override(d.get("override") or {})
         paused = self.run(run_id)["summary"] if run_id else None
         run_id = run_id or uuid.uuid4().hex
-        if cassette is None and any(isinstance(m, ApprovalGate) for _, m in module.named_modules()):
-            cassette = {"path": str(self.runs_dir / f"{run_id}.jsonl"), "mode": "record_missing"}
-        summary = self.live[run_id] = self._summary(run_id, digest, name, cap, tenant) | {"cassette": cassette, "checkpoint": None}
+        if gates:
+            private = self.runs_dir / f"{run_id}.jsonl"
+            if cassette and not private.exists() and Path(cassette["path"]).is_file():
+                shutil.copyfile(cassette["path"], private)
+            cassette = {"path": str(private), "mode": "record_missing"}
+        keep = {k: context.get(k) for k in ("caller_scope", "caller")} | {"approvals": context.get("approvals") or {}}
+        summary = self.live[run_id] = self._summary(run_id, digest, name, cap, tenant) | {"cassette": cassette, "checkpoint": None, **keep}
+        spent = paused.get("spent_microusd", 0) if paused else 0  # live spend of the run's earlier segments
         if run_id not in self._events:  # a paused log evicted (or lost to a restart): seeded with its `run_paused`
             self._events[run_id], self._signal[run_id] = [{"seq": paused["last_seq"], **_end(paused)}] if paused else [], asyncio.Event()
+        elif run_id in self._done_runs:  # live again: never evicted mid-run
+            self._done_runs.remove(run_id)
 
         async def execute() -> tuple[dict[str, Any], WorkflowOutput | None, Exception | None]:
-            out, error, budget = None, None, BudgetMeter(cap)
+            out, error, budget = None, None, BudgetMeter(None if cap is None else max(cap - spent, 0))
             try:
                 if paused:
                     self.emit(run_id, "run_resumed", node_path=paused["checkpoint"]["node_path"], node_kind=None, status="running")
@@ -243,15 +255,15 @@ class Store:
                     raise
                 error = None if summary["status"] == "rejected" else e
             finally:
+                summary["spent_microusd"] = spent + budget.spent_microusd
                 summary["last_seq"] = self._events[run_id][-1]["seq"] + 1 if self._events[run_id] else 1  # its terminal event
                 try:
                     self.save(summary, out, x)
                 finally:
                     self.live.pop(run_id, None)
-                    end, waits = _end(summary), summary["status"] == "paused"
-                    self._push(run_id, end["event"], end["data"], end=not waits)
-                    if not waits:
-                        _retire(self._done_runs, run_id, self._events)
+                    end = _end(summary)
+                    self._push(run_id, end["event"], end["data"], end=summary["status"] != "paused")
+                    _retire(self._done_runs, run_id, self._events, self._signal)  # a resume re-seeds a paused log
             return summary, out, error
 
         return run_id, execute()
@@ -311,6 +323,8 @@ class Store:
             try:
                 job["result"] = jsonable(await work(emit))
                 job["status"] = "ok"
+            except WorkflowPaused as e:  # a gated workflow (the routes reject them up front)
+                job["status"], job["error"] = "error", f"workflow paused at {e.node_path}: gated workflows cannot be fit/repaired"
             except Exception as e:  # noqa: BLE001 - the job fails, the server does not
                 job["status"], job["error"] = "error", error_text(e)
             finally:

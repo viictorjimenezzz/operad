@@ -10,7 +10,7 @@ import os
 from collections.abc import Callable, Iterable
 from typing import Any, Generic, Literal, Self, TypeVar, get_args, get_origin
 
-from pydantic import BaseModel, create_model
+from pydantic import BaseModel, ConfigDict, create_model
 
 from operad.core.agent import Agent
 from operad.core.build import TraceGraph, _require, check_fieldmap, coerce, compatible, field_type, trace_predicate
@@ -135,9 +135,10 @@ class Fn(Module):
 
 
 class ApprovalGate(Module):
-    """Human checkpoint, `In -> In`: its decision is `run_context(approvals={node_path: decision})`. None (or one
-    whose `checkpoint_id` differs: the payload changed) raises `WorkflowPaused`; `{"approved": True, "override"?:
-    {field: value}}` passes `x` on (with `override` fields, validated as `In`); any other is `ApprovalRejected`.
+    """Human checkpoint, `In -> In`, run at most once per run: its decision is `run_context(approvals={node_path:
+    decision})` (never inherited by a nested run). None (or one whose `checkpoint_id` differs: the payload changed;
+    absent: any payload, the service always pins it) raises `WorkflowPaused`; `{"approved": True, "override"?:
+    {field: value}}` passes `x` on (`override`: `In` fields only); any other is `ApprovalRejected`.
 
     Resume: invoke the same workflow on the same input under the paused run's cassette (`record_missing`) with the
     decision: the prefix replays at $0 and rebinds the same [C#] / [T#]; only the nodes after the gate run live."""
@@ -149,6 +150,11 @@ class ApprovalGate(Module):
         self.input = self.output = input
         self.prompt = prompt
 
+    def check_override(self, override: dict[str, Any]) -> None:
+        """ValidationError unless each `override` field is an `input` field and its value valid for it."""
+        fields = {k: (f.annotation, f) for k, f in self.input.model_fields.items() if k in override}
+        create_model(f"{self.input.__name__}Override", __config__=ConfigDict(extra="forbid"), **fields).model_validate(override)
+
     async def _forward(self, x: BaseModel, path: str) -> BaseModel:
         payload = trace_dump(x)
         cid = sha256_hex({"node_path": path, "payload": payload})
@@ -157,13 +163,16 @@ class ApprovalGate(Module):
             raise WorkflowPaused(cid, path, payload, self.prompt)
         if d.get("approved") is not True:
             raise ApprovalRejected(path, d.get("comment"))
-        return self.input.model_validate({**x.model_dump(), **d["override"]}) if d.get("override") else x
+        if o := d.get("override"):
+            self.check_override(o)
+            x = self.input.model_validate({**x.model_dump(), **o})
+        return x
 
 
-def _no_gate(body: Module) -> None:
-    """Approvals are keyed by node_path, which every item / iteration of a body shares."""
+def _no_gate(body: Module, path: str = "body") -> None:
+    """Approvals are keyed by node_path, which every item / iteration of a body (call of a graph child) shares."""
     if any(isinstance(m, ApprovalGate) for _, m in body.named_modules()):
-        raise BuildError("invalid_spec", "an ApprovalGate cannot run inside a Map / Loop body", path="body")
+        raise BuildError("invalid_spec", "an ApprovalGate cannot run inside a Map / Loop body or a twice-called graph child", path=path)
 
 
 class Sequential(Module):

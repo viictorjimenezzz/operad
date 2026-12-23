@@ -299,8 +299,8 @@ async def test_disk_cache_stores_fallback_answers_only_as_lexical(respx_mock, mo
     client = _pinned_client(monkeypatch, tmp_path)
     await client.head("legalbench-rag")
     assert (await client.search("legalbench-rag", "t", publication_id="pub-1")).fallback_mode == "lexical"
-    (cached,) = tmp_path.rglob("*.json")
-    assert route.call_count == 2 and "fallback_mode" not in json.loads(cached.read_text())
+    cached = list(tmp_path.rglob("*.json"))  # as the lexical answer and as this hybrid request's fallback
+    assert route.call_count == 2 and len(cached) == 2 and not any("fallback_mode" in json.loads(f.read_text()) for f in cached)
 
 
 @respx.mock(base_url=URL)
@@ -361,7 +361,7 @@ async def test_hedge_wins_over_slow_hybrid_and_is_never_cached_but_replays(respx
         hits = await client.search("legalbench-rag", "t", publication_id="pub-1")
     assert hits.fallback_mode == "lexical" and route.seen == ["hybrid", "lexical"]
     assert route.cancelled == ["hybrid"] and slots_free() and not client._inflight
-    assert len(list(tmp_path.rglob("*.json"))) == 1  # cached under the lexical request only ...
+    assert len(list(tmp_path.rglob("*.json"))) == 2  # cached as the lexical answer and as this request's fallback ...
     fresh = _pinned_client(monkeypatch, tmp_path)  # ... which a later identical hybrid search (any process) reads
     await fresh.head("legalbench-rag")
     assert await fresh.search("legalbench-rag", "t", publication_id="pub-1") == hits and len(route.seen) == 2
@@ -370,6 +370,23 @@ async def test_hedge_wins_over_slow_hybrid_and_is_never_cached_but_replays(respx
         await client.head("legalbench-rag")
         assert await client.search("legalbench-rag", "t", publication_id="pub-1") == hits
     assert len(route.seen) == 2
+
+
+@respx.mock(base_url=URL)
+async def test_hedge_joins_an_identical_in_flight_lexical_search(respx_mock, monkeypatch, client):  # `dual_search`
+    route = _legs(respx_mock, monkeypatch, hybrid=(5, None), lexical=(0.05, None))
+    hybrid, _ = await asyncio.gather(*(client.search("legalbench-rag", "t", mode=m, publication_id="pub-1") for m in ("hybrid", "lexical")))
+    assert hybrid.fallback_mode == "lexical" and sorted(route.seen) == ["hybrid", "lexical"] and slots_free()
+
+
+@respx.mock(base_url=URL)
+async def test_a_cached_lexical_answer_never_answers_a_hybrid_search(respx_mock, monkeypatch, tmp_path):
+    respx_mock.get("/knowledge/databases/legalbench-rag/head").respond(200, json=HEAD)
+    route, client = _legs(respx_mock, monkeypatch, hybrid=(0, None), lexical=(0, None)), _pinned_client(monkeypatch, tmp_path)
+    await client.head("legalbench-rag")
+    await client.search("legalbench-rag", "t", mode="lexical", publication_id="pub-1")  # a `dual_search` lexical leg
+    assert (await client.search("legalbench-rag", "t", publication_id="pub-1")).fallback_mode is None
+    assert route.seen == ["lexical", "hybrid"]
 
 
 @respx.mock(base_url=URL)

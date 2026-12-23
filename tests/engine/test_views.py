@@ -213,7 +213,8 @@ def test_envelope_platform_nodes_cascades_and_pinned_rules_digest():
     assert (e.max_llm_calls, e.max_knowledge_calls, e.max_service_calls, e.max_hops) == (6, 22, 0, 3)
     assert e.per_item == {"llm": ["loop.body.screen"]}  # knowledge calls stay hard bounds
     assert execution_envelope(SearchScreenRead("kb", expand=True).to_spec()).per_item == {"knowledge": ["search"], "llm": ["screen"]}
-    for node, n in ((KnowledgeSearch("kb", kinds=["a", "b"]), 3), (KnowledgeRead("kb"), 0)):  # + head pin; sidecar only
+    dual = KnowledgeSearch("kb", kinds=["a", "b"], dual_search=True)  # a search per kind x mode
+    for node, n in ((KnowledgeSearch("kb", kinds=["a", "b"]), 3), (dual, 5), (KnowledgeRead("kb"), 0)):  # + head pin; sidecar only
         assert execution_envelope(node.to_spec()).max_knowledge_calls == n
     assert (e.bound_databases, e.models, e.has_cascades, e.node_count) == (["kb"], ["gpt-6-luna", "s1-decision"], False, len(spec.nodes))
     data = spec.model_dump()  # class paths are matched as strings: nothing is imported

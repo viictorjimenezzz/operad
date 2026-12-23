@@ -188,14 +188,14 @@ async def run_context(
     approvals: Mapping[str, Mapping[str, Any]] | None = None, tenant: str | None = None, caller_scope: str | None = None,
     caller: str | None = None, traceparent: str | None = None, tracestate: str | None = None,
 ) -> AsyncIterator[ExecutionContext]:
-    """Open a fresh run (defaults: the active cassette, `SLOTS`, the enclosing run's tenant, caller identity and
-    approvals); enclosing `trace_sink()`s are hidden, so a nested run's frames never feed an outer invoke's trace."""
+    """Open a fresh run (defaults: the active cassette, `SLOTS`, the enclosing run's tenant and caller identity; never
+    its approvals); enclosing `trace_sink()`s are hidden, so a nested run's frames never feed an outer invoke's trace."""
     identity = {"tenant": check_tenant(tenant)} | {k: _check_header(k, v) for k, v in (
         ("caller_scope", caller_scope), ("caller", caller), ("traceparent", traceparent), ("tracestate", tracestate))}
     if (outer := _CONTEXT.get()) is not None:  # a nested run keeps the enclosing request's identity
         identity = {k: getattr(outer, k) if v is None else v for k, v in identity.items()}
     ctx = ExecutionContext(
-        approvals=approvals if approvals is not None else outer.approvals if outer is not None else {}, **identity,
+        approvals=approvals or {}, **identity,
         run_id=run_id or uuid.uuid4().hex, budget=budget if budget is not None else BudgetMeter(max_cost_microusd),
         bus=ObserverBus(list(observers)), slots=slots if slots is not None else SLOTS,
         cassette=cassette if cassette is not None else current_cassette(),

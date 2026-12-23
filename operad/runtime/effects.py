@@ -8,7 +8,7 @@ from contextvars import ContextVar
 from typing import Any, Literal
 
 from operad.runtime.context import current_context, current_frame
-from operad.runtime.fanout import Trimmed, trimming
+from operad.runtime.fanout import _GRACE, Trimmed, trimming
 from operad.utils.cassette import current_cassette
 from operad.utils.errors import BudgetExceeded, CassetteMiss, GatewayError, KnowledgeError
 from operad.utils.hashing import sha256_hex
@@ -53,7 +53,8 @@ async def effect(
     Only live calls are budgeted (a priced one reporting no cost under a budget is charged its reservation, then fails
     closed); replays stamp the recorded usage at $0. `RECORDED_ERRORS` are recorded: `replay` re-raises them,
     `record_missing` retries live; so are the tombstones `{"__trimmed__": true}` of calls a `fanout.bounded` trim
-    cancelled (both modes raise `Trimmed`: a resumed run trims exactly the stragglers its paused run trimmed).
+    cancelled (in a `grace` scope both modes raise `Trimmed`: a resumed run trims exactly what its paused run trimmed;
+    outside one a tombstone is a miss).
     """
     ctx = current_context()
     cassette = ctx.cassette if ctx is not None else current_cassette()
@@ -65,7 +66,9 @@ async def effect(
     digest = sha256_hex(f"{base}:{n}")
     response = cassette.get(digest) if cassette is not None and cassette.mode != "record" else None
     if response is not None and "__trimmed__" in response:
-        raise Trimmed(f"{kind} effect {digest}")
+        if _GRACE.get() is not None:
+            raise Trimmed(f"{kind} effect {digest}")
+        response = None
     if response is not None and "__error__" in response:
         if cassette.mode == "replay":  # type: ignore[union-attr]
             raise _replayed(response)

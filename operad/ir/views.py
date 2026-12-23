@@ -289,7 +289,8 @@ def execution_envelope(spec: WorkflowSpec) -> Envelope:
             retry = 2 if (_value(n, "config") or {}).get("max_output_tokens") else 1
             return Counter(llm=(1 + n.attrs.get("max_tool_rounds", 0)) * retry)
         if n.class_path.startswith(_KNOWLEDGE):
-            searches = 2 * _value(n, "max_docs") if name == "KnowledgeExpand" else len(n.attrs.get("kinds") or ()) or 1
+            modes = len({_value(n, "mode"), "lexical"}) if n.attrs.get("dual_search") else 1  # one search per kind x mode
+            searches = 2 * _value(n, "max_docs") if name == "KnowledgeExpand" else (len(n.attrs.get("kinds") or ()) or 1) * modes
             return Counter(knowledge=_KNOWLEDGE_CALLS.get(name, searches))
         return Counter(service=1) if n.class_path in _SERVICE else Counter()
 

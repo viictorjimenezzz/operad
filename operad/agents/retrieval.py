@@ -135,7 +135,7 @@ def approve(
 
 class _Approve(Module):
     """$0 transform `Screened -> ReadRequest` (`approve`) with a trainable `keep_k`, ranking on `primary_axis`;
-    without `fallback`, nothing is read when nothing passes the screen."""
+    without `fallback`, only the `min_keep` best hits are read when nothing passes the screen (none at `min_keep=0`)."""
 
     input, output = Screened, ReadRequest
     keep_k = hyper(8, (4, 8, 12, 16))

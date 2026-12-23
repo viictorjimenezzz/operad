@@ -232,8 +232,8 @@ class Module(Generic[In, Out]):
     async def stream(self, x: Any, **ctx_kw: Any) -> AsyncIterator[dict[str, Any]]:
         """`invoke(x)` in its own `run_context(**ctx_kw)`, yielding `node_start` / `node_end` events and a terminal
         `run_end` (`output` or `error`; a failed run re-raises after it) or `run_paused` (`output`: the partial run,
-        `checkpoint`: the `WorkflowPaused` fields; the generator then ends). Closing the generator early cancels the
-        run; without `budget` / `max_cost_microusd` it spends the enclosing run's `BudgetMeter`."""
+        `checkpoint`: the `WorkflowPaused` fields; then ends, or re-raises it in an enclosing run). Closing the generator
+        early cancels the run; without `budget` / `max_cost_microusd` it spends the enclosing run's `BudgetMeter`."""
         queue: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue()
         run_id = ctx_kw.pop("run_id", None) or uuid.uuid4().hex
         observers = [*ctx_kw.pop("observers", ()), lambda ev: queue.put_nowait(_stream_event(ev))]
@@ -258,6 +258,8 @@ class Module(Generic[In, Out]):
             if isinstance(error, WorkflowPaused):
                 yield {"type": "run_paused", "run_id": run_id, "status": "paused", "output": error.partial,
                        "checkpoint": {k: getattr(error, k) for k in ("checkpoint_id", "node_path", "prompt", "payload")}}  # fmt: skip
+                if outer is not None:  # nested: the enclosing run pauses too
+                    raise error
                 return
             out = None if error else task.result()
             msg = None if error is None else error_text(error)

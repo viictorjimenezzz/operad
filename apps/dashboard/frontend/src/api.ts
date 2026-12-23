@@ -120,6 +120,7 @@ export interface RunSummary {
   cost_microusd: number | null;
   cached_input_tokens: number | null;
   citations: number | null;
+  tenant?: string | null;
   /** Set while `status` is "paused": the `ApprovalGate` the run waits at. */
   checkpoint?: Checkpoint | null;
 }
@@ -343,13 +344,18 @@ export class ApiError extends Error {
   }
 }
 
-async function req<T>(path: string, body?: unknown, base = "/api"): Promise<T> {
+async function req<T>(
+  path: string,
+  body?: unknown,
+  base = "/api",
+  headers: Record<string, string> = {},
+): Promise<T> {
   const init: RequestInit =
     body === undefined
-      ? {}
+      ? { headers }
       : {
           method: "POST",
-          headers: { "content-type": "application/json" },
+          headers: { "content-type": "application/json", ...headers },
           // a string is already JSON text (bundle import: a JS parse/stringify turns `1.0` into `1`, breaking the digest)
           body: typeof body === "string" ? body : JSON.stringify(body),
         };
@@ -383,9 +389,20 @@ export const api = {
     req<{ full_prompt: string | null }>(`/runs/${q(id)}/frames/${index}/prompt`),
   blame: (id: string, body: RepairBody) => req<BlameVerdict>(`/runs/${q(id)}/blame`, body),
   repair: (id: string, body: RepairBody) => req<{ job_id: string }>(`/runs/${q(id)}/repair`, body),
-  /** Decide a paused run's checkpoint (Foundry `/workflows/v1`): the run continues under the same id. */
-  resume: (id: string, body: { approved: boolean; comment?: string }) =>
-    req<{ run_id: string; status: string }>(`/workflows/v1/runs/${q(id)}/resume`, body, ""),
+  /** Decide a paused run's checkpoint (Foundry `/workflows/v1`) as its tenant: the run continues under the same id.
+   * The Idempotency-Key (run, checkpoint, decision) makes a repeated click replay the first answer. */
+  resume: (r: RunSummary, approved: boolean) =>
+    req<{ run_id: string; status: string }>(`/workflows/v1/runs/${q(r.run_id)}/resume`, { approved }, "", {
+      ...(r.tenant ? { "X-Uthereal-Tenant": r.tenant } : {}),
+      "Idempotency-Key": `${r.run_id}:${r.checkpoint?.checkpoint_id}:${approved}`,
+    }),
+  /** A paused run's checkpoint with the citations bound so far (Foundry `RunResult`). */
+  checkpoint: (id: string) =>
+    req<{ checkpoint: (Checkpoint & { citations: Citation[] }) | null }>(
+      `/workflows/v1/runs/${q(id)}`,
+      undefined,
+      "",
+    ),
   job: (id: string) => req<Job>(`/jobs/${q(id)}`),
   benchmarks: () => req<Benchmarks>("/benchmarks"),
   knowledgeDatabases: () => req<KnowledgeDb[]>("/knowledge/databases"),
