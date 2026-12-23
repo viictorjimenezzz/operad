@@ -270,7 +270,7 @@ async def _interleaved(fit_runs: Any, suite: str, variant: str, samples: list[Sa
                 pairs = await asyncio.gather(*(pair(x) for x in samples))
                 wall_s = time.monotonic() - t0
                 beat.cancel()
-            judge = crit.criteria[0].judge_usage.cost_microusd
+            judge = crit.criteria[0].judge_cost_microusd
         rec.tape.close()
     return {"seed": {x.id: p[0] for x, p in zip(samples, pairs)}, "a": {x.id: p[1] for x, p in zip(samples, pairs)},
             "spec_digest": wf._digest(), "run": {

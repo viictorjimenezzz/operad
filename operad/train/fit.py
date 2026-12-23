@@ -429,13 +429,14 @@ async def _fit(wf, train, val, criterion, mode, steps, blamer, rewriter, minibat
             for cand, cluster in cands:
                 applied = load(wf, base, cand, guard=guard, lock=lock, on_event=emit)  # drops leaking edits
                 if applied in tried or not affords(len(canary)):
+                    emit({"type": "skipped", "stage": "candidate", "reason": "duplicate" if applied in tried else "budget"})
                     continue
                 tried.append(applied)
                 t_runs: Runs = {}
-                if train_canary and (held or cluster) and (
-                    not affords(2 * len(held) + len(cluster) + len(canary))
-                    or (t_runs := await train_gate(applied, held, cluster)) is None  # type: ignore[assignment]
-                ):
+                if train_canary and (held or cluster) and not affords(2 * len(held) + len(cluster) + len(canary)):
+                    emit({"type": "skipped", "stage": "train", "reason": "budget"})
+                    continue
+                if train_canary and (held or cluster) and (t_runs := await train_gate(applied, held, cluster)) is None:  # type: ignore[assignment]
                     continue
                 if (res := await gate(best.scorecard)) is None:
                     continue

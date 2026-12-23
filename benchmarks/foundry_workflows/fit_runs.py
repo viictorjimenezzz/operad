@@ -264,7 +264,7 @@ async def quality(suite: str, a: argparse.Namespace) -> None:
                         rewriter=RewriteAgent(config=HELPER), minibatch=8, seed=0, max_cost_microusd=a.budget,
                         cassette_path=_cassette(suite), on_event=_logger(events), concurrency=a.fit_concurrency, pass_threshold=a.pass_threshold,
                         **({} if a.train_canary is None else {"train_canary": a.train_canary}))  # fmt: skip
-        fit_judge = crit.criteria[0].judge_usage.cost_microusd
+        fit_judge = crit.criteria[0].judge_cost_microusd
     best = {d.path: d.new for d in rep.diffs}  # {} when nothing was promoted or the fit abstained
     best_sc, _ = await split_run(wf, suite, VAL, "fit_quality_best", baseline=seed_sc, concurrency=8)  # full val, replayed
     has_a = VAL == "val" and (harness.HERE / f"baselines/day0_monolithic.{suite}.val.jsonl").exists()  # `val` only
@@ -319,7 +319,7 @@ async def pareto(suite: str, a: argparse.Namespace) -> None:
     async with criterion(suite, _module(suite).to_record) as crit:
         rep = await fit(wf, train, val, crit, mode="pareto", steps=a.steps, blamer=blamer, seed=0, max_cost_microusd=a.budget,
                         parity=a.parity, cassette_path=_cassette(suite), on_event=_logger(events), concurrency=a.fit_concurrency)  # fmt: skip
-        fit_judge = crit.criteria[0].judge_usage.cost_microusd
+        fit_judge = crit.criteria[0].judge_cost_microusd
     front = []
     for i, c in enumerate(rep.pareto_front):  # $0 replay: replay-invariant model latency of each front member
         _, side = await split_run(with_values(await teacher(suite), _json(c.assignment)), suite, VAL, f"pareto_front{i}",
