@@ -13,7 +13,7 @@ SOURCES = (ds.LBR_EXPORT, ds.LBR_MINI, ds.LBR_DATASET, ds.T2_EXPORT, ds.T2_POOL,
            ds.U / "bench-hub/scorers/legalbench-rag_scorer.py", ds.U / "bench-hub/scorers/t2-ragbench_scorer.py")
 pytestmark = pytest.mark.skipif(not all(p.exists() for p in SOURCES), reason="read-only benchmark sources absent")
 
-COUNTS = {"legalbench-rag": (64, 24, 72), "t2-ragbench": (60, 24, 66), "enterpriserag": (70, 30, 60)}
+COUNTS = {"legalbench-rag": (64, 24, 72), "t2-ragbench": (51, 24, 66), "enterpriserag": (70, 30, 60)}
 
 
 @pytest.mark.parametrize("suite", ds.SUITES)
@@ -44,7 +44,16 @@ def test_t2_numeric_tolerance_and_scale(answer: str, expected: int) -> None:
 
     q = {"id": "fixture", "question": "What was total revenue, in millions?", "gold_answer": "125.5", "gold_doc_ids": ["d1"]}
     out = score("t2-ragbench", Sample(id="fixture", input={"question": q["question"]}, expected=q), {"answer": answer, "cited_doc_ids": ["d1"]})
-    assert out["primary"] == out["numerical_accuracy_tol"] == expected
+    assert out["primary"] == out["verified_acc"] == out["numerical_accuracy_tol"] == expected
+
+
+def test_t2_verified_manifest_excluded_is_unrated() -> None:
+    from benchmarks.foundry_workflows.scorers import _t2_verified, score
+
+    qid = next(k for k, v in _t2_verified().items() if v.get("status") == "excluded")
+    q = {"id": qid, "question": "What was total revenue?", "gold_answer": "1", "gold_doc_ids": ["d1"]}
+    out = score("t2-ragbench", Sample(id=qid, input={"question": q["question"]}, expected=q), {"answer": "Final answer: 1"})
+    assert out["primary"] is None and out["numerical_accuracy_tol"] == 1
 
 
 def test_enterprise_coverage_abstention_and_cited_recall() -> None:
