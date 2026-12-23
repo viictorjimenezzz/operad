@@ -9,7 +9,7 @@ import pytest
 from operad.runtime import SLOTS, SlotRegistry, WorkflowTrace, current_context, current_slots, effect, node_frame, run_context
 from operad.runtime.fanout import gather
 from operad.utils.cassette import cassette_context
-from operad.utils.errors import BudgetExceeded, CassetteMiss
+from operad.utils.errors import BudgetExceeded, CassetteMiss, GatewayError, KnowledgeError
 from operad.utils.hashing import canonical_json
 
 
@@ -116,6 +116,43 @@ async def test_record_missing_calls_only_on_miss(tmp_path):
         for q in (1, 2, 1, 2, 3):
             await effect("decision", {"q": q}, call)
     assert len(calls) == 3
+
+
+async def test_failed_effects_record_envelope_replay_reraises_record_missing_retries(tmp_path):
+    path, attempts = tmp_path / "c.jsonl", []
+
+    async def flaky() -> dict:
+        attempts.append(1)
+        if len(attempts) == 1:
+            raise KnowledgeError(503, "hydrating")
+        return {"text": "ok", "cost_microusd": 5}
+
+    async def fails() -> dict:
+        raise GatewayError(429, "slow down")
+
+    with cassette_context(path, "record"):
+        async with run_context(max_cost_microusd=100) as ctx:
+            for call in (flaky, fails):
+                with pytest.raises(RuntimeError):
+                    await effect("llm", {"q": call.__name__}, call)
+    assert ctx.budget.spent_microusd == 0 and ctx.budget.reserved_microusd == 0  # failures are never charged
+    assert '"__error__":"KnowledgeError"' in path.read_text()
+    for _ in range(2):  # replay re-raises the recorded error (same type, status and message), never calls
+        with cassette_context(path, "replay"):
+            async with run_context():
+                with pytest.raises(KnowledgeError, match="^knowledge 503: hydrating$") as err:
+                    await effect("llm", {"q": "flaky"}, flaky)
+                with pytest.raises(GatewayError, match="^gateways_ai 429: slow down$"):
+                    await effect("llm", {"q": "fails"}, fails)
+    assert err.value.status == 503 and len(attempts) == 1
+    for _ in range(2):  # record_missing retries a recorded error live once; the success then replays
+        with cassette_context(path, "record_missing"):
+            async with run_context():
+                assert (await effect("llm", {"q": "flaky"}, flaky))["text"] == "ok"
+    assert len(attempts) == 2
+    with cassette_context(path, "replay"):  # later lines win
+        async with run_context():
+            assert (await effect("llm", {"q": "flaky"}, flaky))["text"] == "ok"
 
 
 def test_cassette_lines_split_on_newline_only_and_later_lines_win(tmp_path):

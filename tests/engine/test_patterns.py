@@ -524,3 +524,57 @@ async def test_hybrid_tabular_modes_gate_the_sql_branch(kn, monkeypatch, mode, l
         back.table.selector.decide.criteria = {"table": "Rows.", "text": "Passages."}  # a trained-in key rename
         with pytest.raises(BuildError, match="port_mismatch.*route labels"):
             Workflow.from_spec(back.to_spec())
+
+
+def test_search_screen_read_primary_axis_filters_and_planner_config_round_trip(monkeypatch, tmp_path):
+    def d(choice: str, p: float) -> DecisionOut:
+        return DecisionOut(choice=choice, confidence=p, probabilities={"relevant": p}, entropy=0.0, needs_escalation=False)
+
+    ev = [Evidence(alias=f"C{i + 1}", handle="h", title="", receipt="") for i in range(2)]
+    scores = [ScoredItem(index=0, scores={"transferable_mechanism": d("irrelevant", 0.2), "relevance": d("relevant", 0.9)}),
+              ScoredItem(index=1, scores={"transferable_mechanism": d("relevant", 0.8), "relevance": d("irrelevant", 0.1)})]
+    x = Screened(query="q", evidence=ev, scores=scores)
+    assert approve(x).aliases == ["C2"] and approve(x, axis="relevance").aliases == ["C1"]  # default: the first axis
+    m = SearchScreenRead("db", reasoning=True, primary_axis="transferable_mechanism")
+    back = Workflow.load(m.save(tmp_path / "ssr.json"))
+    assert back.spec_digest == m.spec_digest and back.approve.primary_axis == "transferable_mechanism"
+    cfg = back.planner.config  # the reasoning planner: luna/low by default, still a trainable config
+    assert (cfg.model, cfg.reasoning_effort) == ("luna", "low") and "planner.config" in dict(m.named_parameters())
+    assert SearchScreenRead("db", expand=True).planner.config.model == "fast"
+    seen: dict[str, Any] = {}
+
+    def search(db: str, **kw: Any) -> knowledge.KnowledgeSearch:  # pass-through to the KnowledgeSearch filters
+        seen.update(kw)
+        return knowledge.KnowledgeSearch(db, top_k=kw["top_k"])
+
+    monkeypatch.setattr(patterns, "KnowledgeSearch", search)
+    SearchScreenRead("db", source="src", kinds=("Element",))
+    assert seen == {"top_k": 16, "source": "src", "kinds": ("Element",)}
+
+
+@pytest.mark.parametrize(("relevant", "sql"), [("relevant", 0), ("irrelevant", 1)])
+async def test_iterative_retrieve_runs_sql_only_when_the_hops_read_nothing(kn, monkeypatch, tmp_path, relevant, sql):
+    _screen(monkeypatch, relevant)
+    plans = []
+
+    async def plan(self, req):
+        plans.append(req)
+        return LLMResponse(text=json.dumps({"rationale": "", "sql": "SELECT a FROM t"}), model="f")
+
+    async def audit(self, x):
+        return HopAudit(missing_bridge="", sufficient=True, next_query="")
+
+    monkeypatch.setattr(Agent, "_generate", plan)
+    monkeypatch.setattr(HopAuditor, "forward", audit)
+    kn.post("/knowledge/search").respond(200, json=hits(0))
+    kn.post("/knowledge/tabular/query").respond(200, json={"sql": "", "columns": [{"name": "a"}], "rows": [[1]]})
+    m = IterativeRetrieve(DB, tabular="  table t (1 rows): a")
+    out = await m.invoke(KnowledgeQuery(query="q"))
+    assert len(plans) == sql and out.response.table.rows == [[1]] * sql and len(out.response.evidence.windows) == 1 - sql
+    assert out.trace.by_path("table")[0].fired_branches == [["then", "otherwise"][sql]]
+    back = Workflow.load(m.save(tmp_path / "it.json"))
+    assert back.spec_digest == m.spec_digest and back.tabular_mode == "fallback" and isinstance(back.table, Guard)
+    assert back.loop.body.auditor.config.reasoning_effort == "none"
+    routed = IterativeRetrieve(DB, tabular="  table t (1 rows): a", tabular_mode="routed")
+    assert isinstance(Workflow.from_spec(routed.to_spec()).table, Router)
+    assert IterativeRetrieve(DB).table.input.__name__ == "_Gate"  # text-only: the $0 empty table behind the gate

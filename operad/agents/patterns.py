@@ -495,19 +495,22 @@ SCREEN_AXES: dict[str, dict[str, Any]] = {
 }  # fmt: skip
 
 
-def relevance(s: ScoredItem) -> DecisionOut:
-    """The ranking verdict: the `transferable_mechanism` axis when screened on it (reasoning goals), else `relevance`."""
-    return s.scores.get("transferable_mechanism") or s.scores["relevance"]
-
-
 DOC_EVIDENCE = 1.0  # summed hit score at which a document's hits are approved together (`approve(docs=...)`)
 PAD_P = 0.3  # min relevance of a document's best hit for it to pad up to `min_docs` (noise never pads)
 
 
 def approve(
-    x: Screened, keep_k: int = 8, docs: Mapping[str, Any] | None = None, min_docs: int = 1, fallback: bool = True
+    x: Screened,
+    keep_k: int = 8,
+    docs: Mapping[str, Any] | None = None,
+    min_docs: int = 1,
+    fallback: bool = True,
+    axis: str | None = None,
 ) -> ReadRequest:
     """$0: relevant aliases, most probable first (<= keep_k; the top 2 when none passes, unless not `fallback`).
+
+    Hits rank on the `axis` verdict's `relevant` label (default: the first screened axis, `relevance` or
+    `transferable_mechanism`).
 
     With an `authority_or_exception` axis, exceptions rank ahead and a borderline one (p >= 0.3) is kept:
     a proviso or supersession changes the answer even when it reads as tangential.
@@ -517,8 +520,11 @@ def approve(
     interleave documents best-first, so a reader of the first documents gets the best-supported ones.
     """
 
+    def verdict(s: ScoredItem) -> DecisionOut:
+        return s.scores[axis or next(iter(s.scores))]
+
     def p(s: ScoredItem) -> float:
-        return relevance(s).probabilities.get("relevant", 0.0)
+        return verdict(s).probabilities.get("relevant", 0.0)
 
     def exception(s: ScoredItem) -> bool:
         a = s.scores.get("authority_or_exception")
@@ -536,7 +542,7 @@ def approve(
         total[doc(s)] += score(s)
 
     def passes(s: ScoredItem) -> bool:
-        relevant = relevance(s).choice == "relevant"
+        relevant = verdict(s).choice == "relevant"
         return relevant or (exception(s) and p(s) >= 0.3) or total[doc(s)] >= DOC_EVIDENCE
 
     ranked = sorted(x.scores, key=lambda s: (-total[doc(s)], -score(s)))
@@ -558,20 +564,27 @@ def approve(
 
 
 class _Approve(Module):
-    """$0 transform `Screened -> ReadRequest` (`approve`) with a trainable `keep_k`."""
+    """$0 transform `Screened -> ReadRequest` (`approve`) with a trainable `keep_k`, ranking on `primary_axis`."""
 
     input, output = Screened, ReadRequest
     keep_k = hyper(8, (4, 8, 12, 16))
 
+    def __init__(self, *, primary_axis: str | None = None, **hypers: Any) -> None:
+        super().__init__(**hypers)
+        self.primary_axis = primary_axis
+
     async def forward(self, x: Screened) -> ReadRequest:
-        return approve(x, self.keep_k)
+        return approve(x, self.keep_k, axis=self.primary_axis)
+
+    def _spec_attrs(self) -> dict[str, Any]:
+        return {"primary_axis": self.primary_axis} if self.primary_axis else {}
 
 
 class _ApproveRelevant(_Approve):
     """`_Approve` without the top-2 fallback: when nothing passes the screen, nothing is read."""
 
     async def forward(self, x: Screened) -> ReadRequest:
-        return approve(x, self.keep_k, fallback=False)
+        return approve(x, self.keep_k, fallback=False, axis=self.primary_axis)
 
 
 class _ApproveDocuments(_Approve):
@@ -583,7 +596,7 @@ class _ApproveDocuments(_Approve):
     async def forward(self, x: Screened) -> ReadRequest:
         sc = current_context().sidecar
         docs = None if sc is None else {e.alias: source_of(sc.get(e.alias)) for e in x.evidence}
-        return approve(x, self.keep_k, docs, self.min_docs)
+        return approve(x, self.keep_k, docs, self.min_docs, axis=self.primary_axis)
 
 
 LEXICAL = "The question's key terms (names, identifiers, distinctive words) as one query."
@@ -606,10 +619,14 @@ MECHANISM_TASK = (f"Abstract the problem into the mechanism that solves it: writ
                   "lexical query of the question's key terms.")  # fmt: skip
 
 
+MECHANISM_CONFIG = Configuration(model="luna", reasoning_effort="low")  # the reasoning planner's (trainable) default
+
+
 class QueryPlanner(Agent):
     """Question -> 1 lexical key-terms query + 1 conceptual/operational synonym query (searched beside the question).
 
-    `reasoning=True` (reasoning-intensive goals): 2-3 mechanism-abstracted queries + 1 lexical one (`MechanismQueries`).
+    `reasoning=True` (reasoning-intensive goals): 2-3 mechanism-abstracted queries + 1 lexical one (`MechanismQueries`),
+    on `MECHANISM_CONFIG` unless `config` is given.
     """
 
     input, output = KnowledgeQuery, Queries
@@ -624,6 +641,7 @@ class QueryPlanner(Agent):
         if reasoning:
             kw.setdefault("output", MechanismQueries)
             kw.setdefault("task", MECHANISM_TASK)
+            kw.setdefault("config", MECHANISM_CONFIG)
         super().__init__(**kw)
 
     def _spec_attrs(self) -> dict[str, Any]:
@@ -673,7 +691,9 @@ class SearchScreenRead(_Pattern):
     (`KnowledgeRead`); it reads as many documents as pass the screen, clamped to [`approve.min_docs`, `read.max_docs`].
     Search keeps `KnowledgeSearch`'s mode (`hybrid`, lexical fallback on timeout/503); windows are token-density
     focused on the query. The knobs live once, on the children: `search.top_k` (`search.body.top_k` when
-    expanded) and `approve.keep_k` (the constructor args set them).
+    expanded) and `approve.keep_k` (the constructor args set them). `source` / `kinds` restrict the search to one
+    source document / object kinds (`KnowledgeSearch` filters); `primary_axis` is the screen axis `approve` ranks on
+    (default: the first, `relevance` or `transferable_mechanism`).
     """
 
     input, output = KnowledgeQuery, VerbatimSet
@@ -688,12 +708,15 @@ class SearchScreenRead(_Pattern):
         expand: bool = False,
         deep: bool = False,
         reasoning: bool = False,
+        source: tuple[str, str] | None = None,
+        kinds: tuple[str, ...] | None = None,
+        primary_axis: str | None = None,
     ) -> None:
         super().__init__()
         expand = expand or reasoning
         self.database, self.exceptions, self.expand, self.deep = database, exceptions, expand, deep
         self.reasoning = reasoning
-        search = KnowledgeSearch(database, top_k=top_k)
+        search = KnowledgeSearch(database, top_k=top_k, source=source, kinds=kinds)
         if expand:
             self.planner = QueryPlanner(reasoning=reasoning)
             self.fanout = Fn(fan_out, input=Expansion, output=MapIn[KnowledgeQuery])
@@ -701,7 +724,7 @@ class SearchScreenRead(_Pattern):
         self.search = Map(search) if expand else search
         axes = ("transferable_mechanism" if reasoning else "relevance", *("authority_or_exception",) * exceptions)
         self.screen = DecisionBatchScorer(axes={a: SCREEN_AXES[a] for a in axes})
-        self.approve = (_ApproveDocuments if deep else _Approve)(keep_k=keep_k)
+        self.approve = (_ApproveDocuments if deep else _Approve)(keep_k=keep_k, primary_axis=primary_axis)
         self.read = KnowledgeExpand(database) if deep else KnowledgeRead(database)
 
     def forward(self, x):
@@ -790,6 +813,11 @@ def any_relevant(x: _Verdicts) -> _Gate:
     """$0: some window is confidently relevant (an uncertain `relevant` still runs the SQL fallback)."""
     rel = [s.scores["relevance"] for s in x.scores]
     return _Gate(query=x.query, relevant=any(d.choice == "relevant" and not d.needs_escalation for d in rel))
+
+
+def read_any(x: _Screen) -> _Gate:
+    """$0: the hops read some window (a hit passed a hop's relevance screen): `IterativeRetrieve`'s SQL fallback gate."""
+    return _Gate(query=x.query, relevant=bool(x.evidence.windows))
 
 
 def schema_summary(catalog: str) -> str:
@@ -1039,17 +1067,18 @@ class _HopLoop(Loop):
 
 
 class IterativeRetrieve(_Pattern):
-    """Multi-hop Loop(search -> screen -> read new [C#] -> gap audit) beside routed SQL rows [T#] (tabular databases).
+    """Multi-hop Loop(search -> screen -> read new [C#] -> gap audit) + gated SQL rows [T#] (tabular databases).
 
     Loop[max_hops] until `HopAuditor` finds the evidence sufficient or re-proposes a searched query. Each hop searches
     `next_query` (hop 0: the question), drops hits an earlier hop rejected or kept, screens the rest for relevance to
     the hop's query and reads around the approved ones (<= `per_hop_keep`; none when none passes) with
     `KnowledgeExpand` (<= 3 source documents, bounded windows: bridge facts beyond the hit survive); new windows merge
     within the hop's budget share (`merge_read`). `HopAuditor` then judges the question against `hop_digest` and
-    writes the next bridge-entity query. A loop exhausted before `sufficient` marks its frame
-    `converged=False`. `evidence`: every window, in hop order. `table`: with `tabular` (the database's catalog), the
-    question's rows behind the s1-decision router of `HybridTabularRetrieve(tabular_mode="routed")`, run concurrently
-    with the hops; else the empty table ($0), so the port is the same on every database. Knobs: `max_hops` (here;
+    writes the next bridge-entity query (no reasoning effort). A loop exhausted before `sufficient` marks
+    its frame `converged=False`. `evidence`: every window, in hop order. `table`: with `tabular` (the database's
+    catalog), the question's rows gated by `tabular_mode` (`table_gate`): `fallback` (default) runs SQLPlanner only
+    when the hops read no window (`read_any`, $0); `routed` / `always` run concurrently with the hops. Without
+    `tabular`, the empty table ($0), so the port is the same on every database. Knobs: `max_hops` (here;
     `loop.max_iter` reads and writes it), `loop.body.search.top_k`, `loop.body.approve.keep_k`,
     `loop.body.read.{per_doc,max_docs,window_chars}`, `loop.body.auditor` task/rules.
     """
@@ -1058,10 +1087,17 @@ class IterativeRetrieve(_Pattern):
     max_hops = hyper(3, (1, 2, 3, 4))
 
     def __init__(
-        self, database: str, *, max_hops: int = 3, top_k: int = 8, per_hop_keep: int = 4, tabular: str | None = None
+        self,
+        database: str,
+        *,
+        max_hops: int = 3,
+        top_k: int = 8,
+        per_hop_keep: int = 4,
+        tabular: str | None = None,
+        tabular_mode: TabularMode = "fallback",
     ) -> None:
         super().__init__(max_hops=max_hops)
-        self.database = database
+        self.database, self.tabular_mode = database, tabular_mode
         hop = _Hop(
             HopState, HopState,
             search=KnowledgeSearch(database, top_k=top_k),
@@ -1075,11 +1111,16 @@ class IterativeRetrieve(_Pattern):
         )  # fmt: skip
         evidence = Select(HopState, VerbatimSet, windows="windows")
         self.loop = _HopLoop(hop, until=lambda s: s.sufficient, max_iter=max_hops, finalize=evidence)
-        self.table = (Fn(no_table, input=KnowledgeQuery, output=TableOut) if tabular is None
-                      else table_gate(database, tabular, "routed"))  # fmt: skip
+        if tabular_mode == "fallback":
+            self.verdict = Fn(read_any, input=_Screen, output=_Gate)
+        self.table = (Fn(no_table, input=_Gate if tabular_mode == "fallback" else KnowledgeQuery, output=TableOut)
+                      if tabular is None else table_gate(database, tabular, tabular_mode))  # fmt: skip
 
     def forward(self, x):
-        return {"evidence": self.loop(question=x.query, next_query=x.query), "table": self.table(x)}
+        evidence = self.loop(question=x.query, next_query=x.query)
+        if self.tabular_mode == "fallback":  # static (constructor) choice: the traced graph has one shape
+            return {"evidence": evidence, "table": self.table(self.verdict(query=x.query, evidence=evidence))}
+        return {"evidence": evidence, "table": self.table(x)}
 
     def _spec_attrs(self) -> dict[str, Any]:
-        return {"database": self.database}
+        return {"database": self.database, "tabular_mode": self.tabular_mode}

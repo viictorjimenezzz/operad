@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Any, Self
 
 from pydantic import BaseModel
 
-from operad.core.config import Configuration, resolve_model
+from operad.core.config import Configuration, check_reasoning, resolve_model
 from operad.core.llm import LLMRequest, LLMResponse
 from operad.core.module import In, Module, Out
 from operad.core.parameters import config, examples, rules, text
@@ -98,6 +98,7 @@ class Agent(Leaf[In, Out]):
     def _build(self) -> None:
         from operad.platform.gateways import strict_violation
 
+        check_reasoning(self.config.model, self.config.reasoning_effort)  # also catches `model_copy` configs
         bad = strict_violation(type_spec(self.output).json_schema)
         if bad is not None:
             msg = f"strict structured output cannot express {self.output.__name__}.{bad}; use list of pairs"

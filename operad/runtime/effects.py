@@ -7,13 +7,15 @@ from typing import Any, Literal
 
 from operad.runtime.context import current_context, current_frame
 from operad.utils.cassette import current_cassette
-from operad.utils.errors import BudgetExceeded, CassetteMiss
+from operad.utils.errors import BudgetExceeded, CassetteMiss, GatewayError, KnowledgeError
 from operad.utils.hashing import sha256_hex
 
 EffectKind = Literal["llm", "decision", "knowledge_query", "knowledge_ask", "tool"]
 # Priced kinds report `cost_microusd` (+ token usage); the rest are unmetered (a tool's nested calls meter themselves).
 PRICED: frozenset[str] = frozenset({"llm", "decision"})
 USAGE = ("cost_microusd", "input_tokens", "cached_input_tokens", "output_tokens")
+# Service errors a cassette records as `{"__error__": type, "message", "status"}` (tool bodies record their own).
+RECORDED_ERRORS: dict[str, type[GatewayError | KnowledgeError]] = {"GatewayError": GatewayError, "KnowledgeError": KnowledgeError}
 
 
 async def effect(
@@ -29,6 +31,8 @@ async def effect(
     earlier identical effects in this run (start order), so repeated identical calls replay distinctly.
     Only real calls are budgeted (reserve -> call -> settle); a priced call that reports no cost under a
     budget fails closed. Replays are $0 but still stamp the recorded usage on the frame.
+    A `RECORDED_ERRORS` failure is recorded as an error envelope and re-raised; `replay` re-raises the recorded
+    error, `record_missing` retries it live (a success overwrites it). Failures are never charged.
     """
     ctx = current_context()
     cassette = ctx.cassette if ctx is not None else current_cassette()
@@ -39,6 +43,12 @@ async def effect(
         ctx._occurrences[base] = n + 1
     digest = sha256_hex(f"{base}:{n}")
     response = cassette.get(digest) if cassette is not None and cassette.mode != "record" else None
+    if response is not None and "__error__" in response:
+        if cassette.mode == "replay":  # type: ignore[union-attr]
+            exc = RECORDED_ERRORS[response["__error__"]](response["status"], "")
+            exc.args = (response["message"],)  # the recorded `str(exc)`, verbatim
+            raise exc
+        response = None  # record_missing: retry live
     from_cassette = response is not None
     if response is None:
         if cassette is not None and cassette.mode == "replay":
@@ -51,6 +61,10 @@ async def effect(
         try:
             response = await call()
             cost = response.get("cost_microusd")
+        except (GatewayError, KnowledgeError) as exc:
+            if cassette is not None:
+                cassette.put(digest, kind, {"__error__": type(exc).__name__, "message": str(exc), "status": exc.status})
+            raise
         finally:
             if token is not None:
                 budget.settle(token, cost)  # type: ignore[union-attr]

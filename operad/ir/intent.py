@@ -304,7 +304,8 @@ def compile_plan(plan: WorkflowPlanSpec, tables: Mapping[str, str], *, goal: str
     approved hits (`deep`); for reasoning-intensive goals (theorems, data structures, coding problems, scientific laws)
     it searches mechanism-abstracted queries and screens on `transferable_mechanism` (`reasoning`).
     `HybridTabularRetrieve` gates its SQL behind the s1-decision router (`routed`); `IterativeRetrieve` (multi-hop goals)
-    gets the same routed rows on a database with tables, and its plan's synthesizer gets `HOP_RULE` + `calculate`.
+    runs its SQL on a database with tables only when the hops read no text (`fallback`), and its plan's synthesizer
+    gets `HOP_RULE` + `calculate`.
     Every defect is a `BuildError` whose text is fed back for repair.
     """
     grounded = any(s.archetype in _DATABASE for s in plan.steps)
@@ -354,7 +355,7 @@ def lint_plan(plan: WorkflowPlanSpec, tables: Mapping[str, str], goal: str = "")
             errors.append("a knowledge-backed plan must answer in one final VerifiedSynthesizer output step")
         errors += [f"step {s.id}: only the output step may be a VerifiedSynthesizer; never add an Agent after it"
                    for s in plan.steps if s.archetype == "VerifiedSynthesizer" and s.id != plan.output_step]  # fmt: skip
-    sql = ("HybridTabularRetrieve", "IterativeRetrieve", "KnowledgeTabular")  # IterativeRetrieve: routed rows
+    sql = ("HybridTabularRetrieve", "IterativeRetrieve", "KnowledgeTabular")  # IterativeRetrieve: fallback rows
     tabular = {s.database for s in retrieval if s.archetype in sql}
     if plan.needs_calc or _TABULAR.search(goal):  # narrow: never the wide `needs_calc` vocabulary
         errors += [f"{db} has DuckDB tables and the goal needs numbers, counts or filters: retrieve with "

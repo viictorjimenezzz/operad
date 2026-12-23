@@ -26,6 +26,7 @@ from operad.platform.knowledge import (
 from operad.platform.registry import WorkflowRegistry
 from operad.platform.sidecar import citation_handle
 from operad.runtime.context import run_context
+from operad.utils.errors import KnowledgeError
 
 URL, DB = "http://kn.test", "legalbench-rag"
 RELEASE = {"revision": "rev1", "source_snapshot_sha256": "snap1"}
@@ -191,6 +192,23 @@ async def test_tabular_registers_table(kn):
     assert bad.rows == [] and bad.alias == "" and "422" in bad.error  # rejected SQL never crashes the run
 
 
+async def test_fail_soft_returns_empty_output_and_marks_frame(kn, monkeypatch):
+    monkeypatch.setattr(knowledge, "COLD_START_BUDGET_S", 0.0)  # the 503 is terminal at once
+    kn.post("/knowledge/search").respond(503, text="hydrating")
+    kn.post("/knowledge/tabular/query").respond(503, text="hydrating")
+    search, table = KnowledgeSearch(DB, mode="lexical", fail_soft=True), KnowledgeTabular(DB, fail_soft=True)
+    assert from_spec(search.to_spec()).fail_soft and not from_spec(KnowledgeSearch(DB).to_spec()).fail_soft
+    async with run_context() as ctx:
+        found = await search.invoke(KnowledgeQuery(query="q"))
+        rows = await table.invoke({"sql": "SELECT 1"})
+        with pytest.raises(KnowledgeError):  # off by default
+            await KnowledgeSearch(DB, mode="lexical").invoke(KnowledgeQuery(query="q"))
+    assert found.response.items == [] and rows.response.rows == [] and rows.response.alias == ""
+    frames = ctx.trace.frames[:2]
+    assert [f.status for f in frames] == ["error", "error"]
+    assert all(f.error == "KnowledgeError: knowledge 503: hydrating" for f in frames)  # Blamer: external_service
+
+
 def test_zero_prompt_params_and_spec_round_trip():
     nodes = [KnowledgeSearch(DB, top_k=16, mode="lexical"), KnowledgeRetrieve(DB), KnowledgeRead(DB),
              KnowledgeTabular(DB), KnowledgeAsk(DB, depth="standard"), KnowledgeExpand(DB, per_doc=6, max_docs=2)]  # fmt: skip
@@ -212,3 +230,18 @@ def test_registry_publish_promote_load(tmp_path):
     assert not list(tmp_path.rglob("*.tmp")) and not list(tmp_path.rglob("*.pkl"))
     with pytest.raises(KeyError):
         reg.resolve("qa", "nope")
+
+
+async def test_search_source_kinds_filters_and_metadata_title(kn):
+    titled = {**obj(0), "serialized": {"metadata": {"title": "Master Agreement"}}}
+    search = kn.post("/knowledge/search").mock(
+        side_effect=[respx.MockResponse(200, json={**RELEASE, "objects": [titled, obj(1)]}),
+                     respx.MockResponse(200, json={**RELEASE, "objects": [obj(1), obj(2)]})]  # fmt: skip
+    )
+    node = KnowledgeSearch(DB, top_k=4, source=("db-1", "ds-7"), kinds=("m.A", "m.B"))
+    out = (await node.invoke(KnowledgeQuery(query="q"))).response
+    bodies = [json.loads(c.request.content) for c in search.calls]
+    assert [b["model"] for b in bodies] == ["m.A", "m.B"] and all(b["source"] == {"id_database": "db-1", "id_datasource": "ds-7"} for b in bodies)
+    assert [e.alias for e in out.items] == ["C1", "C2", "C3"] and out.items[0].title == "Master Agreement"  # merged, deduped
+    back = from_spec(node.to_spec())
+    assert (back.source, back.kinds) == (("db-1", "ds-7"), ("m.A", "m.B")) and back.spec_digest == node.spec_digest
