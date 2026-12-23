@@ -3,6 +3,7 @@
 Install and quickstart: [root README](../README.md). Optimizer: [`optim/README.md`](optim/README.md).
 Terms: a **module** is a `Module[In, Out]` instance; a **node** is one module in a workflow tree; a **port** is the
 `input` or `output` pydantic model of a module; a **run** is one `run_context`.
+`import operad` takes about 50 ms: names re-export lazily (PEP 562, `operad.utils.lazy.lazy_exports`). The first real use loads the kernel.
 
 ## 1. `Module` API (all nodes inherit it)
 
@@ -49,6 +50,7 @@ Prompt layout: the system prefix holds `role`, `pinned_rules`, `output_schema`, 
 `rules`, `examples` in this order. Its hash gives `prompt_cache_key` (`operad:<Class>:<sha16>`). The user
 message is `<input>{sorted JSON}</input>`. Fields that the input model lists in `render_last` go last.
 To run offline, override `async def forward(self, x)`; the root README quickstart does this.
+Output parsing: the reply text is cut to its first JSON value (`raw_decode`); trailing text is ignored.
 
 ### Images (`ImagePart`)
 
@@ -148,9 +150,48 @@ An effort that the model does not accept raises `ValueError` at construction and
 | `Router` | `Router(selector, routes, merge=None)` | Selector output `label: Literal[...]` runs one route; `labels: list[Literal[...]]` runs several (then `merge`). Labels must equal route names (`router_miss`). |
 | `Guard` | `Guard(when, then, otherwise)` | `when` is a lambda traced to a `PredicateExpr`. Both branches share ports. |
 | `Map` | `Map(body, *, concurrency=None)` | `MapIn{items}` to `MapOut{items}`. Same body, no clones. Item 0 warms the prompt cache (`OPERAD_PRIMER_MS`). |
-| `Loop` | `Loop(body, *, until, max_iter, init=None, finalize=None)` | Do-while over `body: S -> S` until `until(state)`. A loop that hits `max_iter` sets `converged=False` on its frame. |
+| `Loop` | `Loop(body, *, until, max_iter)` | Do-while over `body: S -> S` until `until(state)`. A loop that hits `max_iter` sets `converged=False` on its frame. |
+| `ApprovalGate` | `ApprovalGate(input, *, prompt="Approve to continue.")` | `In -> In` human checkpoint. See below. |
 
 A failing branch cancels its siblings; the first error propagates unwrapped.
+
+### `ApprovalGate`
+
+A run passes the gate only with a decision for its `node_path`: `run_context(approvals={node_path: decision})`.
+
+| Item | Rule |
+| --- | --- |
+| Decision | `{approved, comment?, override?, checkpoint_id?}`. `approved: True` passes `In` on. `override` replaces `In` fields only (extra keys: `ValidationError`). Any other `approved`: `ApprovalRejected`. |
+| No decision | `WorkflowPaused(checkpoint_id, node_path, payload, prompt)`. `checkpoint_id` = sha256(`node_path`, `payload`). A decision whose `checkpoint_id` differs (payload changed) also pauses; an absent one matches any payload. |
+| `WorkflowPaused` | `BaseException`: no `except Exception` (fail-soft, tool wrappers) swallows it. `.partial`: the run so far as `WorkflowOutput` (`response` `None`; trace, cost, citations, tables). |
+| `ApprovalRejected` | `RuntimeError`; service error code `conflict`. Nothing after the gate runs. |
+| Trace, stream | The gate frame has `status="paused"`. `Module.stream` ends with `run_paused` (`output`, `checkpoint`) instead of `run_end`. Inside an outer run it re-raises `WorkflowPaused`. |
+| Resume | Invoke the same workflow on the same input under the paused run's cassette (`record_missing`) with the decision. The prefix replays at $0 with identical `[C#]` / `[T#]`; only later nodes run live. |
+| Limits | A gate inside `Map` / `Loop`, or in a graph child called twice: `BuildError("invalid_spec")`. A nested run does not inherit `approvals`. |
+| Envelope | `Envelope.has_checkpoints` is true when the spec holds a gate. |
+
+```python
+import asyncio
+from pydantic import BaseModel
+from operad import ApprovalGate, Fn, WorkflowPaused, run_context
+
+class Doc(BaseModel):
+    text: str
+
+gate = ApprovalGate(Doc, prompt="Send it?")
+flow = (Fn(lambda d: {"text": d.text.upper()}, input=Doc, output=Doc) >> gate).build()
+
+async def main():
+    try:
+        await flow.invoke(Doc(text="hi"))
+    except WorkflowPaused as p:  # BaseException; p.partial holds the run so far
+        print(p.node_path, p.prompt, p.payload)  # 1 Send it? {'text': 'HI'}
+    decision = {"approved": True, "override": {"text": "OK"}}
+    async with run_context(approvals={"1": decision}):
+        print((await flow.invoke(Doc(text="hi"))).response)  # text='OK'
+
+asyncio.run(main())
+```
 
 ## 6. `Workflow` tracing rules
 
@@ -202,9 +243,9 @@ Import every name from `operad.agents`. Retrieval patterns, `QueryPlanner`, `SQL
 | `DraftAuditor` | `()` | $0. Errors: unknown `[C#]`/`[T#]`, no citation while evidence exists, quote (>= 20 chars) not verbatim. Warnings: typed conflicts. |
 | `Debate` | `(proposers, critic, synthesizer, *, rounds=1)` | Loop(Parallel proposers -> critic) -> synthesizer. Proposer input declares `feedback: str`. |
 | `ReAct` | `(reasoner, tools, *, max_steps=4)` | Reasoner output: `label: Literal[<tools>, "finish"]`, `args_json: str`. Returns the last decision. |
-| `SearchScreenRead` | `(database, *, top_k=16, keep_k=8, exceptions=False, expand=False, deep=False, reasoning=False, source=None, kinds=None, primary_axis=None, straggler_grace_s=None)` | Search -> 1 `DecisionBatchScorer` screen -> approve <= `keep_k` -> read. See flags below. |
+| `SearchScreenRead` | `(database, *, top_k=16, keep_k=8, exceptions=False, expand=False, deep=False, reasoning=False, source=None, kinds=None, primary_axis=None, straggler_grace_s=None, per_source=None, min_keep=0)` | Search -> 1 `DecisionBatchScorer` screen -> approve <= `keep_k` -> read. See flags below. |
 | `HybridTabularRetrieve` | `(database, *, catalog="", tabular_mode="always")` | `KnowledgeRetrieve` windows `[C#]` + `SQLPlanner` -> `KnowledgeTabular` rows `[T#]`. Output `HybridEvidence{evidence, table}`. |
-| `IterativeRetrieve` | `(database, *, max_hops=3, top_k=8, per_hop_keep=4, tabular=None, tabular_mode="fallback", straggler_grace_s=None)` | Loop(search -> drop seen -> screen -> `KnowledgeExpand` -> merge -> `HopAuditor`) until sufficient or a repeated query. The final hop (`max_hops`) skips the digest and the `HopAuditor` call (the loop exits there regardless): `max_hops` hops cost `max_hops - 1` audits. Output `HybridEvidence`. |
+| `IterativeRetrieve` | `(database, *, max_hops=3, top_k=8, per_hop_keep=4, tabular=None, tabular_mode="fallback", straggler_grace_s=None, dual_search=False, per_source=None)` | Loop(search -> drop seen -> screen -> `KnowledgeExpand` -> merge -> `HopAuditor`) until sufficient or a repeated query. The final hop (`max_hops`) skips the digest and the `HopAuditor` call (the loop exits there regardless): `max_hops` hops cost `max_hops - 1` audits. Output `HybridEvidence`. |
 | `ConfidenceCascade` | `(fast, frontier, *, confidence_threshold=0.8, verify_criteria=(), audit_grounding=True, require_citation_when_evidence=False, min_citations=0)` | `fast` -> [`verify`] -> $0 `check` -> `Guard` `escalate`. Escalates to `frontier` (on the original input) or keeps `fast`'s answer. See the cascade table below. |
 | `QueryPlanner` | `(*, reasoning=False)` | `fast` model. `Queries{lexical, conceptual}`; with `reasoning`: `MechanismQueries{mechanisms, lexical}` on `luna`/`low`. |
 | `SQLPlanner` | `()` | One DuckDB `SELECT` over the catalog in `context`. |
@@ -217,6 +258,14 @@ Import every name from `operad.agents`. Retrieval patterns, `QueryPlanner`, `SQL
 | `merge.screen_k` | Knob (`hyper`, default 16; choices 8, 12, 16, 24, 32). With `expand`: the screen reads only the top `screen_k` fused hits. |
 | `deep` | Reads with `KnowledgeExpand` around approved hits; approval ranks source documents (`approve.min_docs`). |
 | `straggler_grace_s` | See "Straggler grace" below. `None` (default): no trim. |
+| `per_source` | Keep <= N hits per source document (also `IterativeRetrieve`, `KnowledgeSearch`). Sent to the bridge; enforced locally after fusion, on an over-fetch of `min(3 * top_k, 100)`. Default `None`: off. |
+| `min_keep` | `approve.min_keep`: when fewer hits pass the screen, backfill by the approve score, never past `keep_k` (`min_keep > keep_k`: `BuildError`). Default 0: off. |
+| `dual_search` (`IterativeRetrieve`, `KnowledgeSearch`) | Each search also runs `lexical`; lists fuse with `rrf_fuse`, cut to `top_k`. Default off. |
+
+| Live result (all three knobs stay off) | Arms | Outcome |
+| --- | --- | --- |
+| `frames`, 10 questions | base vs `dual_search` + `per_source=2` | `gold_recall_r10` 0.619 -> 0.589; judge 3/10 -> 2/10; Knowledge calls +48%. |
+| `enterpriserag`, 10 hard questions | base / `min_keep` / `min_keep` + `per_source` | `retrieved_recall` 1.00 on every arm; `min_keep` backfilled once in 20 runs; `fact_score` 0.564 / 0.573 / 0.491. |
 
 | `tabular_mode` | SQL branch runs when |
 | --- | --- |
@@ -278,7 +327,7 @@ for text in ("sure", "unsure?"):
 | `SearchScreenRead` | Trims the question search and planned searches (with `expand`). `deep` reads use `read.grace_s` in their own scope. |
 | `IterativeRetrieve` | Sets `KnowledgeExpand(grace_s=)` on each hop's document reads (`loop.body.read.grace_s`). A hop's single search has no sibling. |
 | Trace | The enclosing frame keeps `status="ok"` and gets `error="external_service: trimmed stragglers: N"`. |
-| Cassette | A recording keeps a tombstone per trimmed effect. Replay trims exactly those calls (`Trimmed`); any other miss raises `CassetteMiss`. |
+| Cassette | A recording keeps a tombstone per trimmed effect. Replay trims exactly those calls (`Trimmed`); any other miss raises `CassetteMiss`. A tombstone counts only inside a grace scope (also under `record_missing`). |
 | Live (6 enterpriserag questions, `straggler_grace_s=5.0`) | Wall p50 32.5 -> 13.9 s, p95 37.7 -> 32.4 s; retrieved recall 1.000 -> 0.972; 7 searches trimmed. |
 
 Trainable knob paths (examples): `search.top_k`, `approve.keep_k`, `max_hops`, `loop.body.read.max_docs`, `loop.body.audit.otherwise.auditor` (the `HopAuditor`; `audit.then` is the final-hop pass-through).
@@ -293,7 +342,7 @@ pin once.
 
 | Node | Ports | Hyper knobs (default, choices) | Notes |
 | --- | --- | --- | --- |
-| `KnowledgeSearch` | `KnowledgeQuery{query}` -> `EvidenceSet{items, receipts}` | `top_k` (8; 4/8/16/32), `mode` (`hybrid`; `lexical`, `dense`) | Tier 1: receipts only. `source=(id_database, id_datasource)`, `kinds=(model, ...)` filters. |
+| `KnowledgeSearch` | `KnowledgeQuery{query}` -> `EvidenceSet{items, receipts}` | `top_k` (8; 4/8/16/32), `mode` (`hybrid`; `lexical`, `dense`) | Tier 1: receipts only. `source=(id_database, id_datasource)`, `kinds=(model, ...)` filters; `dual_search=False`, `per_source=None` (see section 8). |
 | `KnowledgeRetrieve` | `KnowledgeQuery` -> `VerbatimSet{windows}` | `top_k` (4), `mode` | Tier 2 windows of the top hits in one call. |
 | `KnowledgeRead` | `ReadRequest{aliases, focus}` -> `VerbatimSet` | - | No network. Drops unknown aliases. |
 | `KnowledgeExpand` | `ReadRequest` -> `VerbatimSet` | `per_doc` (12), `max_docs` (6), `window_chars` (2400) | Import from `operad.platform.knowledge`. One source-scoped search per document. |
@@ -367,7 +416,7 @@ Reasoning tokens count against `max_output_tokens`. The cap only clips runaway r
 ## 12. Runtime (`operad.runtime`)
 
 `async with run_context(*, run_id=None, max_cost_microusd=None, budget=None, observers=(), cassette=None,
-slots=None, tenant=None, caller_scope=None, caller=None, traceparent=None, tracestate=None) as ctx:` opens one run. Context variables isolate concurrent runs.
+slots=None, approvals=None, tenant=None, caller_scope=None, caller=None, traceparent=None, tracestate=None) as ctx:` opens one run. Context variables isolate concurrent runs.
 
 | Concept | Detail |
 | --- | --- |
@@ -380,6 +429,7 @@ slots=None, tenant=None, caller_scope=None, caller=None, traceparent=None, trace
 | `TraceFrame` | `node_path`, `node_kind`, `iteration_or_item_index`, `input_dump`, `output_dump`, `model`, `tool_calls`, `minted_citations`, `effect_keys`, usage, `status`, `error`, `fired_branches`, `converged`, `seq`, `parent_seq`. `seq` is the start order of the frame in its run. `parent_seq` is the `seq` of the enclosing frame (`None` at the root); it is exact for concurrent `Map` items and `Loop` iterations. |
 | Stream | `Module.stream`. See the next table. |
 | OTLP export | `WorkflowTrace.to_otel_spans()`, `WorkflowTrace.to_otlp()`. See the tables below. |
+| Approvals | `approvals`: `ApprovalGate` `node_path` -> decision (section 5). A nested `run_context` does not inherit it. |
 | Observers | Callables that receive `{"type": "node_start" \| "node_end", "run_id", "frame"}`. |
 | Slots | One semaphore per (backend, host, lane) per event loop. `DEFAULT_LIMITS`: `s1-decision` 32; `gpt-6-luna`, `gpt-5.4-mini`, `gpt-5.4-nano` 16; `gpt-6.1-terra`, `gpt-6.1-sol` 8; `knowledge` 4; `knowledge-hedge` 4; other lanes 16. |
 
@@ -388,6 +438,7 @@ slots=None, tenant=None, caller_scope=None, caller=None, traceparent=None, trace
 | `node_start` | `type`, `run_id`, `node_path`, `node_kind`, `composite_kind`, `iteration_or_item_index`, `status`, `latency_ms`, `cost_microusd` |
 | `node_end` | The `node_start` fields + `model`, `error` |
 | `run_end` (last) | `type`, `run_id`, `status` (`ok` or `error`), `output` (`WorkflowOutput`, else `None`), `error` (`"Type: message"`, else `None`) |
+| `run_paused` (last, instead of `run_end`) | `type`, `run_id`, `status="paused"`, `output` (partial `WorkflowOutput`), `checkpoint` (`checkpoint_id`, `node_path`, `prompt`, `payload`) |
 
 `stream(x, **ctx_kw)` passes `ctx_kw` (`run_id`, `observers`, `max_cost_microusd`, ...) to `run_context`. A bad keyword raises `TypeError` before the run starts. Inside an active run, with no budget keyword, the stream shares the outer `BudgetMeter`. The stream run never adds frames to the outer trace. Events are copies.
 
@@ -487,7 +538,7 @@ with cassette_context("calc.jsonl", mode="replay"):
 | Item | Detail |
 | --- | --- |
 | `WorkflowSpec` | `version="operad.workflow.v1"`, `root`, `types` (JSON schemas), `nodes` (`NodeSpec`), `edges` (`EdgeSpec` with `RefExpr`/`FieldMap`), `spec_digest`. |
-| `spec_digest` | SHA-256 of canonical JSON without `requires_grad`. It is an integrity check, not authentication. |
+| `spec_digest` | SHA-256 of canonical JSON without `requires_grad`. It is an integrity check, not authentication. Wave 14 changed the spec JSON of `Select`, `SelfRefine`, `BestOfN`, `ReAct`, `ConfidenceCascade`, `SearchScreenRead` and `IterativeRetrieve`: their digests changed. Re-save older bundles and registry entries. Effect keys (cassettes) did not change. |
 | `WorkflowBundle` | `{spec, metadata}`; `save` is atomic. |
 | Trusted imports | `from_spec` imports each `class_path`. It loads only `operad.*`, `allow_imports(*prefixes)` and `OPERAD_TRUSTED_IMPORTS` (comma-separated). Other paths raise `invalid_spec`. |
 | `WorkflowRegistry(root)` | `publish(name, module_or_spec, alias="draft")`, `promote(name, ref="draft", to="stable")`, `resolve`, `load(name, ref="stable")`, `versions`. Layout `<root>/<name>/<digest>.json` + `@<alias>` files. |
@@ -514,6 +565,7 @@ Example (no network): `operad openapi --out workflows-v1.json`.
 | GET | `/workflows/v1` | `workflows_workflows_list` | `[{name, digest, aliases, root, nodes, created_at}]`. |
 | POST | `/workflows/v1/import[?name=]` | `workflows_workflows_import` | Body `WorkflowBundle` -> `{name, digest}`. |
 | POST | `/workflows/v1/{digest}/invoke` | `workflows_runs_invoke` | Body `{input, max_cost_microusd?}` -> `RunResult` (`200`) or `202` with `Prefer: respond-async`. |
+| POST | `/workflows/v1/runs/{run_id}/resume` | `workflows_runs_resume` | Body `{approved, comment?, override?}` -> `RunResult` (`200`) or `202` with `Prefer: respond-async`. Decides the paused run's checkpoint; see "Pause and resume". |
 | GET | `/workflows/v1/runs/{run_id}` | `workflows_runs_get` | `RunResult` (`output: null` while running). |
 | GET | `/workflows/v1/runs/{run_id}/events/stream` | `workflows_runs_events_stream` | Resumable SSE. |
 | GET | `/workflows/v1/runs/{run_id}/otel` | `workflows_runs_otel` | `WorkflowTrace.to_otlp()`. |
@@ -527,28 +579,51 @@ Example (no network): `operad openapi --out workflows-v1.json`.
 | `max_hops` | Most times a loop body can run (nested bounds multiply; 0 without loops). |
 | `per_item` | Call kind (`llm`, `knowledge`, `service`) -> paths whose calls of that kind repeat per input item: each `Map` (per kind its body makes), each `DecisionBatchScorer` (`llm`). The counts include them once. |
 | `models`, `bound_databases` | Sorted model names; sorted knowledge databases. |
-| `has_tools`, `has_images`, `has_loops`, `has_cascades` | Booleans from the spec. |
+| `has_tools`, `has_images`, `has_loops`, `has_cascades`, `has_checkpoints` | Booleans from the spec (`has_checkpoints`: an `ApprovalGate`). |
 | `pinned_rules_digest` | Equals `pinned_rules_digest()` of the loaded module. |
 
 | Counting rule | Calls |
 | --- | --- |
 | Cognitive leaf | 1 LLM; + `max_tool_rounds` with tools; x 2 when `config` sets `max_output_tokens`. |
 | `DecisionBatchScorer` | `ceil(axes / 64)` LLM requests per item. |
-| Knowledge node | 1; a `kinds` search: 1 per kind; `KnowledgeExpand`: 2 x `max_docs`; `KnowledgeAsk`: 2; `KnowledgeRead`: 0. Plus 1 head pin per database (once per run). |
+| Knowledge node | 1; a `kinds` search: 1 per kind; x 2 when `dual_search` (and `mode` is not `lexical`); `KnowledgeExpand`: 2 x `max_docs`; `KnowledgeAsk`: 2; `KnowledgeRead`: 0. Plus 1 head pin per database (once per run). |
 | `PredictNode`, `SolveNode`, `OfficeNode` | 1 service call. |
-| `Loop` | init + `max_iter` x body + finalize. |
+| `Loop` | `max_iter` x body. |
 | `Guard`, single-label `Router` | Selector + costliest branch. A multi-label `Router`: all routes. |
 
-`RunResult`: `{run_id, digest, status, output, citations, tables, cost_microusd, duration_ms, error}`.
+`RunResult`: `{run_id, digest, status, output, citations, tables, cost_microusd, replayed_cost_microusd, duration_ms, error, checkpoint}`.
+
+| `status` | Meaning |
+| --- | --- |
+| `running`, `ok`, `error`, `cancelled` | As named. |
+| `paused` | The run waits at an `ApprovalGate`. `checkpoint` = `{checkpoint_id, node_path, prompt, payload, citations, tables}`. |
+| `rejected` | A resume with `approved: false`. Not an error: `error` holds the rejection text. |
+
+`replayed_cost_microusd` is the part of `cost_microusd` replayed from the cassette at $0 (a resumed prefix).
+
+### Pause and resume
+
+| Rule | Detail |
+| --- | --- |
+| Cassette | A workflow with an `ApprovalGate` always records to its own `runs/<run_id>.jsonl` (`record_missing`). A request cassette is copied in, never written. |
+| Pause | A run that reaches a gate answers `200 RunResult` with `status="paused"` (invoke, sync) and emits `run_paused`. The SSE log stays open for the resume. |
+| Resume | `POST /workflows/v1/runs/{run_id}/resume`, body `{approved, comment?, override?}`. Same `run_id`, same digest and input. The prefix replays at $0; later nodes run live. The run ends `ok`, `rejected` or `paused` (next gate). Accepts `Idempotency-Key` and `Prefer: respond-async`. |
+| Access | The run's tenant and caller scope must match the request (`X-Uthereal-Tenant`, `X-Uthereal-Caller-Scope`; absent matches absent), else `404`. |
+| Budget | The cap continues across resumes: cap less earlier live spend. `X-Uth-Cost-Microusd` = live spend only. |
+| Events | `run_paused`, then after a resume `run_resumed`, node events, `run_end` (or `run_paused`), on the same `seq` line. Re-open the stream from the cursor after you resume. |
+| Not paused | `409`. |
+| Bad `override` | `422`; the run stays paused. |
+| `checkpoint_drift` | `409` (`details`: `run_id`, `reason`, `old`, `new`). The resume re-paused at a decided gate: its payload changed. The run is now paused at `new`. |
+| Fit, repair | A workflow with a gate: `400` (Studio `/api/*`). |
 
 | Header | Direction | Routes | Meaning |
 | --- | --- | --- | --- |
-| `X-Uthereal-Tenant` | in | import, invoke | `run_context(tenant=)`. Printable ASCII without `;` `,` `=` or spaces, <= 256 chars; else `422`. |
-| `X-Uthereal-Caller-Scope`, `x-uthereal-caller`, `traceparent`, `tracestate` | in | invoke | `run_context(caller_scope=, caller=, traceparent=, tracestate=)`; forwarded on outbound calls. Printable ASCII only; `tracestate` <= 512, others <= 4096 chars; else `422`. |
-| `Idempotency-Key` | in | import, invoke | See the idempotency rules. |
-| `Prefer: respond-async` | in | invoke | Return `202` at once. |
+| `X-Uthereal-Tenant` | in | import, invoke, resume | `run_context(tenant=)`. Printable ASCII without `;` `,` `=` or spaces, <= 256 chars; else `422`. |
+| `X-Uthereal-Caller-Scope`, `x-uthereal-caller`, `traceparent`, `tracestate` | in | invoke, resume | `run_context(caller_scope=, caller=, traceparent=, tracestate=)`; forwarded on outbound calls. Printable ASCII only; `tracestate` <= 512, others <= 4096 chars; else `422`. |
+| `Idempotency-Key` | in | import, invoke, resume | See the idempotency rules. |
+| `Prefer: respond-async` | in | invoke, resume | Return `202` at once. |
 | `Last-Event-ID` | in | events/stream | Resume after this `seq`. |
-| `X-Uth-Cost-Microusd` | out | invoke (sync, failed run too), runs get | Run cost. |
+| `X-Uth-Cost-Microusd` | out | invoke, resume (sync, failed run too), runs get | Live run cost (cassette replays are $0). |
 | `X-Operad-Run-Id` | out | invoke | Run id. |
 | `Location: /workflows/v1/runs/{run_id}`, `Preference-Applied: respond-async` | out | invoke (`202`) | Poll or stream this run. |
 | `Cache-Control: no-store`, `X-Accel-Buffering: no` | out | events/stream | No caching or proxy buffering. |
@@ -559,7 +634,7 @@ Each `/workflows/v1` error (request validation included) is `ErrorResponse{code,
 | --- | --- | --- |
 | `invalid_request` | 400, 405, 413, 422 | Validation, unsafe digest, bad tenant or caller header, input the workflow rejects; body over 5 MiB (import) or 64 MiB (other POSTs). |
 | `not_found` | 404 | Unknown workflow or run. |
-| `conflict` | 409 | `Idempotency-Key` reuse, import name clash, otel of a run without output. |
+| `conflict` | 409 | `Idempotency-Key` reuse, import name clash, otel of a run without output, resume of a run that is not paused, `checkpoint_drift`. |
 | `budget_exceeded` | 402 | `BudgetExceeded`. |
 | `upstream_unavailable` | 502, 503 | `GatewayError` / `KnowledgeError`; readiness failure. |
 | `internal_error` | 500 | Any other failure, including a failure after the run started (the response stays cached for its `Idempotency-Key`). |
@@ -570,5 +645,5 @@ A failed run answers `ErrorResponse` with `details.run_id`.
 | --- | --- |
 | Idempotency | `Idempotency-Key` on import and invoke; scope: operation + `X-Uthereal-Tenant`; last 1024 keys, in memory. Same key + same request: replay of the first response; nothing runs or publishes again (a failed run included). Same key + different request: `409`. A request rejected before any work (`404`, `422`) forgets its key. A client disconnect never cancels the work. |
 | Async | `Prefer: respond-async`: `202 {run_id, status: "running"}` + `Location`. Poll `runs_get` or stream the events. |
-| SSE frames | `id: <seq>\nevent: node_start\|node_end\|run_end\ndata: <json>\n\n`. `seq` starts at 1. |
-| SSE resume | Only events with `seq > max(?after, Last-Event-ID)`. `: keepalive` every 15 s while quiet. The stream ends after `run_end`. A finished run with the cursor at or past its last `seq`: `204` (stops `EventSource` reconnects). A retired run whose log is gone: only `run_end`, with its original `seq`. |
+| SSE frames | `id: <seq>\nevent: node_start\|node_end\|run_paused\|run_resumed\|run_end\ndata: <json>\n\n`. `seq` starts at 1. |
+| SSE resume | Only events with `seq > max(?after, Last-Event-ID)`. `: keepalive` every 15 s while quiet. The stream ends after `run_end` or `run_paused`. A finished or paused run with the cursor at or past its last `seq`: `204` (stops `EventSource` reconnects). A retired run whose log is gone: only `run_end`, with its original `seq`. |

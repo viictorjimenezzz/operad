@@ -13,7 +13,7 @@ Reference: [`operad/README.md`](operad/README.md) (SDK) · [`apps/dashboard/READ
 | --- | --- |
 | Engine (Python >= 3.12; runtime dependencies `pydantic` v2, `httpx`) | `uv sync` |
 | Engine + Studio | `uv sync --extra dashboard` |
-| Import check | `uv run python -c "import operad"` |
+| Import check | `uv run python -c "import operad"` (about 50 ms: lazy PEP 562 re-exports; first real use loads the kernel) |
 
 ## Quickstart (offline)
 
@@ -72,12 +72,12 @@ print(wf.summary())  # Markdown table: path, class, kind, model, trainable, pinn
 | Module | `Module[In, Out]` | Base node: child registry, parameters, `build`, `invoke`, `to_spec`, `save`/`load`, `summary`. |
 | Agent | `Agent`, `DecisionAgent`, `DecisionBatchScorer` | Cognitive leaves: one structured LLM call, or one `/v1/decisions` call (`s1-decision`). |
 | Workflow | `Workflow` | Graph composite. Its sync `forward` is traced once to a static dataflow graph. |
-| Operators | `Select`, `Fn`, `Sequential` (`>>`), `Parallel`, `Router`, `Guard`, `Map`, `Loop` | Closed set of structural composites and $0 transforms. |
+| Operators | `Select`, `Fn`, `Sequential` (`>>`), `Parallel`, `Router`, `Guard`, `Map`, `Loop`, `ApprovalGate` | Closed set of structural composites and $0 transforms. `ApprovalGate` pauses a run until a human decides; resume replays the prefix at $0. |
 | Platform nodes | `KnowledgeSearch`, `KnowledgeRetrieve`, `KnowledgeRead`, `KnowledgeTabular`, `KnowledgeAsk`, `ToolNode`, `PredictNode`, `SolveNode`, `OfficeNode` | Knowledge, tool and Foundry mesh calls as typed nodes; citations bind in `ArtifactSidecar` (`[C#]`, `[T#]`); tables travel to Predict, Solve and Office by `KnowledgeTableRef`. |
 | Patterns | `SelfRefine`, `BestOfN`, `VerifiedSynthesizer`, `Debate`, `ReAct`, `SearchScreenRead`, `HybridTabularRetrieve`, `IterativeRetrieve`, `ConfidenceCascade`, `rrf_fuse` | Higher-order graphs made of operators and leaves; `ConfidenceCascade` runs a cheap model first, optionally scores it with one s1-decision `verify` call, and escalates on weak grounding or low confidence; `rrf_fuse` is the $0 rank-fusion function. |
 | Spec | `WorkflowSpec`, `WorkflowBundle`, `WorkflowRegistry`, `from_spec`, `load` | JSON IR, SHA-256 `spec_digest`, bundles, `@alias` registry. |
 | Intent | `Workflow.from_intent(goal, knowledge=..., straggler_grace_s=None)` | Goal -> 1 architect call -> $0 lint + compile -> built workflow. `straggler_grace_s` is a caller latency policy. |
-| Runtime | `run_context`, `cassette_context`, `WorkflowTrace`, `BudgetExceeded`, `CassetteMiss` | Run scope, spend cap, record/replay, per-node trace frames. `Module.stream` yields live node events; `WorkflowTrace.to_otlp` exports OTLP/JSON spans. |
+| Runtime | `run_context` (`approvals=`), `cassette_context`, `WorkflowTrace`, `BudgetExceeded`, `CassetteMiss`, `WorkflowPaused`, `ApprovalRejected` | Run scope, spend cap, record/replay, per-node trace frames. `Module.stream` yields live node events; `WorkflowTrace.to_otlp` exports OTLP/JSON spans. |
 
 ## CLI
 
@@ -92,7 +92,8 @@ Bundles with classes outside `operad.` need `--trust PREFIX` or `OPERAD_TRUSTED_
 
 ## Foundry service
 
-The Studio mounts `/healthz`, `/readyz` and `/workflows/v1/*` (list, import, invoke, runs, resumable SSE events, otel).
+The Studio mounts `/healthz`, `/readyz` and `/workflows/v1/*` (list, import, invoke, runs, resume, resumable SSE events, otel).
+A run that reaches an `ApprovalGate` answers `status: "paused"`; `POST /workflows/v1/runs/{run_id}/resume` decides it (same `run_id`, prefix replayed at $0).
 Each route has an `operation_id` (`workflows_<noun>_<verb>`); each error is `ErrorResponse{code, message, details}`.
 Routes, headers, error codes and idempotency rules: [`operad/README.md` section 16](operad/README.md#16-foundry-service-operadplatformservice).
 A run sends `X-Uthereal-Tenant`, `X-Uthereal-Caller-Scope`, `x-uthereal-caller`, `traceparent` and `tracestate` to
@@ -130,7 +131,7 @@ GatewaysAI and Knowledge when `run_context` sets them. Spans carry `uthereal.*` 
 | `operad/platform` | `GatewaysAI`, Knowledge client + nodes, `ArtifactSidecar`, `WorkflowRegistry`, Foundry service router (`service.py`) |
 | `operad/agents` | Leaves (`leaves.py`), patterns (`patterns.py`), retrieval patterns (`retrieval.py`) |
 | `operad/tools` | `Tool`, `@tool`, `ToolNode`, `calc.calculate` |
-| `operad/utils` | Cassettes, errors, hashing, atomic files |
+| `operad/utils` | Cassettes, errors, hashing, atomic files, `lazy_exports` (lazy package re-exports) |
 | `operad/eval`, `operad/optim`, `operad/train` | Evaluation, textual-gradient optimizer, `repair`/`fit` |
 | `apps/dashboard` | Studio: FastAPI backend + React SPA |
 | `apps/uthereal` | Uthereal integration app (workspace member) |
