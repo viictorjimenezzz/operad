@@ -198,7 +198,7 @@ def test_envelope_bounds_loops_routers_maps_and_tools():
     for wf, llm, hops in cases:
         e = execution_envelope(wf.to_spec())
         assert (e.max_llm_calls, e.max_hops, e.has_loops, e.per_item) == (llm, hops, hops > 0, [])
-    e = execution_envelope(Map(Echo()).to_spec())
+    e = Map(Echo()).envelope()
     assert (e.max_llm_calls, e.per_item, e.models) == (1, [""], ["gpt-6-luna"])  # input-dependent item count
     e = execution_envelope(Echo(tools=[double], max_tool_rounds=2).to_spec())
     assert (e.max_llm_calls, e.has_tools, e.has_images, e.max_knowledge_calls) == (3, True, False, 0)

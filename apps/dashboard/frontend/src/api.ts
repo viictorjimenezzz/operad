@@ -87,7 +87,19 @@ export interface WorkflowRow {
   aliases: { draft?: string; stable?: string };
   root: string;
   nodes: number;
+  envelope: Envelope;
   created_at: string | number;
+}
+
+/** Static pre-flight bounds of one run (`operad.ir.views.execution_envelope`); the fields the rail shows. */
+export interface Envelope {
+  max_llm_calls: number;
+  max_knowledge_calls: number;
+  max_hops: number;
+  per_item: string[];
+  models: string[];
+  has_loops: boolean;
+  has_cascades: boolean;
 }
 
 export interface WorkflowDetail {

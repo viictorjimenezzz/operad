@@ -159,6 +159,7 @@ def test_multi_hop_goal_selects_iterative_retrieve_never_a_fixed_chain():
     writer = wf.answer.loop.body.writer  # direct multi-hop synthesis: bridge facts + exact date/count arithmetic
     assert {HOP_RULE, CALC_RULE} <= set(writer.pinned_rules) and writer.tools == [NumericCalcTool]
     assert from_spec(wf.to_spec()).spec_digest == wf.spec_digest
+    assert compile_plan(plan, {DB: ""}, goal=goal, straggler_grace_s=0.5).hop.loop.body.read.grace_s == 0.5
     tab = _plan(_step("hop", "IterativeRetrieve", q, database=FIN), ans)
     tables, goal = {FIN: "  table t2_ragbench_financials (9 rows): company"}, "How many years apart? " + goal
     assert lint_plan(tab, tables, goal) == []  # tabular corpus, numeric goal: routed SQL rows satisfy the lint
@@ -178,6 +179,8 @@ def test_reasoning_goal_selects_mechanism_retrieval_only_there():
     wf = compile_plan(plan, {DB: ""}, goal=goal)
     assert wf.r.reasoning and wf.r.expand and from_spec(wf.to_spec()).r.reasoning and not wf.r.exceptions
     assert wf.r.merge.screen_k == 16 and from_spec(wf.to_spec()).r.merge.screen_k == 16  # fused screen cap
+    graced = compile_plan(plan, {DB: ""}, goal=goal, straggler_grace_s=0.5)  # caller latency policy, never planned
+    assert from_spec(graced.to_spec()).r.straggler_grace_s == 0.5 and graced.spec_digest != wf.spec_digest
     for other in ("Answer financial questions over 10-K tables and text, computing the requested values",
                   "Answer enterprise questions from internal policies, procedures and tickets",
                   "Answer multi-hop questions that combine facts from several Wikipedia articles"):

@@ -30,12 +30,17 @@ Observer = Callable[[dict[str, Any]], Any]
 
 
 BudgetToken = tuple[str, int, "asyncio.Event | None"]
+# A probe's reservation before its kind has settled once (micro-USD; absent: 0). Foundry prices are unpublished, so each
+# is sized at about one top-tier LLM call: a cap below it fails closed before the call. `llm` / `decision` stay at 0: one
+# call costs ~100 to ~50k across the model lattice, so any seed would block cheap tight-cap runs or protect nothing.
+FIRST_RESERVE_MICROUSD: dict[str, int] = {"predict": 10_000, "solve": 50_000, "office": 50_000}
 
 
 @dataclass
 class BudgetMeter:
     """Fail-closed spend cap: paid effects `reserve` the largest cost seen for their kind, then `settle`; until a
-    kind has settled once, its first call runs alone (the probe) and same-kind calls wait."""
+    kind has settled once, its first call runs alone (the probe, reserving `FIRST_RESERVE_MICROUSD`) and same-kind
+    calls wait."""
 
     max_cost_microusd: int | None = None
     spent_microusd: int = 0
@@ -55,7 +60,7 @@ class BudgetMeter:
         while kind not in self._estimate and (pending := self._probe.get(kind)) is not None:
             await pending.wait()
         self.check()
-        est = self._estimate.get(kind, 0)
+        est = self._estimate.get(kind, FIRST_RESERVE_MICROUSD.get(kind, 0))
         if self.spent_microusd + self.reserved_microusd + est > mx:
             raise BudgetExceeded(f"spent {self.spent_microusd} + reserved {self.reserved_microusd} + {est} > max {mx}")
         probe = None

@@ -260,7 +260,8 @@ def _node(
             raise BuildError("invalid_spec", f"{s.database} has no tables: use SearchScreenRead", path=s.id)
         return HybridTabularRetrieve(s.database, catalog=tables[s.database], tabular_mode="routed")
     if s.archetype == "IterativeRetrieve":
-        return IterativeRetrieve(s.database, tabular=tables[s.database] or None, tabular_mode="routed" if numeric else "fallback")
+        return IterativeRetrieve(s.database, tabular=tables[s.database] or None, tabular_mode="routed" if numeric else "fallback",
+                                 straggler_grace_s=screen["straggler_grace_s"])
     if s.archetype == "SearchScreenRead":
         return SearchScreenRead(s.database, **screen)
     return getattr(kn, s.archetype)(s.database)
@@ -283,20 +284,23 @@ def numeric(plan: WorkflowPlanSpec, goal: str = "") -> bool:
     return plan.needs_calc or bool(_TABULAR.search(goal))
 
 
-def compile_plan(plan: WorkflowPlanSpec, tables: Mapping[str, str], *, goal: str = "") -> PlannedWorkflow:
+def compile_plan(
+    plan: WorkflowPlanSpec, tables: Mapping[str, str], *, goal: str = "", straggler_grace_s: float | None = None
+) -> PlannedWorkflow:
     """Plan -> built workflow over `tables` (database -> its table digest, "" = text only); defects are `BuildError`s.
 
     A Knowledge-backed output Agent compiles to a `VerifiedSynthesizer` on `SYNTHESIS_CONFIG` (+ `calculate` when
     `needs_calc`). Goal wording sets the `SearchScreenRead` flags (`exceptions`, `expand`, `deep`, `reasoning`: see
     `_KEYWORDS`); `HybridTabularRetrieve` is `routed`; `IterativeRetrieve` is `routed` for `numeric` goals, else
-    `fallback`, and its synthesizer gets `HOP_RULE` + `calculate`.
+    `fallback`, and its synthesizer gets `HOP_RULE` + `calculate`. `straggler_grace_s` (a caller latency policy, never
+    the architect's) goes to every `SearchScreenRead` / `IterativeRetrieve`; `None` keeps plans and digests unchanged.
     """
     grounded = any(s.archetype in _DATABASE for s in plan.steps)
     calc, policy = needs_calc(plan, goal), bool(_EXCEPTIONS.search(goal))
     hybrid = any(s.archetype == "HybridTabularRetrieve" for s in plan.steps)
     screen = {"exceptions": policy and (not hybrid or bool(_AUTHORITY.search(goal))),  # `SearchScreenRead` flags
               "expand": policy or bool(_MULTI.search(goal)), "deep": bool(_DEEP.search(goal)) and not _SHALLOW.search(goal),
-              "reasoning": bool(_REASONING.search(goal))}  # fmt: skip
+              "reasoning": bool(_REASONING.search(goal)), "straggler_grace_s": straggler_grace_s}  # fmt: skip
     hops = any(s.archetype == "IterativeRetrieve" for s in plan.steps)
     inputs = [(_ident(f.name, "input"), f.type, f.description) for f in plan.input_fields]
     steps = [(s.id, {b.field: b.source for b in s.inputs}) for s in plan.steps]
@@ -463,9 +467,13 @@ async def catalog_digest(databases: Sequence[str]) -> str:
     return _render(await _catalog(databases))
 
 
-async def from_intent(goal: str, *, knowledge: Sequence[str] = (), config: Configuration | None = None) -> Module:
+async def from_intent(
+    goal: str, *, knowledge: Sequence[str] = (), config: Configuration | None = None, straggler_grace_s: float | None = None
+) -> Module:
     """Goal -> built workflow: catalog digest, 1 architect call, $0 lint + compile; errors feed <= 1 repair call,
-    whose plan wins only if it compiles and lints no worse (else the original, when it built)."""
+    whose plan wins only if it compiles and lints no worse (else the original, when it built).
+    `straggler_grace_s`: passed to `compile_plan` (a caller latency policy, never planned by the architect)."""
+    opts = {"goal": goal, "straggler_grace_s": straggler_grace_s}
     catalog = await _catalog(list(knowledge))
     tables = {db: t for db, (_, t) in catalog.items()}
     architect = IntentArchitect(config=config)
@@ -473,7 +481,7 @@ async def from_intent(goal: str, *, knowledge: Sequence[str] = (), config: Confi
     plan = (await architect.invoke(x)).response
     errors = lint_plan(plan, tables, goal)
     try:
-        wf: Module | None = compile_plan(plan, tables, goal=goal)
+        wf: Module | None = compile_plan(plan, tables, **opts)
         if not errors:
             return wf
     except BuildError as e:
@@ -481,7 +489,7 @@ async def from_intent(goal: str, *, knowledge: Sequence[str] = (), config: Confi
     x = x.model_copy(update={"previous_plan": plan.model_dump_json(), "build_error": "\n".join(errors)})
     fixed = (await architect.invoke(x)).response
     try:
-        repaired = compile_plan(fixed, tables, goal=goal)
+        repaired = compile_plan(fixed, tables, **opts)
     except BuildError:
         if wf is None:
             raise

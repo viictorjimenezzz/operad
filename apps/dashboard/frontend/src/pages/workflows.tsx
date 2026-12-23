@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Database, Download, Loader2, Play, Sparkles, TrendingUp, Upload } from "lucide-react";
 import { type KeyboardEvent, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { type GraphNode, type Json, api } from "../api";
+import { type Envelope, type GraphNode, type Json, api } from "../api";
 import { WorkflowGraph } from "../graph";
 import { FitDrawer, capBody, capHint, field as input } from "../repair";
 import {
@@ -177,6 +177,32 @@ function ImportControl() {
   );
 }
 
+function EnvelopeChips({ e }: { e: Envelope }) {
+  // a Map body counts once per item, so a nonzero count is not a hard bound
+  const item = (n: number) => `${n}${e.per_item.length && n ? "+/item" : ""}`;
+  return (
+    <span
+      className="flex flex-wrap gap-1"
+      data-testid="envelope-chips"
+      title={e.per_item.length ? `per item: ${e.per_item.join(", ")}` : "hard upper bounds of one run"}
+    >
+      <Pill>max_llm {item(e.max_llm_calls)}</Pill>
+      <Pill>max_know {item(e.max_knowledge_calls)}</Pill>
+      {e.models.map((m) => (
+        <Pill key={m} tone="accent">
+          {m.split("/").pop()}
+        </Pill>
+      ))}
+      {e.has_cascades && <Pill tone="algo">cascade</Pill>}
+      {e.has_loops && (
+        <Pill tone="algo" title={`max_hops ${e.max_hops}`}>
+          loop
+        </Pill>
+      )}
+    </span>
+  );
+}
+
 export function WorkflowsPage() {
   const nav = useNavigate();
   const q = useQuery({ queryKey: ["workflows"], queryFn: api.workflows });
@@ -210,6 +236,7 @@ export function WorkflowsPage() {
                 },
                 { key: "root", label: "Root", className: "font-mono text-muted" },
                 { key: "nodes", label: "Nodes" },
+                { key: "envelope", label: "Envelope", render: (r) => <EnvelopeChips e={r.envelope} /> },
                 { key: "created_at", label: "Created", render: (r) => fmtTime(r.created_at) },
                 {
                   key: "export",

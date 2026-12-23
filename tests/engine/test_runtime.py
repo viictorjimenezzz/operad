@@ -8,7 +8,7 @@ import pytest
 
 from operad.runtime import SLOTS, SlotRegistry, WorkflowTrace, current_context, current_slots, effect, node_frame, run_context
 from operad.runtime.fanout import gather
-from operad.runtime.context import outbound_headers
+from operad.runtime.context import FIRST_RESERVE_MICROUSD, outbound_headers
 from operad.utils.cassette import CassetteSession, cassette_context
 from operad.utils.errors import BudgetExceeded, CassetteMiss, GatewayError, KnowledgeError, OutputTruncated
 from operad.utils.hashing import canonical_json
@@ -73,6 +73,16 @@ async def test_budget_reservations_bound_concurrent_overspend():
     async with run_context(max_cost_microusd=250):
         with pytest.raises(BudgetExceeded, match="cost not reported"):  # fail closed
             await effect("llm", {"q": 0}, unpriced)
+
+
+async def test_foundry_first_call_reserves_seed_then_learned_cost():
+    call, calls = counted(cost=100)
+    async with run_context(max_cost_microusd=FIRST_RESERVE_MICROUSD["predict"] - 1):
+        with pytest.raises(BudgetExceeded):  # fails closed before the first (probe) call
+            await effect("predict", {"q": 0}, call)
+    async with run_context(max_cost_microusd=FIRST_RESERVE_MICROUSD["solve"]) as ctx:
+        await gather(effect("solve", {"q": i}, call) for i in range(3))  # the learned 100 replaces the seed
+    assert len(calls) == 3 and ctx.budget.spent_microusd == 300 and ctx.budget.reserved_microusd == 0
 
 
 async def test_effect_without_context():

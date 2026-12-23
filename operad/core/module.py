@@ -25,6 +25,7 @@ from operad.utils.hashing import sha256_hex
 
 if TYPE_CHECKING:
     from operad.ir.spec import EdgeSpec, NodeSpec, WorkflowSpec
+    from operad.ir.views import Envelope
 
 __all__ = ["CompositeKind", "Module", "NodeKind", "WorkflowOutput"]
 
@@ -332,6 +333,12 @@ class Module(Generic[In, Out]):
         if isinstance(cached, BuildError):
             raise cached.with_traceback(None)
         return cached  # type: ignore[return-value]
+
+    def envelope(self) -> Envelope:
+        """Static $0 worst-case bounds of one run (`operad.ir.views.execution_envelope` of `to_spec()`)."""
+        from operad.ir.views import execution_envelope
+
+        return execution_envelope(self.to_spec())
 
     @property
     def spec_digest(self) -> str:

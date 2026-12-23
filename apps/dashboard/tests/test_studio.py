@@ -342,6 +342,44 @@ def test_gates_per_suite_latest_wave_gate5_any_suite_and_guarded():
                      "arms": [{"arm": "baseline_a", "n": 1}, {"arm": "b_seed"}]}], {}, {})  # a malformed arm  # fmt: skip
     assert broken[0]["status"] == "pending" and broken[0]["checks"][0]["label"] == "evaluation error"
 
+
+def test_benchmarks_wave4_val60_beats_wave3_and_gate5_passes(tmp_path):
+    """Real-shaped orch-optim Wave 4 files (`w4_*`, enterpriserag `val60` pareto fit) supersede failing Wave 3 evidence."""
+    from operad_dashboard.scorecards import benchmarks
+
+    (tmp_path / "results").mkdir()
+    put = lambda name, doc: (tmp_path / "results" / name).write_text(json.dumps(doc))  # noqa: E731
+    card = lambda mean, cost, p95: {"n": 60, "mean": mean, "per_stratum": {"basic": mean}, "cost_microusd_mean": cost, "latency_p50_ms": 1900,  # noqa: E731
+                                    "latency_p95_ms": 5100, "grounding_vetoes": 0, "errors": 0, "model_latency_ms": {"p50": 1800, "p95": p95}}  # fmt: skip
+    boot = lambda d, lo, hi: {"mean_delta": d, "ci_low": lo, "ci_high": hi, "p_ge_zero": 0.6, "n": 60, "verdict": "Yellow"}  # noqa: E731
+    spend = {"microusd": 0, "new_effects": {}, "search_lexical_fallbacks": 0}
+    parity = lambda seed, bad: {"suite": "enterpriserag", "name": "holdout_pareto_candidate", "excluded_fields": ["latency_p50_ms", "latency_p95_ms"],  # noqa: E731
+                                "pythonhashseed": seed, "recorded_pythonhashseed": "1", "summary_identical": not bad, "scorecard_identical": not bad,
+                                "traces": 60, "traces_replayed": 60, "trace_digest_mismatches": ["qst_0195"] * bad, "summary_field_diffs": [],
+                                "cassette_misses": {}, "replay_live_spend": spend}  # fmt: skip
+    gate5 = lambda cost_cut, p95_cut, b, cand: {"suite": "enterpriserag", "teacher": card(0.7435, 2950.0, 4600), "candidate": cand,  # noqa: E731
+                                                "candidate_vs_teacher": b, "candidate_values": {"answer.config": {"model": "gpt-6-luna"}}, "cost_cut": cost_cut,
+                                                "wall_p95_cut": 0.31, "model_latency_p95_cut": p95_cut, "model_latency_p50_cut": 0.2,
+                                                "live_spend": {"teacher": spend, "candidate": spend}, "judge_cost_microusd": {"teacher": 0, "candidate": 0}}  # fmt: skip
+    put("w3_holdout_gate5.enterpriserag.json", gate5(0.0, 0.0, boot(0.0, 0.0, 0.0), card(0.7435, 2950.0, 4600)))  # Wave 3: no cut
+    put("w3_replay_parity.holdout_pareto_teacher.h7.enterpriserag.json", parity("7", True))  # Wave 3: 59/60
+    put("w4_holdout_gate5.enterpriserag.json", gate5(0.6812, 0.3043, boot(0.0, -0.0083, 0.0167), card(0.7435, 940.4, 3200)))
+    for seed in ("7", "4242"):  # cross-PYTHONHASHSEED replays of the recorded (seed 1) holdout run
+        put(f"w4_replay_parity.h{seed}.enterpriserag.json", parity(seed, False))
+    front = [{"values": {}, "mean": 0.70}, {"values": {"answer.config": {"model": "gpt-6-luna"}}, "mean": 0.69}]
+    put("w4_pareto_fit.enterpriserag.json", {"suite": "enterpriserag", "mode": "pareto", "steps": 6, "front": front, "chosen": front[1],
+                                            "chosen_vs_teacher_val": boot(-0.01, -0.04, 0.02), "live_spend": {"microusd": 51000}, "leak_check": {}})  # fmt: skip
+    put("w4_pareto_front1.enterpriserag.val60.json", {"name": "w4_pareto_front1", "suite": "enterpriserag", "split": "val60", "n": 60,
+                                                     "primary_metric": "fact_score", "primary_mean": 0.69, "citation_grounding_rate": 1.0,
+                                                     "errors": 0, "cost_microusd_mean": 950.0, "latency_p95_ms": 3300})  # fmt: skip
+    b = benchmarks(tmp_path)
+    assert b["errors"] == []
+    (row,) = b["suites"]
+    assert (row["split"], [a["arm"] for a in row["arms"]], [f["chosen"] for f in row["fits"]]) == ("val60", ["w4_pareto_front1"], ["w4_pareto_front1"])
+    g5 = b["gates"][4]
+    assert g5["status"] == "pass" and [c["value"] for c in g5["checks"]] == [
+        "-68.1% (2,950 → 940 µUSD)", "0.744 → 0.744 (+0.0 pp [-0.8 pp, +1.7 pp] Yellow)", "-30.4% / -31.0%", "60/60 traces × 2 replays"]
+
 FIX = "Cite only provided markers."
 
 

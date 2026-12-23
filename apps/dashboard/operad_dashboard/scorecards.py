@@ -3,7 +3,8 @@
 A file name may carry a wave prefix (`w3_`): arm names keep it; per (evidence kind, suite) the latest wave wins.
 Arm files: Baseline A per-suite summaries (`day0_monolithic.json` -> `baseline_a`), harness summaries
 (`<name>.<suite>.<split>[.limitN].json`: `b_seed`, `baseline_c`, `pareto_front0`, ...) and raw `Scorecard` dumps.
-Optimizer runs: `fit_quality.<suite>.json` / `pareto_fit.<suite>.json`. Gate evidence: `gate3_report[.after_fix].json`,
+Optimizer runs: `fit_quality.<suite>.json` / `pareto_fit.<suite>.json` (on the split of
+the chosen arm, e.g. `val60`, else `val`). Gate evidence: `gate3_report[.after_fix].json`,
 `holdout_gate4.<suite>.json`, `holdout_gate5.<suite>.json`, `replay_parity.*.json`. Sidecars (`*.traces.json`, other
 `gate3_*` Gate 3 inputs, other `replay_*` replayed scorecards) are skipped; anything else -> `errors`.
 """
@@ -287,6 +288,7 @@ def benchmarks(root: Path) -> dict[str, Any]:
             continue
         for suite, split, arm in rows:
             suites.setdefault((suite, split), {"suite": suite, "split": split, "arms": []})["arms"].append(arm)
+    split_of = {(s, a["arm"]): sp for (s, sp), row in suites.items() for a in row["arms"]}  # a pareto fit's chosen arm: its val split
     for row in suites.values():  # primary metric: baseline_a's, else the suite's gate metric, else the most common
         base = sorted((_wave(a["arm"]), a["metric"]) for a in row["arms"] if _stem(a["arm"])[1] == "baseline_a" and a["metric"])
         common = Counter(a["metric"] for a in row["arms"] if a["metric"]).most_common(1)
@@ -297,6 +299,6 @@ def benchmarks(root: Path) -> dict[str, Any]:
                 a["primary_mean"] = a["secondary"].get(m)
             a["metric"] = a["metric"] or m  # `by_stratum` is under the arm's own metric
         row["gate_metric"] = GATE_METRIC.get(row["suite"], m)
-        row["fits"] = fits.get(row["suite"], []) if row["split"] == "val" else []
+        row["fits"] = [f for f in fits.get(row["suite"], []) if split_of.get((row["suite"], f.get("chosen")), "val") == row["split"]]
     out = list(suites.values())
     return jsonable({"suites": out, "gates": gates(out, fits, ev), "errors": errors})
