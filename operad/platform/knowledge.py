@@ -30,7 +30,7 @@ from operad.platform.sidecar import (
     Pin,
     VerifiedCitationBinding,
 )
-from operad.runtime.context import current_context, current_frame, current_tenant
+from operad.runtime.context import current_context, current_frame, current_slots, current_tenant
 from operad.runtime.effects import effect
 from operad.runtime.fanout import bounded, gather, grace, note_trimmed
 from operad.utils.errors import BuildError, KnowledgeError, is_external_error
@@ -260,25 +260,24 @@ class KnowledgeClient:
         return await self._query("POST", path, database, publication_id, json=body)
 
     async def _search_call(self, body: dict[str, Any], lexical: Callable[[str | None], Awaitable[dict]]) -> dict[str, Any]:
-        """Hybrid/dense attempt raced by a lexical hedge `lexical(lane)` (first success wins; a 4xx from it is raised,
-        never masked); without a hedge, a timeout/503/504 retries once lexically. The loser is cancelled and awaited."""
+        """Hybrid/dense attempt raced by a lexical hedge `lexical(lane)` sent while a search slot is free (first success wins;
+        a 4xx from the attempt is raised, never masked); without a hedge, a timeout/503/504 retries once lexically."""
         path = "/knowledge/search"
         primary = asyncio.create_task(self._send("POST", self.base_url, path, json=body, timeout=HYBRID_DEADLINE_S, retry=False))
         hedge: asyncio.Task[dict[str, Any]] | None = None
         try:
             await asyncio.wait({primary}, timeout=HEDGE_AFTER_S or None)
-            if not primary.done():
+            if not primary.done() and not current_slots().acquire("knowledge", self.base_url, "knowledge").locked():
                 hedge = asyncio.create_task(lexical("knowledge-hedge"))
-                pending: set[asyncio.Task[dict[str, Any]]] = {primary, hedge}
-                while pending:
-                    done, pending = await asyncio.wait(pending, return_when=asyncio.FIRST_COMPLETED)
-                    for t in sorted(done, key=lambda t: t is hedge):  # a tie goes to the primary
-                        if t.exception() is None:
-                            return t.result() if t is primary else _fallback(t.result())
-                        if t is primary and not is_external_error(t.exception()):  # a defect: never masked
-                            raise t.exception()  # type: ignore[misc]
-            if (exc := primary.exception()) is None:
-                return primary.result()
+            pending: set[asyncio.Task[dict[str, Any]]] = {primary} if hedge is None else {primary, hedge}
+            while pending:
+                done, pending = await asyncio.wait(pending, return_when=asyncio.FIRST_COMPLETED)
+                for t in sorted(done, key=lambda t: t is hedge):  # a tie goes to the primary
+                    if t.exception() is None:
+                        return t.result() if t is primary else _fallback(t.result())
+                    if t is primary and not is_external_error(t.exception()):  # a defect: never masked
+                        raise t.exception()  # type: ignore[misc]
+            exc = primary.exception()
             retryable = isinstance(exc, KnowledgeError) and exc.status in (0, 503, 504)
             if hedge is not None:  # both legs failed: the hedge already was the lexical retry
                 raise hedge.exception() if retryable else exc  # type: ignore[misc]

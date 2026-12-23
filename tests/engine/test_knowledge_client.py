@@ -12,7 +12,7 @@ import respx
 from operad.platform import gateways, knowledge
 from operad.platform._http import DEFAULT_TENANT
 from operad.platform.knowledge import KnowledgeClient
-from operad.runtime import SLOTS, run_context
+from operad.runtime import SLOTS, SlotRegistry, run_context
 from operad.utils.cassette import cassette_context
 from operad.utils.errors import CassetteMiss, KnowledgeError
 
@@ -348,8 +348,8 @@ def _legs(respx_mock, monkeypatch, hybrid, lexical, hedge_after=0.01) -> respx.R
     return route
 
 
-def slots_free() -> bool:
-    return all(SLOTS.acquire("knowledge", URL, lane)._value == SLOTS.limits[lane] for lane in ("knowledge", "knowledge-hedge"))
+def slots_free(slots=SLOTS) -> bool:
+    return all(slots.acquire("knowledge", URL, lane)._value == slots.limits.get(lane, 16) for lane in ("knowledge", "knowledge-hedge"))
 
 
 @respx.mock(base_url=URL)
@@ -419,6 +419,25 @@ async def test_hybrid_client_error_is_raised_not_masked_by_the_hedge(respx_mock,
     with pytest.raises(KnowledgeError) as err:
         await client.search("legalbench-rag", "t", publication_id="pub-1")
     assert err.value.status == 400 and route.cancelled == ["lexical"] and slots_free()
+
+
+@respx.mock(base_url=URL)
+async def test_a_busy_search_lane_is_never_hedged(respx_mock, monkeypatch, client):  # hedges never add queue depth
+    route = _legs(respx_mock, monkeypatch, hybrid=(0.05, None), lexical=(0, None))
+    async with run_context(slots=(one := SlotRegistry({"knowledge": 1}))):  # "t2" queues behind the slow "t1"
+        hits = await asyncio.gather(*(client.search("legalbench-rag", q, publication_id="pub-1") for q in ("t1", "t2")))
+    assert [h.fallback_mode for h in hits] == [None, None] and route.seen == ["hybrid", "hybrid"] and slots_free(one)
+
+
+@pytest.mark.parametrize(("limit", "sent"), [(1, ["hybrid"]), (4, ["hybrid", "hybrid", "lexical", "lexical"])],
+                         ids=["queued", "hedged"])
+@respx.mock(base_url=URL, assert_all_called=False)  # respx records only completed calls
+async def test_cancelled_or_timed_out_searches_free_every_slot(respx_mock, monkeypatch, client, limit, sent):
+    route = _legs(respx_mock, monkeypatch, hybrid=(5, None), lexical=(5, None))
+    async with run_context(slots=(mine := SlotRegistry({"knowledge": limit}))):
+        with pytest.raises(TimeoutError):  # `wait_for` cancels both callers mid-flight
+            await asyncio.wait_for(asyncio.gather(*(client.search("legalbench-rag", q) for q in ("t1", "t2"))), 0.03)
+    assert sorted(route.seen) == sorted(route.cancelled) == sent and slots_free(mine) and not client._inflight
 
 
 @pytest.mark.parametrize(("raw", "value"), [("nan", 7.0), ("-1", 7.0), ("inf", 7.0), ("x", 7.0), ("0", 0.0), ("2.5", 2.5)])

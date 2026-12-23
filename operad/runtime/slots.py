@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+import os
 from weakref import WeakKeyDictionary
 
 DEFAULT_LIMITS: dict[str, int] = {
     "s1-decision": 32, "gpt-6-luna": 16, "gpt-5.4-mini": 16, "gpt-5.4-nano": 16, "gpt-6.1-terra": 8, "gpt-6.1-sol": 8,
-    "knowledge": 4, "knowledge-hedge": 4,  # lexical hedges of slow hybrid searches: never queued behind them
+    "knowledge": 8,  # `OPERAD_KNOWLEDGE_SLOTS` (an int >= 1) overrides it; `knowledge-hedge` (16) never blocks a search
 }
 DEFAULT_LIMIT = 16
 
@@ -17,8 +18,8 @@ class SlotRegistry:
 
     def __init__(self, limits: dict[str, int] | None = None) -> None:
         self.limits = dict(DEFAULT_LIMITS if limits is None else limits)
-        if "knowledge" in self.limits:  # hedges get the search lane's width unless set explicitly
-            self.limits.setdefault("knowledge-hedge", self.limits["knowledge"])
+        if limits is None and (n := os.environ.get("OPERAD_KNOWLEDGE_SLOTS", "")).isdecimal() and int(n) >= 1:
+            self.limits["knowledge"] = int(n)  # unset, unparsable or < 1: the default
         self._by_loop: WeakKeyDictionary[asyncio.AbstractEventLoop, dict[tuple[str, str, str], asyncio.Semaphore]]
         self._by_loop = WeakKeyDictionary()
 

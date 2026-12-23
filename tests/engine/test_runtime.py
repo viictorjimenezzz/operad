@@ -213,10 +213,12 @@ def test_slots_survive_multiple_event_loops():
     assert first is not second and first._value == 16
 
 
-async def test_run_context_slots_override():
-    mine = SlotRegistry({"knowledge": 1})
-    assert mine.limits["knowledge-hedge"] == 1  # hedges default to the search lane's width
-    assert current_slots() is SLOTS
+async def test_run_context_slots_override(monkeypatch):
+    for raw, n in (("12", 12), ("0", 8), ("-3", 8), ("x", 8), ("", 8)):  # `OPERAD_KNOWLEDGE_SLOTS`: an int >= 1
+        monkeypatch.setenv("OPERAD_KNOWLEDGE_SLOTS", raw)
+        assert SlotRegistry().limits["knowledge"] == n
+    mine = SlotRegistry({"knowledge": 1})  # explicit limits ignore the env
+    assert mine.limits == {"knowledge": 1} and current_slots() is SLOTS
     async with run_context(slots=mine) as ctx:
         assert ctx.slots is current_slots() is mine
     async with run_context() as ctx:

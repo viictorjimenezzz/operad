@@ -386,7 +386,7 @@ Foundry mesh nodes (`from operad import PredictNode, SolveNode`; `OfficeNode` fr
 
 | Client | Timeouts and retries | Sharing and caches |
 | --- | --- | --- |
-| `knowledge_client()` | Lanes: `knowledge` (search), `knowledge-hedge`, `knowledge-read` (read, harness), `knowledge-local` (head, tabular); limits in section 12 (Slots). Search `KNOWLEDGE_TIMEOUT_S`, read 30 s, head/tabular 15 s. A 503 retries after 2, 5, 10, 10 ... s, for <= 60 s. Hybrid/dense: `OPERAD_HYBRID_DEADLINE_S`; a lexical hedge starts after `OPERAD_HEDGE_AFTER_S`. A lexical answer sets `fallback_mode="lexical"`. | Identical concurrent requests share one call. Pinned answers: LRU (256); release memo (`_releases`): LRU (1,024); disk cache with `OPERAD_KNOWLEDGE_CACHE_DIR`. |
+| `knowledge_client()` | Lanes: `knowledge` (search), `knowledge-hedge`, `knowledge-read` (read, harness), `knowledge-local` (head, tabular); limits in section 12 (Slots). Search `KNOWLEDGE_TIMEOUT_S`, read 30 s, head/tabular 15 s. A 503 retries after 2, 5, 10, 10 ... s, for <= 60 s. Hybrid/dense: `OPERAD_HYBRID_DEADLINE_S`; a lexical hedge starts after `OPERAD_HEDGE_AFTER_S`, only when a `knowledge` slot is free (a full search lane is not hedged). A lexical answer sets `fallback_mode="lexical"`. | Identical concurrent requests share one call. Pinned answers: LRU (256); release memo (`_releases`): LRU (1,024); disk cache with `OPERAD_KNOWLEDGE_CACHE_DIR`. |
 | `client_for(config)` (GatewaysAI) | `timeout_s`; 429, 5xx and connect errors retry after 0.5 s and 1 s (3 attempts). `GATEWAYS_AI_TOKEN` goes only to the env/default gateway; any other `config.host` gets the local placeholder token. A reported cost below 0 counts as 0. | One client per (host, api, timeout, tenant, token fingerprint), at most 1024; at most 32 pooled base URLs per event loop (the oldest is dropped and closed 300 s later). |
 
 ## 10. `ArtifactSidecar` (per-run evidence ledger)
@@ -443,7 +443,7 @@ slots=None, approvals=None, tenant=None, caller_scope=None, caller=None, tracepa
 | Approvals | `approvals`: `ApprovalGate` `node_path` -> decision (section 5). A nested `run_context` does not inherit it. |
 | Priming | `prime_once(key) -> bool`: `True` the first time `key` is seen in this process (the caller primes it), then `False`. |
 | Observers | Callables that receive `{"type": "node_start" \| "node_end", "run_id", "frame"}`. |
-| Slots | One semaphore per (backend, host, lane) per event loop. `DEFAULT_LIMITS`: `s1-decision` 32; `gpt-6-luna`, `gpt-5.4-mini`, `gpt-5.4-nano` 16; `gpt-6.1-terra`, `gpt-6.1-sol` 8; `knowledge` 4; `knowledge-hedge` 4; other lanes 16. |
+| Slots | One semaphore per (backend, host, lane) per event loop. `DEFAULT_LIMITS`: `s1-decision` 32; `gpt-6-luna`, `gpt-5.4-mini`, `gpt-5.4-nano` 16; `gpt-6.1-terra`, `gpt-6.1-sol` 8; `knowledge` 8 (`OPERAD_KNOWLEDGE_SLOTS`: an integer >= 1; other values keep 8); other lanes 16 (`knowledge-hedge` too). |
 
 | `stream()` event | Fields |
 | --- | --- |
