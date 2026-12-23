@@ -66,7 +66,7 @@ PRICED = ("llm", "decision")
 RESULTS = harness.RESULTS
 VOLATILE = {"name", "wall_s", "latency_p50_ms", "latency_p95_ms"}  # wall-time fields: differ under replay
 PREFIX, CASSETTE = "", None  # `--prefix` on every result name; `--cassette` overrides the suite's cassette file
-VAL, VARIANT, JUDGE, VOTES = "val", None, "judge.jsonl", 1  # `--val`, `--variant` seed variant, `--judge-cassette`, `--judge-votes`
+VAL, VARIANT, JUDGE, VOTES, HOLDOUT = "val", None, "judge.jsonl", 1, "holdout"  # `--val`, `--variant`, `--judge-cassette`, `--judge-votes`, `--holdout`
 HASHSEED = os.environ.get("PYTHONHASHSEED", "random")
 
 
@@ -182,7 +182,7 @@ async def split_run(wf: Any, suite: str, split: str, name: str, *, baseline: Sco
     """`harness.run`'s evaluation and `results/<name>.<suite>.<split>.json` summary, but in the suite's own cassette,
     plus a `.traces.json` sidecar (digests, model latency, live spend, scorecard)."""
     name = PREFIX + name
-    if split == "holdout" and mode != "replay" and (RESULTS / f"{name}.{suite}.holdout.json").exists():
+    if split.startswith("holdout") and mode != "replay" and (RESULTS / f"{name}.{suite}.{split}.json").exists():
         raise SystemExit(f"{name}: holdout already evaluated once; refusing to re-run")
     sink: dict[str, Any] = {}
     start, samples = _lines(_cassette(suite)), datasets.load(suite, split)
@@ -291,12 +291,12 @@ async def quality(suite: str, a: argparse.Namespace) -> None:
 
 
 async def holdout_quality(suite: str, a: argparse.Namespace) -> None:
-    st, holdout = _read(f"fit_quality.{suite}.json"), datasets.load(suite, "holdout")
+    st, holdout = _read(f"fit_quality.{suite}.json"), datasets.load(suite, HOLDOUT)
     await wait_for_search(suite)
     await prep(suite)
-    seed_h, s_side = await split_run(await seed(suite), suite, "holdout", "holdout_seed", concurrency=2)
+    seed_h, s_side = await split_run(await seed(suite), suite, HOLDOUT, "holdout_seed", concurrency=2)
     best = with_values(await seed(suite), st["final_values"], st["spec_digest"])
-    fit_h, f_side = await split_run(best, suite, "holdout", "holdout_fit_quality", baseline=seed_h, concurrency=a.concurrency)
+    fit_h, f_side = await split_run(best, suite, HOLDOUT, "holdout_fit_quality", baseline=seed_h, concurrency=a.concurrency)
     _write(f"holdout_gate4.{suite}.json", {
         "suite": suite, "n": len(holdout), "seed": s_side["card"], "fit_quality": f_side["card"],
         "fit_vs_seed": boot(fit_h.scores, seed_h.scores), "live_spend": {"seed": s_side["live_spend"], "fit": f_side["live_spend"]},
@@ -353,9 +353,9 @@ async def holdout_pareto(suite: str, a: argparse.Namespace) -> None:
         raise SystemExit("no compressed candidate within -1.0 pp of the teacher on val: nothing to hold out")
     await wait_for_search(suite)
     await prep(suite)
-    t_h, t_side = await split_run(await teacher(suite), suite, "holdout", "holdout_pareto_teacher", concurrency=a.concurrency)
+    t_h, t_side = await split_run(await teacher(suite), suite, HOLDOUT, "holdout_pareto_teacher", concurrency=a.concurrency)
     cand = with_values(await teacher(suite), st["chosen"]["values"], st["chosen_spec_digest"])
-    c_h, c_side = await split_run(cand, suite, "holdout", "holdout_pareto_candidate", baseline=t_h, concurrency=a.concurrency)
+    c_h, c_side = await split_run(cand, suite, HOLDOUT, "holdout_pareto_candidate", baseline=t_h, concurrency=a.concurrency)
     cut = lambda k: round(1 - c_side["card"][k] / t_side["card"][k], 4) if t_side["card"][k] else None  # noqa: E731
     lat = lambda s, q: s["model_latency_ms"][q]  # noqa: E731
     _write(f"holdout_gate5.{suite}.json", {
@@ -426,11 +426,13 @@ if __name__ == "__main__":
     ap.add_argument("--judge-cassette", default="judge.jsonl", help="judge-verdict memo file under cassettes/")
     ap.add_argument("--judge-votes", type=int, default=1, help="independent judge calls per answer (LLM-judged suites)")
     ap.add_argument("--train-canary", type=int, default=8, help="quality: fit(train_canary=...) held-out-train size (0: off)")
+    ap.add_argument("--holdout", default="holdout", help="the locked split holdout-* evaluates once (e.g. holdout_fresh)")
     ap.add_argument("--val", default="val", help="the gate split fit selects on (e.g. val60)")
     ap.add_argument("--variant", help="seed variant passed to the suite factory (e.g. minimal)")
     ap.add_argument("--trainable", help="quality: comma-separated param globs (default: TRAINABLE)")
     ap.add_argument("--pass-threshold", type=float, help="quality: fit pass_threshold (default: the blamer's 0.8)")
     args = ap.parse_args()
-    PREFIX, CASSETTE, VAL, VARIANT, JUDGE, VOTES = args.prefix, args.cassette, args.val, args.variant, args.judge_cassette, args.judge_votes
+    PREFIX, CASSETTE, VAL, VARIANT, JUDGE, VOTES, HOLDOUT = (args.prefix, args.cassette, args.val, args.variant, args.judge_cassette,
+                                                         args.judge_votes, args.holdout)
     SLOTS.limits["knowledge"] = args.search_concurrency  # Knowledge search lane (gateway lanes keep their limits)
     asyncio.run(PHASES[args.phase](args.suite, args))
