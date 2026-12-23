@@ -31,7 +31,7 @@ Runs execute in the server process: `asyncio.create_task` inside `run_context(ob
 | --- | --- | --- |
 | `OPERAD_DATA_DIR` | `.operad-studio` | Data directory of `create_app()` with no argument. The CLI always passes `--data-dir`. |
 | `OPERAD_CASSETTE_DIR` | `<data-dir>/cassettes` | Root of `GET /api/cassettes` and of run `cassette.path`. |
-| `OPERAD_BENCHMARKS_DIR` | `benchmarks/foundry_workflows` | Root of `GET /api/benchmarks` (`baselines/`, `results/`). |
+| `OPERAD_BENCHMARKS_DIR` | `benchmarks/foundry_workflows` | Root of `GET /api/benchmarks` (`baselines/`, `results/`, `evidence/`). |
 | `GATEWAYS_AI_URL` | `http://127.0.0.1:18443` | Model calls; shown by `/api/health`. |
 | `KNOWLEDGE_QUERY_URL` | `http://127.0.0.1:18500` | Knowledge calls, `/api/knowledge/databases` (`/healthz`, 2 s timeout); shown by `/api/health`. |
 | `OPERAD_MAX_RUNS` | unset | Keep at most this many finished runs on disk: after a run ends, the oldest finished ones (with their cassette) go. Running and paused runs stay. |
@@ -54,12 +54,30 @@ The engine variables (tokens, tenant, timeouts, caches) are in the [root README]
 
 | Rule | Detail |
 | --- | --- |
-| Wave prefix | `w<N>_`, `w<N>b_`, and run variants of one or more segments (`w4b_axes_`, `w4b_axes_v2_`). The latest wave wins: `w4_` < `w4b_`; run variants of one wave tie. |
-| Skipped | `*_probe.json` service probes (no result). |
+| Wave prefix | `w<N>_`, `w<N>b_`, and run variants of one or more segments (`w4b_axes_`, `w4b_axes_v2_`). The latest wave wins: `w4_` < `w4b_` < `w5_`; run variants of one wave tie. |
+| Directories | `baselines/`, `results/` and `evidence/`. Each rule applies in all three. |
+| Skipped | `*_probe.json` and `*_probe.<suite>.json` service probes (no result), e.g. `w5_gate1_probe.legalbench-rag.json`. |
 | Blocked fit | `*.blocked.json` lists on its suite as a fit with a `blocked` pill and its reason (`status`, e.g. `0 proposals in 8 steps`); never gate evidence. |
 | Fit run | Attaches to `split` or `val_split` (e.g. `val60`). |
 | Gates 4, 5 | Pair the fit run / replays of the same prefix. |
 | Live check | 288 real merged files parse with 0 errors. Gates 1, 2 pending; 3 pass; 4 fail; 5 PASS (`t2-ragbench` w4: cost -77.1%, `ci_low` 0.0, model p95 -16.1%, 66/66 cross-seed replays). |
+
+### Gate 1 / Gate 2 evidence contract
+
+orch-optim `benchmarks/foundry_workflows/gates.py` writes these files to `evidence/` as `<prefix>gate<g>_<check>[.<suite>.<split>].json`. Each file has the envelope `{wave, gate, check, suite?, split?, pass, summary}` and the fields below. Studio ignores `pass` and `summary`: it calculates each criterion from the fields. Per kind, suite and split, the file of the latest wave applies. A criterion with no file is pending. A file without a required field goes to `errors`; the gate does not change.
+
+| Gate | File | Required fields | PASS rule |
+| --- | --- | --- | --- |
+| 1 | `gate1_seed_vs_a.<suite>.<split>.json` | `suite`, `split`, `metric`; `seed{arm, n, errors, mean, cost_microusd_mean, p50_latency_ms, p95_latency_ms}`; `baseline_a{n, mean, cost_microusd_mean, p50_latency_ms, p95_latency_ms}`; `bootstrap{mean_delta, ci_low, ci_high, n, verdict}` (seed - A) | Quality: `bootstrap.verdict` is `Green`. Cost, p50 and p95: seed < A. Pending if `seed.errors` > 0 or `bootstrap.n` != `baseline_a.n` (each sample that A scored must be paired). |
+| 1 | no file, but a `baseline_a` arm on that suite and split | the newest `b<N>_seed` arm | Quality is pending (point means, no paired bootstrap). Cost, p50 and p95: seed < A. |
+| 2 | `gate2_build_rejection.json` | `rejected`, `total`, `provider_calls` | `rejected` = `total` > 0 and `provider_calls` = 0. |
+| 2 | arms in `results/` | `citation_grounding_rate` of each val/holdout workflow arm | The minimum is 1.0. |
+| 2 | `holdout_gate4/5.<suite>.json` | `grounding_vetoes` of each run | The sum is 0. |
+| 2 | `gate2_abstention.json` | `clean_abstentions`, `unrecorded`, `fabricated_markers`, `answerable_controls`, `controls_answered` | `clean_abstentions` = `unrecorded` > 0. A second check: `fabricated_markers` = 0. The controls show as text only. |
+| 2 | `gate2_bounded_termination.json` | `bounded`, `total`, `provider_calls` | `bounded` = `total` > 0 and `provider_calls` = 0. |
+| 2 | `gate2_baseline_c.<suite>.<split>.json` | `verified` and `blind`, each `{mean, cost_microusd_mean, model_latency_ms{p50, p95}, veto_rate}`; `bootstrap{..., verdict}` (blind - verified) | Verified < blind on cost, model p50 and model p95. Verified `veto_rate` = 0. `bootstrap.verdict` is not `Green`. |
+
+A gate passes only when all its checks pass. It fails when one check fails. Otherwise it is pending.
 
 ## API
 

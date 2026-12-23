@@ -314,9 +314,9 @@ async def test_benchmarks_wave3_results_vision_gates_1_to_5(client, tmp_path, mo
     assert (fit["chosen"], fit["leaks"]) == ("w3_pareto_front1", 1)
     g1, g2, g3, g4, g5 = b["gates"]
     assert [g["status"] for g in b["gates"]] == ["pending", "pending", "pass", "fail", "fail"]
-    assert [(c["label"], c["ok"]) for c in g1["checks"]] == [("t2-ragbench verified_acc (b2_seed)", None), ("t2-ragbench cost µUSD", True),
-                                                             ("t2-ragbench p50 ms", True), ("t2-ragbench p95 ms", None)]  # no bootstrap / no A p95  # fmt: skip
-    assert [c["ok"] for c in g2["checks"]] == [None, True, True, None, None]  # build rejection, abstention, termination unmeasured
+    assert [(c["label"], c["ok"]) for c in g1["checks"]] == [("t2-ragbench val verified_acc (b2_seed)", None), ("t2-ragbench val cost µUSD", True),
+                                                             ("t2-ragbench val p50 ms", True), ("t2-ragbench val p95 ms", None)]  # no bootstrap / no A p95  # fmt: skip
+    assert [c["ok"] for c in g2["checks"]] == [None, True, True, None, None, None]  # build rejection, abstention, termination, Baseline C unmeasured
     assert [c["value"] for c in g3["checks"]] == [59, 86.7, 95.0, "96.3 / 89.7", 0, "16/16"]
     assert [c["ok"] for c in g4["checks"]] == [False, None, True, True, None]  # holdout Yellow (val Green: text), no baseline_c / canary
     assert "(val +6.4 pp" in g4["checks"][0]["value"]
@@ -416,6 +416,54 @@ def test_benchmarks_wave4b_variant_prefix_val_split_and_skipped_records(tmp_path
     assert "(val +10.0 pp" in frames["value"]
     assert _stem("w4b_axes_v2_holdout_gate4.frames.json")[0] == "w4b_axes_v2_"
     assert _wave("w4_holdout_gate4.x.json") < _wave("w4b_holdout_gate4.x.json") == _wave("w4b_axes_holdout_gate4.x.json")
+
+
+def test_benchmarks_wave5_gate1_and_gate2_evidence(tmp_path):
+    """Real-shaped orch-optim Wave 5 `evidence/w5_gate*` envelopes (`gates.py`): Gate 1 passes on a Green paired
+    bootstrap vs Baseline A at lower cost / p50 / p95; Gate 2 passes with all four files and is pending without
+    Baseline C; `w5_` supersedes `w4b_`, a `gate1_probe` is skipped, and the `pass` field is never trusted."""
+    from operad_dashboard.scorecards import _wave, benchmarks
+
+    for sub in ("baselines", "results", "evidence"):
+        (tmp_path / sub).mkdir()
+    put = lambda name, doc: (tmp_path / name).write_text(json.dumps({"wave": 5, **doc}))  # noqa: E731
+    boot = lambda d, n, v: {"B": 2000, "seed": 0, "mean_delta": d, "ci_low": d - 0.05, "ci_high": d + 0.05, "p_ge_zero": 0.9, "n": n, "verdict": v}  # noqa: E731
+    arm = lambda name, n, mean, cost, p50, p95: {"arm": name, "n": n, "errors": 0, "mean": mean, "cost_microusd_mean": cost,  # noqa: E731
+                                                 "p50_latency_ms": p50, "p95_latency_ms": p95}  # fmt: skip
+    a = {"split": "val", "n": 24, "primary_metric": "verified_acc", "primary_mean": 0.9, "citation_grounding_rate": 1.0, "mean_cost_microusd": 653.0}
+    put("baselines/day0_monolithic.json", {"t2-ragbench": a})  # its point-means row is superseded by the evidence below
+    put("results/w5_seed_v2.t2-ragbench.val.json", {"suite": "t2-ragbench", "split": "val", "n": 24, "primary_metric": "verified_acc",
+                                                    "primary_mean": 0.99, "citation_grounding_rate": 1.0, "errors": 0})  # fmt: skip
+    put("results/w5_holdout_gate4.frames.json", {"suite": "frames", "seed": {"grounding_vetoes": 0}, "fit_quality": {"grounding_vetoes": 0},
+                                                 "fit_vs_seed": boot(0.0, 40, "Yellow")})  # fmt: skip
+    g1 = lambda v: {"gate": 1, "check": "seed_vs_baseline_a", "suite": "t2-ragbench", "split": "val", "metric": "verified_acc", "pass": False,  # noqa: E731
+                    "bootstrap": boot(0.09, 23, v), "seed": arm("w5_seed_v2", 24, 0.99, 306, 19274, 39281), "baseline_a": arm("baseline_a", 23, 0.9, 653, 31076, 42959)}  # fmt: skip
+    put("evidence/w4b_gate1_seed_vs_a.t2-ragbench.val.json", g1("Yellow"))  # older wave: superseded
+    put("evidence/w5_gate1_seed_vs_a.t2-ragbench.val.json", g1("Green"))  # `pass` False: Studio re-derives (23 paired of A's 23)
+    put("evidence/w5_gate1_probe.legalbench-rag.json", {"gate": 1, "check": "knowledge_probe", "suite": "legalbench-rag", "pass": False, "status": 503})
+    put("evidence/w5_gate2_build_rejection.json", {"gate": 2, "check": "build_rejection", "pass": True, "rejected": 21, "total": 21, "provider_calls": 0})
+    put("evidence/w5_gate2_abstention.json", {"gate": 2, "check": "abstention", "pass": True, "clean_abstentions": 22, "unrecorded": 22,
+                                              "fabricated_markers": 0, "answerable_controls": 8, "controls_answered": 8})  # fmt: skip
+    put("evidence/w5_gate2_bounded_termination.json", {"gate": 2, "check": "bounded_termination", "pass": True, "bounded": 10, "total": 10, "provider_calls": 0})
+    b = benchmarks(tmp_path)
+    assert b["errors"] == [] and [g["status"] for g in b["gates"][:2]] == ["pass", "pending"]
+    assert [c["value"] for c in b["gates"][0]["checks"]] == ["0.990 vs 0.900 (+9.0 pp [+4.0 pp, +14.0 pp] Green, n 23/24)",
+                                                             "306 vs A 653", "19,274 vs A 31,076", "39,281 vs A 42,959"]  # fmt: skip
+    assert [c["ok"] for c in b["gates"][1]["checks"]] == [True, True, True, True, True, True, None]  # no Baseline C yet
+    model = lambda p50, p95: {"p50": p50, "p95": p95}  # noqa: E731
+    card = lambda name, cost, lat, veto: {"arm": name, "mean": 0.73, "cost_microusd_mean": cost, "model_latency_ms": lat, "veto_rate": veto}  # noqa: E731
+    put("evidence/w5_gate2_baseline_c.enterpriserag.val.json", {"gate": 2, "check": "baseline_c_ablation", "suite": "enterpriserag", "split": "val",
+                                                                "verified": card("w5_seed_v2", 655, model(9000, 15000), 0.0),
+                                                                "blind": card("w5_baseline_c", 900, model(12000, 21000), 0.1), "bootstrap": boot(-0.02, 30, "Yellow")})  # fmt: skip
+    g2 = benchmarks(tmp_path)["gates"][1]
+    assert g2["status"] == "pass" and [c["value"] for c in g2["checks"][-4:]] == ["655 vs blind 900", "9,000 / 15,000 vs blind 12,000 / 21,000",
+                                                                                  "0% vs blind 10%", "0.730 vs 0.730 (-2.0 pp [-7.0 pp, +3.0 pp] Yellow)"]  # fmt: skip
+    put("evidence/w5_gate2_bounded_termination.json", {"gate": 2, "check": "bounded_termination", "pass": True, "bounded": 9, "total": 10, "provider_calls": 0})
+    put("evidence/w5_gate1_seed_vs_a.t2-ragbench.val.json", {**g1("Green"), "baseline_a": arm("baseline_a", 24, 0.9, 653, 31076, 42959)})  # 1 A sample unpaired
+    b = benchmarks(tmp_path)
+    assert [g["status"] for g in b["gates"][:2]] == ["pending", "fail"]
+    assert b["gates"][0]["checks"][0]["value"] == "incomplete: 23 paired of A 24, 0 seed errors"
+    assert _wave("w4b_gate1_seed_vs_a.x.json") < _wave("w5_gate1_seed_vs_a.x.json")
 
 
 def test_benchmarks_blocked_fit_row_is_not_gate_evidence(tmp_path):
