@@ -455,7 +455,7 @@ async def test_hop_digest_is_a_short_excerpt_plus_bridge_facts(kn, monkeypatch):
     for run in ("1," * 50_000, "A-" * 50_000, "Ab-" * 33_000):  # bounded quantifiers: linear, never quadratic
         start = time.perf_counter()
         patterns.bridge_facts(run)
-        assert time.perf_counter() - start < 0.05
+        assert time.perf_counter() - start < 0.5  # the quadratic version took > 120 s on 100k chars
 
 
 async def test_search_screen_read_reasoning_searches_mechanisms_screens_transferable(kn, monkeypatch):

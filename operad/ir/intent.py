@@ -44,15 +44,17 @@ CALC_RULE = ("Compute every number with the `calculate` tool (one expression per
              "evidence, intermediates unrounded); never do arithmetic yourself. A stated decrease, decline or loss in an "
              "amount is negative unless the question asks for its magnitude; ratios and rates keep their natural sign. "
              "Report final values rounded as asked, else percentages and ratios to 2 decimals (wrap the last expression "
-             "in round(x, 2)); when the answer is a single value, end with 'Final answer: <value>' copied from the "
-             "last `calculate` result plus its unit (a percentage keeps its % sign).")  # fmt: skip
+             "in round(x, 2)); when the answer is a single value, always end with 'Final answer: <value>' copied from "
+             "the last `calculate` result plus its unit (a percentage keeps its % sign), never qualified as "
+             "approximate, about or roughly.")  # fmt: skip
 ANSWER_RULE = ("Answer every part of the question directly from the evidence that addresses it, even partially: never "
                "write that the documents do not identify, state or specify something any given evidence addresses, and "
                "never hedge between alternatives. Say the documents lack the information only for a part no given "
                "evidence addresses. When sources conflict, follow the governing, latest or exception-stating one.")  # fmt: skip
 HOP_RULE = ("The evidence was gathered hop by hop: chain its bridge facts (each entity found leads to the next) and "
             "answer directly from them; compute date, age, year and count differences with `calculate`; never hedge "
-            "or abstain when the bridge facts are in the evidence.")  # fmt: skip
+            "or abstain when the bridge facts are in the evidence, and never call a link unresolved that the "
+            "evidence states; end with one direct final answer.")  # fmt: skip
 SYNTHESIS_CONFIG = Configuration(reasoning_effort="low")  # the final writer: evidence-bound, audited, <= 1 patch
 _AMOUNTS = r"number of|how many|totals?|sum of|average|per year|year[- ]over[- ]year|growth|ratios?"
 _COMPARE = r"compare[ds]?|comparison"
