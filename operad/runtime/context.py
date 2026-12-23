@@ -27,9 +27,8 @@ Observer = Callable[[dict[str, Any]], Any]
 
 
 BudgetToken = tuple[str, int, "asyncio.Event | None"]
-# A probe's reservation before its kind has settled once (micro-USD; absent: 0). Foundry prices are unpublished, so each
-# is sized at about one top-tier LLM call: a cap below it fails closed before the call. `llm` / `decision` stay at 0: one
-# call costs ~100 to ~50k across the model lattice, so any seed would block cheap tight-cap runs or protect nothing.
+# A kind's first reservation (micro-USD; absent: 0; README section 12, Budget): about one top-tier call, as Foundry prices
+# are unpublished; `llm` / `decision` stay 0, as a call costs ~100 to ~50k and any seed would block cheap tight-cap runs.
 FIRST_RESERVE_MICROUSD: dict[str, int] = {"predict": 10_000, "solve": 50_000, "office": 50_000}
 
 

@@ -14,7 +14,7 @@ from operad.agents.leaves import DecisionBatchScorer, ScoredItem
 from operad.agents.patterns import PATCH_RULE, PatchIn, VerifiedSynthesizer
 from operad.agents.retrieval import HybridEvidence, HybridTabularRetrieve, IterativeRetrieve, SearchScreenRead
 from operad.core.agent import Agent
-from operad.core.build import PortProxy, Workflow
+from operad.core.build import PortProxy, Workflow, _require
 from operad.core.config import Configuration
 from operad.core.module import Module
 from operad.ir.expr import RefExpr
@@ -48,8 +48,7 @@ HOP_RULE = ("The evidence was gathered hop by hop: chain its bridge facts (each 
             "answer directly from them; compute date, age, year and count differences with `calculate`; never hedge "
             "or abstain when the bridge facts are in the evidence, and never call a link unresolved that the "
             "evidence states; end with one direct final answer.")  # fmt: skip
-# The final writer: evidence-bound, audited, <= 1 patch. Reasoning tokens count against `max_output_tokens`; the cap
-# only clips runaways (E8 live max 894 tokens) and a truncated reply retries once at 2x (`Agent`, `OutputTruncated`).
+# The final writer: evidence-bound, audited, <= 1 patch; the token cap only clips runaways (README section 11).
 SYNTHESIS_CONFIG = Configuration(reasoning_effort="low", max_output_tokens=3072)
 _AMOUNTS = r"number of|how many|totals?|sum of|average|per year|year[- ]over[- ]year|growth|ratios?"
 _COMPARE = r"compare[ds]?|comparison"
@@ -183,8 +182,7 @@ class PlannedAgent(Agent):
 
 def _source(env: dict[str, Any], src: str, where: str) -> Any:
     head, *path = src.split(".")
-    if head not in env:
-        raise BuildError("port_mismatch", f"unknown source {src!r}: use input.<field> or an earlier step id", path=where)
+    _require(head in env, f"unknown source {src!r}: use input.<field> or an earlier step id", where)
     v = env[head]
     for p in path:
         v = v[int(p)] if p.isdigit() else getattr(v, p)
@@ -232,8 +230,7 @@ def _node(
     if s.archetype in ("Agent", "VerifiedSynthesizer"):
         inputs = [(_ident(b.field, s.id), _encode(_source(env, b.source, s.id)._type, s.id), "") for b in s.inputs]
         outputs = [(_ident(f.name, s.id), f.type, f.description) for f in s.output_fields]
-        if not outputs:
-            raise BuildError("invalid_spec", f"{s.archetype} steps need output_fields", path=s.id)
+        _require(outputs, f"{s.archetype} steps need output_fields", s.id, "invalid_spec")
         verify = verify or s.archetype == "VerifiedSynthesizer"
         rules = (*PlannedAgent.pinned_rules, *((PATCH_RULE, ANSWER_RULE) if verify else ()), *((HOP_RULE,) if hop else ()),
                  *((CALC_RULE,) if calc else ()))
@@ -242,18 +239,14 @@ def _node(
         return VerifiedSynthesizer(agent) if verify else agent
     if s.archetype == "DecisionBatchScorer":
         return DecisionBatchScorer()
-    if s.database not in tables:
-        raise BuildError("invalid_spec", f"{s.archetype} needs a database from {list(tables)}", path=s.id)
-    if s.archetype == "HybridTabularRetrieve":
-        if not tables[s.database]:
-            raise BuildError("invalid_spec", f"{s.database} has no tables: use SearchScreenRead", path=s.id)
-        return HybridTabularRetrieve(s.database, catalog=tables[s.database], tabular_mode="routed")
-    if s.archetype == "IterativeRetrieve":
-        return IterativeRetrieve(s.database, tabular=tables[s.database] or None, tabular_mode="routed" if numeric else "fallback",
-                                 straggler_grace_s=screen["straggler_grace_s"])
-    if s.archetype == "SearchScreenRead":
-        return SearchScreenRead(s.database, **screen)
-    return getattr(kn, s.archetype)(s.database)
+    _require(s.database in tables, f"{s.archetype} needs a database from {list(tables)}", s.id, "invalid_spec")
+    rows = tables[s.database]
+    if s.archetype == "HybridTabularRetrieve" and not rows:
+        raise BuildError("invalid_spec", f"{s.database} has no tables: use SearchScreenRead", path=s.id)
+    kw = {"HybridTabularRetrieve": {"catalog": rows, "tabular_mode": "routed"}, "SearchScreenRead": screen,
+          "IterativeRetrieve": {"tabular": rows or None, "tabular_mode": "routed" if numeric else "fallback",
+                                "straggler_grace_s": screen["straggler_grace_s"]}}  # macro kwargs; Knowledge* take none
+    return (_MACROS.get(s.archetype) or getattr(kn, s.archetype))(s.database, **kw.get(s.archetype, {}))
 
 
 def needs_calc(plan: WorkflowPlanSpec, goal: str = "") -> bool:
@@ -272,10 +265,8 @@ def numeric(plan: WorkflowPlanSpec, goal: str = "") -> bool:
 def compile_plan(
     plan: WorkflowPlanSpec, tables: Mapping[str, str], *, goal: str = "", straggler_grace_s: float | None = None
 ) -> PlannedWorkflow:
-    """Plan -> built workflow over `tables` (database -> its table digest, "" = text only); defects are `BuildError`s.
-    A Knowledge-backed output Agent compiles to a `VerifiedSynthesizer` (README section 11); goal wording sets the
-    `SearchScreenRead` flags (`_KEYWORDS`) and `IterativeRetrieve`'s `tabular_mode` (`numeric`). `straggler_grace_s`
-    (a caller latency policy) goes to every `SearchScreenRead` / `IterativeRetrieve`; `None` keeps digests unchanged."""
+    """Plan -> built workflow over `tables` (database -> table digest, "" = text only); defects are `BuildError`s. Goal
+    wording sets the macro flags (`_KEYWORDS`, `numeric`); `straggler_grace_s` (None: same digests): README section 11."""
     grounded = any(s.archetype in _DATABASE for s in plan.steps)
     calc, policy = needs_calc(plan, goal), bool(_EXCEPTIONS.search(goal))
     hybrid = any(s.archetype == "HybridTabularRetrieve" for s in plan.steps)
@@ -295,8 +286,7 @@ def compile_plan(
                      numeric=numeric(plan, goal))  # fmt: skip
         setattr(wf, s.id, node)
         env[s.id] = PortProxy(RefExpr(source="step", step=s.id), wf._children[s.id].output)
-    if plan.output_step not in wf._children:
-        raise BuildError("invalid_spec", f"output_step {plan.output_step!r} is not a step id")
+    _require(plan.output_step in wf._children, f"output_step {plan.output_step!r} is not a step id", reason="invalid_spec")
     return wf.build()
 
 
@@ -450,9 +440,8 @@ async def catalog_digest(databases: Sequence[str]) -> str:
 async def from_intent(
     goal: str, *, knowledge: Sequence[str] = (), config: Configuration | None = None, straggler_grace_s: float | None = None
 ) -> Module:
-    """Goal -> built workflow: catalog digest, 1 architect call, $0 lint + compile, <= 1 plan repair (README section 11;
-    each architect invocation may add its own parse repair, section 2). `straggler_grace_s` goes to `compile_plan` (a
-    caller latency policy, never planned by the architect)."""
+    """Goal -> built workflow: catalog digest, 1 architect call, $0 lint + compile, <= 1 plan repair; `straggler_grace_s`
+    goes to `compile_plan`, never to the architect (README section 11)."""
     opts = {"goal": goal, "straggler_grace_s": straggler_grace_s}
     catalog = await _catalog(list(knowledge))
     tables = {db: t for db, (_, t) in catalog.items()}

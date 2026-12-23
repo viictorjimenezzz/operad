@@ -1,5 +1,4 @@
-"""Foundry service contract (`/healthz`, `/readyz`, `/workflows/v1/*`): `workflows_router` over a `WorkflowStore`.
-FastAPI imports lazily. Contract: `.conductor/foundry-workflows/design/studio-api-wave2.md`, README section 16."""
+"""`workflows_router` (`/healthz`, `/readyz`, `/workflows/v1/*`) over a `WorkflowStore`; lazy FastAPI; README section 16."""
 
 # No `from __future__ import annotations`: FastAPI resolves the route signatures' local (lazily imported) names.
 import asyncio
@@ -91,8 +90,7 @@ class RunResult(BaseModel):
 
 
 class WorkflowStore(Protocol):
-    """What the router needs from a backing store (`operad_dashboard.store.Store` implements it); namespaces, run
-    summary fields, resume and override rules: operad/README.md section 16."""
+    """The router's backing store (`operad_dashboard.store.Store` implements it): README section 16 (Store contract)."""
 
     def ready(self) -> bool: ...
     def workflows(self, tenant: str | None) -> list[dict[str, Any]]: ...
@@ -153,8 +151,7 @@ def _error(status: int, message: str, details: dict[str, Any] | None = None, hea
 
 
 def add_error_handler(app: Any) -> None:
-    """App-level: requests no route matches (404 / 405) under the contract paths answer an `ErrorResponse` too;
-    any other path keeps FastAPI's handler. For an app that mounts `workflows_router` at its root."""
+    """Unmatched (404 / 405) contract paths answer an `ErrorResponse` too (router at the app root); others keep FastAPI's."""
     from fastapi.exception_handlers import http_exception_handler
     from starlette.exceptions import HTTPException
 

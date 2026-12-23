@@ -14,13 +14,10 @@ from operad.utils.errors import BudgetExceeded, CassetteMiss, GatewayError, Know
 from operad.utils.hashing import sha256_hex
 
 EffectKind = Literal["llm", "decision", "knowledge_query", "knowledge_ask", "tool", "predict", "solve", "office"]
-# Priced kinds report `cost_microusd` (+ token usage); the rest are unmetered (a tool's nested calls meter themselves).
-# Foundry services are one kind each: `BudgetMeter` learns a reservation per kind, and their costs differ widely.
+# Priced kinds report `cost_microusd` (+ usage) and reserve budget per kind; others are unmetered (tools meter their calls).
 PRICED: frozenset[str] = frozenset({"llm", "decision", "predict", "solve", "office"})
 USAGE = ("cost_microusd", "input_tokens", "cached_input_tokens", "output_tokens")
-# Service errors a cassette records as `{"__error__": type name, "message", "status"}` (tool bodies record their own):
-# a subclass records its base name, so replay never needs it importable (`OutputTruncated` is raised by `Agent` after
-# its effects return, never inside one).
+# Service errors a cassette records under their base name (README section 12, Cassette mode; tools record their own).
 RECORDED_ERRORS: dict[str, type[GatewayError | KnowledgeError]] = {"GatewayError": GatewayError, "KnowledgeError": KnowledgeError}
 
 

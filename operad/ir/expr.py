@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import operator
 from collections.abc import Iterator
+from functools import partialmethod
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict
@@ -13,6 +14,7 @@ from operad.utils.errors import BuildError
 Source = Literal["input", "step", "state"]
 PredOp = Literal["eq", "ne", "lt", "le", "gt", "ge", "and", "or", "not", "truthy"]
 _CMP = {"eq": operator.eq, "ne": operator.ne, "lt": operator.lt, "le": operator.le, "gt": operator.gt, "ge": operator.ge}
+_UNARY = {"not": operator.not_, "truthy": bool}
 
 
 class RefExpr(BaseModel):
@@ -39,14 +41,12 @@ class PredicateExpr(BaseModel):
     op: PredOp
     args: list[RefExpr | Const | PredicateExpr]
 
-    def __and__(self, other: Any) -> PredicateExpr:
-        return PredicateExpr(op="and", args=[self, as_predicate(other)])
+    def _logic(self, op: PredOp, *other: Any) -> PredicateExpr:
+        return PredicateExpr(op=op, args=[self, *map(as_predicate, other)])
 
-    def __or__(self, other: Any) -> PredicateExpr:
-        return PredicateExpr(op="or", args=[self, as_predicate(other)])
-
-    def __invert__(self) -> PredicateExpr:
-        return PredicateExpr(op="not", args=[self])
+    __and__ = partialmethod(_logic, "and")
+    __or__ = partialmethod(_logic, "or")
+    __invert__ = partialmethod(_logic, "not")
 
     def __bool__(self) -> bool:
         raise BuildError("payload_branch", "predicates are symbolic; combine with & | ~, not and/or/not/if")
@@ -79,14 +79,10 @@ def evaluate(e: Expr, env: dict[str, Any]) -> Any:
         return e.value
     if isinstance(e, FieldMap):
         return {k: evaluate(v, env) for k, v in e.fields.items()}
-    if e.op == "and":
-        return all(evaluate(a, env) for a in e.args)
-    if e.op == "or":
-        return any(evaluate(a, env) for a in e.args)
-    if e.op == "not":
-        return not evaluate(e.args[0], env)
-    if e.op == "truthy":
-        return bool(evaluate(e.args[0], env))
+    if e.op in ("and", "or"):
+        return (all if e.op == "and" else any)(evaluate(a, env) for a in e.args)
+    if e.op in _UNARY:
+        return _UNARY[e.op](evaluate(e.args[0], env))
     return bool(_CMP[e.op](evaluate(e.args[0], env), evaluate(e.args[1], env)))
 
 

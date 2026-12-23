@@ -1,5 +1,4 @@
-"""GatewaysAI `ModelClient` over the loopback bridge (/v1/responses, /v1/chat/completions, /v1/decisions): HTTP/1.1
-keep-alive pools (the plaintext bridge never negotiates h2c); tokens never enter effect keys or cassettes."""
+"""GatewaysAI `ModelClient` (/v1/responses, /v1/chat/completions, /v1/decisions) over HTTP/1.1 pools; no token in keys."""
 
 from __future__ import annotations
 
@@ -42,8 +41,7 @@ def _memo(cache: dict[Any, tuple[Any, Any]], key: Any, anchor: Any, compute: Cal
 
 
 def strict_schema(schema: dict[str, Any]) -> dict[str, Any]:
-    """Strict-structured-output schema: objects get `additionalProperties: false` and all properties required
-    (Optionals stay nullable via `anyOf`); `$ref` nodes drop sibling keywords (rejected by the API)."""
+    """Strict-output schema: objects closed and all-required (Optionals stay `anyOf` nullable); `$ref`s drop siblings."""
 
     def walk(node: Any) -> Any:
         if isinstance(node, list):
@@ -165,29 +163,21 @@ def _truncated(data: dict[str, Any]) -> bool:
     return data.get("status") == "incomplete" or bool((data.get("incomplete_details") or {}).get("reason"))
 
 
-def _parse_responses(data: dict[str, Any]) -> dict[str, Any]:
-    """Truncated outputs keep their (partial) text but drop tool calls (their arguments may be partial JSON)."""
-    text, calls, cut = [], [], _truncated(data)
-    for item in data.get("output", ()):
-        if item["type"] == "message":
-            text += [c["text"] for c in item["content"] if c["type"] == "output_text"]
-        elif item["type"] == "function_call" and not cut:
-            calls.append(ToolCall(id=item["call_id"], name=item["name"], arguments=json.loads(item["arguments"] or "{}")))
-    return {"text": "".join(text), "tool_calls": calls, **_usage(data, "input_tokens", "output_tokens"), "truncated": cut}
-
-
-def _parse_chat(data: dict[str, Any]) -> dict[str, Any]:
-    message, cut = data["choices"][0]["message"], _truncated(data)
-    calls = [ToolCall(id=tc["id"], name=tc["function"]["name"], arguments=json.loads(tc["function"]["arguments"] or "{}"))
-             for tc in (() if cut else message.get("tool_calls") or ())]  # fmt: skip
-    return {"text": message.get("content") or "", "tool_calls": calls, **_usage(data, "prompt_tokens", "completion_tokens"),
-            "truncated": cut}  # fmt: skip
-
-
-def _usage(data: dict[str, Any], inp: str, out: str) -> dict[str, int]:
-    u = data.get("usage") or {}
-    return {"input_tokens": u.get(inp, 0), "cached_input_tokens": (u.get(f"{inp}_details") or {}).get("cached_tokens", 0),
-            "output_tokens": u.get(out, 0)}  # fmt: skip
+def _parse(data: dict[str, Any], api: Api) -> dict[str, Any]:
+    """`api`'s answer as `LLMResponse` fields; a truncated one keeps its text but drops tool calls (maybe partial JSON)."""
+    cut, u = _truncated(data), data.get("usage") or {}
+    inp, out = ("input_tokens", "output_tokens") if api == "responses" else ("prompt_tokens", "completion_tokens")
+    if api == "responses":
+        items = data.get("output", ())
+        text = "".join(c["text"] for i in items if i["type"] == "message" for c in i["content"] if c["type"] == "output_text")
+        wire = [(i["call_id"], i["name"], i["arguments"]) for i in items if i["type"] == "function_call" and not cut]
+    else:
+        m = data["choices"][0]["message"]
+        text = m.get("content") or ""
+        wire = [(t["id"], t["function"]["name"], t["function"]["arguments"]) for t in m.get("tool_calls") or () if not cut]
+    return {"text": text, "tool_calls": [ToolCall(id=i, name=n, arguments=json.loads(a or "{}")) for i, n, a in wire],
+            "input_tokens": u.get(inp, 0), "cached_input_tokens": (u.get(f"{inp}_details") or {}).get("cached_tokens", 0),
+            "output_tokens": u.get(out, 0), "truncated": cut}  # fmt: skip
 
 
 def _with_cost(out: LLMResponse | DecisionResponse, resp: httpx.Response, data: dict[str, Any]) -> dict[str, Any]:
@@ -246,7 +236,7 @@ class GatewaysAI:
             path = "/v1/responses" if self.api == "responses" else "/v1/chat/completions"
             resp = await self._post(path, body, model, req.operation)
             data = resp.json()
-            parsed = (_parse_responses if self.api == "responses" else _parse_chat)(data)
+            parsed = _parse(data, self.api)
             if (cache_read := ((data.get("uth") or {}).get("usage") or {}).get("cache_read")) is not None:
                 parsed["cached_input_tokens"] = cache_read
             out = LLMResponse(model=model, latency_ms=(time.perf_counter() - t0) * 1000, **parsed)
@@ -275,20 +265,13 @@ class GatewaysAI:
 
     async def _post(self, path: str, body: dict[str, Any], lane: str, operation: str) -> httpx.Response:
         """POST with 429/5xx/connect retries (`_RETRY_DELAYS`)."""
-        import httpx
-
-        def retry(resp: httpx.Response | None, exc: Exception | None) -> bool:
-            if resp is None:
-                return isinstance(exc, (httpx.ConnectError, httpx.RemoteProtocolError))
-            return resp.status_code == 429 or resp.status_code >= 500
-
-        return await send("gateways_ai", self.base_url, lane, "POST", path, json=body, timeout=self.timeout_s, retry=retry,
+        return await send("gateways_ai", self.base_url, lane, "POST", path, json=body, timeout=self.timeout_s,
+                          retry=lambda s: s == 429 or s >= 500, retry_errors=("ConnectError", "RemoteProtocolError"),
                           delays=_RETRY_DELAYS, headers=headers(self._token, self._tenant, operation), error=GatewayError)  # fmt: skip
 
 
 def client_for(config: Any) -> GatewaysAI:
-    """Shared client per (host, api, timeout, tenant, token fingerprint), `_MEMO_MAX` at most: env changes never reuse
-    a stale client. `GATEWAYS_AI_TOKEN` goes only to the env/default gateway: any other spec `host` gets the placeholder."""
+    """Shared client per (host, api, timeout, tenant, token fingerprint), `_MEMO_MAX` at most; tokens: README section 9."""
     gateway = (os.environ.get("GATEWAYS_AI_URL") or DEFAULT_URL).rstrip("/")
     host = (config.host or gateway).rstrip("/")
     token, tenant = credentials(None if host == gateway else PLACEHOLDER_TOKEN, "GATEWAYS_AI_TOKEN")

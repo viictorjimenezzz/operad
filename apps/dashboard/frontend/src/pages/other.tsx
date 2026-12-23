@@ -1,4 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
+import { ChevronRight } from "lucide-react";
 import { useState } from "react";
 import { useParams } from "react-router-dom";
 import {
@@ -243,8 +244,69 @@ function SuiteCard({ s }: { s: BenchSuite }) {
   );
 }
 
-const MARK = { true: ["✓", "text-ok"], false: ["✗", "text-err"], null: ["…", "text-muted-2"] } as const;
 const GATE_TONE = { pass: "ok", fail: "err", pending: "neutral" } as const;
+const checkStatus = (ok: boolean | null) => (ok === true ? "pass" : ok === false ? "fail" : "pending");
+
+/** One gate: a header button toggles its criteria table (status, measured value, threshold, evidence files). */
+function GateCard({ g }: { g: Gate }) {
+  const [open, setOpen] = useState(false);
+  const passed = g.checks.filter((c) => c.ok === true).length;
+  return (
+    <div data-testid={`gate-card-${g.gate}`} data-status={g.status} className="text-xs">
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-controls={`gate-criteria-${g.gate}`}
+        onClick={() => setOpen(!open)}
+        className="flex w-full items-baseline gap-2 rounded text-left hover:bg-bg-2"
+      >
+        <ChevronRight
+          className={cx("size-3 shrink-0 self-center text-muted transition-transform", open && "rotate-90")}
+        />
+        <b className="shrink-0">Gate {g.gate}</b>
+        <Pill tone={GATE_TONE[g.status]}>{g.status}</Pill>
+        <span className="text-[11px] text-muted">{g.target}</span>
+        <span className="ml-auto shrink-0 font-mono text-[10px] text-muted-2">
+          {passed}/{g.checks.length} pass
+        </span>
+      </button>
+      {open && (
+        <div className="mt-1 ml-5 overflow-auto rounded border border-border">
+          <table
+            id={`gate-criteria-${g.gate}`}
+            data-testid={`gate-criteria-${g.gate}`}
+            className="w-full text-[11px]"
+          >
+            <thead className="bg-bg-2 text-left text-[10px] uppercase tracking-wider text-muted">
+              <tr>
+                {["Criterion", "Status", "Measured", "Threshold", "Evidence"].map((h) => (
+                  <th key={h} className="whitespace-nowrap px-2 py-1 font-medium">
+                    {h}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {g.checks.map((c) => (
+                <tr key={c.label} data-testid="gate-criterion" className="border-t border-border align-top">
+                  <td className="px-2 py-1 text-muted">{c.label}</td>
+                  <td className="px-2 py-1">
+                    <Pill tone={GATE_TONE[checkStatus(c.ok)]}>{checkStatus(c.ok)}</Pill>
+                  </td>
+                  <td className="px-2 py-1 font-mono">{String(c.value)}</td>
+                  <td className="px-2 py-1 font-mono text-muted">{c.threshold ?? "–"}</td>
+                  <td className="px-2 py-1 font-mono text-[10px] text-muted">
+                    {c.evidence.length ? c.evidence.map((f) => <div key={f}>{f}</div>) : "–"}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  );
+}
 
 /** 00-VISION §3 Gates 1–5, each derived server-side from the result files present (pending without evidence). */
 function GatesPanel({ gates }: { gates: Gate[] }) {
@@ -252,23 +314,7 @@ function GatesPanel({ gates }: { gates: Gate[] }) {
     <Card title="Vision gates">
       <div className="space-y-2" data-testid="gates">
         {gates.map((g) => (
-          <div key={g.gate} data-testid="gate" data-status={g.status} className="text-xs">
-            <div className="flex items-baseline gap-2">
-              <b className="shrink-0">Gate {g.gate}</b>
-              <Pill tone={GATE_TONE[g.status]}>{g.status}</Pill>
-              <span className="text-[11px] text-muted">{g.target}</span>
-            </div>
-            {g.checks.map((c) => {
-              const [m, tone] = MARK[String(c.ok) as "true" | "false" | "null"];
-              return (
-                <div key={c.label} className="ml-14 flex gap-2 font-mono text-[11px]">
-                  <span className={tone}>{m}</span>
-                  <span className="text-muted">{c.label}</span>
-                  <span>{String(c.value)}</span>
-                </div>
-              );
-            })}
-          </div>
+          <GateCard key={g.gate} g={g} />
         ))}
       </div>
     </Card>

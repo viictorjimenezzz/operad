@@ -18,7 +18,7 @@ from operad.core.module import TRACER, In, Module, Out
 from operad.ir.expr import Const, FieldMap, PredicateExpr, RefExpr, as_predicate, evaluate, refs, step_deps
 from operad.ir.spec import OUTPUT_STEP, EdgeSpec, from_spec, join
 from operad.runtime.fanout import gather
-from operad.utils.errors import BuildError
+from operad.utils.errors import BuildError, BuildReason
 
 _UNIONS = (Union, types.UnionType)
 TraceGraph = tuple[list[str], list[str], list[tuple[str, str]]]  # `_trace_graph`: (entry paths, exit paths, dataflow edges)
@@ -73,9 +73,9 @@ def compatible(src: Any, dst: Any) -> bool:
     return isinstance(src, type) and isinstance(dst, type) and issubclass(src, dst)
 
 
-def _require(ok: bool, msg: str, path: str | None = None) -> None:
+def _require(ok: object, msg: str, path: str | None = None, reason: BuildReason = "port_mismatch") -> None:
     if not ok:
-        raise BuildError("port_mismatch", msg, path=path)
+        raise BuildError(reason, msg, path=path)
 
 
 def check_fieldmap(target: type[BaseModel], provided: dict[str, Any], where: str) -> None:
@@ -132,14 +132,12 @@ class PortProxy:
     __gt__ = partialmethod(_cmp, "gt")
     __ge__ = partialmethod(_cmp, "ge")
 
-    def __and__(self, o: Any) -> PredicateExpr:
-        return as_predicate(self) & o
+    def _logic(self, op: Callable[..., PredicateExpr], *other: Any) -> PredicateExpr:
+        return op(as_predicate(self), *other)
 
-    def __or__(self, o: Any) -> PredicateExpr:
-        return as_predicate(self) | o
-
-    def __invert__(self) -> PredicateExpr:
-        return ~as_predicate(self)
+    __and__ = partialmethod(_logic, PredicateExpr.__and__)
+    __or__ = partialmethod(_logic, PredicateExpr.__or__)
+    __invert__ = partialmethod(_logic, PredicateExpr.__invert__)
 
     __hash__ = None  # type: ignore[assignment]
     __bool__ = __iter__ = __len__ = __index__ = __contains__ = __str__ = __format__ = _branch
@@ -160,8 +158,7 @@ class Step:
 
 
 def _binding(target: type[BaseModel], x: Any, fields: dict[str, Any], where: str) -> RefExpr | FieldMap:
-    if x is not None and fields:
-        raise BuildError("port_mismatch", "pass either a whole port or keyword fields, not both", path=where)
+    _require(x is None or not fields, "pass either a whole port or keyword fields, not both", where)
     if x is not None:
         _require(isinstance(x, PortProxy), f"whole-port argument must be a traced value, got {type(x).__name__}", where)
         _require(compatible(x._type, target), f"{x._type} -> {target.__name__}", where)
@@ -226,7 +223,6 @@ def _task_chains(steps: list[Step]) -> tuple[tuple[Step, ...], ...]:
 class Workflow(Module[In, Out]):
     """Graph composite: write a sync `def forward(self, x)` over children; it is traced once at build."""
 
-    node_kind = "composite"
     composite_kind = "graph"
     from_spec = staticmethod(from_spec)
     _graph: tuple[Step, ...] = ()

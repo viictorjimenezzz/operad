@@ -47,7 +47,7 @@ The engine variables (tokens, tenant, timeouts, caches) are in the [root README]
 | Workflows | `/workflows`, `/workflows/:digest` | Registry list with envelope chips, build from intent (Knowledge database chips), bundle import/export, graph, run form, fit start. |
 | Runs | `/runs`, `/runs/:runId` | Run list; compound graph with fired/unfired edges; frame timeline grouped by Map/Loop item; a `degraded` pill on ok frames that carry an `error` note (fallbacks, trimmed stragglers, fail-soft `external_service:`), counted on the run header; lazy full prompt; `[C#]` evidence drawer; Blame -> Fix -> Verify. A paused run shows a `paused` pill, the gate prompt, a collapsible payload and citations, and Approve / Reject (sends the run's tenant, its caller scope and an `Idempotency-Key`; resumes in place). |
 | Optimize | `/fit`, `/fit/:jobId` | Fit job progress (SSE) and Pareto scatter (cost vs quality). |
-| Benchmarks | `/benchmarks` | Suite x arm scorecards (`verified_acc` gate column for t2), optimizer runs, Pareto scatter per suite, Vision Gates 1–5 from the latest wave's evidence files. Gate 5 replays must be cross-seed, miss-free and $0. See "Scorecard files". |
+| Benchmarks | `/benchmarks` | Suite x arm scorecards (`verified_acc` gate column for t2), optimizer runs, Pareto scatter per suite, Vision Gates 1–5 from the latest wave's evidence files; click a gate to expand its criteria (status, measured value, threshold, evidence files). Gate 5 replays must be cross-seed, miss-free and $0. See "Scorecard files". |
 | Cassettes | `/cassettes` | Cassette list and entries. |
 
 ### Scorecard files

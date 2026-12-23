@@ -16,6 +16,7 @@ from pydantic import BaseModel, Field
 from operad.agents.leaves import BatchIn, DecisionAgent, DecisionBatchScorer, DecisionOut, HopAudit, HopAuditor, ScoredItem
 from operad.agents.patterns import _Graph, _Pattern
 from operad.core.agent import Agent
+from operad.core.build import _require
 from operad.core.config import Configuration
 from operad.core.module import Module
 from operad.core.operators import Fn, Guard, Loop, Map, MapIn, MapOut, Router, Select
@@ -40,7 +41,6 @@ from operad.platform.knowledge import (
 from operad.platform.sidecar import ArtifactSidecar, FocusedVerbatimWindow
 from operad.runtime.context import current_context
 from operad.runtime.fanout import grace
-from operad.utils.errors import BuildError
 
 __all__ = [
     "HopState", "HybridTabularRetrieve", "IterativeRetrieve", "MechanismQueries", "QueryPlanner", "SQLPlanner",
@@ -140,9 +140,7 @@ class _Approve(Module):
     keep_k = hyper(8, (4, 8, 12, 16))
     _spec_fields = ("primary_axis", "min_keep", "fallback")
 
-    def __init__(
-        self, *, primary_axis: str | None = None, min_keep: int = 0, fallback: bool = True, **hypers: Any
-    ) -> None:
+    def __init__(self, *, primary_axis: str | None = None, min_keep: int = 0, fallback: bool = True, **hypers: Any) -> None:
         super().__init__(**hypers)
         self.primary_axis, self.min_keep, self.fallback = primary_axis, min_keep, fallback
 
@@ -181,9 +179,6 @@ MECHANISM_TASK = (f"Abstract the problem into the mechanism that solves it: writ
                   "lexical query of the question's key terms.")  # fmt: skip
 
 
-MECHANISM_CONFIG = Configuration(model="luna", reasoning_effort="low")  # the reasoning planner's (trainable) default
-
-
 class QueryPlanner(Agent):
     """Question -> 1 lexical + 1 conceptual query; `reasoning=True`: 2-3 mechanism queries + 1 lexical one."""
 
@@ -197,8 +192,9 @@ class QueryPlanner(Agent):
 
     def __init__(self, *, reasoning: bool = False, **kw: Any) -> None:
         self.reasoning = reasoning
-        if reasoning:
-            kw = {"output": MechanismQueries, "task": MECHANISM_TASK, "config": MECHANISM_CONFIG, **kw}
+        if reasoning:  # `config`: the reasoning planner's (trainable) default
+            kw = {"output": MechanismQueries, "task": MECHANISM_TASK,
+                  "config": Configuration(model="luna", reasoning_effort="low"), **kw}
         super().__init__(**kw)
 
 
@@ -278,16 +274,14 @@ class SearchScreenRead(_Pattern):
         self.read = KnowledgeExpand(database, grace_s=straggler_grace_s) if deep else KnowledgeRead(database)
 
     def build(self) -> Self:  # every build (a loaded spec skips `_build`): a trained-away axis fails before any call
-        axis = self.approve.primary_axis
-        if axis is not None and axis not in self.screen.axes:
-            msg = f"primary_axis {axis!r} is not a screened axis {sorted(self.screen.axes)}"
-            raise BuildError("invalid_spec", msg, path="approve")
-        if self.expand and self.merge.screen_k < self.approve.keep_k:
-            msg = f"merge.screen_k {self.merge.screen_k} < approve.keep_k {self.approve.keep_k}: approve keeps <= screen_k"
-            raise BuildError("invalid_spec", msg, path="merge")
-        if self.approve.min_keep > self.approve.keep_k:
-            msg = f"approve.min_keep {self.approve.min_keep} > approve.keep_k {self.approve.keep_k}"
-            raise BuildError("invalid_spec", msg, path="approve")
+        a, axes = self.approve, self.screen.axes
+        _require(a.primary_axis is None or a.primary_axis in axes,
+                 f"primary_axis {a.primary_axis!r} is not a screened axis {sorted(axes)}", "approve", "invalid_spec")
+        if self.expand:  # `merge` exists only when expanding
+            _require(self.merge.screen_k >= a.keep_k, f"merge.screen_k {self.merge.screen_k} < approve.keep_k {a.keep_k}: "
+                     "approve keeps <= screen_k", "merge", "invalid_spec")
+        _require(a.min_keep <= a.keep_k, f"approve.min_keep {a.min_keep} > approve.keep_k {a.keep_k}", "approve",
+                 "invalid_spec")
         return super().build()
 
     async def _forward(self, x: Any, path: str) -> Any:
@@ -379,13 +373,7 @@ def confident(scores: Sequence[ScoredItem]) -> bool:
 
 
 def any_relevant(x: _Verdicts) -> _Gate:
-    """$0: some window is confidently relevant (`confident`)."""
     return _Gate(query=x.query, relevant=confident(x.scores))
-
-
-def schema_summary(catalog: str) -> str:
-    """The catalog's table lines (name, rows, columns, description) without enum values."""
-    return "\n".join(line.strip() for line in catalog.splitlines() if line.strip().startswith("table ")) or "(unknown)"
 
 
 class _SQL(_Graph):
@@ -396,9 +384,8 @@ class _SQL(_Graph):
 class _Decide(_Graph):
     def build(self) -> Self:  # every build (a loaded spec skips `_build`): a renamed key fails before any call
         keys, labels = set(self.decide.criteria), set(get_args(TableRoute.model_fields["label"].annotation))
-        if keys != labels:
-            msg = f"routing criteria keys {sorted(keys)} != route labels {sorted(labels)}; train only the descriptions"
-            raise BuildError("port_mismatch", msg, path="decide")
+        _require(keys == labels, f"routing criteria keys {sorted(keys)} != route labels {sorted(labels)}; train only the "
+                 "descriptions", "decide")
         return super().build()
 
     def forward(self, x):
@@ -417,9 +404,10 @@ def table_gate(database: str, catalog: str | None, mode: TabularMode) -> Module:
         return sql
     if mode == "fallback":
         return Guard(lambda g: g.relevant, then=skip, otherwise=sql)
+    tables = "\n".join(line.strip() for line in catalog.splitlines() if line.strip().startswith("table ")) or "(unknown)"
     decide = DecisionAgent(
         input=KnowledgeQuery, task="Choose how the query must be answered: from table rows, or from text passages.",
-        criteria=TABLE_ROUTES, pinned_rules=(f"The database's tables: {schema_summary(catalog)}",),
+        criteria=TABLE_ROUTES, pinned_rules=(f"The database's tables: {tables}",),
     )  # fmt: skip
     label = Fn(route_label, input=DecisionOut, output=TableRoute)
     selector = _Decide(KnowledgeQuery, TableRoute, decide=decide, label=label)
@@ -571,9 +559,8 @@ def _fill(held: list[FocusedVerbatimWindow], new: list[FocusedVerbatimWindow], b
 
 
 def merge_read(x: _Read) -> _Merged:
-    """$0: append the hop's new windows (by handle) within hop i's cumulative share (i + 1) / max_hops of `TOTAL_CHARS`;
-    windows over it stay unscreened in `spare` (kept only if the loop stops here). Hop 1 sets `relevant`; the final
-    hop skips the digest (`final`: never audited)."""
+    """$0: append the hop's new windows (by handle) within hop i's cumulative share (i + 1) / max_hops of `TOTAL_CHARS`
+    (the rest: unscreened `spare`); hop 1 sets `relevant`, the final hop skips the digest (see the `_Merged` fields)."""
     held = {w.handle for w in x.state.windows}
     new = [w for w in x.read.windows if w.handle not in held]
     windows = _fill(x.state.windows, new, (len(x.state.hops) + 1) * TOTAL_CHARS // _MAX_HOPS.get())
@@ -645,9 +632,8 @@ class _HopLoop(Loop):
 
 class IterativeRetrieve(_Pattern):
     """Multi-hop Loop(search -> screen -> read new [C#] -> gap audit) + gated SQL rows [T#] (tabular databases).
-    Each hop reads around <= `per_hop_keep` new approved hits, within its budget share (`merge_read`), until the
-    `HopAuditor` finds the evidence sufficient or repeats a query; the final hop skips the audit (`last_hop`).
-    `table` (with `tabular`, the catalog) is gated by `tabular_mode` (`table_gate`). Knobs: README section 8."""
+    Each hop reads around <= `per_hop_keep` new approved hits within its budget share (`merge_read`) until the
+    `HopAuditor` finds the evidence sufficient or repeats a query; `table`: `table_gate`. Knobs: README section 8."""
 
     input, output = KnowledgeQuery, HybridEvidence
     max_hops = hyper(3, (1, 2, 3, 4))
