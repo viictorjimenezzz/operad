@@ -500,18 +500,39 @@ async def test_grace_trims_stragglers_after_a_sibling_hit(s, calls, got):
     assert asyncio.all_tasks() == {asyncio.current_task()}  # stragglers cancelled and awaited
 
 
-async def test_agent_output_is_the_first_json_object_trailing_text_ignored(monkeypatch):
-    texts = ['{"text": "a", "score": 1}\nand more text {', '{"text": 1}', "not json"]
+async def test_agent_parses_the_first_json_object_and_repairs_once(monkeypatch):
+    ok = '{"text": "a", "score": 1}'
+    dup = ok + ' \n垃圾{"text": "b"}</final>'  # orch-optim W4 F6: a valid object, then degenerate text + a copy
+    texts = [dup, f"```json\n{ok}\n```", f"Sure: {ok} hope this helps", '{"text": 1}', ok, "", "not json"]
+    reqs = []
 
-    async def generate(self, req):
+    async def complete(self, req):
+        reqs.append(req)
         return LLMResponse(text=texts.pop(0), model="f")
 
-    monkeypatch.setattr(operad.Agent, "_generate", generate)
+    monkeypatch.setattr(operad.Agent, "_complete", complete)
     leaf = operad.Agent(input=Q, output=A, config=Configuration(model="gpt-5.4-nano", reasoning_effort="none"))
-    assert (await leaf(Q(text="x"))).response == A(text="a", score=1)
-    for _ in range(2):  # a schema failure (or no JSON at all) still fails
-        with pytest.raises(ValidationError):
-            await leaf(Q(text="x"))
+    for _ in range(4):  # trailing text, fences, preamble; a schema failure gets one repair turn
+        assert (await leaf(Q(text="x"))).response == A(text="a", score=1)
+    assert len(reqs) == 5 and reqs[4].messages[:2] == reqs[3].messages
+    assert reqs[4].messages[2:] == [{"role": "assistant", "content": '{"text": 1}'}, {"role": "user", "content": (
+        "That reply is not a valid A (text: Input should be a valid string). Reply with the corrected JSON object only.")}]
+    with pytest.raises(ValidationError):  # still unparsable after the repair: raises
+        await leaf(Q(text="x"))
+    assert len(reqs) == 7
+
+
+async def test_hop_auditor_unparsable_twice_stops_the_loop_with_a_note(monkeypatch):
+    from operad.agents.leaves import HopAudit, HopAuditor
+
+    async def complete(self, req):
+        return LLMResponse(text="not json", model="f")
+
+    monkeypatch.setattr(operad.Agent, "_complete", complete)
+    out = await HopAuditor().invoke({"question": "q", "evidence": "e", "searched": ["q"]})
+    assert out.response == HopAudit(missing_bridge="", sufficient=True, next_query="")  # `next_hop` keeps the evidence
+    frame = out.trace.frames[-1]
+    assert (frame.status, frame.error) == ("ok", "external_service: hop audit unparsable")
 
 
 async def test_tombstones_trim_only_inside_a_grace_scope(tmp_path):

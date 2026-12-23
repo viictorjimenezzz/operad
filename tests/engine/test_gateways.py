@@ -230,6 +230,26 @@ async def test_agent_retries_truncation_once_at_double_cap(respx_mock, tmp_path)
         await agent.invoke(Ask(q="!"))
 
 
+@respx.mock(base_url=URL)
+async def test_agent_repair_turn_is_a_charged_recorded_effect(respx_mock, tmp_path):
+    from operad.core import Agent
+
+    bad = responses_payload([message('{"name": "x", "sco')])  # cut short, unflagged: not `OutputTruncated`
+    ok = responses_payload([message('{"name": "x", "score": 1.0}')])
+    route = respx_mock.post("/v1/responses")
+    route.side_effect = [httpx.Response(200, json=bad), httpx.Response(200, json=ok)]
+    agent = Agent(input=Ask, output=Inner)
+    agent.__dict__["_client"] = GatewaysAI(URL)
+    path = tmp_path / "c.jsonl"
+    with cassette_context(path, "record_missing"):
+        out = await agent.invoke(Ask(q="?"))
+    assert out.response == Inner(name="x", score=1.0) and out.cost_microusd == 14  # the bad reply is charged
+    assert body_of(route, 1)["input"][:2] == body_of(route, 0)["input"]  # + the reply and the repair turn
+    assert len(path.read_text().splitlines()) == 2  # distinct keys
+    with cassette_context(path, "replay"):
+        assert (await agent.invoke(Ask(q="?"))).response == out.response and route.call_count == 2
+
+
 # -- images (ImagePart) + per-request tenant ---------------------------------------------------------
 B64 = "iVBORw0KGgo" * 4096  # ~45 KB: must never reach key material or the cassette
 

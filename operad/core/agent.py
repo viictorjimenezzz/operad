@@ -8,7 +8,7 @@ from collections.abc import Sequence
 from importlib import import_module
 from typing import TYPE_CHECKING, Any, ClassVar, Self
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
 from operad.core.config import Configuration, check_reasoning, resolve_model
 from operad.core.llm import LLMRequest, LLMResponse
@@ -125,12 +125,24 @@ class Agent(Leaf[In, Out]):
         )
 
     async def forward(self, x: In) -> Out:
-        resp = await self._generate(self.request(x))
+        """An unparsable reply gets one repair turn (its validation errors; a new effect key, charged), then raises."""
+        req = self.request(x)
+        resp = await self._generate(req)
         if (frame := current_frame()) is not None:
             frame.model = resp.model
-        text = resp.text.strip()
-        with contextlib.suppress(ValueError):  # the first complete JSON value: trailing text is ignored
-            text = text[: json.JSONDecoder().raw_decode(text)[1]]
+        try:
+            return self._parse(resp.text)
+        except ValidationError as exc:
+            why = "; ".join(f"{'.'.join(map(str, e['loc'])) or 'reply'}: {e['msg']}" for e in exc.errors())
+            fix = f"That reply is not a valid {self.output.__name__} ({why}). Reply with the corrected JSON object only."
+            turns = [*req.messages, {"role": "assistant", "content": resp.text}, {"role": "user", "content": fix}]
+            return self._parse((await self._complete(req.model_copy(update={"messages": turns}))).text)
+
+    def _parse(self, text: str) -> Out:
+        """The first JSON object from the first `{`: markdown fences, preamble and trailing text are ignored."""
+        with contextlib.suppress(ValueError):
+            start = text.index("{")
+            text = text[start : json.JSONDecoder().raw_decode(text, start)[1]]
         return self.output.model_validate_json(text)
 
     async def _generate(self, req: LLMRequest) -> LLMResponse:

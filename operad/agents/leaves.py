@@ -9,7 +9,7 @@ import math
 from collections.abc import Sequence
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 
 from operad.core.agent import Agent, Leaf
 from operad.core.config import Configuration, resolve_model
@@ -184,6 +184,16 @@ class HopAuditor(Agent):
     )
     pinned_rules = ("Never answer the question.",)
     config = Configuration(model="luna", reasoning_effort="none")  # a yes/no + one query: no reasoning tokens needed
+
+    async def forward(self, x: HopAuditIn) -> HopAudit:
+        """A reply still unparsable after the repair turn stops the loop (`sufficient`: the evidence so far is kept),
+        stamped as an external-service note on the frame (its status stays ok)."""
+        try:
+            return await super().forward(x)
+        except ValidationError:
+            if (frame := current_frame()) is not None:
+                frame.error = "external_service: hop audit unparsable"
+            return HopAudit(missing_bridge="", sufficient=True, next_query="")
 
 
 class Safeguard(Agent):
