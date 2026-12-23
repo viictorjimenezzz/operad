@@ -282,7 +282,7 @@ def workflows_router(store: WorkflowStore) -> Any:
                 raise ApiError(409, str(e)) from None
             return JSONResponse(Imported(name=name_, digest=digest, envelope=execution_envelope(bundle.spec)).model_dump(mode="json"))
 
-        return await idempotent(idempotency_key, (tenant, None), "import", [bundle.model_dump(mode="json"), name], make)
+        return await idempotent(idempotency_key, (invalid(check_tenant, tenant), None), "import", [bundle.model_dump(mode="json"), name], make)
 
     def run_headers(prefer: str | None = Header(None, alias="Prefer"), idempotency_key: str | None = idem, who: Who = who_h,
                     caller: str | None = Header(None, alias="x-uthereal-caller"), traceparent: str | None = Header(None, alias="traceparent"),

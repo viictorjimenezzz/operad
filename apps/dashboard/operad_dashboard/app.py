@@ -129,10 +129,17 @@ def _sse(stream: AsyncIterator[dict[str, Any]]) -> StreamingResponse:
     return StreamingResponse(body(), media_type="text/event-stream", headers={"Cache-Control": "no-cache"})
 
 
-def create_app(data_dir: str | Path | None = None) -> FastAPI:
+def create_app(data_dir: str | Path | None = None, *, studio: bool = True) -> FastAPI:
+    """Studio (`/api/*` + SPA) over the Foundry service (`/workflows/v1`, `/healthz`, `/readyz`). Studio is a local
+    developer tool: `/api/*` lists every tenant's runs and serves any trace. Foundry deploys `studio=False`
+    (`operad-dashboard --service-only`): the service routes alone, where runs are tenant + caller-scope owned."""
     store = Store(data_dir or os.environ.get("OPERAD_DATA_DIR", ".operad-studio"))
-    app = FastAPI(title="operad studio")
+    app = FastAPI(title="operad studio" if studio else "operad workflows")
     app.state.store = store
+    app.include_router(workflows_router(store))  # Foundry `/workflows/v1` + `/healthz` `/readyz`, before the SPA catch-all
+    add_error_handler(app)  # their unmatched 404 / 405: ErrorResponse too
+    if not studio:
+        return app
 
     @app.exception_handler(ValueError)  # unsafe names/digests, forged spec_digest, invalid ingested output / run input
     @app.exception_handler(BuildError)  # a stored spec that no longer loads (moved/removed import path)
@@ -384,9 +391,6 @@ def create_app(data_dir: str | Path | None = None) -> FastAPI:
             "gateways_url": os.environ.get("GATEWAYS_AI_URL") or gateways.DEFAULT_URL,
             "knowledge_url": _knowledge_url(),
         }
-
-    app.include_router(workflows_router(store))  # Foundry `/workflows/v1` + `/healthz` `/readyz`, before the SPA catch-all
-    add_error_handler(app)  # their unmatched 404 / 405: ErrorResponse too
 
     # -- SPA (built by `pnpm build` into frontend/dist) ---------------------------------------
     @app.get("/{path:path}", include_in_schema=False)

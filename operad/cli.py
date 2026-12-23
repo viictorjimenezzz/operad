@@ -63,7 +63,7 @@ def _studio(a: argparse.Namespace) -> int:
         print("operad: Studio not installed; run `pip install 'operad[dashboard]'`", file=sys.stderr)
         return 2
     opts = {k: v for k, v in vars(a).items() if k in ("host", "port", "data_dir")}  # only the flags the user set
-    main([x for k, v in opts.items() for x in (f"--{k.replace('_', '-')}", v)])
+    main([x for k, v in opts.items() for x in (f"--{k.replace('_', '-')}", v)] + ["--service-only"] * a.service_only)
     return 0
 
 
@@ -103,6 +103,7 @@ def main(argv: list[str] | None = None) -> int:
     s.set_defaults(fn=_studio)
     for flag in ("--host", "--port", "--data-dir"):  # unset flags keep the dashboard launcher's own defaults
         s.add_argument(flag, default=argparse.SUPPRESS)
+    s.add_argument("--service-only", action="store_true", help="only /workflows/v1 + /healthz /readyz (Foundry)")
     s = sub.add_parser("openapi", help="OpenAPI 3.1 JSON of the /workflows/v1 service (needs operad[dashboard])")
     s.set_defaults(fn=_openapi)
     s.add_argument("--out", metavar="FILE", help="write to FILE instead of stdout")

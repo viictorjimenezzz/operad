@@ -24,10 +24,10 @@ from operad.ir.expr import Const, PredicateExpr, RefExpr, as_predicate
 from operad.ir.spec import NodeSpec, load, type_key
 from operad.platform.gateways import MAX_QUESTIONS
 from operad.platform.sidecar import ArtifactSidecar, matches_quote
-from operad.runtime.context import current_context
+from operad.runtime.context import current_context, current_frame
 from operad.tools import Tool, ToolNode
 from operad.utils.errors import BuildError
-from operad.utils.text import extract_strings
+from operad.utils.text import dump_json, extract_strings
 
 __all__ = [
     "Audit", "BestOfN", "ConfidenceCascade", "Debate", "DraftAuditor", "PatchIn", "ReAct", "SelfRefine", "Step", "VerifiedSynthesizer",
@@ -385,8 +385,9 @@ DEFAULT_COMPLETENESS = (
 class VerifiedSynthesizer(_Pattern):
     """Loop[max_iter](write -> $0 DraftAuditor [-> completeness]) until clean: 1 LLM call on a clean first draft. On
     errors the same `draft_agent` (or `patch_agent`) re-runs on its input + `draft` + `audit` (`PatchIn`): a targeted
-    patch. `check_completeness`: each audit also runs `loop.body.completeness` (one s1-decision call, see `_Coverage`)
-    whose criteria below `completeness_threshold` (its `confidence_threshold`) become audit errors to patch."""
+    patch. `check_completeness`: each audit but the last round's also runs `loop.body.completeness` (one s1-decision
+    call, see `_Coverage`) whose criteria below `completeness_threshold` (its `confidence_threshold`) become audit
+    errors to patch; pass `max_iter >= 3` to also repair the grounding of a coverage patch."""
 
     def __init__(
         self, draft_agent: Module, patch_agent: Module | None = None, *, max_iter: int = 2, check_completeness: bool = False,
@@ -400,6 +401,11 @@ class VerifiedSynthesizer(_Pattern):
                                           confidence_threshold=completeness_threshold)  # fmt: skip
         self.loop = Loop(body, until=lambda s: s.audit.ok, max_iter=max_iter)
         self.input, self.output = draft_agent.input, draft_agent.output
+
+    def build(self) -> Self:  # every build (a loaded spec skips `_build`): `completeness` skips the last round
+        if "completeness" in self.loop.body._children:
+            self.loop.body.completeness.__dict__["_last"] = self.loop.max_iter - 1
+        return super().build()
 
     def forward(self, x):
         s = self.loop(question=x)
@@ -454,15 +460,21 @@ class Cascade(Answered[I, O], Generic[I, O]):
     verify: VerifyOut | None = None
 
 
-VERIFY_SOURCES, VERIFY_CHARS, QUESTION_CHARS = 8, 1200, 2000  # evidence: the first 8 `_sources` aliases, <= 1200 each
-_ALIAS = re.compile(r"\b[CT]\d+\b")
+VERIFY_SOURCES, VERIFY_CHARS, QUESTION_CHARS = 8, 1200, 2000  # evidence: <= 8 cited aliases, <= 1200 chars each
+COVERAGE_SOURCES = 12  # `_Coverage`: cited aliases, then the shown ones: <= 12 windows of `KnowledgeRead`'s 1200 chars
+_SHOWN = re.compile(r'"alias":"([CT][1-9]\d*)"|\[([CT][1-9]\d*(?:\s*,\s*[CT][1-9]\d*)*)\]')  # in `dump_json`
+
+
+def _ask(x: BaseModel) -> str | None:
+    """The string leaves of `x`'s `question` field, when it has one."""
+    return "\n".join(extract_strings(x.question)) if "question" in type(x).model_fields else None  # type: ignore[attr-defined]
 
 
 class _Verify(_DecisionLeaf[Answered, VerifyOut]):
     """One `/v1/decisions` call, a pass/fail choice per `criteria` item (1..64), over `{question, answer, evidence}`
-    (`question`: its string leaves, <= QUESTION_CHARS; `answer` without its self-reported `confidence`; `evidence`:
-    `{alias: verbatim window | table rows}` of the answer's valid cited markers). `confidence` = min over criteria of
-    P(pass), so `confidence_threshold` gates on the weakest criterion."""
+    (`question`: its `question` field, else its string leaves <= QUESTION_CHARS; `answer` without its self-reported
+    `confidence`; `evidence`: `{alias: verbatim window | table rows}` of the answer's valid cited markers). `confidence`
+    = min over criteria of P(pass), so `confidence_threshold` gates on the weakest criterion."""
 
     output = VerifyOut
     criteria = rules(())
@@ -474,11 +486,11 @@ class _Verify(_DecisionLeaf[Answered, VerifyOut]):
         return super().build()
 
     def _sources(self, x: BaseModel) -> tuple[list[str], str]:  # (aliases, window focus)
-        return _grounding(x.answer)[2], "\n".join(extract_strings(x.answer))
+        return _grounding(x.answer)[2][:VERIFY_SOURCES], "\n".join(extract_strings(x.answer))
 
     async def forward(self, x: BaseModel) -> VerifyOut:
         sc, (aliases, focus), evidence = current_context().sidecar, self._sources(x), {}  # type: ignore[union-attr]
-        for a in list(dict.fromkeys(aliases))[:VERIFY_SOURCES]:
+        for a in aliases:
             if a[0] == "T":
                 t = sc.table(a)
                 evidence[a] = "\n".join(" | ".join(map(str, r)) for r in [t.columns, *t.rows])[:VERIFY_CHARS]
@@ -489,7 +501,8 @@ class _Verify(_DecisionLeaf[Answered, VerifyOut]):
                         "criteria": {"pass": "The answer meets the criterion.", "fail": f"It violates the criterion{fail}"}}
               for i, c in enumerate(self.criteria)}  # fmt: skip
         self._show("\n".join(q["instructions"] for q in qs.values()), "evidence", evidence)
-        state = {"question": "\n".join(extract_strings(x.question))[:QUESTION_CHARS],
+        q = _ask(x.question)
+        state = {"question": "\n".join(extract_strings(x.question))[:QUESTION_CHARS] if q is None else q,
                  "answer": x.answer.model_dump(mode="json", exclude={"confidence"}), "evidence": evidence}  # fmt: skip
         answers = (await self._decide(state, qs)).answers  # labels any case; no P(pass) / P(fail) (or no answer): 0.0
         probs = {q: {k.lower(): float(v) for k, v in (answers.get(q, {}).get("probabilities") or {}).items()} for q in qs}
@@ -509,23 +522,31 @@ class CoverageOut(VerifyOut):
 
 
 class _Coverage(_Verify):
-    """`_Verify` over the evidence the writer was shown (bound aliases in its input, in order) then the answer's cited
-    markers, windows focused on the input's first string (its question): did the answer cover it? Each criterion with
-    P(pass) < `confidence_threshold` appends a missing-coverage error to `audit` (so the writer patches it)."""
+    """`_Verify` over the answer's cited markers then the bound aliases the writer was shown (its input's `[C#]`/`[T#]`
+    markers and `alias` fields, in order), <= COVERAGE_SOURCES windows focused on the input's `question` field (else
+    its first string): did the answer cover it? Each criterion with P(pass) < `confidence_threshold` appends an error
+    naming it and the shown-but-uncited aliases to `audit` (so the writer patches it). No evidence, or the enclosing
+    loop's last round (`_last`, set by `VerifiedSynthesizer`): no call, the audit passes through."""
 
     output = CoverageOut
     _judge = ("the sources it was given, cited or not", ".")
+    _last: ClassVar[int | None] = None
 
     def _sources(self, x: BaseModel) -> tuple[list[str], str]:
-        sc, q = current_context().sidecar, "\n".join(extract_strings(x.question))  # type: ignore[union-attr]
+        sc, q = current_context().sidecar, _ask(x.question)  # type: ignore[union-attr]
         known = {b.alias for b in sc.citations()} | {t.alias for t in sc.tables()}
-        return [*(a for a in _ALIAS.findall(q) if a in known), *_grounding(x.answer)[2]], next(extract_strings(x.question), "")
+        shown = (a.strip() for m in _SHOWN.finditer(dump_json(x.question)) for a in (m[1] or m[2]).split(","))
+        aliases = list(dict.fromkeys([*_grounding(x.answer)[2], *(a for a in shown if a in known)]))
+        return aliases[:COVERAGE_SOURCES], next(extract_strings(x.question), "") if q is None else q
 
     async def forward(self, x: BaseModel) -> CoverageOut:
-        v = await super().forward(x)
-        issues = [f"incomplete, add what the evidence states so this holds: {c}"
-                  for i, c in enumerate(self.criteria) if v.criteria[f"c{i}"] < self.confidence_threshold]  # fmt: skip
-        a = x.audit  # type: ignore[attr-defined]
+        a, (aliases, _) = x.audit, self._sources(x)  # type: ignore[attr-defined]
+        if not aliases or self._last is not None and getattr(current_frame(), "iteration_or_item_index", None) == self._last:
+            return CoverageOut(**_decision({"choice": "pass", "confidence": 1.0}, 0.0).model_dump(), criteria={}, audit=a)
+        v, cited = await super().forward(x), _grounding(x.answer)[2]
+        look = ", ".join(f"[{s}]" for s in aliases if s not in cited)
+        hint = f"check {look} for the missing conditions or values" if look else "add what the cited evidence states"
+        issues = [f"incomplete ({c}): {hint}" for i, c in enumerate(self.criteria) if v.criteria[f"c{i}"] < self.confidence_threshold]
         return CoverageOut(**v.model_dump(), audit=a.model_copy(update={"ok": a.ok and not issues, "errors": [*a.errors, *issues]}))
 
 

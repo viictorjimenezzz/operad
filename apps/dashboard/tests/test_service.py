@@ -77,6 +77,13 @@ async def test_health_readiness_and_studio_api_untouched(app, monkeypatch):
         app.state.store._run_path("..")
 
 
+async def test_service_only_app_serves_the_contract_without_studio(tmp_path):
+    app = create_app(tmp_path / "data", studio=False)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as c:
+        assert (await c.get(V1)).json() == [] and (await c.get("/readyz")).json() == {"status": "ready"}
+        assert [(await c.get(p)).status_code for p in ("/api/runs", "/api/health", "/")] == [404] * 3
+
+
 async def test_import_is_idempotent_per_key(app, monkeypatch):
     c, store, calls = app.state.client, app.state.store, []
     real = store.import_bundle
@@ -87,6 +94,9 @@ async def test_import_is_idempotent_per_key(app, monkeypatch):
     r = await c.post(f"{V1}/import?name=other", json=bundle, headers={"Idempotency-Key": "k"})
     assert r.status_code == 409 and r.json()["code"] == "conflict" and len(calls) == 1
     assert [w["digest"] for w in (await c.get(V1)).json()] == [first.json()["digest"]]
+    blank = await c.post(f"{V1}/import", json=bundle, headers={"Idempotency-Key": "k", "X-Uthereal-Tenant": ""})
+    bad = await c.post(f"{V1}/import", json=bundle, headers={"Idempotency-Key": "k", "X-Uthereal-Tenant": "a;b"})
+    assert blank.json() == first.json() and (bad.status_code, len(calls)) == (422, 1)  # "" is no tenant: the same slot
     envelope = execution_envelope(Who().to_spec()).model_dump(mode="json")
     assert first.json()["envelope"] == (await c.get(V1)).json()[0]["envelope"] == envelope and envelope["max_llm_calls"] == 1
     store._specs.clear()  # a spec the envelope cannot bound: that row has no envelope, the listing never 500s

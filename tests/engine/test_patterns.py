@@ -18,7 +18,7 @@ from operad.agents.leaves import (
     DecisionAgent, DecisionBatchScorer, DecisionOut, HopAudit, HopAuditor, ScoredBatchOut, ScoredItem,
 )  # fmt: skip
 from operad.agents.patterns import (
-    Audit, BestOfN, ConfidenceCascade, Debate, DraftAuditor, DraftIn, PatchIn, ReAct, SelfRefine, Step, VerifiedSynthesizer,
+    DEFAULT_COMPLETENESS, Audit, BestOfN, ConfidenceCascade, Debate, DraftAuditor, DraftIn, PatchIn, ReAct, SelfRefine, Step, VerifiedSynthesizer,
 )  # fmt: skip
 from operad.agents.retrieval import (
     HybridTabularRetrieve, IterativeRetrieve, MechanismQueries, Screened, SearchScreenRead, approve, rrf_fuse,
@@ -269,7 +269,7 @@ async def test_verified_synthesizer_patch_agent_round_trip():
 
 @pytest.mark.respx(base_url=GW)
 @pytest.mark.parametrize(("first", "calls"), [("Terminable [C1]. Not in year one [C3].", 1), ("Terminable [C1].", 2)])
-async def test_verified_synthesizer_completeness_check_patches_missing_coverage_once(respx_mock, first, calls):
+async def test_verified_synthesizer_completeness_check_patches_missing_coverage_once(respx_mock, first, calls):  # max_iter=2
     def reply(request):  # passes once the draft covers the uncited exception in C3
         seen.append(body := json.loads(request.content))
         p = 0.9 if "[C3]" in body["state"]["answer"]["text"] else 0.3
@@ -286,14 +286,15 @@ async def test_verified_synthesizer_completeness_check_patches_missing_coverage_
     async with run_context() as ctx:
         _bind(ctx)
         ctx.sidecar.bind(PIN, {"id": 3}, text="No party may terminate for convenience during the first year.")
-        out = await vs(Draft(text="When may a party terminate? Evidence: C1, C3."))
-    assert write._calls == route.call_count == calls and out.response.text.endswith("[C3].")
-    assert list(seen[0]["state"]["evidence"]) == ["C1", "C3"]  # shown evidence incl. uncited C3; never-shown C2 is not
+        out = await vs(Draft(text="When may a party terminate? Evidence: [C1], [C3]. Tier C2 is not shown."))
+    assert write._calls == calls and route.call_count == 1 and out.response.text.endswith("[C3].")  # last round: no call
+    assert list(seen[0]["state"]["evidence"]) == ["C1", "C3"]  # shown evidence incl. uncited C3; bare C2 is not shown
     frames = out.trace.by_path("loop.body.completeness")
-    assert [d["confidence"] for f in frames for d in decisions(f.output_dump)] == [0.3, 0.9][2 - calls :]
+    assert [d["confidence"] for f in frames for d in decisions(f.output_dump)] == [[0.9], [0.3, 1.0]][calls - 1]
     assert out.trace.by_path("loop")[0].converged is None and frames[-1].output_dump["audit"]["ok"]
     if calls == 2:  # 3 coverage errors -> one patch turn that keeps the draft turn's cached prefix
-        assert len(issues := inputs[1].audit.errors) == 3 and all(e.startswith("incomplete") for e in issues)
+        issues = inputs[1].audit.errors
+        assert issues == [f"incomplete ({c}): check [C3] for the missing conditions or values" for c in DEFAULT_COMPLETENESS]
         a, b = (user_parts(write, x)[0] for x in inputs)
         assert a[: a.index('"draft"')] == b[: b.index('"draft"')]
     off = VerifiedSynthesizer(FakeLeaf(input=Draft, output=A))
@@ -303,6 +304,50 @@ async def test_verified_synthesizer_completeness_check_patches_missing_coverage_
     back = Workflow.from_spec(vs.to_spec().model_dump_json())
     p = dict(back.named_parameters())["loop.body.completeness.confidence_threshold"]
     assert (back.spec_digest, back.loop.body.completeness.criteria, p.value, p.requires_grad) == (vs.spec_digest, ("Covers all dates.",), 0.6, True)
+
+class Shown(BaseModel):
+    alias: str
+    text: str
+
+
+class Brief(PatchIn[A]):
+    context: str
+    windows: list[Shown]
+    question: str
+
+
+@pytest.mark.respx(base_url=GW)
+async def test_completeness_evidence_cites_first_then_shown_aliases_and_focuses_the_question(respx_mock):
+    seen: list[Any] = []
+    no = {"type": "choice", "choice": "fail", "probabilities": {"pass": 0.1, "fail": 0.9}}
+    respx_mock.post("/v1/decisions").mock(side_effect=lambda r: seen.append(b := json.loads(r.content)) or httpx.Response(
+        200, json={"model": "s1-decision", "answers": {q: no for q in b["questions"]}}))  # fmt: skip
+    question = "Which notice period applies? " + "q" * 2500
+    vs = VerifiedSynthesizer(FakeLeaf(lambda x: {"text": "Thirty days [C11]."}, input=Brief, output=A), max_iter=3,
+                             check_completeness=True, completeness_criteria=("Covers it.",))  # fmt: skip
+    vs.loop.body.completeness.__dict__["_client"] = GatewaysAI(GW)
+    async with run_context() as ctx:
+        for i in range(1, 13):
+            ctx.sidecar.bind(PIN, {"id": i}, text=f"Source {i}." + " filler" * 400 + " Which notice period applies? ninety")
+        ctx.sidecar.add_table(PIN, "SELECT *", [["gold", 1]], ["tier", "n"])
+        windows = [Shown(alias=f"C{i}", text=f"excerpt {i}") for i in range(1, 13)]
+        out = await vs(Brief(context="Pricing tier T1 and plan C99 apply.", windows=windows, question=question))
+    state = seen[0]["state"]
+    assert list(state["evidence"]) == ["C11", *(f"C{i}" for i in range(1, 13) if i != 11)]  # bare T1 / unbound C99: no
+    assert state["question"] == question and state["evidence"]["C3"].endswith("Which notice period applies? ninety")
+    assert len(seen) == 2 and out.trace.by_path("loop")[0].converged is None  # rounds 0, 1 judged; the last is not
+    (issue,) = out.trace.by_path("loop.body.completeness")[0].output_dump["audit"]["errors"]
+    assert issue.startswith("incomplete (Covers it.): check [C1], [C2]") and "[C11]" not in issue
+
+
+@pytest.mark.respx(base_url=GW, assert_all_called=False)
+async def test_completeness_without_evidence_makes_no_decision_call(respx_mock):
+    route = respx_mock.post("/v1/decisions")
+    vs = VerifiedSynthesizer(FakeLeaf(lambda x: {"text": "Anytime."}, input=Draft, output=A), check_completeness=True)
+    async with run_context():
+        out = await vs(Draft(text="When may a party terminate?"))
+    assert route.call_count == 0 and out.trace.by_path("loop.body.completeness")[0].output_dump["audit"]["ok"]
+
 
 # -- ConfidenceCascade ------------------------------------------------------------------------
 class Conf(BaseModel):
