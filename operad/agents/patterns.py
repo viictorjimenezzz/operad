@@ -20,7 +20,7 @@ from operad.core.operators import Fn, Guard, Loop, Map, MapIn, MapOut, Parallel,
 from operad.core.parameters import floating, hyper, rules
 from operad.ir.expr import Const, PredicateExpr, RefExpr, as_predicate
 from operad.ir.spec import NodeSpec, load, type_key
-from operad.platform.sidecar import ArtifactSidecar, matches_quote
+from operad.platform.sidecar import _MARKERS, ArtifactSidecar, matches_quote
 from operad.runtime.context import current_context
 from operad.tools import Tool, ToolNode
 from operad.utils.errors import BuildError
@@ -313,23 +313,25 @@ class PatchIn(BaseModel, Generic[O]):
 PATCH_RULE = "When `audit` is set, copy every unflagged `draft` sentence verbatim; change ONLY the citation/quote/claim its `errors` name."
 _QUOTE = re.compile(r'["“]([^"“”]{20,})["”]')
 _ELLIPSIS = re.compile(r"\s*(?:\.\.\.|…)\s*")
-_MARKER = re.compile(r"\s*\[[CT]\d+(?:\s*,\s*[CT]\d+)*\]")
-_CODE = re.compile(r"`[^`]*`")  # inline code spans: their `"` are literals, never quote marks
+_CODE = re.compile(r"`[^`]*`")  # inline code spans: literals, never quote marks or range / list markers
 
 
-def _grounding(draft: Any) -> tuple[bool, list[str], list[str], list[str], list[Any]]:
-    """$0 check of `draft`'s strings: (uncited: no valid marker despite evidence, unknown, valid, misquoted, bound)."""
+def _grounding(draft: Any) -> tuple[bool, list[str], list[str], list[str], list[Any], list[str]]:
+    """$0 check of `draft`'s strings: (uncited: no valid marker despite evidence, unknown, valid, misquoted, bound,
+    compound: range / list markers outside code spans)."""
     sc: ArtifactSidecar = current_context().sidecar  # type: ignore[union-attr]  # always inside invoke()
     text = "\n".join(extract_strings(draft))
+    prose = _CODE.sub(" ", text)
     unknown, bound = sc.unknown_markers(text), sc.resolve_markers(text)
     tables = [t for t in sc.tables() if f"[{t.alias}]" in text] or sc.tables()
     sources = [b.text for b in bound or sc.citations()] + [" | ".join(map(str, r)) for t in tables for r in t.rows]
     misquoted = [
-        q for q in _QUOTE.findall(_CODE.sub(" ", text))
-        if sources and not all(any(matches_quote(f, s) for s in sources) for f in _ELLIPSIS.split(_MARKER.sub("", q)) if len(f) >= 12)
+        q for q in _QUOTE.findall(prose)
+        if sources and not all(any(matches_quote(f, s) for s in sources) for f in _ELLIPSIS.split(_MARKERS.sub("", q)) if len(f) >= 12)
     ]  # fmt: skip
     valid = [m for m in sc.markers(text) if m not in unknown]
-    return not valid and bool(sc.citations() or sc.tables()), unknown, valid, misquoted, bound
+    compound = [f"[{m[1]}]" for m in _MARKERS.finditer(prose) if not m[1][1:].isdigit()]
+    return not valid and bool(sc.citations() or sc.tables()), unknown, valid, misquoted, bound, compound
 
 
 class DraftAuditor(Module):
@@ -338,8 +340,11 @@ class DraftAuditor(Module):
     input, output = DraftIn, Audit
 
     async def forward(self, x: DraftIn) -> Audit:
-        uncited, unknown, cited, misquoted, bound = _grounding(x.draft)
-        errors = [f"unknown citation {m}: cite only aliases present in the evidence" for m in unknown]
+        uncited, unknown, cited, misquoted, bound, compound = _grounding(x.draft)
+        errors = [f"unknown citation {m}: cite only aliases present in the evidence" for m in unknown if m[1:].isdigit()]
+        if compound:
+            errors.append(f"Write each citation as its own bracketed tag (e.g. [C38] [C39]), never ranges or comma/semicolon "
+                          f"lists: {' '.join(compound)}.")
         if uncited:
             errors.append("no [C#]/[T#] citation: cite the evidence behind every claim")
         errors += [f'quote not verbatim in the cited evidence: "{q[:120]}"' for q in misquoted]
@@ -398,7 +403,7 @@ class _Ground(Module):
     input, output = DraftIn, Grounding
 
     async def forward(self, x: DraftIn) -> Grounding:
-        uncited, unknown, cited, misquoted, _ = _grounding(x.draft)
+        uncited, unknown, cited, misquoted = _grounding(x.draft)[:4]
         return Grounding(unknown=unknown, misquoted=misquoted, cited=len(cited), uncited=uncited)
 
 

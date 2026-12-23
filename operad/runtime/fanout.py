@@ -84,6 +84,6 @@ async def _expire(hit: asyncio.Event, s: float) -> None:
 
 
 def note_trimmed(n: int) -> None:
-    """Stamp the enclosing frame (status stays ok) with the trimmed-straggler count, as an `external_service:` note."""
+    """Stamp the enclosing frame (status stays ok) with the trimmed-straggler count, as a `degraded:` note (no outage)."""
     if n and (frame := current_frame()) is not None:
-        frame.error = f"external_service: trimmed stragglers: {n}"
+        frame.error = f"degraded: trimmed stragglers: {n}"

@@ -244,7 +244,7 @@ Import every name from `operad.agents`. Retrieval patterns, `QueryPlanner`, `SQL
 | `SelfRefine` | `(generator, critic, refiner, *, stop_score=0.85, max_iter=3)` | Generate, then Loop(critique -> Guard(score >= `stop_score`)). A passing first draft costs 0 refiner calls. |
 | `BestOfN` | `(generator, judge, *, n=3)` | Map(generate -> judge) over one generator; argmax `score`, first max wins. |
 | `VerifiedSynthesizer` | `(draft_agent, patch_agent=None, *, max_iter=2)` | Loop(write -> `DraftAuditor`) until `audit.ok`. The writer input subclasses `PatchIn[Out]` (`draft`, `audit`). |
-| `DraftAuditor` | `()` | $0. Errors: unknown `[C#]`/`[T#]`, no citation while evidence exists, quote (>= 20 chars) not verbatim. Warnings: typed conflicts. |
+| `DraftAuditor` | `()` | $0. Errors: unknown `[C#]`/`[T#]`, a range or list marker (`[C1-C3]`, `[C1, C2]`, `[C1; C2]`; not in inline code), no citation while evidence exists, quote (>= 20 chars) not verbatim. One error lists all range and list markers; the patch turn writes one tag per alias. Warnings: typed conflicts. |
 | `Debate` | `(proposers, critic, synthesizer, *, rounds=1)` | Loop(Parallel proposers -> critic) -> synthesizer. Proposer input declares `feedback: str`. |
 | `ReAct` | `(reasoner, tools, *, max_steps=4)` | Reasoner output: `label: Literal[<tools>, "finish"]`, `args_json: str`. Returns the last decision. A reasoner input that subclasses `Scratchpad` (`from operad import Scratchpad`; also `operad.agents`; default field `steps`) sends turn 1's exact prompt + one trailing `<update>` with the steps, so turns 2..N reuse turn 1's cached prefix (live 3-turn: turns 2-3 cached 97.6% / 95.9%, 1,188 -> 543 µ$). |
 | `SearchScreenRead` | `(database, *, top_k=16, keep_k=8, exceptions=False, expand=False, deep=False, reasoning=False, source=None, kinds=None, primary_axis=None, straggler_grace_s=None, per_source=None, min_keep=0)` | Search -> 1 `DecisionBatchScorer` screen -> approve <= `keep_k` -> read. See flags below. |
@@ -338,7 +338,7 @@ for text in ("sure", "unsure?"):
 | Trim | A call still running `s` seconds after the first hit of a sibling that ran alongside it is cancelled and adds no hits. A hit before the call started never counts. |
 | `SearchScreenRead` | Trims the question search and planned searches (with `expand`). `deep` reads use `read.grace_s` in their own scope. |
 | `IterativeRetrieve` | Sets `KnowledgeExpand(grace_s=)` on each hop's document reads (`loop.body.read.grace_s`). A hop's single search has no sibling. |
-| Trace | The enclosing frame keeps `status="ok"` and gets `error="external_service: trimmed stragglers: N"`. |
+| Trace | The enclosing frame keeps `status="ok"` and gets `error="degraded: trimmed stragglers: N"`. This is not an outage: the OTLP span status is OK and has no `uthereal.error.code`. |
 | Cassette | A recording keeps a tombstone per trimmed effect. Replay trims exactly those calls (`Trimmed`); any other miss raises `CassetteMiss`. A tombstone counts only inside a grace scope (also under `record_missing`). |
 | Live (6 enterpriserag questions, `straggler_grace_s=5.0`) | Wall p50 32.5 -> 13.9 s, p95 37.7 -> 32.4 s; retrieved recall 1.000 -> 0.972; 7 searches trimmed. |
 
@@ -401,7 +401,7 @@ order, so live runs and replays mint the same aliases.
 | `receipt(alias)` | <= 250 chars, alias-free (decision keys never depend on bind order): `title \| section \| authority/date \| "quote"`. `receipts()`: `[C#] \| receipt` lines. |
 | `window(alias, focus=None, max_chars=1200)` | `FocusedVerbatimWindow` on the exact phrase, else the densest token hit, else the head. |
 | `add_table(pin, sql, rows, columns)` | `KnowledgeTableRef`, alias `T#`. |
-| `markers`, `resolve_markers`, `unknown_markers` | Parse `[C1]`, `[C1, T2]`; list known bindings / fabricated markers. |
+| `markers`, `resolve_markers`, `unknown_markers` | Parse `[C1]`, `[C1, T2]`; list known bindings / fabricated markers. A range or `;` list (`[C1-C3]`) binds no alias: it is one unknown marker. |
 | `matches_quote(quote, source)` | Verbatim test modulo case, whitespace, quote chars; `...` elides; numbers match whole. |
 
 ## 11. `Workflow.from_intent`

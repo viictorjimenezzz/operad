@@ -17,7 +17,7 @@ T = TypeVar("T")
 CITATION_VERSION = "knowledge-citations.v1"
 QUOTE_MAX = 220
 RECEIPT_MAX = 250
-_MARKERS = re.compile(r"\[([CT][1-9]\d*(?:\s*,\s*[CT][1-9]\d*)*)\]")
+_MARKERS = re.compile(r"\s*\[([CT][1-9]\d*(?:\s*[-–—,;]\s*[CT]?\d+)*)\]")  # [C1], [C1, T2]; also [C1-C3], [C1; C2]
 _TYPED_EDGES = frozenset({"supersedes", "superseded_by", "replaces", "replaced_by", "amends", "amended_by", "restates",
                           "restated_by"})
 _RESTATEMENTS = frozenset({"restates", "restated_by"})
@@ -239,7 +239,9 @@ class ArtifactSidecar:
 
     @staticmethod
     def markers(text: str) -> list[str]:
-        return list(dict.fromkeys(p.strip() for m in _MARKERS.finditer(text) for p in m.group(1).split(",")))
+        """Cited aliases, first-mention order. A range or `;` list (`[C1-C3]`) is one raw marker: it binds no alias."""
+        groups = ([p.strip() for p in m[1].split(",")] for m in _MARKERS.finditer(text))
+        return list(dict.fromkeys(a for g in groups for a in (g if all(p[1:].isdigit() for p in g) else [", ".join(g)])))
 
     def resolve_markers(self, text: str) -> list[VerifiedCitationBinding]:
         """Known `[C#]` bindings cited in `text`, in first-mention order (`[C1, C2]` lists allowed)."""
