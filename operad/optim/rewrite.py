@@ -12,7 +12,8 @@ constraint `.check` must pass; unconstrained knobs are not proposed). Path conve
 documented in `operad.optim.blamer`.
 
 Parsimony: a `text`/`rules` proposal may grow the value's text (`prompt_chars`: a rule list's items joined by newlines)
-by at most 20% or one rule (280 characters), whichever is more (`growth_cap`); a `text` value is also capped at
+by at most 20% or a fixed allowance, whichever is more (`growth_cap`): two rules (560 characters) for `rules`, one rule
+(280 characters) for `text`; a `text` value is also capped at
 `max(2 * len(current), 400)`. The rewriter's `constraint` states the cap; a longer proposal is a `RewriteRejected`.
 
 `LeakageGuard` flags: multi-token proper-noun spans from train inputs/expected
@@ -44,7 +45,7 @@ from operad.utils.text import extract_strings
 
 RULES_CONSTRAINT = ListConstraint(max_count=8, item=TextConstraint(max_length=280))
 _TEXT_MIN_CAP = 400  # `propose` caps a `text` value at max(2 * its current length, this)
-GROWTH, RULE_CHARS = 1.2, 280  # parsimony (module doc)
+GROWTH, RULE_CHARS, RULES_GROWTH = 1.2, 280, 560  # parsimony (module doc): +280 chars for text, +560 (2 rules) for rules
 _RULES_HINT = "At most 8 rules, each at most 280 characters; general procedural rules only, no facts from the cases."
 _CAP = r"[A-Z][\w&'-]*"
 _ENTITY = re.compile(rf"{_CAP}(?:\s+(?:(?:of|de|&)\s+)?{_CAP})+")  # connectors: of, de, &
@@ -221,9 +222,10 @@ def prompt_chars(value: Any) -> int:
     return len("\n".join(value)) if isinstance(value, (list, tuple)) else len(as_text(value))
 
 
-def growth_cap(chars: int) -> int:
-    """Most characters a rewrite of a `chars`-long prompt value may have: +20% or +280 (one rule), whichever is more."""
-    return max(int(GROWTH * chars), chars + RULE_CHARS)
+def growth_cap(chars: int, kind: str = "text") -> int:
+    """Most characters a rewrite of a `chars`-long prompt value may have: +20% or +280 (one rule; `rules`: +560, two
+    rules), whichever is more."""
+    return max(int(GROWTH * chars), chars + (RULES_GROWTH if kind == "rules" else RULE_CHARS))
 
 
 def proposable(param: Param) -> bool:
@@ -247,7 +249,7 @@ async def propose(
     if not proposable(param):
         raise RewriteRejected(f"{param_path}: no rewrite for kind {kind!r}")
     size = prompt_chars(param.read())
-    cap = growth_cap(size) if kind == "rules" else min(max(2 * size, _TEXT_MIN_CAP), growth_cap(size))
+    cap = growth_cap(size, "rules") if kind == "rules" else min(max(2 * size, _TEXT_MIN_CAP), growth_cap(size))
     hint = {
         "rules": f"{_RULES_HINT} At most {cap} characters in all rules together.",
         "text": f"Plain text, at most {cap} characters.",

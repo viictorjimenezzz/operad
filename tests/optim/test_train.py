@@ -633,12 +633,13 @@ async def test_fit_proposes_one_axis_with_contrasts_and_rejects_prompt_growth() 
     await fit(wf, TRAIN, VAL8, Exact(), steps=1, rewriter=leaf)
     assert [x.kind for x in leaf.seen] == ["rules"] and wf.params["answer.task"].value == "Answer."  # never task + rules
     assert leaf.seen[0].contrasts and "failure output" in leaf.seen[0].contrasts[0]
-    assert "At most 280 characters in all rules together" in leaf.seen[0].constraint  # rules=(): one full rule fits
-    filler = ("Check each step twice before you answer, and keep the wording plain and short. " * 4)[:259]
-    wf = qa_wf()  # 20 + 1 + 259 = 280 item chars (its JSON is 287)
-    await fit(wf, TRAIN, VAL8, Exact(), steps=1, rewriter=rewriter(UPPER, filler))
-    assert wf.params["answer.rules"].value == [UPPER, filler]  # item text, not JSON, is measured
-    wf, grow = qa_wf(), rewriter(UPPER, filler + "!")  # 281 > 280: rejected, and the cluster stays for the next step
+    assert "At most 560 characters in all rules together" in leaf.seen[0].constraint  # rules=(): two full rules fit
+    text = "Check each step twice before you answer, and keep the wording plain and short. " * 4
+    filler, more = text[:280], text[:258]
+    wf = qa_wf()  # 20 + 1 + 280 + 1 + 258 = 560 item chars (its JSON is more)
+    await fit(wf, TRAIN, VAL8, Exact(), steps=1, rewriter=rewriter(UPPER, filler, more))
+    assert wf.params["answer.rules"].value == [UPPER, filler, more]  # item text, not JSON, is measured
+    wf, grow = qa_wf(), rewriter(UPPER, filler, more + "!")  # 561 > 560: rejected, and the cluster stays for the next step
     await fit(wf, TRAIN, VAL8, Exact(), steps=2, rewriter=grow, on_event=events.append)
     assert wf.params["answer.rules"].value == [] and len(grow.seen) == 2
     assert any("prompt growth" in e.get("error", "") for e in events)

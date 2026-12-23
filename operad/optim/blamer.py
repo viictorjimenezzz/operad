@@ -90,7 +90,7 @@ STOPWORDS = frozenset(
 )
 _UPSTREAM = re.compile(r"^(GatewayError|KnowledgeError): (?:gateways_ai|knowledge) (\d+): ")  # `error_text` of a raised outage
 _TRANSPORT = re.compile(r"^(?:TimeoutError|\w*(?:Timeout|ReadError|ConnectError|WriteError|NetworkError|RemoteProtocolError)): ")
-_TRIMMED = "external_service: trimmed stragglers"  # `fanout.note_trimmed` on an ok frame: partial results, not an outage
+_TRIMMED = "degraded:"  # `fanout.note_trimmed` on an ok frame (`degraded: trimmed stragglers: N`): partial results, never an outage
 _NUMBER = re.compile(r"\d[\d,]*(?:\.\d+)?")
 _WORD = re.compile(r"[a-z][a-z0-9-]*")
 _HEAD, _SCREEN_HEAD = 220, 400  # node text; screen prompt/input/criteria and per-field critique
@@ -248,7 +248,7 @@ class Blamer:
             return abstain("no_fault", why="unrated outcome: no rating, no blame")
         if ctx.error and ctx.error.startswith(PAUSED):  # awaiting a human decision: no node failed
             return abstain("control_flow", why=ctx.error)
-        hits = [f for f in frames if f.error and not f.error.startswith(_TRIMMED) and _external(f.error)]
+        hits = [f for f in frames if f.error and _external(f.error)]
         if hits:
             f = next((h for h in hits if h.node_kind != "composite"), hits[-1])
             return abstain("external_service", [f.node_path], f.error)
@@ -330,7 +330,10 @@ def _resolve(path: str | None, trace: WorkflowTrace, tag: str) -> str | None:
 
 def _external(error: str) -> bool:
     """A frame / run `error` text for an upstream outage: the engine's fail-soft `external_service:` stamp, or the
-    `error_text` of a raised error that `is_external_error` (status 0/408/429/5xx, timeout, transport)."""
+    `error_text` of a raised error that `is_external_error` (status 0/408/429/5xx, timeout, transport). A `degraded:`
+    note is never an outage."""
+    if error.startswith(_TRIMMED):
+        return False
     if error.startswith("external_service:"):
         return True
     if m := _UPSTREAM.match(error):

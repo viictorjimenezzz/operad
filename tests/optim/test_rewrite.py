@@ -6,7 +6,7 @@ import pytest
 
 from operad.eval.seam import Sample
 from operad.optim import LeakageGuard, PinnedLock, RewriteRejected, apply_rewrite, propose
-from operad.optim.rewrite import _violations
+from operad.optim.rewrite import _violations, growth_cap
 from operad.optim.gradient import TextualGradient
 from operad.train.repair import load, snapshot
 from tests.optim.fakes import FakeWorkflow, Out, Param, ScriptedLeaf, Trace
@@ -121,6 +121,19 @@ async def test_propose_caps_task_text_and_passes_length_contrasts() -> None:
     with pytest.raises(RewriteRejected, match="cap of 400"):  # 150 chars: the 400-char task cap binds
         await propose(ScriptedLeaf(lambda _: {"text": "x" * 401}), Param("w.task", "text", "A" * 150), grad, failures=[], anchors=[])
     assert any(r.startswith("Prefer tightening, replacing, or pruning") for r in RewriteAgent.rules)
+
+
+async def test_rules_growth_allows_two_rules_and_task_cap_is_unchanged() -> None:
+    grad, rule = TextualGradient(message="misses steps"), "r" * 280
+    empty = Param("w.rules", "rules", [])
+    assert await propose(ScriptedLeaf(lambda _: {"rules": [rule, rule[:279]]}), empty, grad, failures=[], anchors=[]) == [rule, rule[:279]]
+    with pytest.raises(RewriteRejected, match="cap of 560"):  # 281 + 280 = 561 > 0 + 560
+        await propose(ScriptedLeaf(lambda _: {"rules": [rule, rule]}), empty, grad, failures=[], anchors=[])
+    with pytest.raises(RewriteRejected, match="cap of 3600"):  # 3000 chars: +20% (600) beats +560
+        await propose(ScriptedLeaf(lambda _: {"rules": ["r" * 3601]}), Param("w.rules", "rules", ["r" * 3000]), grad, failures=[], anchors=[])
+    with pytest.raises(RewriteRejected, match="cap of 287"):  # a 7-char task keeps +280: min(max(2x, 400), 7 + 280)
+        await propose(ScriptedLeaf(lambda _: {"text": "x" * 288}), Param("w.task", "text", "Answer."), grad, failures=[], anchors=[])
+    assert growth_cap(100) == 380 and growth_cap(100, "rules") == 660
 
 
 def test_guard_subspans_connectors_and_nested_values() -> None:
