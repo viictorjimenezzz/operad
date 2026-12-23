@@ -199,8 +199,10 @@ class _Tracer:
 
     def call(self, child: Module, x: Any, fields: dict[str, Any]) -> PortProxy:
         name = self.names.get(id(child))
-        if name is None:
-            raise BuildError("trace_failed", f"{type(child).__name__} is not a registered child of {type(self.owner).__name__}")
+        if name is None:  # a child assigned inside forward(), after the names were cached
+            if (name := next((n for n, c in self.owner._children.items() if c is child), None)) is None:
+                raise BuildError("trace_failed", f"{type(child).__name__} is not a registered child of {type(self.owner).__name__}")
+            self.names[id(child)] = name
         n = self.calls[name] = self.calls.get(name, 0) + 1
         sid = name if n == 1 else f"{name}#{n}"
         b = _binding(child.input, x, fields, sid)

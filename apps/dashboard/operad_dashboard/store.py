@@ -45,7 +45,7 @@ class Store:
         self.registry.root.mkdir(parents=True, exist_ok=True)
         self.jobs: dict[str, dict[str, Any]] = {}
         self.live: dict[str, dict[str, Any]] = {}  # in-flight run summaries
-        self._index: dict[str, dict[str, Any]] = {}  # persisted run summaries by file stem (`runs()`)
+        self._index: dict[str, tuple[int, dict[str, Any]]] = {}  # file stem -> (mtime_ns, persisted run summary)
         self._events: dict[str, list[dict[str, Any]]] = {}
         self._signal: dict[str, asyncio.Event] = {}
         self._tasks: set[asyncio.Task[Any]] = set()
@@ -83,14 +83,17 @@ class Store:
         return self.runs_dir / f"{Path(run_id).name}.json"
 
     def runs(self) -> list[dict[str, Any]]:
-        """Live + persisted summaries, newest first. A run file is parsed once (then `save` keeps its summary)."""
-        names = {p.stem for p in self.runs_dir.glob("*.json")}
-        for gone in self._index.keys() - names:
+        """Live + persisted summaries (copies), newest first. A run file is re-parsed only when its mtime changed."""
+        mtimes = {p.stem: p.stat().st_mtime_ns for p in self.runs_dir.glob("*.json")}
+        for gone in self._index.keys() - mtimes.keys():
             self._index.pop(gone, None)
-        for new in names - self._index.keys():
-            self._index[new] = json.loads(self._run_path(new).read_text(encoding="utf-8"))["summary"]
+        for stem, mtime in mtimes.items():
+            if (cached := self._index.get(stem)) is None or cached[0] < mtime:
+                summary = json.loads(self._run_path(stem).read_text(encoding="utf-8"))["summary"]
+                if self._index.get(stem, (mtime,))[0] <= mtime:  # else a racing `save` indexed a newer write
+                    self._index[stem] = (mtime, summary)
         live = {k: dict(s) for k, s in list(self.live.items())}  # handlers run in a worker thread: snapshot
-        done = [s for k, s in list(self._index.items()) if k not in live]  # saved, not yet retired from `live`
+        done = [dict(s) for k, (_, s) in list(self._index.items()) if k not in live]  # saved, not yet retired from `live`
         return sorted([*live.values(), *done], key=lambda s: s["started_at"], reverse=True)
 
     def run(self, run_id: str) -> dict[str, Any]:
@@ -112,8 +115,9 @@ class Store:
                 "citations": len(out.citations),
             }
         doc = {"summary": summary, "spec_digest": summary["digest"], "output": out and out.model_dump(mode="json"), "input": x}
-        atomic_write(self._run_path(summary["run_id"]), json.dumps(doc))
-        self._index[self._run_path(summary["run_id"]).stem] = dict(summary)
+        path = self._run_path(summary["run_id"])
+        atomic_write(path, json.dumps(doc))
+        self._index[path.stem] = (path.stat().st_mtime_ns, dict(summary))
 
     def publish(self, name: str, spec: WorkflowSpec, alias: str = "draft") -> str:
         """Registry publish; an empty `spec_digest` is computed, a forged one is a ValueError."""

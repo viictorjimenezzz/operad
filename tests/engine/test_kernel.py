@@ -259,6 +259,15 @@ def test_single_consumer_steps_share_one_task_chain():
     assert chains(from_spec(Big().to_spec())) == chains(Big())
 
 
+def test_child_assigned_inside_forward_is_traced():
+    class Late(Workflow[Q, A]):
+        def forward(self, x):
+            self.up = Upper()
+            return self.up(x)
+
+    assert [s.child for s in Late().build()._graph[:-1]] == ["up"]
+
+
 def _if(self, x):
     if x.text:
         return self.up(x)

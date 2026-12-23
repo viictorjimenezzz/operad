@@ -173,7 +173,8 @@ async def test_runs_list_filters_by_stored_or_request_tenant(client):
     assert await listed() == set(ids.values()) == await listed("?scoped=false")  # default: every run
     assert await listed("?tenant=t-a") == {ids["t-a"]} and await listed("?tenant=nobody") == set()
     assert await listed("?scoped=true", **{"X-Uthereal-Tenant": "t-b"}) == {ids["t-b"]} and await listed("?scoped=true") == {ids[None]}
-    assert (await client.get("/api/runs?tenant=a;b")).status_code == 422
+    for bad in ("?tenant=a;b", "?tenant=", "?scoped=true&tenant=t-a"):
+        assert (await client.get(f"/api/runs{bad}")).status_code == 422
 
 
 async def test_reruns_use_the_raw_input_under_the_runs_tenant(client, monkeypatch):
@@ -272,6 +273,7 @@ async def test_benchmarks_wave3_results_vision_gates_1_to_5(client, tmp_path, mo
                                                    "primary_mean": mean, "per_stratum": {}, "citation_grounding_rate": 1.0, "errors": 0,
                                                    "cost_microusd_mean": cost, "latency_p50_ms": p50, **kw}  # fmt: skip
     put("results/b2_seed.t2-ragbench.val.json", summary("b2_seed", 1.0, 291.5, 2372, secondary={"numerical_accuracy_tol": 0.75, "verified_acc": 0.99}))
+    put("results/b_seed.t2-ragbench.val.json", summary("b_seed", 1.0, 1.0, 1, secondary={"verified_acc": 1.0}))  # older generation: not Gate 1's arm
     put("results/w3_pareto_front1.t2-ragbench.val.json", summary("w3_pareto_front1", 1.0, 290.0, 15))  # replay latency: not a Gate 1 arm
     luna = {"solve.writer.config": {"model": "gpt-6-luna"}}
     put("results/w3_pareto_fit.t2-ragbench.json", {"suite": "t2-ragbench", "mode": "pareto", "steps": 6, "front": [{"values": {}}, {"values": luna}],
@@ -294,23 +296,51 @@ async def test_benchmarks_wave3_results_vision_gates_1_to_5(client, tmp_path, mo
     for sidecar in ("w3_gate3_cases.json", "w3_replay_holdout_pareto_candidate.h7.t2-ragbench.holdout.json", "b2_seed.t2-ragbench.val.traces.json"):
         put(f"results/{sidecar}", {"x": 1})
     put("results/w3_holdout_gate5.enterpriserag.json", {"suite": "enterpriserag"})  # truncated -> error
+    put("results/w3_replay_parity.h4242.t2-ragbench.json", {"traces": 1, "traces_replayed": 1, "trace_digest_mismatches": [],
+                                                            "scorecard_identical": True})  # no suite -> error, never a 500  # fmt: skip
+    put("results/holdout_gate5.t2-ragbench.json", {"suite": "t2-ragbench"})  # older wave, malformed -> error only
     monkeypatch.setenv("OPERAD_BENCHMARKS_DIR", str(root))
     b = (await client.get("/api/benchmarks")).json()
-    assert [e["file"] for e in b["errors"]] == ["results/w3_holdout_gate5.enterpriserag.json"]
+    assert [e["file"] for e in b["errors"]] == ["results/holdout_gate5.t2-ragbench.json", "results/w3_holdout_gate5.enterpriserag.json",
+                                               "results/w3_replay_parity.h4242.t2-ragbench.json"]  # fmt: skip
     (suite,) = b["suites"]
-    assert suite["gate_metric"] == "verified_acc" and [x["arm"] for x in suite["arms"]] == ["baseline_a", "b2_seed", "w3_pareto_front1"]
+    assert (suite["primary_metric"], suite["gate_metric"]) == ("numerical_accuracy_tol", "verified_acc") and [x["arm"] for x in suite["arms"]] == ["baseline_a", "b2_seed", "b_seed", "w3_pareto_front1"]
     seed = suite["arms"][1]  # Wave 3 primary metric verified_acc re-keyed under the suite's raw primary
     assert (seed["metric"], seed["primary_mean"], seed["secondary"]["verified_acc"]) == ("verified_acc", 0.75, 1.0)
     (fit,) = suite["fits"]
     assert (fit["chosen"], fit["leaks"]) == ("w3_pareto_front1", 1)
     g1, g2, g3, g4, g5 = b["gates"]
-    assert [g["status"] for g in b["gates"]] == ["pass", "pass", "pass", "fail", "fail"]
-    assert g1["checks"][0] == {"label": "t2-ragbench verified_acc (b2_seed)", "value": "1.000 vs A 0.957", "ok": True}
-    assert [c["value"] for c in g2["checks"]] == [1.0, 0] and [c["value"] for c in g3["checks"]] == [59, 86.7, 95.0, "96.3 / 89.7", 0, "16/16"]
-    assert [c["ok"] for c in g4["checks"]] == [True, False, True, True]  # val Green, holdout Yellow, 0 vetoes, 0 edited leaks
-    assert [(c["value"], c["ok"]) for c in g5["checks"]] == [("-79.7% (2,782 → 564 µUSD)", True), ("0.970 → 0.985 (+1.5 pp)", True),
+    assert [g["status"] for g in b["gates"]] == ["pending", "pending", "pass", "fail", "fail"]
+    assert [(c["label"], c["ok"]) for c in g1["checks"]] == [("t2-ragbench verified_acc (b2_seed)", None), ("t2-ragbench cost µUSD", True),
+                                                             ("t2-ragbench p50 ms", True), ("t2-ragbench p95 ms", None)]  # no bootstrap / no A p95  # fmt: skip
+    assert [c["ok"] for c in g2["checks"]] == [None, True, True, None, None]  # build rejection, abstention, termination unmeasured
+    assert [c["value"] for c in g3["checks"]] == [59, 86.7, 95.0, "96.3 / 89.7", 0, "16/16"]
+    assert [c["ok"] for c in g4["checks"]] == [False, None, True, True, None]  # holdout Yellow (val Green: text), no baseline_c / canary
+    assert "(val +6.4 pp" in g4["checks"][0]["value"]
+    assert [(c["value"], c["ok"]) for c in g5["checks"]] == [("-79.7% (2,782 → 564 µUSD)", True),
+                                                             ("0.970 → 0.985 (+1.5 pp [+0.0 pp, +4.5 pp] Yellow)", True),
                                                              ("+32.9% / -22.0%", False), ("66/66 traces × 1 replays", True)]  # fmt: skip
 
+
+
+def test_gates_per_suite_latest_wave_gate5_any_suite_and_guarded():
+    from operad_dashboard.scorecards import gates
+
+    boot = lambda d, lo: {"mean_delta": d, "ci_low": lo, "ci_high": 0.1, "verdict": "Yellow"}  # noqa: E731
+    card = {"mean": 0.9, "cost_microusd_mean": 100, "grounding_vetoes": 0}
+    g5 = lambda s, lo: {"suite": s, "teacher": card, "candidate": card, "candidate_vs_teacher": boot(0.0, lo), "cost_cut": 0.5, "wall_p95_cut": 0.1}  # noqa: E731
+    parity = lambda s: {"suite": s, "traces": 2, "traces_replayed": 2, "trace_digest_mismatches": [], "scorecard_identical": True}  # noqa: E731
+    g4 = lambda s, v: {"suite": s, "fit_vs_seed": {**boot(0.05, 0.01), "verdict": v}, "fit_quality": card}  # noqa: E731
+    ev = {"holdout_gate5": [((3, False), g5("a", 0.0)), ((3, False), g5("b", -0.02))],  # b: mean +0.0 but CI low -2 pp
+          "replay_parity": [((3, False), parity("a")), ((3, False), parity("b"))],
+          "holdout_gate4": [((1, False), g4("a", "Green")), ((2, False), g4("a", "Red")), ((0, False), g4("b", "Green"))]}  # fmt: skip
+    _, _, _, gate4, gate5 = gates([], {}, ev)
+    assert [c["label"] for c in gate4["checks"] if c["ok"] is False] == ["a holdout fit vs Day-0 seed"]  # a: wave 2; b: its own wave 0
+    assert len(gate4["checks"]) == 10 and gate5["status"] == "pass"  # suite a meets every Gate 5 criterion
+    assert [c["ok"] for c in gate5["checks"] if "quality" in c["label"]] == [True, False]
+    broken = gates([{"suite": "s", "split": "val", "gate_metric": "m", "primary_metric": "m",
+                     "arms": [{"arm": "baseline_a", "n": 1}, {"arm": "b_seed"}]}], {}, {})  # a malformed arm  # fmt: skip
+    assert broken[0]["status"] == "pending" and broken[0]["checks"][0]["label"] == "evaluation error"
 
 FIX = "Cite only provided markers."
 

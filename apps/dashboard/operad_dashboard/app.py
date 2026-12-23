@@ -258,7 +258,10 @@ def create_app(data_dir: str | Path | None = None) -> FastAPI:
     @app.get("/api/runs")
     def runs(request: Request, tenant: str | None = None, scoped: bool = False) -> JSONResponse:
         """All runs; `?tenant=t` only those stored under tenant `t`; `?scoped=true` only those of the request's
-        `TENANT_HEADER` tenant (no header: the runs started without one). Plain JSON summaries: no response model."""
+        `TENANT_HEADER` tenant (no header: the runs started without one). A listing filter, not tenant isolation.
+        Plain JSON summaries: no response model."""
+        if tenant == "" or (scoped and tenant is not None):
+            raise HTTPException(422, "`tenant` must be non-empty and is exclusive with `scoped=true`")
         rows = store.runs()
         if scoped or tenant is not None:
             want = _tenant(request) if scoped else check_tenant(tenant)
