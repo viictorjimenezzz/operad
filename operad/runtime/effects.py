@@ -100,8 +100,7 @@ async def effect(
             raise BudgetExceeded(f"{kind} effect: cost not reported")
         if cassette is not None:
             cassette.put(digest, kind, response)
-    frame = current_frame()
-    if frame is not None:
+    if (frame := current_frame()) is not None:
         if kind in PRICED:
             for k in USAGE:
                 setattr(frame, k, getattr(frame, k) + response.get(k, 0))

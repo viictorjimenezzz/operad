@@ -20,7 +20,7 @@ from operad.core.build import PortProxy, Workflow, _strip_optional, field_type
 from operad.core.module import Module
 from operad.core.operators import Fn, Guard, Loop, Map, MapIn, MapOut, Parallel, Router, Select, _same_port, dynamic_model
 from operad.core.parameters import floating, hyper, rules
-from operad.ir.expr import Const, PredicateExpr, RefExpr
+from operad.ir.expr import Const, PredicateExpr, RefExpr, as_predicate
 from operad.ir.spec import NodeSpec, import_path
 from operad.platform.sidecar import ArtifactSidecar, matches_quote
 from operad.runtime.context import current_context
@@ -72,9 +72,7 @@ class Scratchpad(BaseModel, Generic[I, D]):
     steps: list[Step[D]] = []
 
 
-class Turn(BaseModel, Generic[I, D]):
-    question: I
-    steps: list[Step[D]] = []
+class Turn(Scratchpad[I, D], Generic[I, D]):
     decision: D
     observation: Any = None
 
@@ -527,18 +525,14 @@ class ConfidenceCascade(_Pattern):
         if verify_criteria:
             self.verify = _Verify(input=Answered[fast.input, fast.output], criteria=verify_criteria, confidence_threshold=t)  # type: ignore[name-defined]
         self.check = _SelfConfidence(confidence_threshold=t) if gate == "grounding" else _Ground()
-
-        def flag(*path: str) -> PredicateExpr:
-            return PredicateExpr(op="truthy", args=[RefExpr(source="input", path=path)])
-
-        ors = [flag("grounding", k) for k in ("unknown", "misquoted") if audit_grounding]
-        ors += [flag("grounding", "uncited")] if require_citation_when_evidence else []
-        if min_citations > 0:
-            ors.append(PredicateExpr(op="lt", args=[RefExpr(source="input", path=("grounding", "cited")), Const(value=min_citations)]))
-        ors += [flag(gate, "needs_escalation")] if gate else []
         S = Cascade[fast.input, fast.output]  # type: ignore[name-defined]
+        s = PortProxy(RefExpr(source="input"), S)  # `escalate`'s input
+        ors = [s.grounding.unknown, s.grounding.misquoted] if audit_grounding else []
+        ors += [s.grounding.uncited] if require_citation_when_evidence else []
+        ors += [s.grounding.cited < min_citations] if min_citations > 0 else []
+        ors += [s[gate].needs_escalation] if gate else []
         answer = Select(S, fast.output, **{f: f"answer.{f}" for f in fast.output.model_fields})
-        rule = PredicateExpr(op="or", args=ors) if ors else _NEVER  # type: ignore[arg-type]
+        rule = PredicateExpr(op="or", args=[as_predicate(o) for o in ors]) if ors else _NEVER
         self.escalate = Guard(rule, then=_Escalate(S, fast.output, frontier=frontier), otherwise=answer)
 
     def _build(self) -> None:

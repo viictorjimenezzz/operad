@@ -244,12 +244,8 @@ def _node(
         verify = verify or s.archetype == "VerifiedSynthesizer"
         rules = (*PlannedAgent.pinned_rules, *((PATCH_RULE, ANSWER_RULE) if verify else ()), *((HOP_RULE,) if hop else ()),
                  *((CALC_RULE,) if calc else ()))
-        kw: dict[str, Any] = {"tools": [NumericCalcTool]} if calc else {}
-        if verify:
-            kw["config"] = SYNTHESIS_CONFIG
-        agent = PlannedAgent(
-            inputs=inputs, outputs=outputs, verified=verify, task=(s.task or "")[:TASK_MAX], pinned_rules=rules, **kw
-        )
+        agent = PlannedAgent(inputs=inputs, outputs=outputs, verified=verify, task=(s.task or "")[:TASK_MAX], pinned_rules=rules,
+                             tools=[NumericCalcTool] if calc else None, config=SYNTHESIS_CONFIG if verify else None)
         return VerifiedSynthesizer(agent) if verify else agent
     if s.archetype == "DecisionBatchScorer":
         return DecisionBatchScorer()
@@ -347,8 +343,7 @@ def lint_plan(plan: WorkflowPlanSpec, tables: Mapping[str, str], goal: str = "")
         errors += [f"{db} has DuckDB tables and the goal needs numbers, counts or filters: retrieve with "
                    f"HybridTabularRetrieve on {db}" for db in dict.fromkeys(s.database for s in retrieval)
                    if tables.get(db or "") and db not in tabular]  # fmt: skip
-    screened = any(s.archetype in _MACROS for s in retrieval)
-    if _MULTI.search(goal) and len(retrieval) == 1 and not screened:
+    if _MULTI.search(goal) and len(retrieval) == 1 and retrieval[0].archetype not in _MACROS:
         errors.append(f"the goal is multi-document/conflict/extraction: replace the single {retrieval[0].archetype} step "
                       "with SearchScreenRead (one per distinct sub-question)")
     ids = {s.id for s in plan.steps}

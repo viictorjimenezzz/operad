@@ -168,9 +168,8 @@ class _ApproveDocuments(_Approve):
     min_docs = hyper(1, (1, 2, 3))
 
     async def forward(self, x: Screened) -> ReadRequest:
-        ctx = current_context()
-        sc = None if ctx is None else ctx.sidecar  # no run sidecar: plain per-hit `approve`
-        docs = None if sc is None else {e.alias: source_of(sc.get(e.alias)) for e in x.evidence}
+        ctx = current_context()  # no run sidecar: plain per-hit `approve`
+        docs = None if ctx is None else {e.alias: source_of(ctx.sidecar.get(e.alias)) for e in x.evidence}
         return approve(x, self.keep_k, docs, self.min_docs, axis=self.primary_axis)
 
 
@@ -211,9 +210,7 @@ class QueryPlanner(Agent):
     def __init__(self, *, reasoning: bool = False, **kw: Any) -> None:
         self.reasoning = reasoning
         if reasoning:
-            kw.setdefault("output", MechanismQueries)
-            kw.setdefault("task", MECHANISM_TASK)
-            kw.setdefault("config", MECHANISM_CONFIG)
+            kw = {"output": MechanismQueries, "task": MECHANISM_TASK, "config": MECHANISM_CONFIG, **kw}
         super().__init__(**kw)
 
     def _spec_attrs(self) -> dict[str, Any]:

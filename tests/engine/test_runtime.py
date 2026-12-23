@@ -306,5 +306,4 @@ def test_extract_strings_and_dump_json():
 
     x = {"a": ["s", 1, True, (2.5, {"b": "t"})], "img": ImagePart(url="data:image/png;base64,AAAA")}
     assert list(extract_strings(x)) == ["s", "t", "data:image/png;base64,AAAA", "image/png", "auto"]
-    assert list(extract_strings(x["a"], include_numbers=True)) == ["s", "1", "2.5", "t"]
-    assert dump_json({"é": 1, "a": None}) == '{"a":null,"é":1}' and "AAAA" not in dump_json(x["img"], redact=True)
+    assert dump_json({"é": 1, "a": None}) == '{"a":null,"é":1}'

@@ -111,11 +111,9 @@ class Agent(Leaf[In, Out]):
         image_fields(self.input)  # BuildError on an image shape the renderer would leak into the text
         if has_image(self.output):
             raise BuildError("port_mismatch", f"{self.output.__name__}: ImagePart is input-only")
-        schema = type_spec(self.output).json_schema
-        bad = strict_violation(schema)
+        bad = strict_violation(type_spec(self.output).json_schema)
         if bad is not None:
-            msg = f"strict structured output cannot express {self.output.__name__}.{bad}; use list of pairs"
-            raise BuildError("port_mismatch", msg)
+            raise BuildError("port_mismatch", f"strict structured output cannot express {self.output.__name__}.{bad}; use list of pairs")
 
     def request(self, x: BaseModel) -> LLMRequest:
         """Render `x` into a provider-neutral request; stamps the prompt onto the current frame."""
@@ -144,8 +142,7 @@ class Agent(Leaf[In, Out]):
 
     async def forward(self, x: In) -> Out:
         resp = await self._generate(self.request(x))
-        frame = current_frame()
-        if frame is not None:
+        if (frame := current_frame()) is not None:
             frame.model = resp.model
         return self.output.model_validate_json(resp.text)
 

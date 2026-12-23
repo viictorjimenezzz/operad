@@ -171,9 +171,7 @@ def _check_header(name: str, value: str | None) -> str | None:
 def outbound_headers() -> dict[str, str]:
     """The active run's caller-identity / trace-context headers (only those set)."""
     ctx = _CONTEXT.get()
-    if ctx is None:
-        return {}
-    return {h: v for k, h in _CALLER_HEADERS.items() if (v := getattr(ctx, k)) is not None}
+    return {} if ctx is None else {h: v for k, h in _CALLER_HEADERS.items() if (v := getattr(ctx, k)) is not None}
 
 
 def current_slots() -> SlotRegistry:

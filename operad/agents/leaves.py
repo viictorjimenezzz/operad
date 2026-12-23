@@ -230,8 +230,7 @@ class _DecisionLeaf(Leaf[In, Out]):
 
     async def _decide(self, state: dict[str, Any], questions: dict[str, Any]) -> DecisionResponse:
         resp = await self._model_client.decide(state, questions, model=resolve_model(self.config.model))
-        frame = current_frame()
-        if frame is not None:
+        if (frame := current_frame()) is not None:
             frame.model = resp.model
         return resp
 
