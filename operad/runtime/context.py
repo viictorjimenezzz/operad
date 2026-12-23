@@ -191,6 +191,8 @@ class node_frame:  # noqa: N801  # a context manager, used as `with node_frame(.
             iteration_or_item_index=index if index is not None or parent is None else parent.iteration_or_item_index,
             input_dump=None if x is None else x.model_dump(mode="json"),
             started_at=time.time(),
+            seq=None if ctx is None else len(ctx.trace.frames),  # appended there by `__enter__`, right after
+            parent_seq=None if parent is None else parent.seq,
         )
         self._ctx = ctx
         self._bus = ctx.bus if ctx is not None and ctx.bus.active else None

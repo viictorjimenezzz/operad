@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
 import copy
 import time
-from collections.abc import Iterator
+import uuid
+from collections.abc import AsyncIterator, Iterator
 from contextvars import ContextVar
 from fnmatch import fnmatch
 from pathlib import Path
@@ -54,6 +56,16 @@ class WorkflowOutput(BaseModel, Generic[Out]):
 
 
 OperadOutput = WorkflowOutput
+
+
+def _stream_event(ev: dict[str, Any]) -> dict[str, Any]:
+    """`ObserverBus` event -> `Module.stream` event (copied at emit time: frames keep mutating)."""
+    f = ev["frame"]
+    out = {"type": ev["type"], "run_id": ev["run_id"], "node_path": f.node_path, "node_kind": f.node_kind,
+           "composite_kind": f.composite_kind, "iteration_or_item_index": f.iteration_or_item_index}  # fmt: skip
+    if ev["type"] == "node_end":
+        out |= {"status": f.status, "latency_ms": f.latency_ms, "cost_microusd": f.cost_microusd, "model": f.model, "error": f.error}
+    return out
 
 
 class Module(Generic[In, Out]):
@@ -213,6 +225,38 @@ class Module(Generic[In, Out]):
             async with run_context() as ctx:
                 return await self._invoke(ctx, x)
         return await self._invoke(ctx, x)
+
+    async def stream(self, x: Any, **ctx_kw: Any) -> AsyncIterator[dict[str, Any]]:
+        """`invoke(x)` in its own `run_context(**ctx_kw)`, yielding `node_start` / `node_end` events as nodes run and a
+        terminal `run_end` (`status` ok + `output`, or error + `error`); a failed run re-raises after `run_end`.
+
+        Closing the generator early (`break` then GC or `aclose()`, `contextlib.aclosing`, caller cancellation)
+        cancels and awaits the run task. `await wf(x)` has no observer, so its bus stays inactive.
+        """
+        queue: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue()
+        run_id = ctx_kw.pop("run_id", None) or uuid.uuid4().hex
+        observers = [*ctx_kw.pop("observers", ()), lambda ev: queue.put_nowait(_stream_event(ev))]
+
+        async def run() -> WorkflowOutput:
+            async with run_context(run_id=run_id, observers=observers, **ctx_kw):
+                return await self.invoke(x)
+
+        task = asyncio.create_task(run())
+        task.add_done_callback(lambda _: queue.put_nowait(None))
+        try:
+            while (ev := await queue.get()) is not None:
+                yield ev
+            error = task.exception()  # CancelledError (cancelled from elsewhere) propagates without `run_end`
+            out = None if error else task.result()
+            msg = None if error is None else f"{type(error).__name__}: {error}"
+            yield {"type": "run_end", "run_id": run_id, "status": "error" if error else "ok", "output": out, "error": msg}
+            if error is not None:
+                raise error
+        finally:
+            task.cancel()  # no-op once done
+            await asyncio.wait([task])
+            if not task.cancelled():
+                task.exception()  # mark retrieved: no "exception was never retrieved" warning
 
     async def _invoke(self, ctx: Any, x: BaseModel) -> WorkflowOutput:
         t0 = time.perf_counter()

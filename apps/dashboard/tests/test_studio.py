@@ -95,6 +95,12 @@ async def test_run_workflow_streams_sse_node_events(client):
     assert (await client.get(f"/api/runs/{run_id}")).json()["output"] == {"text": "HI"}
     graph = (await client.get(f"/api/runs/{run_id}/trace")).json()["graph"]
     assert graph["nodes"][1]["trace_stats"]["executions"] == 1
+    (rs,) = (await client.get(f"/api/runs/{run_id}/otel")).json()["resourceSpans"]
+    (scope,) = rs["scopeSpans"]
+    assert rs["resource"]["attributes"] == [{"key": "service.name", "value": {"stringValue": "operad"}}]
+    root, *kids = scope["spans"]
+    assert root["traceId"] == run_id and "parentSpanId" not in root and {k["parentSpanId"] for k in kids} == {root["spanId"]}
+    assert (await client.get("/api/runs/nope/otel")).status_code == 404
 
 
 async def test_from_intent_registry_promote_and_listing(client, monkeypatch):
@@ -298,6 +304,7 @@ async def test_cancelled_run_ends_and_is_not_left_running(client):
     run_id = (await client.post(f"/api/workflows/{digest}/runs", json={"input": {"text": "x"}})).json()["run_id"]
     await asyncio.sleep(0.01)
     store = client._transport.app.state.store
+    assert (await client.get(f"/api/runs/{run_id}/otel")).status_code == 409
     (task,) = store._tasks
     task.cancel()
     sse = (await asyncio.wait_for(client.get(f"/api/runs/{run_id}/events"), 2)).text
