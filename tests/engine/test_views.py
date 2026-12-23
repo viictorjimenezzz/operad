@@ -7,7 +7,7 @@ from typing import Literal
 from pydantic import BaseModel
 
 from operad import DecisionAgent, DecisionBatchScorer, Fn, Guard, Loop, Map, Router, Sequential, from_spec, tool
-from operad.agents.retrieval import IterativeRetrieve
+from operad.agents.retrieval import IterativeRetrieve, SearchScreenRead
 from operad.core import Configuration
 from operad.platform.knowledge import KnowledgeRead, KnowledgeSearch
 from operad.ir.views import execution_envelope, to_io_graph
@@ -197,9 +197,9 @@ def test_envelope_bounds_loops_routers_maps_and_tools():
              (Router(PickA(), {"a": Echo(), "b": two()}, merge=Fn(first, input=Joined, output=Q)), 4, 0)]  # multi-label: all
     for wf, llm, hops in cases:
         e = execution_envelope(wf.to_spec())
-        assert (e.max_llm_calls, e.max_hops, e.has_loops, e.per_item) == (llm, hops, hops > 0, [])
+        assert (e.max_llm_calls, e.max_hops, e.has_loops, e.per_item) == (llm, hops, hops > 0, {})
     e = Map(Echo()).envelope()
-    assert (e.max_llm_calls, e.per_item, e.models) == (1, [""], ["gpt-6-luna"])  # input-dependent item count
+    assert (e.max_llm_calls, e.per_item, e.models) == (1, {"llm": [""]}, ["gpt-6-luna"])  # input-dependent item count
     e = execution_envelope(Echo(tools=[double], max_tool_rounds=2).to_spec())
     assert (e.max_llm_calls, e.has_tools, e.has_images, e.max_knowledge_calls) == (3, True, False, 0)
     capped = Echo(config=Configuration(model="gpt-6-luna", max_output_tokens=64))  # each call may retry on truncation
@@ -211,7 +211,8 @@ def test_envelope_platform_nodes_cascades_and_pinned_rules_digest():
     e = execution_envelope(spec)
     # 3 hops x (1 search + 2 x 3 document reads) + 1 head pin; a scorer's requests grow with its items
     assert (e.max_llm_calls, e.max_knowledge_calls, e.max_service_calls, e.max_hops) == (6, 22, 0, 3)
-    assert e.per_item == ["loop.body.screen"]
+    assert e.per_item == {"llm": ["loop.body.screen"]}  # knowledge calls stay hard bounds
+    assert execution_envelope(SearchScreenRead("kb", expand=True).to_spec()).per_item == {"knowledge": ["search"], "llm": ["screen"]}
     for node, n in ((KnowledgeSearch("kb", kinds=["a", "b"]), 3), (KnowledgeRead("kb"), 0)):  # + head pin; sidecar only
         assert execution_envelope(node.to_spec()).max_knowledge_calls == n
     assert (e.bound_databases, e.models, e.has_cascades, e.node_count) == (["kb"], ["gpt-6-luna", "s1-decision"], False, len(spec.nodes))

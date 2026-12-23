@@ -82,6 +82,9 @@ async def test_import_is_idempotent_per_key(app, monkeypatch):
     assert [w["digest"] for w in (await c.get(V1)).json()] == [first.json()["digest"]]
     envelope = execution_envelope(Who().to_spec()).model_dump(mode="json")
     assert first.json()["envelope"] == (await c.get(V1)).json()[0]["envelope"] == envelope and envelope["max_llm_calls"] == 1
+    store._specs.clear()  # a spec the envelope cannot bound: that row has no envelope, the listing never 500s
+    monkeypatch.setattr("operad_dashboard.store.execution_envelope", lambda spec: 1 / 0)
+    assert [w["envelope"] for w in (await c.get(V1)).json()] == [None]
 
 
 async def test_idempotent_replays_are_fresh_responses_under_gzip(app):
@@ -180,5 +183,6 @@ def test_openapi_is_deterministic(tmp_path):
                       "tracestate", "Prefer"}  # fmt: skip
     assert doc["paths"][f"{V1}/runs/{{run_id}}/events/stream"]["get"]["parameters"][-1]["name"] == "Last-Event-ID"
     ref = {"$ref": "#/components/schemas/Envelope"}
-    assert doc["components"]["schemas"]["Imported"]["properties"]["envelope"] == ref == doc["components"]["schemas"]["WorkflowInfo"]["properties"]["envelope"]
+    assert doc["components"]["schemas"]["Imported"]["properties"]["envelope"] == ref
+    assert doc["components"]["schemas"]["WorkflowInfo"]["properties"]["envelope"] == {"anyOf": [ref, {"type": "null"}]}  # a row it failed on
     assert doc["components"]["schemas"]["Envelope"]["properties"]["max_llm_calls"]["type"] == "integer"

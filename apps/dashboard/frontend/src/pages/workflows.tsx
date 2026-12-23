@@ -177,17 +177,20 @@ function ImportControl() {
   );
 }
 
-function EnvelopeChips({ e }: { e: Envelope }) {
-  // a Map body counts once per item, so a nonzero count is not a hard bound
-  const item = (n: number) => `${n}${e.per_item.length && n ? "+/item" : ""}`;
+function EnvelopeChips({ e }: { e: Envelope | null }) {
+  if (!e) return null; // the envelope could not bound this spec
+  // a per-item path counts once, so a count its kind repeats per item is not a hard bound
+  const item = (k: keyof typeof e.per_item, n: number) => `${n}${e.per_item[k] && n ? "+/item" : ""}`;
+  const per = Object.entries(e.per_item).map(([k, paths]) => `${k}: ${paths.join(", ")}`);
   return (
     <span
       className="flex flex-wrap gap-1"
       data-testid="envelope-chips"
-      title={e.per_item.length ? `per item: ${e.per_item.join(", ")}` : "hard upper bounds of one run"}
+      title={per.length ? `per item: ${per.join("; ")}` : "hard upper bounds of one run"}
     >
-      <Pill>max_llm {item(e.max_llm_calls)}</Pill>
-      <Pill>max_know {item(e.max_knowledge_calls)}</Pill>
+      <Pill>max_llm {item("llm", e.max_llm_calls)}</Pill>
+      <Pill>max_know {item("knowledge", e.max_knowledge_calls)}</Pill>
+      {e.max_service_calls > 0 && <Pill>max_svc {item("service", e.max_service_calls)}</Pill>}
       {e.models.map((m) => (
         <Pill key={m} tone="accent">
           {m.split("/").pop()}

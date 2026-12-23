@@ -50,10 +50,10 @@ def test_receipts_bounded_and_deterministic():
     sc.bind(PIN, ref(1), text="word " * 400, title="T" * 200, section_path="1.2.3" * 30, metadata=meta)
     sc.bind(PIN, ref(2), text="Short clause.", title="Doc")
     r1 = sc.receipt("C1")
-    assert len(r1) <= RECEIPT_MAX and r1.startswith("[C1] | ") and "Board/active/2024-01-02" in r1
+    assert len(r1) <= RECEIPT_MAX and r1.startswith("T" * 47) and "Board/active/2024-01-02" in r1
     assert "conflict: supersedes:ko-0" in r1
-    assert sc.receipt("C2") == '[C2] | Doc | "Short clause."'
-    assert sc.receipts() == sc.receipts(["C1", "C2"]) == f"{r1}\n{sc.receipt('C2')}"
+    assert sc.receipt("C2") == 'Doc | "Short clause."'  # alias-free: a screen's decision key never depends on bind order
+    assert sc.receipts() == sc.receipts(["C1", "C2"]) == f"[C1] | {r1}\n[C2] | {sc.receipt('C2')}"
 
 
 def test_window_focus_is_verbatim_slice():

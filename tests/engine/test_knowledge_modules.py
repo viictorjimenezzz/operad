@@ -68,7 +68,7 @@ async def test_search_binds_receipts_only_and_pins_once(kn):
     for b in sc.citations():
         assert b.handle == citation_handle("rev1", "snap1", b.reference) and sc.get(b.alias) is sc.get(b.handle)
     items = ra.response.items + rb.response.items
-    assert all(len(e.receipt) <= 250 and e.receipt.startswith(f"[{e.alias}]") for e in items)
+    assert all(len(e.receipt) <= 250 and e.alias not in e.receipt for e in items)  # alias-free receipts
     dumped = ra.response.model_dump_json() + rb.response.model_dump_json()
     assert not any(b.text in dumped for b in sc.citations())  # Tier-1 never carries the full text
     minted = {f.node_path: f.minted_citations for f in ctx.trace.frames}

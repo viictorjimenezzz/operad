@@ -53,9 +53,10 @@ async def effect(
     """Run `call` (or replay it); `key` is caller-chosen key material and must never hold secrets.
 
     Cassette key: `sha256(base:n)`, `base = sha256({"kind", **key})`, `n` = earlier identical effects in the run.
-    Only live calls are budgeted (a priced one reporting no cost under a budget fails closed); replays stamp the
-    recorded usage at $0. `RECORDED_ERRORS` are recorded: `replay` re-raises them, `record_missing` retries live; so
-    are the tombstones `{"__trimmed__": true}` of calls a `fanout.bounded` trim cancelled (`replay` raises `Trimmed`).
+    Only live calls are budgeted (a priced one reporting no cost under a budget is charged its reservation, then fails
+    closed); replays stamp the recorded usage at $0. `RECORDED_ERRORS` are recorded: `replay` re-raises them,
+    `record_missing` retries live; so are the tombstones `{"__trimmed__": true}` of calls a `fanout.bounded` trim
+    cancelled (`replay` raises `Trimmed`).
     """
     ctx = current_context()
     cassette = ctx.cassette if ctx is not None else current_cassette()
@@ -95,7 +96,7 @@ async def effect(
         finally:
             _DIGEST.reset(running)
             if token is not None:
-                budget.settle(token, cost)  # type: ignore[union-attr]
+                budget.settle(token, token[1] if response is not None and cost is None else cost)  # type: ignore[union-attr]
         if token is not None and cost is None and budget.max_cost_microusd is not None:  # type: ignore[union-attr]
             raise BudgetExceeded(f"{kind} effect: cost not reported")
         if cassette is not None:

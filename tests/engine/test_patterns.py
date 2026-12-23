@@ -349,7 +349,7 @@ async def test_confidence_cascade_verifier_gates_on_min_p_pass_calibrates_and_re
     def reply(request):
         body = json.loads(request.content)
         assert list(body["state"]["evidence"]) == ["C1"] and list(body["questions"]) == ["c0", "c1"]
-        ps = p_pass[body["state"]["question"]["text"].split(":")[0]]
+        ps = p_pass[body["state"]["question"].split(":")[0]]
         answers = {q: {"type": "choice", "choice": "pass" if p >= 0.5 else "fail", "confidence": max(p, 1 - p),
                        "probabilities": {"pass": p, "fail": 1 - p}} for q, p in zip(body["questions"], ps)}  # fmt: skip
         return httpx.Response(200, json={"model": "s1-decision", "answers": answers})
@@ -370,9 +370,39 @@ async def test_confidence_cascade_verifier_gates_on_min_p_pass_calibrates_and_re
         assert dump[0] == dump[1]
         (v,) = rec.trace.by_path("verify")
         assert v.model == "s1-decision" and [d["confidence"] for d in decisions(v.output_dump)] == [min(p_pass[k])]
+        assert v.output_dump["criteria"] == dict(zip(("c0", "c1"), p_pass[k]))  # per-criterion P(pass), not nested decisions
         escalated = k == "bad"
         assert v.output_dump["needs_escalation"] is escalated and len(rec.trace.by_path("escalate.then.frontier")) == escalated
         assert rec.response.text == ("frontier:" if escalated else "") + f"{k}: terminable [C1]."
+
+
+@respx.mock(base_url=GW)
+async def test_verifier_labels_any_case_missing_answers_escalate_bounded_state(respx_mock, tmp_path):
+    def reply(request):
+        seen.append(body := json.loads(request.content))  # c0: capitalized labels; c1: only P(fail); c2: no answer
+        answers = {"c0": {"type": "choice", "choice": "Pass", "probabilities": {"Pass": 0.95}},
+                   "c1": {"type": "choice", "choice": "pass", "confidence": 0.8, "probabilities": {"FAIL": 0.25}}}  # fmt: skip
+        return httpx.Response(200, json={"model": "s1-decision", "answers": {q: answers[q] for q in body["questions"] if q in answers}})
+
+    seen: list[dict[str, Any]] = []
+    respx_mock.post("/v1/decisions").mock(side_effect=reply)
+    cc = ConfidenceCascade(Fast(), Frontier(), verify_criteria=("Correct.",), confidence_threshold=0.75)
+    cc.verify.__dict__["_client"] = GatewaysAI(GW)
+    for crit, p in ((("Correct.", "Clear."), 0.75), (("Correct.", "Clear.", "Short."), 0.0)):
+        cc.verify.criteria = crit
+        async with run_context():
+            out = await cc(Q(text="x" * 5000, feedback="0.99"))  # no citations: no evidence
+        (v,) = out.trace.by_path("verify")
+        assert v.output_dump["criteria"] == dict(zip(("c0", "c1", "c2"), (0.95, 0.75, 0.0)[: len(crit)]))
+        assert v.output_dump["confidence"] == p and len(out.trace.by_path("escalate.then.frontier")) == (p < 0.75)
+    state, questions = seen[-1]["state"], seen[-1]["questions"].values()
+    assert state["evidence"] == {} and len(state["question"]) == 2000 and state["answer"] == {"text": "x" * 5000}  # no anchor
+    assert all("evidence" not in q["instructions"] + json.dumps(q["criteria"]) for q in questions)  # nothing to confirm
+    with pytest.raises(BuildError, match="1..64"):
+        ConfidenceCascade(Fast(), Frontier(), verify_criteria=[f"r{i}" for i in range(65)]).build()
+    cc.verify.criteria = ()
+    with pytest.raises(BuildError, match="verify criteria: 0"):
+        Workflow.load(cc.save(tmp_path / "cc.json")).build()
 
 
 @respx.mock(base_url=GW)
@@ -523,6 +553,25 @@ async def test_search_screen_read_expand_screens_top_screen_k_fused(kn, monkeypa
     assert SearchScreenRead(DB, expand=True).merge.screen_k == 16 and not hasattr(SearchScreenRead(DB), "merge")
 
 
+async def test_screen_decision_key_is_alias_free(kn):
+    def reply(request):
+        answers = {q: {"type": "choice", "choice": "relevant", "confidence": 0.9} for q in json.loads(request.content)["questions"]}
+        return httpx.Response(200, json={"model": "s1-decision", "answers": answers})
+
+    kn.post(f"{GW}/v1/decisions").mock(side_effect=reply)
+    kn.post("/knowledge/search").mock(side_effect=lambda r: respx.MockResponse(200, json=hits(9) if json.loads(r.content)["query"] == "x" else hits(0, 1)))
+    m = SearchScreenRead(DB)
+    m.screen.__dict__["_client"] = GatewaysAI(GW)
+    keys = []
+    for earlier in ((), ("x",)):  # alone, then after an earlier bind took `C1`
+        async with run_context():
+            for q in earlier:
+                await m.search.invoke(KnowledgeQuery(query=q))
+            out = await m.invoke(KnowledgeQuery(query="q"))
+        keys.append(out.trace.by_path("screen")[0].effect_keys)
+    assert [w.alias for w in out.response.windows] == ["C2", "C3"] and keys[0] == keys[1]
+
+
 async def test_straggler_grace_trims_slow_searches_and_reads(kn, monkeypatch, tmp_path):
     async def plan(self, req):
         return LLMResponse(text=json.dumps({"lexical": "L", "conceptual": "C"}), model="f")
@@ -609,7 +658,7 @@ async def test_iterative_retrieve_stops_when_sufficient_dedups_round_trips(kn, m
     assert out.response.table.rows == []  # text-only database: the $0 empty table
     assert sizes == [2, 2, 2][:hops]  # kept handles never re-screened
     assert [a.searched for a in audits] == [["q"], ["q", "q1"]][: min(hops, 2)]  # the final hop is never audited
-    assert "[C1] " in audits[0].evidence and ": Clause 0: notice" in audits[0].evidence  # unfocused: head digest
+    assert audits[0].evidence.startswith(": Clause 0: notice")  # alias-free (untitled); unfocused: head digest
     assert len(out.trace.by_path("loop.body")) == hops
     assert out.trace.by_path("loop")[0].converged is (None if hops == 1 else False)  # exhausted: converged=False
     knobs = {"max_hops", "loop.body.search.top_k", "loop.body.approve.keep_k", "loop.body.read.max_docs",

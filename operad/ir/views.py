@@ -260,7 +260,7 @@ class Envelope(BaseModel):
     max_knowledge_calls: int
     max_service_calls: int
     max_hops: int
-    per_item: list[str]
+    per_item: dict[str, list[str]]
     models: list[str]
     bound_databases: list[str]
     has_tools: bool
@@ -275,24 +275,25 @@ def execution_envelope(spec: WorkflowSpec) -> Envelope:
 
     Calls count effects. A cognitive leaf: 1 LLM call, + `max_tool_rounds` with tools, x 2 when `config` sets
     `max_output_tokens` (each call may retry once on truncation); a `DecisionBatchScorer`: ceil(axes / 64) requests per
-    item (<= 64 questions each), its path in `per_item`. An `operad.platform.knowledge` node: 1 knowledge call, except
+    item (<= 64 questions each), path in `per_item["llm"]`. An `operad.platform.knowledge` node: 1 knowledge call, except
     a search with `kinds` (one per kind), `KnowledgeExpand` (2 x `max_docs`), `KnowledgeAsk` (2), `KnowledgeRead` (0);
     + 1 head pin per database a knowledge node pins (once per run). A Foundry `PredictNode` / `SolveNode` /
     `OfficeNode`: 1 service call. A Loop: init + `max_iter` x body + finalize. A Guard or single-label Router:
     selector + its costliest branch; a multi-label Router: all routes. A graph: each child once per traced step; Sequential / Parallel: each child once.
-    A Map's item count is input-dependent: its body counts once (per item) and its path is in `per_item`; with
-    `per_item` empty every `max_*_calls` is a hard upper bound. `max_hops`: the most times a loop body can run (nested
-    bounds multiply; 0 without loops). `pinned_rules_digest` equals the loaded module's `pinned_rules_digest()`.
+    A Map's item count is input-dependent: its body counts once (per item) and its path is in `per_item[kind]` for
+    each call kind (`llm` / `knowledge` / `service`) its body makes; a `max_<kind>_calls` without `per_item[kind]` is
+    a hard upper bound. `max_hops`: the most times a loop body can run (nested bounds multiply; 0 without loops).
+    `pinned_rules_digest` equals the loaded module's `pinned_rules_digest()`.
     """
     kids = _kids(spec)
     steps = Counter((e.parent, e.step.split("#")[0]) for e in spec.edges)
-    per_item: list[str] = []
+    per_item: dict[str, set[str]] = {}
     hops = [0]
 
     def leaf(n: NodeSpec) -> Counter[str]:
         name = n.class_path.rpartition(":")[2]
         if n.class_path == "operad.agents.leaves:DecisionBatchScorer":
-            per_item.append(n.path)
+            per_item.setdefault("llm", set()).add(n.path)
             return Counter(llm=-(-len(_value(n, "axes")) // MAX_QUESTIONS))
         if n.node_kind == "cognitive":
             retry = 2 if (_value(n, "config") or {}).get("max_output_tokens") else 1
@@ -313,8 +314,8 @@ def execution_envelope(spec: WorkflowSpec) -> Envelope:
         sel = kids[n.path].get("selector")
         if n.composite_kind == "router" and (sel is None or "label" in spec.types[sel.output_type].json_schema.get("properties", {})):
             return sub.pop("selector", Counter()) + reduce(or_, sub.values(), Counter())  # Guard / single-label Router
-        if n.composite_kind == "map" and sub["body"]:
-            per_item.append(n.path)
+        for kind in sub["body"] if n.composite_kind == "map" else ():
+            per_item.setdefault(kind, set()).add(n.path)
         times = {k: steps[n.path, k] if graph else it if k == "body" else 1 for k in sub}
         return sum((Counter({t: v * times[k] for t, v in c.items()}) for k, c in sub.items()), Counter())
 
@@ -324,7 +325,7 @@ def execution_envelope(spec: WorkflowSpec) -> Envelope:
     total["knowledge"] += len(pinned)  # one head pin per database
     return Envelope(
         node_count=len(spec.nodes), max_llm_calls=total["llm"], max_knowledge_calls=total["knowledge"],
-        max_service_calls=total["service"], max_hops=max(hops), per_item=sorted(per_item),
+        max_service_calls=total["service"], max_hops=max(hops), per_item={k: sorted(v) for k, v in sorted(per_item.items())},
         models=sorted({m for n in spec.nodes if (m := _model(n))}),
         bound_databases=sorted({n.attrs["database"] for n in knowledge}),
         has_tools=any({"tool", "tools"} & n.attrs.keys() for n in spec.nodes),

@@ -3,9 +3,10 @@
 A file name may carry a wave prefix (`w3_`): arm names keep it; per (evidence kind, suite) the latest wave wins.
 Arm files: Baseline A per-suite summaries (`day0_monolithic.json` -> `baseline_a`), harness summaries
 (`<name>.<suite>.<split>[.limitN].json`: `b_seed`, `baseline_c`, `pareto_front0`, ...) and raw `Scorecard` dumps.
-Optimizer runs: `fit_quality.<suite>.json` / `pareto_fit.<suite>.json` (on the split of
-the chosen arm, e.g. `val60`, else `val`). Gate evidence: `gate3_report[.after_fix].json`,
-`holdout_gate4.<suite>.json`, `holdout_gate5.<suite>.json`, `replay_parity.*.json`. Sidecars (`*.traces.json`, other
+Optimizer runs: `fit_quality.<suite>.json` / `pareto_fit.<suite>.json` (on their declared `split`, else the chosen
+arm's lexicographically first holdout/val split, e.g. `val60`, else `val`). Gate evidence: `gate3_report[.after_fix].json`,
+`holdout_gate4.<suite>.json`, `holdout_gate5.<suite>.json`, `replay_parity.*.json` (Gate 5: cross-seed replays of the
+`holdout_pareto_candidate` run). Sidecars (`*.traces.json`, other
 `gate3_*` Gate 3 inputs, other `replay_*` replayed scorecards) are skipped; anything else -> `errors`.
 """
 
@@ -36,6 +37,7 @@ _FIELDS = {
 GATE_METRIC = {"t2-ragbench": "verified_acc"}  # 09-WAVE3-FORENSICS §1: t2 accuracy gate; raw primary shown alongside
 SKIP = ("*.traces.json", "gate3_*", "replay_*")  # matched on the name without its wave prefix
 EVIDENCE = ("gate3_report", "holdout_gate4", "holdout_gate5", "replay_parity")
+CANDIDATE = "holdout_pareto_candidate"  # `fit_runs.py`: the Gate 5 candidate's holdout run; its replays are the parity evidence
 B_ARM = re.compile(r"b(\d*)_seed")  # protocol arm B (seed workflows); fit/pareto arms re-score from cassettes (replay latency)
 GATES = {
     1: "Decisively beat Baseline A (monolithic gpt-6-luna) on the gate metric (paired bootstrap) at lower mean cost, p50 and p95 latency",
@@ -98,7 +100,7 @@ def _fit(doc: dict[str, Any], source: str) -> dict[str, Any]:
         vs, extra = {"seed": doc["val"].get("fit_vs_seed"), "baseline_a": doc["val"].get("fit_vs_a")}, {"diffs": [d["path"] for d in doc["diffs"]]}
     leaks = doc.get("leak_check_edited", doc.get("leak_check"))  # Wave 3+: the edited values only (not the seed's own)
     return {
-        "mode": doc["mode"], "steps": doc.get("steps"), "source": source, "val_history": doc.get("val_history", []), "vs": vs,
+        "mode": doc["mode"], "split": doc.get("split"), "steps": doc.get("steps"), "source": source, "val_history": doc.get("val_history", []), "vs": vs,
         "live_spend_microusd": (doc.get("live_spend") or {}).get("microusd"),
         "leaks": None if leaks is None else sum(map(len, leaks.values())), "canary_rejections": doc.get("canary_rejections"), **extra,
     }  # fmt: skip
@@ -196,9 +198,12 @@ def _gate4(d: dict[str, Any], fit: dict[str, Any] | None) -> list[dict[str, Any]
 
 
 def _parity(r: dict[str, Any]) -> tuple[int, int, bool]:
-    """`replay_parity.*`: (identical traces, traces, byte-identical scorecard and traces)."""
+    """`replay_parity.*`: (identical traces, traces, ok): ok = a cross-seed replay (`pythonhashseed` set and !=
+    `recorded_pythonhashseed`) with byte-identical scorecard and traces, no cassette misses and $0 live spend."""
     same = r["traces"] - len(r["trace_digest_mismatches"])
-    return same, r["traces"], bool(r["scorecard_identical"]) and same == r["traces"] == r["traces_replayed"]
+    cross = r.get("pythonhashseed") not in (None, r.get("recorded_pythonhashseed"))
+    clean = not r.get("cassette_misses") and (r.get("replay_live_spend") or {}).get("microusd") == 0
+    return same, r["traces"], cross and clean and bool(r["scorecard_identical"]) and same == r["traces"] == r["traces_replayed"]
 
 
 def _gate5(d: dict[str, Any], replays: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -235,7 +240,7 @@ def gates(suites: list[dict[str, Any]], fits: dict[str, list[dict[str, Any]]], e
     Gate 5 passes when one suite meets all its criteria; an evaluation error makes a gate pending, never a 500."""
     g3 = max(ev.get("gate3_report", []), key=lambda e: e[0], default=None)
     g4, g5 = _latest(ev.get("holdout_gate4", [])), _latest(ev.get("holdout_gate5", []))
-    replays = [d for _, d in _latest(ev.get("replay_parity", []))]
+    replays = [d for _, d in _latest([e for e in ev.get("replay_parity", []) if e[1].get("name") == CANDIDATE])]
     quality = lambda s, w: next((f for f in reversed(fits.get(s, [])) if f["mode"] == "quality" and _wave(Path(f["source"]).name) == w), None)  # noqa: E731
     runs = lambda: [v for _, d in (*g4, *g5) for v in d.values() if isinstance(v, dict) and "grounding_vetoes" in v]  # noqa: E731
     groups = {  # gate -> its checks, grouped per suite for Gate 5
@@ -288,7 +293,8 @@ def benchmarks(root: Path) -> dict[str, Any]:
             continue
         for suite, split, arm in rows:
             suites.setdefault((suite, split), {"suite": suite, "split": split, "arms": []})["arms"].append(arm)
-    split_of = {(s, a["arm"]): sp for (s, sp), row in suites.items() for a in row["arms"]}  # a pareto fit's chosen arm: its val split
+    split_of = {(s, a["arm"]): sp for (s, sp), row in sorted(suites.items(), reverse=True)  # reversed: the first wins
+                if sp.startswith(("holdout", "val")) for a in row["arms"]}  # fmt: skip
     for row in suites.values():  # primary metric: baseline_a's, else the suite's gate metric, else the most common
         base = sorted((_wave(a["arm"]), a["metric"]) for a in row["arms"] if _stem(a["arm"])[1] == "baseline_a" and a["metric"])
         common = Counter(a["metric"] for a in row["arms"] if a["metric"]).most_common(1)
@@ -299,6 +305,6 @@ def benchmarks(root: Path) -> dict[str, Any]:
                 a["primary_mean"] = a["secondary"].get(m)
             a["metric"] = a["metric"] or m  # `by_stratum` is under the arm's own metric
         row["gate_metric"] = GATE_METRIC.get(row["suite"], m)
-        row["fits"] = [f for f in fits.get(row["suite"], []) if split_of.get((row["suite"], f.get("chosen")), "val") == row["split"]]
+        row["fits"] = [f for f in fits.get(row["suite"], []) if (f["split"] or split_of.get((row["suite"], f.get("chosen")), "val")) == row["split"]]
     out = list(suites.values())
     return jsonable({"suites": out, "gates": gates(out, fits, ev), "errors": errors})

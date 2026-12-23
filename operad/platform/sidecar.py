@@ -192,18 +192,20 @@ class ArtifactSidecar:
         return list(self._order)
 
     def receipt(self, alias: str) -> str:
-        """Tier-1 CompactReceipt (<= RECEIPT_MAX chars): `[C#] | title | section | authority/date | "quote" | ...`."""
+        """Tier-1 CompactReceipt (<= RECEIPT_MAX chars): `title | section | authority/date | "quote" | ...`; alias-free
+        (an alias is run-relative), so a screen's decision state, and its cassette key, never depends on bind order."""
         b = self.get(alias)
         meta = b.metadata
         authority = "/".join(str(meta[k]) for k in ("authority", "status", "date") if meta.get(k))
-        head = [f"[{b.alias}]", _clip(b.title, 48), _clip(b.section_path or "", 32), _clip(authority, 32)]
+        head = [_clip(b.title, 48), _clip(b.section_path or "", 32), _clip(authority, 32)]
         tail = [_clip(str(meta.get("table_ref") or ""), 8), _clip(f"conflict: {b.conflict}" if b.conflict else "", 40)]
         head, tail = [p for p in head if p], [p for p in tail if p]
         budget = RECEIPT_MAX - len(" | ".join(head + tail)) - 5  # one more " | " plus the two quote marks
         return " | ".join([*head, f'"{_clip(b.text, min(QUOTE_MAX, budget))}"', *tail])
 
-    def receipts(self, aliases: Iterable[str] | None = None) -> str:
-        return "\n".join(self.receipt(a) for a in (aliases if aliases is not None else (b.alias for b in self._order)))
+    def receipts(self, aliases: Iterable[str] | None = None) -> str:  # `[C#] | <receipt>` lines: citeable
+        bs = self._order if aliases is None else map(self.get, aliases)
+        return "\n".join(f"[{b.alias}] | {self.receipt(b.alias)}" for b in bs)
 
     def window(self, alias: str, focus: str | None = None, max_chars: int = 1200) -> FocusedVerbatimWindow:
         """Verbatim slice centered on `focus` (exact phrase, else highest-density query-token hit, else head)."""

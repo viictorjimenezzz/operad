@@ -77,8 +77,11 @@ class Store:
                 path = folder / f"{digest}.json"
                 if (info := self._specs.get(digest)) is None:
                     spec = WorkflowBundle.load(path).spec
-                    info = self._specs[digest] = {"root": _short(spec.root), "nodes": len(spec.nodes),
-                                                  "envelope": execution_envelope(spec)}  # fmt: skip
+                    try:
+                        envelope = execution_envelope(spec)
+                    except Exception:  # noqa: BLE001 - a spec the envelope cannot bound never fails the listing
+                        envelope = None
+                    info = self._specs[digest] = {"root": _short(spec.root), "nodes": len(spec.nodes), "envelope": envelope}
                 out.append({
                     "name": folder.name,
                     "digest": digest,

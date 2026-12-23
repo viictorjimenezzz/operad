@@ -616,7 +616,7 @@ def hop_digest(sc: ArtifactSidecar, windows: Sequence[FocusedVerbatimWindow], fo
         head = excerpt(text, focus)
         facts = bridge_facts(text, head)
         tail = f" | facts: {'; '.join(facts)}" if facts else ""
-        lines.append(f"[{ws[0].alias}] {sc.get(ws[0].alias).title}: {head}{tail}")
+        lines.append(f"{sc.get(ws[0].alias).title}: {head}{tail}")  # alias-free: the auditor cites nothing
     return "\n".join(lines)
 
 

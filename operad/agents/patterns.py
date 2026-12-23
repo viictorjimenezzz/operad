@@ -22,6 +22,7 @@ from operad.core.operators import Fn, Guard, Loop, Map, MapIn, MapOut, Parallel,
 from operad.core.parameters import floating, hyper, rules
 from operad.ir.expr import Const, PredicateExpr, RefExpr, as_predicate
 from operad.ir.spec import NodeSpec, import_path
+from operad.platform.gateways import MAX_QUESTIONS
 from operad.platform.sidecar import ArtifactSidecar, matches_quote
 from operad.runtime.context import current_context
 from operad.tools import Tool, ToolNode
@@ -457,24 +458,33 @@ class Answered(BaseModel, Generic[I, O]):
     answer: O
 
 
+class VerifyOut(DecisionOut):
+    criteria: dict[str, float]  # P(pass) per criterion, keyed `c0..cN` in `criteria` order (stable under trained text)
+
+
 class Cascade(Answered[I, O], Generic[I, O]):
     grounding: Grounding
-    verify: DecisionOut | None = None
+    verify: VerifyOut | None = None
 
 
-VERIFY_SOURCES, VERIFY_CHARS = 8, 1200  # evidence bound: the first 8 valid cited markers, <= 1200 chars each
-_PASS_FAIL = {"pass": "The answer meets the criterion.", "fail": "It violates the criterion, or `evidence` cannot confirm it."}
+VERIFY_SOURCES, VERIFY_CHARS, QUESTION_CHARS = 8, 1200, 2000  # evidence: the first 8 valid cited markers, <= 1200 each
 
 
-class _Verify(_DecisionLeaf[Answered, DecisionOut]):
-    """One `/v1/decisions` call, a pass/fail choice per `criteria` item, over `{question, answer, evidence}`
-    (`evidence`: `{alias: verbatim window | table rows}` of the answer's valid cited markers). `confidence` = min
-    over criteria of P(pass), so `confidence_threshold` gates on the weakest criterion."""
+class _Verify(_DecisionLeaf[Answered, VerifyOut]):
+    """One `/v1/decisions` call, a pass/fail choice per `criteria` item (1..64), over `{question, answer, evidence}`
+    (`question`: its string leaves, <= QUESTION_CHARS; `answer` without its self-reported `confidence`; `evidence`:
+    `{alias: verbatim window | table rows}` of the answer's valid cited markers). `confidence` = min over criteria of
+    P(pass), so `confidence_threshold` gates on the weakest criterion."""
 
-    output = DecisionOut
+    output = VerifyOut
     criteria = rules(())
 
-    async def forward(self, x: BaseModel) -> DecisionOut:
+    def build(self) -> Self:  # every build (a loaded spec skips `_build`): a trained-away criterion list fails here
+        if not 0 < len(self.criteria) <= MAX_QUESTIONS:
+            raise BuildError("invalid_spec", f"verify criteria: {len(self.criteria)}, expected 1..{MAX_QUESTIONS}")
+        return super().build()
+
+    async def forward(self, x: BaseModel) -> VerifyOut:
         sc, text = current_context().sidecar, "\n".join(extract_strings(x.answer))  # type: ignore[union-attr]
         evidence = {}
         for a in _grounding(x.answer)[2][:VERIFY_SOURCES]:
@@ -483,14 +493,20 @@ class _Verify(_DecisionLeaf[Answered, DecisionOut]):
                 evidence[a] = "\n".join(" | ".join(map(str, r)) for r in [t.columns, *t.rows])[:VERIFY_CHARS]
             else:
                 evidence[a] = sc.window(a, text, VERIFY_CHARS).text
-        ask = "Judge `answer` to `question` against `evidence` (the sources it cites). Criterion: "
-        qs = {f"c{i}": {"type": "choice", "instructions": ask + c, "criteria": _PASS_FAIL} for i, c in enumerate(self.criteria)}
+        cites, fail = (" against `evidence` (the sources it cites)", ", or `evidence` cannot confirm it.") if evidence else ("", ".")
+        qs = {f"c{i}": {"type": "choice", "instructions": f"Judge `answer` to `question`{cites}. Criterion: {c}",
+                        "criteria": {"pass": "The answer meets the criterion.", "fail": f"It violates the criterion{fail}"}}
+              for i, c in enumerate(self.criteria)}  # fmt: skip
         self._show("\n".join(q["instructions"] for q in qs.values()), "evidence", evidence)
-        answers = (await self._decide({**x.model_dump(mode="json"), "evidence": evidence}, qs)).answers
-        ds = [_decision(answers[q], 0.0) for q in qs]
-        p = min(d.probabilities.get("pass", d.confidence if d.choice == "pass" else 1 - d.confidence) for d in ds)
-        return _decision({"choice": "pass" if p >= 0.5 else "fail", "confidence": p, "probabilities": {"pass": p, "fail": 1 - p}},
-                         self.confidence_threshold)  # fmt: skip
+        state = {"question": "\n".join(extract_strings(x.question))[:QUESTION_CHARS],
+                 "answer": x.answer.model_dump(mode="json", exclude={"confidence"}), "evidence": evidence}  # fmt: skip
+        answers = (await self._decide(state, qs)).answers  # labels any case; no P(pass) / P(fail) (or no answer): 0.0
+        probs = {q: {k.lower(): float(v) for k, v in (answers.get(q, {}).get("probabilities") or {}).items()} for q in qs}
+        ps = {q: pr["pass"] if "pass" in pr else 1 - pr["fail"] if "fail" in pr else 0.0 for q, pr in probs.items()}
+        p = min(ps.values())
+        d = _decision({"choice": "pass" if p >= 0.5 else "fail", "confidence": p, "probabilities": {"pass": p, "fail": 1 - p}},
+                      self.confidence_threshold)  # fmt: skip
+        return VerifyOut(**d.model_dump(), criteria=ps)
 
 
 class _Escalate(_Graph):

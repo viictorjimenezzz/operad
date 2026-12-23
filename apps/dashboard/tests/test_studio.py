@@ -100,7 +100,7 @@ async def test_ingest_trace_citations_and_grounding_audit(client):
     assert {n["path"] for n in t["graph"]["nodes"]} == {"", "0", "1"}
     assert all(e["fired"] for e in t["graph"]["edges"])
     (c1,) = t["citations"]
-    assert c1["alias"] == "C1" and c1["handle"].startswith("knowledge-cite-") and c1["receipt"].startswith("[C1] | Lease")
+    assert c1["alias"] == "C1" and c1["handle"].startswith("knowledge-cite-") and c1["receipt"].startswith("Lease | ")
     assert QUOTE in c1["window"]["text"] and c1["quote_verified"] is False and c1["conflict"] is None
     audit = t["grounding_audit"]
     assert audit["verified_markers"] == ["C1"] and audit["unverified_markers"] == ["C9"] and audit["veto"]
@@ -291,8 +291,10 @@ async def test_benchmarks_wave3_results_vision_gates_1_to_5(client, tmp_path, mo
     put("results/w3_holdout_gate5.t2-ragbench.json", {"suite": "t2-ragbench", "teacher": card(0.9697, 2781.9), "candidate": card(0.9848, 564.2),
                                                       "candidate_vs_teacher": boot(0.0152, 0, 0.045, "Yellow"), "cost_cut": 0.7972,
                                                       "wall_p95_cut": 0.2199, "model_latency_p95_cut": -0.3294})  # fmt: skip
-    put("results/w3_replay_parity.h7.t2-ragbench.json", {"suite": "t2-ragbench", "traces": 66, "traces_replayed": 66,
-                                                         "trace_digest_mismatches": [], "scorecard_identical": True})  # fmt: skip
+    put("results/w3_replay_parity.h7.t2-ragbench.json", {"suite": "t2-ragbench", "name": "holdout_pareto_candidate", "traces": 66,
+                                                         "traces_replayed": 66, "trace_digest_mismatches": [], "scorecard_identical": True,
+                                                         "pythonhashseed": "7", "recorded_pythonhashseed": "1", "cassette_misses": {},
+                                                         "replay_live_spend": {"microusd": 0}})  # fmt: skip
     for sidecar in ("w3_gate3_cases.json", "w3_replay_holdout_pareto_candidate.h7.t2-ragbench.holdout.json", "b2_seed.t2-ragbench.val.traces.json"):
         put(f"results/{sidecar}", {"x": 1})
     put("results/w3_holdout_gate5.enterpriserag.json", {"suite": "enterpriserag"})  # truncated -> error
@@ -329,7 +331,8 @@ def test_gates_per_suite_latest_wave_gate5_any_suite_and_guarded():
     boot = lambda d, lo: {"mean_delta": d, "ci_low": lo, "ci_high": 0.1, "verdict": "Yellow"}  # noqa: E731
     card = {"mean": 0.9, "cost_microusd_mean": 100, "grounding_vetoes": 0}
     g5 = lambda s, lo: {"suite": s, "teacher": card, "candidate": card, "candidate_vs_teacher": boot(0.0, lo), "cost_cut": 0.5, "wall_p95_cut": 0.1}  # noqa: E731
-    parity = lambda s: {"suite": s, "traces": 2, "traces_replayed": 2, "trace_digest_mismatches": [], "scorecard_identical": True}  # noqa: E731
+    parity = lambda s: {"suite": s, "name": "holdout_pareto_candidate", "traces": 2, "traces_replayed": 2, "trace_digest_mismatches": [],  # noqa: E731
+                        "scorecard_identical": True, "pythonhashseed": "7", "recorded_pythonhashseed": "1", "replay_live_spend": {"microusd": 0}}  # fmt: skip
     g4 = lambda s, v: {"suite": s, "fit_vs_seed": {**boot(0.05, 0.01), "verdict": v}, "fit_quality": card}  # noqa: E731
     ev = {"holdout_gate5": [((3, False), g5("a", 0.0)), ((3, False), g5("b", -0.02))],  # b: mean +0.0 but CI low -2 pp
           "replay_parity": [((3, False), parity("a")), ((3, False), parity("b"))],
@@ -379,6 +382,9 @@ def test_benchmarks_wave4_val60_beats_wave3_and_gate5_passes(tmp_path):
     g5 = b["gates"][4]
     assert g5["status"] == "pass" and [c["value"] for c in g5["checks"]] == [
         "-68.1% (2,950 → 940 µUSD)", "0.744 → 0.744 (+0.0 pp [-0.8 pp, +1.7 pp] Yellow)", "-30.4% / -31.0%", "60/60 traces × 2 replays"]
+    put("w4_replay_parity.h1.enterpriserag.json", parity("1", False))  # replayed under the recording's own seed: no evidence
+    g5 = benchmarks(tmp_path)["gates"][4]
+    assert g5["status"] == "fail" and (g5["checks"][-1]["value"], g5["checks"][-1]["ok"]) == ("60/60 traces × 3 replays", False)
 
 FIX = "Cite only provided markers."
 

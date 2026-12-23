@@ -43,6 +43,7 @@ class Imported(BaseModel):
 
 
 class WorkflowInfo(Imported):
+    envelope: Envelope | None  # type: ignore[assignment]  # None: `execution_envelope` failed on this spec
     aliases: dict[str, str]
     root: str
     nodes: int

@@ -87,7 +87,7 @@ export interface WorkflowRow {
   aliases: { draft?: string; stable?: string };
   root: string;
   nodes: number;
-  envelope: Envelope;
+  envelope: Envelope | null; // null: the envelope could not bound this spec
   created_at: string | number;
 }
 
@@ -95,8 +95,10 @@ export interface WorkflowRow {
 export interface Envelope {
   max_llm_calls: number;
   max_knowledge_calls: number;
+  max_service_calls: number;
   max_hops: number;
-  per_item: string[];
+  /** call kind (`llm` / `knowledge` / `service`) -> paths whose calls of that kind repeat per input item */
+  per_item: Partial<Record<"llm" | "knowledge" | "service", string[]>>;
   models: string[];
   has_loops: boolean;
   has_cascades: boolean;

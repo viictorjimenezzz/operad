@@ -60,7 +60,7 @@ class BudgetMeter:
         while kind not in self._estimate and (pending := self._probe.get(kind)) is not None:
             await pending.wait()
         self.check()
-        est = self._estimate.get(kind, FIRST_RESERVE_MICROUSD.get(kind, 0))
+        est = self._estimate.get(kind) or FIRST_RESERVE_MICROUSD.get(kind, 0)  # a learned 0 keeps a seeded kind's seed
         if self.spent_microusd + self.reserved_microusd + est > mx:
             raise BudgetExceeded(f"spent {self.spent_microusd} + reserved {self.reserved_microusd} + {est} > max {mx}")
         probe = None
