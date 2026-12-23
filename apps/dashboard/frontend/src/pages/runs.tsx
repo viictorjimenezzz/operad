@@ -145,6 +145,13 @@ const KIND_BAR: Record<string, string> = {
   composite: "bg-bg-3",
 };
 const MAX_FRAMES = 400;
+/** An ok frame carrying an `error` note: a fallback, trimmed stragglers or a fail-soft `external_service:` call. */
+const degraded = (f: TraceFrame) => f.status === "ok" && !!f.error;
+const DegradedPill = ({ f }: { f: TraceFrame }) => (
+  <Pill tone="warn" title={f.error ?? undefined} data-testid="frame-degraded">
+    degraded
+  </Pill>
+);
 
 function Timeline({ frames, onPick }: { frames: TraceFrame[]; onPick: (f: TraceFrame) => void }) {
   if (!frames.length) return <div className="text-xs text-muted">No frames.</div>;
@@ -158,7 +165,7 @@ function Timeline({ frames, onPick }: { frames: TraceFrame[]; onPick: (f: TraceF
           key={i}
           type="button"
           onClick={() => onPick(f)}
-          className="grid w-full grid-cols-[minmax(0,14rem)_1fr_10rem] items-center gap-2 rounded px-1 text-left text-[11px] hover:bg-bg-2"
+          className="grid w-full grid-cols-[minmax(0,14rem)_1fr_14rem] items-center gap-2 rounded px-1 text-left text-[11px] hover:bg-bg-2"
         >
           <span className="truncate font-mono" title={f.node_path}>
             {f.node_path || "(root)"}
@@ -179,7 +186,7 @@ function Timeline({ frames, onPick }: { frames: TraceFrame[]; onPick: (f: TraceF
             />
           </span>
           <span className="text-right font-mono text-muted">
-            {fmtMs(f.latency_ms)} · {fmtUsd(f.cost_microusd)}
+            {degraded(f) && <DegradedPill f={f} />} {fmtMs(f.latency_ms)} · {fmtUsd(f.cost_microusd)}
           </span>
         </button>
       ))}
@@ -433,6 +440,7 @@ export function RunPage() {
     [item, t, owner],
   );
   const decisions = (t?.graph.nodes ?? []).filter((n) => n.trace_stats?.decision);
+  const nDegraded = t?.frames.filter(degraded).length ?? 0;
   const pickNode = (n: GraphNode) => {
     const group = groups.find((g) => g.node.path === n.path);
     if (group)
@@ -455,6 +463,11 @@ export function RunPage() {
             <span className="flex items-center gap-2">
               <span className="font-mono">{short(r.run_id, 14)}</span>
               <StatusPill status={r.status} />
+              {nDegraded > 0 && (
+                <Pill tone="warn" title="ok frames carrying an error note" data-testid="run-degraded">
+                  {nDegraded} degraded
+                </Pill>
+              )}
               <Link to={`/workflows/${r.digest}`} className="text-xs font-normal text-accent hover:underline">
                 {r.name} · {short(r.digest)}
               </Link>
@@ -584,6 +597,7 @@ export function RunPage() {
             >
               <div className="flex flex-wrap gap-1">
                 <StatusPill status={frame.status} />
+                {degraded(frame) && <DegradedPill f={frame} />}
                 <Pill>{frame.node_kind}</Pill>
                 {frame.model && <Pill tone="algo">{frame.model}</Pill>}
                 <Pill>{fmtMs(frame.latency_ms)}</Pill>
@@ -602,7 +616,12 @@ export function RunPage() {
                   </Pill>
                 ))}
               </div>
-              {frame.error && <ErrorBox error={frame.error} />}
+              {frame.error &&
+                (degraded(frame) ? (
+                  <div className="font-mono text-xs text-warn">{frame.error}</div>
+                ) : (
+                  <ErrorBox error={frame.error} />
+                ))}
               <Card title="Input">
                 <JsonView value={frame.input_dump} />
               </Card>

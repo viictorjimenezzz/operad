@@ -8,8 +8,8 @@ Optimizer runs: `fit_quality.<suite>.json` / `pareto_fit.<suite>.json` (on their
 chosen arm's lexicographically first holdout/val split, e.g. `val60`, else `val`). Gate evidence: `gate3_report[.after_fix].json`,
 `holdout_gate4.<suite>.json`, `holdout_gate5.<suite>.json`, `replay_parity.*.json` (Gate 5: cross-seed replays of the
 `holdout_pareto_candidate` run). Sidecars (`*.traces.json`, other `gate3_*` Gate 3 inputs, other `replay_*` replayed
-scorecards), records without a result (`*.blocked.json` fit runs, `*_probe.json` service probes) are skipped;
-anything else -> `errors`.
+scorecards) and `*_probe.json` service probes are skipped; a `*.blocked.json` fit run (no result) lists as a
+`blocked` fit with its reason, never gate evidence; anything else -> `errors`.
 """
 
 from __future__ import annotations
@@ -37,7 +37,7 @@ _FIELDS = {
     "errors": ("errors",),  # errored samples: secondary means cover only the rest
 }
 GATE_METRIC = {"t2-ragbench": "verified_acc"}  # 09-WAVE3-FORENSICS §1: t2 accuracy gate; raw primary shown alongside
-SKIP = ("*.traces.json", "gate3_*", "replay_*", "*.blocked.json", "*_probe.json")  # matched on the name without its wave prefix
+SKIP = ("*.traces.json", "gate3_*", "replay_*", "*_probe.json")  # matched on the name without its wave prefix
 _KIND = r"(?:fit|holdout|pareto|replay|gate3)_"
 PREFIX = re.compile(rf"w\d+[a-z]?_(?:(?:(?!{_KIND})[a-z0-9]+_)+(?={_KIND}))?")  # `w3_`, `w4b_`, run variants `w4b_axes_v2_`
 EVIDENCE = ("gate3_report", "holdout_gate4", "holdout_gate5", "replay_parity")
@@ -110,6 +110,13 @@ def _fit(doc: dict[str, Any], source: str) -> dict[str, Any]:
         "live_spend_microusd": (doc.get("live_spend") or {}).get("microusd"),
         "leaks": None if leaks is None else sum(map(len, leaks.values())), "canary_rejections": doc.get("canary_rejections"), **extra,
     }  # fmt: skip
+
+
+def _blocked(doc: dict[str, Any], source: str) -> dict[str, Any]:
+    """`<fit>.blocked.json`: a fit run with no result; its reason from `status` ("blocked: 0 proposals in 8 steps")."""
+    reason = str(doc.get("status") or "").removeprefix("blocked").lstrip(": ") or "no reason recorded"
+    return {"mode": doc.get("mode", "quality"), "split": doc.get("split") or doc.get("val_split"), "steps": doc.get("steps"), "source": source,
+            "blocked": reason, "val_history": [], "vs": {}, "live_spend_microusd": None, "leaks": None}  # fmt: skip
 
 
 def _check(label: str, value: Any, ok: bool | None) -> dict[str, Any]:
@@ -247,7 +254,7 @@ def gates(suites: list[dict[str, Any]], fits: dict[str, list[dict[str, Any]]], e
     g3 = max(ev.get("gate3_report", []), key=lambda e: e[0], default=None)
     g4, g5 = _latest(ev.get("holdout_gate4", [])), _latest(ev.get("holdout_gate5", []))
     replays = [(k[2], d) for k, d in ev.get("replay_parity", []) if d.get("name") == CANDIDATE]
-    quality = lambda s, pre: next((f for f in reversed(fits.get(s, [])) if f["mode"] == "quality" and _stem(Path(f["source"]).name)[0] == pre), None)  # noqa: E731
+    quality = lambda s, pre: next((f for f in reversed(fits.get(s, [])) if f["mode"] == "quality" and not f.get("blocked") and _stem(Path(f["source"]).name)[0] == pre), None)  # noqa: E731
     runs = lambda: [v for _, d in (*g4, *g5) for v in d.values() if isinstance(v, dict) and "grounding_vetoes" in v]  # noqa: E731
     groups = {  # gate -> its checks, grouped per suite for Gate 5
         1: lambda: [_gate1(suites)],
@@ -289,6 +296,9 @@ def benchmarks(root: Path) -> dict[str, Any]:
                     raise ValueError("gate evidence without a `suite`")
                 validate[kind](doc)  # a malformed evidence file is an error here, not a broken gate later
                 ev.setdefault(kind, []).append(((_wave(path.name), ".after_fix." in bare, _stem(path.name)[0]), doc))
+                continue
+            if bare.endswith(".blocked.json"):
+                fits.setdefault(doc["suite"], []).append(_blocked(doc, source))
                 continue
             if doc.get("mode") in ("quality", "pareto"):
                 fits.setdefault(doc["suite"], []).append(_fit(doc, source))

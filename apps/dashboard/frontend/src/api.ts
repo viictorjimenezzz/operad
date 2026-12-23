@@ -274,6 +274,8 @@ export interface BenchFit {
   leaks: number | null;
   chosen?: string | null;
   diffs?: string[];
+  /** A `*.blocked.json` record: the fit produced no result, for this reason (e.g. "0 proposals in 8 steps"). */
+  blocked?: string;
 }
 
 export interface BenchSuite {

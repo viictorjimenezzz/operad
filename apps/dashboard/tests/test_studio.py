@@ -389,7 +389,7 @@ def test_benchmarks_wave4_val60_beats_wave3_and_gate5_passes(tmp_path):
 
 def test_benchmarks_wave4b_variant_prefix_val_split_and_skipped_records(tmp_path):
     """Real-shaped orch-optim W4/W4b names: `w4b_axes_` evidence pairs with its own fit run, `val_split` attaches the
-    fit to `val60`, a `.blocked.json` fit record and a `_probe.json` service log are skipped (not errors); a multi-segment
+    fit to `val60`, a `.blocked.json` fit record (no frames row here) and a `_probe.json` service log are not errors; a multi-segment
     run variant parses, and `w4b_` ranks after `w4_`."""
     from operad_dashboard.scorecards import _stem, _wave, benchmarks
 
@@ -415,6 +415,26 @@ def test_benchmarks_wave4b_variant_prefix_val_split_and_skipped_records(tmp_path
     assert "(val +10.0 pp" in frames["value"]
     assert _stem("w4b_axes_v2_holdout_gate4.frames.json")[0] == "w4b_axes_v2_"
     assert _wave("w4_holdout_gate4.x.json") < _wave("w4b_holdout_gate4.x.json") == _wave("w4b_axes_holdout_gate4.x.json")
+
+
+def test_benchmarks_blocked_fit_row_is_not_gate_evidence(tmp_path):
+    """A `.blocked.json` fit record lists on its suite's split as a `blocked` fit with its reason; the gates are the same
+    with or without it (a blocked fit is not evidence)."""
+    from operad_dashboard.scorecards import benchmarks
+
+    (tmp_path / "results").mkdir()
+    put = lambda name, doc: (tmp_path / "results" / name).write_text(json.dumps(doc))  # noqa: E731
+    card = {"n": 20, "mean": 0.6, "per_stratum": {}, "cost_microusd_mean": 1062.3, "grounding_vetoes": 0, "errors": 0}
+    boot = {"mean_delta": 0.0, "ci_low": -0.1, "ci_high": 0.1, "p_ge_zero": 0.5, "n": 20, "verdict": "Yellow"}
+    put("w4_b_seed.frames.val.json", {"suite": "frames", "split": "val", "n": 20, "primary_metric": "mean", "primary_mean": 0.6})
+    put("w4_holdout_gate4.frames.json", {"suite": "frames", "n": 20, "seed": card, "fit_quality": card, "fit_vs_seed": boot})
+    before = benchmarks(tmp_path)["gates"]
+    put("w4_fit_quality.frames.blocked.json", {"suite": "frames", "mode": "quality", "status": "blocked: 0 proposals in 8 steps",
+                                               "steps": 8, "val_split": "val", "val": {"fit_internal_seed_mean": 0.7}})  # fmt: skip
+    b = benchmarks(tmp_path)
+    assert b["errors"] == [] and b["gates"] == before
+    (fit,) = b["suites"][0]["fits"]
+    assert (fit["blocked"], fit["steps"], fit["source"]) == ("0 proposals in 8 steps", 8, "results/w4_fit_quality.frames.blocked.json")
 
 FIX = "Cite only provided markers."
 

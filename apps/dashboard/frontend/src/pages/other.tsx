@@ -133,6 +133,14 @@ function FitLine({ f }: { f: BenchFit }) {
     <div className="flex flex-wrap items-center gap-1 text-[11px]" data-testid="bench-fit" title={f.source}>
       <Pill tone="algo">fit · {f.mode}</Pill>
       <span className="text-muted">{f.steps ?? "?"} steps</span>
+      {f.blocked && (
+        <>
+          <Pill tone="warn" data-testid="fit-blocked">
+            blocked
+          </Pill>
+          <span className="text-muted">{f.blocked}</span>
+        </>
+      )}
       {f.chosen !== undefined && <Pill tone={f.chosen ? "accent" : "warn"}>chosen {f.chosen ?? "none"}</Pill>}
       {f.diffs && <span className="text-muted">{f.diffs.length} param diff(s)</span>}
       {Object.entries(f.vs).map(([k, b]) => (
@@ -141,7 +149,7 @@ function FitLine({ f }: { f: BenchFit }) {
         </span>
       ))}
       {f.leaks != null && <Pill tone={f.leaks ? "err" : "ok"}>{f.leaks} leak(s)</Pill>}
-      <span className="text-muted">live {fmtUsd(f.live_spend_microusd)}</span>
+      {!f.blocked && <span className="text-muted">live {fmtUsd(f.live_spend_microusd)}</span>}
     </div>
   );
 }

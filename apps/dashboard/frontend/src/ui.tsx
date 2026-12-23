@@ -31,10 +31,18 @@ export function Pill({
   title,
   className,
   children,
-}: { tone?: Tone; title?: string | undefined; className?: string | undefined; children: ReactNode }) {
+  "data-testid": testId,
+}: {
+  tone?: Tone;
+  title?: string | undefined;
+  className?: string | undefined;
+  children: ReactNode;
+  "data-testid"?: string;
+}) {
   return (
     <span
       title={title}
+      data-testid={testId}
       className={cx(
         "inline-flex items-center gap-1 whitespace-nowrap rounded border px-1.5 py-px font-mono text-[10px] leading-4",
         TONES[tone],
