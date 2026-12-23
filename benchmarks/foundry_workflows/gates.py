@@ -40,7 +40,7 @@ from operad.utils.cassette import CassetteSession, cassette_context
 from operad.utils.errors import BudgetExceeded, error_text
 from operad.utils.hashing import sha256_hex
 
-WAVE, PREFIX = 5, "w5_"
+WAVE, PREFIX = 6, "w6_"
 HERE = datasets.HERE
 RESULTS, EVIDENCE = HERE / "results", HERE / "evidence"
 CASSETTES, JUDGE = HERE / "cassettes", "w5_gates.judge.jsonl"
