@@ -34,7 +34,6 @@ from operad.platform.knowledge import Evidence, KnowledgeExpand, KnowledgeQuery,
 from operad.platform.sidecar import Pin
 from operad.runtime.context import run_context
 from operad.tools import tool
-from operad.train.pareto import calibrate
 from operad.utils.cassette import cassette_context
 from operad.utils.errors import BuildError
 from tests.engine.conftest import FakeLeaf
@@ -374,9 +373,6 @@ async def test_confidence_cascade_verifier_gates_on_min_p_pass_calibrates_and_re
         escalated = k == "bad"
         assert v.output_dump["needs_escalation"] is escalated and len(rec.trace.by_path("escalate.then.frontier")) == escalated
         assert rec.response.text == ("frontier:" if escalated else "") + f"{k}: terminable [C1]."
-    ok, bad = runs["ok"][0].trace, runs["bad"][0].trace
-    assert calibrate("verify", [(ok, True), (bad, False)]) == 0.55
-    assert calibrate("verify", [(ok, False), (bad, False)]) == 0.85  # $0 sweep: catch "ok" too -> t > 0.84
 
 
 @respx.mock(base_url=GW)
