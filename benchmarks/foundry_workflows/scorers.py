@@ -6,6 +6,11 @@
   `numerical_accuracy_tol`, reported as secondary; manifest-`excluded` items score None = unrated).
 - enterpriserag: fact coverage (`gpt-6-luna` judge verdict precomputed by `judge_enterprise`), abstention on
   `info_not_found`, deterministic `cited_recall` / `zero_extra` over `expected_doc_ids`.
+- frames: `judge_correct` (official FRAMES auto-rater verdict precomputed by `judge_frames`), deterministic
+  `all_support_cited` / `all_support_r10` / `gold_recall_*` over `gold_doc_ids`.
+
+Judged suites (`JUDGES`) take the verdict in `record["judge"]`: `harness.SuiteCriterion` memoises it per
+`(sample_id, answer)` in `cassettes/judge.jsonl`, so a replayed run rescores byte-identically.
 """
 
 from __future__ import annotations
@@ -13,6 +18,7 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import json
+import os
 import sys
 from functools import cache
 from pathlib import Path
@@ -24,7 +30,8 @@ from operad.eval.seam import Sample
 SCORERS = U / "bench-hub/scorers"
 LBR_CORPUS = HERE / ".cache/legalbench-rag"
 T2_VERIFIED = SCORERS / "data/t2-ragbench_verified_manifest.json"
-PRIMARY = {"legalbench-rag": "union_char_f1", "t2-ragbench": "verified_acc", "enterpriserag": "fact_score"}
+PRIMARY = {"legalbench-rag": "union_char_f1", "t2-ragbench": "verified_acc", "enterpriserag": "fact_score", "frames": "judge_correct"}
+FRAMES_ENV = {"FRAMES_JUDGE_URL": "http://127.0.0.1:18443/v1/chat/completions", "FRAMES_JUDGE_CA": "/etc/ssl/cert.pem"}
 
 JUDGE_PROMPT = (
     "You are a strict grader. You receive a question, a candidate answer, and a numbered list of required facts. "
@@ -48,6 +55,8 @@ JUDGE_CACHE_KEY = "operad:EnterpriseJudge:" + hashlib.sha256((JUDGE_PROMPT + jso
 
 @cache
 def _official(name: str) -> Any:
+    if name == "frames":  # read at import (06 §4): the loopback gateway, macOS CA bundle
+        os.environ.update(FRAMES_ENV)
     spec = importlib.util.spec_from_file_location(name.replace("-", "_"), SCORERS / f"{name}_scorer.py")
     module = sys.modules[spec.name] = importlib.util.module_from_spec(spec)  # dataclasses need the module registered
     spec.loader.exec_module(module)
@@ -83,6 +92,8 @@ def score(suite: str, sample: Sample, record: dict[str, Any]) -> dict[str, Any]:
         out["verified_acc"] = (None if status == "excluded" else
                                t2.score({**q, "gold_answer": item["verified_gold"]}, record)["numerical_accuracy_tol"]
                                if status == "relabeled" else out["numerical_accuracy_tol"])
+    elif suite == "frames":
+        out = _score_frames(q, record)
     else:
         out = _score_enterprise(q, record)
     return {"primary": out[PRIMARY[suite]], **out}
@@ -121,3 +132,32 @@ async def judge_enterprise(respond: Any, sample: Sample, answer: str) -> dict[st
     }
     res = await respond(body, "foundry_bench_judge")
     return json.loads(next(c["text"] for o in res["output"] if o["type"] == "message" for c in o["content"] if c["type"] == "output_text"))
+
+
+def _score_frames(q: dict[str, Any], record: dict[str, Any]) -> dict[str, Any]:
+    fr = _official("frames")
+    gold = fr.dedup(q["gold_doc_ids"])
+    verdict = record.get("judge") or {}
+    return {
+        "judge_correct": int(verdict.get("judge_correct", 0)),
+        "judged": int("judge_rationale" in verdict),
+        "hop_bucket": fr.hop_bucket(q, gold),
+        **fr.recall_fields(gold, fr.dedup(record.get("cited_doc_ids")), fr.dedup(record.get("retrieved_doc_ids"))),
+    }
+
+
+async def judge_frames(respond: Any, sample: Sample, answer: str) -> dict[str, Any]:
+    """The official FRAMES auto-rater (`frames_scorer.judge`, gpt-6-luna via `FRAMES_JUDGE_URL`; its own client, so
+    `respond` is unused). Citation markers are stripped first; an empty answer is 0 without a call. A persistent judge
+    failure raises, so it is never memoised as a verdict."""
+    fr = _official("frames")
+    predicted = fr.judge_input(answer)
+    if not predicted:
+        return {"judge_correct": 0, "judge_skipped": "empty_answer", **fr.judge_config()}
+    verdict = await fr.judge(sample.input["question"], sample.expected["gold_answer"], predicted, None)
+    if "judge_error" in verdict:
+        raise RuntimeError(f"frames judge: {verdict['judge_error']}")
+    return verdict
+
+
+JUDGES = {"enterpriserag": judge_enterprise, "frames": judge_frames}

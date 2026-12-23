@@ -1,0 +1,55 @@
+{
+ "name": "b_smoke",
+ "suite": "frames",
+ "split": "train",
+ "n": 10,
+ "primary_metric": "judge_correct",
+ "primary_mean": 0.8,
+ "per_stratum": {
+  "multiple_constraints": 1.0,
+  "numerical": 1.0,
+  "postprocessing": 1.0,
+  "tabular": 0.5,
+  "temporal": 0.5
+ },
+ "secondary": {
+  "all_support_cited": 0.6667,
+  "all_support_r10": 0.8889,
+  "all_support_r10_cited_first": 1.0,
+  "all_support_retrieved": 1.0,
+  "gold_recall_cited": 0.8519,
+  "gold_recall_r10": 0.9444,
+  "gold_recall_r10_cited_first": 1.0,
+  "gold_recall_retrieved": 1.0,
+  "judge_correct": 0.8889,
+  "judged": 1.0,
+  "primary": 0.8889
+ },
+ "citation_grounding_rate": 1.0,
+ "veto_rate": 0.0,
+ "errors": 1,
+ "cost_microusd_mean": 1041.4,
+ "cost_microusd_total": 9373,
+ "judge_cost_microusd": 0,
+ "latency_p50_ms": 123222,
+ "latency_p95_ms": 192654,
+ "vs_baseline": null,
+ "wall_s": 363.5,
+ "scores": {
+  "frames_full_013": 1.0,
+  "frames_full_081": 1.0,
+  "frames_full_307": 1.0,
+  "frames_full_047": 0.0,
+  "frames_full_010": 0.0,
+  "frames_full_050": 1.0,
+  "frames_full_103": 1.0,
+  "frames_full_423": 1.0,
+  "frames_full_347": 1.0,
+  "frames_full_029": 1.0
+ },
+ "tags": {
+  "frames_full_010": [
+   "error"
+  ]
+ }
+}
