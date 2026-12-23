@@ -17,6 +17,8 @@ from __future__ import annotations
 import re
 from collections import Counter
 from collections.abc import Iterator, Mapping, Sequence
+from contextvars import ContextVar
+from itertools import zip_longest
 from operator import attrgetter
 from typing import Any, ClassVar, Generic, Literal, Self, TypeVar, get_args
 
@@ -53,7 +55,7 @@ from operad.utils.errors import BuildError
 
 __all__ = [
     "Audit", "BestOfN", "Debate", "DraftAuditor", "HopState", "HybridTabularRetrieve", "IterativeRetrieve", "PatchIn",
-    "QueryPlanner", "ReAct", "SQLPlanner", "SCREEN_AXES", "SearchScreenRead", "SelfRefine", "Step",
+    "MechanismQueries", "QueryPlanner", "ReAct", "SQLPlanner", "SCREEN_AXES", "SearchScreenRead", "SelfRefine", "Step",
     "VerifiedSynthesizer",
 ]  # fmt: skip
 
@@ -474,6 +476,7 @@ class Screened(BaseModel):
     scores: list[ScoredItem]
 
 
+MECHANISM_KINDS = "theorem, algorithm, data structure, scientific law, API concept or solution technique"
 SCREEN_AXES: dict[str, dict[str, Any]] = {
     "relevance": DecisionBatchScorer.axes["relevance"],
     "authority_or_exception": {
@@ -482,7 +485,19 @@ SCREEN_AXES: dict[str, dict[str, Any]] = {
                      "governing": "States the governing rule, policy, clause or obligation itself.",
                      "neither": "Background or unrelated."},
     },
+    "transferable_mechanism": {  # reasoning goals: ranks in place of `relevance` (same labels)
+        "instructions": f"Does the item explain the underlying mechanism ({MECHANISM_KINDS}) needed to solve the "
+                        "problem in the context?",
+        "criteria": {"relevant": "Explains or applies the mechanism that solves the problem, even in another setting.",
+                     "irrelevant": "Restates the surface question or shares only its topic or keywords (a lure), "
+                                   "or is unrelated."},
+    },
 }  # fmt: skip
+
+
+def relevance(s: ScoredItem) -> DecisionOut:
+    """The ranking verdict: the `transferable_mechanism` axis when screened on it (reasoning goals), else `relevance`."""
+    return s.scores.get("transferable_mechanism") or s.scores["relevance"]
 
 
 DOC_EVIDENCE = 1.0  # summed hit score at which a document's hits are approved together (`approve(docs=...)`)
@@ -503,7 +518,7 @@ def approve(
     """
 
     def p(s: ScoredItem) -> float:
-        return s.scores["relevance"].probabilities.get("relevant", 0.0)
+        return relevance(s).probabilities.get("relevant", 0.0)
 
     def exception(s: ScoredItem) -> bool:
         a = s.scores.get("authority_or_exception")
@@ -521,7 +536,7 @@ def approve(
         total[doc(s)] += score(s)
 
     def passes(s: ScoredItem) -> bool:
-        relevant = s.scores["relevance"].choice == "relevant"
+        relevant = relevance(s).choice == "relevant"
         return relevant or (exception(s) and p(s) >= 0.3) or total[doc(s)] >= DOC_EVIDENCE
 
     ranked = sorted(x.scores, key=lambda s: (-total[doc(s)], -score(s)))
@@ -571,14 +586,31 @@ class _ApproveDocuments(_Approve):
         return approve(x, self.keep_k, docs, self.min_docs)
 
 
+LEXICAL = "The question's key terms (names, identifiers, distinctive words) as one query."
+
+
 class Queries(BaseModel):
-    lexical: str = Field(description="The question's key terms (names, identifiers, distinctive words) as one query.")
+    lexical: str = Field(description=LEXICAL)
     conceptual: str = Field(description="One query for the same need in the documents' likely conceptual or "
                                         "operational vocabulary (synonyms, formal or procedural terms).")
 
 
+class MechanismQueries(BaseModel):
+    mechanisms: list[str] = Field(description=f"2-3 queries, each naming one underlying {MECHANISM_KINDS} that "
+                                              "solves the problem, in the words of a document explaining it.")
+    lexical: str = Field(description=LEXICAL)
+
+
+MECHANISM_TASK = (f"Abstract the problem into the mechanism that solves it: write 2-3 queries for the underlying "
+                  f"{MECHANISM_KINDS} (as a document explaining it would be worded, even in another setting), then one "
+                  "lexical query of the question's key terms.")  # fmt: skip
+
+
 class QueryPlanner(Agent):
-    """Question -> 1 lexical key-terms query + 1 conceptual/operational synonym query (searched beside the question)."""
+    """Question -> 1 lexical key-terms query + 1 conceptual/operational synonym query (searched beside the question).
+
+    `reasoning=True` (reasoning-intensive goals): 2-3 mechanism-abstracted queries + 1 lexical one (`MechanismQueries`).
+    """
 
     input, output = KnowledgeQuery, Queries
     role = "You write search queries for a private document collection."
@@ -587,12 +619,25 @@ class QueryPlanner(Agent):
     pinned_rules = ("Never answer the question; each query is a short, keyword-rich phrase.",)
     config = Configuration(model="fast")
 
+    def __init__(self, *, reasoning: bool = False, **kw: Any) -> None:
+        self.reasoning = reasoning
+        if reasoning:
+            kw.setdefault("output", MechanismQueries)
+            kw.setdefault("task", MECHANISM_TASK)
+        super().__init__(**kw)
 
-class Expansion(Queries):
+    def _spec_attrs(self) -> dict[str, Any]:
+        return {**super()._spec_attrs(), "reasoning": self.reasoning}
+
+
+class Expansion(BaseModel):
     query: str
+    lexical: str
+    conceptual: str = ""
+    mechanisms: list[str] = []
 
 
-MAX_QUERIES = 3
+MECHANISMS = 3  # mechanism queries searched per question (reasoning goals)
 
 
 def _norm(q: str) -> str:
@@ -601,12 +646,13 @@ def _norm(q: str) -> str:
 
 def fan_out(x: Expansion) -> dict[str, Any]:
     """$0: the question (it carries the dense-retrieval semantics), then the planner's lexical and conceptual
-    queries; deduped case/whitespace-insensitively, <= MAX_QUERIES."""
+    queries; with `mechanisms` (reasoning goals), <= MECHANISMS of them + the lexical query instead (a problem's surface
+    wording pulls restatements of it). Deduped case/whitespace-insensitively."""
     qs: dict[str, str] = {}
-    for q in (x.query, x.lexical, x.conceptual):
+    for q in (*x.mechanisms[:MECHANISMS], x.lexical) if x.mechanisms else (x.query, x.lexical, x.conceptual):
         if q.strip():
             qs.setdefault(_norm(q), q.strip())
-    return {"items": [{"query": q} for q in list(qs.values())[:MAX_QUERIES]]}
+    return {"items": [{"query": q} for q in qs.values()]}
 
 
 def merge_hits(m: MapOut) -> EvidenceSet:
@@ -620,7 +666,9 @@ class SearchScreenRead(_Pattern):
 
     `exceptions=True` adds the authority axis (policy/legal/conflict goals). `expand=True` (multi-part/policy goals)
     searches the question plus 2 `QueryPlanner` queries (lexical + conceptual) concurrently and screens the merged hits.
-    `deep=True` (document/policy/procedure goals) reads around the approved hits (`KnowledgeExpand`: one
+    `reasoning=True` (reasoning-intensive goals; implies `expand`) searches 2-3 mechanism-abstracted queries + 1 lexical
+    one and screens on `transferable_mechanism` (explains the solving mechanism vs restates the surface question) in place
+    of `relevance`. `deep=True` (document/policy/procedure goals) reads around the approved hits (`KnowledgeExpand`: one
     source-scoped search per document, bounded windows in reading order) instead of windowing the hits alone
     (`KnowledgeRead`); it reads as many documents as pass the screen, clamped to [`approve.min_docs`, `read.max_docs`].
     Search keeps `KnowledgeSearch`'s mode (`hybrid`, lexical fallback on timeout/503); windows are token-density
@@ -639,30 +687,36 @@ class SearchScreenRead(_Pattern):
         exceptions: bool = False,
         expand: bool = False,
         deep: bool = False,
+        reasoning: bool = False,
     ) -> None:
         super().__init__()
+        expand = expand or reasoning
         self.database, self.exceptions, self.expand, self.deep = database, exceptions, expand, deep
+        self.reasoning = reasoning
         search = KnowledgeSearch(database, top_k=top_k)
         if expand:
-            self.planner = QueryPlanner()
+            self.planner = QueryPlanner(reasoning=reasoning)
             self.fanout = Fn(fan_out, input=Expansion, output=MapIn[KnowledgeQuery])
             self.merge = Fn(merge_hits, input=MapOut[EvidenceSet], output=EvidenceSet)
         self.search = Map(search) if expand else search
-        self.screen = DecisionBatchScorer(axes=SCREEN_AXES if exceptions else {"relevance": SCREEN_AXES["relevance"]})
+        axes = ("transferable_mechanism" if reasoning else "relevance", *("authority_or_exception",) * exceptions)
+        self.screen = DecisionBatchScorer(axes={a: SCREEN_AXES[a] for a in axes})
         self.approve = (_ApproveDocuments if deep else _Approve)(keep_k=keep_k)
         self.read = KnowledgeExpand(database) if deep else KnowledgeRead(database)
 
     def forward(self, x):
         if self.expand:  # static (constructor) choice: the traced graph has one shape
             q = self.planner(x)
-            hits = self.merge(self.search(self.fanout(query=x.query, lexical=q.lexical, conceptual=q.conceptual)))
+            plan = {"mechanisms": q.mechanisms} if self.reasoning else {"conceptual": q.conceptual}
+            hits = self.merge(self.search(self.fanout(query=x.query, lexical=q.lexical, **plan)))
         else:
             hits = self.search(x)
         scores = self.screen(items=hits.receipts, context=x.query)
         return self.read(self.approve(query=x.query, evidence=hits.items, scores=scores.items))
 
     def _spec_attrs(self) -> dict[str, Any]:
-        return {"database": self.database, "exceptions": self.exceptions, "expand": self.expand, "deep": self.deep}
+        return {"database": self.database, "exceptions": self.exceptions, "expand": self.expand, "deep": self.deep,
+                "reasoning": self.reasoning}
 
 
 class SQLPlan(BaseModel):
@@ -820,7 +874,7 @@ class HopState(BaseModel):
     next_query: str
     windows: list[FocusedVerbatimWindow] = []
     hops: list[str] = []  # the query searched on each hop
-    screened: list[str] = []  # handles screened so far (approved or rejected): never screened again
+    screened: list[str] = []  # handles screened so far (all but those cut by the budget): never screened again
     sufficient: bool = False  # also set when the auditor re-proposes a searched query (nothing new to find)
 
 
@@ -840,6 +894,7 @@ class _Merged(BaseModel):
     hops: list[str]
     screened: list[str]
     evidence: str  # the HopAuditor's compact view of `windows`
+    spare: list[FocusedVerbatimWindow] = []  # read but over the hop's share: kept only if the loop stops here
 
 
 class _Audited(BaseModel):
@@ -848,7 +903,28 @@ class _Audited(BaseModel):
     audit: HopAudit
 
 
-DIGEST_CHARS = 500  # per window in the HopAuditor's evidence (the synthesizer gets the full windows)
+_MAX_HOPS: ContextVar[int] = ContextVar("max_hops", default=1)  # the running `_HopLoop`'s max_iter
+DIGEST_CHARS = 300  # excerpt per source document in the HopAuditor's evidence (the synthesizer gets the full windows)
+_SENTENCE, _WORD = re.compile(r"(?<=[.!?])\s+"), re.compile(r"\w{4,}")
+FACTS_MAX = 8  # extracted bridge facts per source document in that digest
+_MONTH = (r"(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|"
+          r"Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)")
+_UPPER = "[" + "".join(c for c in map(chr, range(0x530)) if c.isupper()) + "]"  # Latin, Greek, Cyrillic capitals
+_NAME = (rf"(?!(?:{_MONTH}|The|An?|In|On|At|By|Of|For|From|To|With|Born|After|Before|During|Since|Until|And|But)\b)"
+         rf"{_UPPER}[\w'’-]{{1,40}}")  # one capitalized name word, never a month or a stopword
+_FACT = re.compile(  # bounded quantifiers only: linear on long digit/hyphen runs
+    rf"\b(?:\d{{1,2}} )?{_MONTH}\.?(?: \d{{1,2}},?)? \d{{4}}\b"  # dates
+    r"|\b(?<![\d,.])\d[\d,.]{0,20}\s?(?:%|(?:percent|years?|months?|days?|km|miles?|m|ft|feet|kg|tons?|people|million|"
+    r"billion)\b)"
+    r"|\b(?:1\d|20)\d{2}\b"  # years
+    rf"|(?<![\w'’-]){_NAME}(?: (?:(?:of|the|de|la|von|van|del|da) )?{_NAME}){{1,5}}"  # multi-word names
+)
+
+
+def bridge_facts(text: str, known: str = "") -> list[str]:
+    """$0: distinct dates, numbers with units, years and multi-word names in `text` (first seen first) that `known`
+    does not already contain; <= FACTS_MAX."""
+    return [f for f in dict.fromkeys(m.group() for m in _FACT.finditer(text)) if f not in known][:FACTS_MAX]
 
 
 def fresh_hits(x: _Found) -> EvidenceSet:
@@ -858,33 +934,77 @@ def fresh_hits(x: _Found) -> EvidenceSet:
     return EvidenceSet(items=items, receipts=[e.receipt for e in items])
 
 
+def _by_source(sc: ArtifactSidecar, windows: Sequence[FocusedVerbatimWindow]) -> dict[Any, list[FocusedVerbatimWindow]]:
+    groups: dict[Any, list[FocusedVerbatimWindow]] = {}
+    for w in windows:
+        groups.setdefault(source_of(sc.get(w.alias)) or w.alias, []).append(w)
+    return groups
+
+
+def excerpt(text: str, focus: str) -> str:
+    """$0: <= DIGEST_CHARS of `text`: its sentences sharing the most words with `focus` (kept in reading order, gaps
+    marked "…"), else its head."""
+    words, sents = set(_WORD.findall(focus.lower())), _SENTENCE.split(text)
+    hits = {i: len(words & set(_WORD.findall(t.lower()))) for i, t in enumerate(sents)}
+    keep, left = [], DIGEST_CHARS
+    for i in sorted((i for i in hits if hits[i]), key=lambda i: -hits[i]):
+        if len(sents[i]) + 3 <= left:
+            keep.append(i)
+            left -= len(sents[i]) + 3
+    keep.sort()
+    out = "".join(("" if j == 0 else " " if i == keep[j - 1] + 1 else " … ") + sents[i] for j, i in enumerate(keep))
+    return out or (text if len(text) <= DIGEST_CHARS else text[: DIGEST_CHARS - 1] + "…")
+
+
+def hop_digest(sc: ArtifactSidecar, windows: Sequence[FocusedVerbatimWindow], focus: str) -> str:
+    """$0: one line per source document: its title + an `excerpt` of its windows on `focus` (the question and the
+    searched queries) + the bridge facts of its windows the excerpt lacks."""
+    lines = []
+    for ws in _by_source(sc, windows).values():
+        text = " ".join(w.text for w in ws)
+        head = excerpt(text, focus)
+        facts = bridge_facts(text, head)
+        tail = f" | facts: {'; '.join(facts)}" if facts else ""
+        lines.append(f"[{ws[0].alias}] {sc.get(ws[0].alias).title}: {head}{tail}")
+    return "\n".join(lines)
+
+
+def _fill(held: list[FocusedVerbatimWindow], new: list[FocusedVerbatimWindow], budget: int) -> list[FocusedVerbatimWindow]:
+    """`held` + the `new` windows that fit `budget` chars in all (round-robin over source documents, read order)."""
+    left, kept = budget - sum(len(w.text) for w in held), set()
+    for turn in zip_longest(*_by_source(current_context().sidecar, new).values()):  # type: ignore[union-attr]
+        for w in turn:
+            if w is not None and len(w.text) <= left:
+                kept.add(w.handle)
+                left -= len(w.text)
+    return [*held, *(w for w in new if w.handle in kept)]
+
+
 def merge_read(x: _Read) -> _Merged:
-    """$0: append the hop's windows while all fit in `TOTAL_CHARS` (hop order); digest every window (title + its
-    head, or its focus-centered middle when focused, <= DIGEST_CHARS)."""
-    sc = current_context().sidecar  # type: ignore[union-attr]  # always inside invoke()
-    windows: list[FocusedVerbatimWindow] = []
-    left = TOTAL_CHARS
-    for w in [*x.state.windows, *x.read.windows]:
-        if len(w.text) > left:
-            break
-        windows.append(w)
-        left -= len(w.text)
-
-    def clip(w: FocusedVerbatimWindow) -> str:
-        t, i = w.text, 0 if w.offset == 0 else (len(w.text) - DIGEST_CHARS) // 2
-        return t if len(t) <= DIGEST_CHARS else f"{'...' if i else ''}{t[i : i + DIGEST_CHARS]}..."
-
-    digest = "\n".join(f"[{w.alias}] {sc.get(w.alias).title}: {clip(w)}" for w in windows)
-    screened = [*x.state.screened, *(e.handle for e in x.new.items)]
-    return _Merged(windows=windows, hops=[*x.state.hops, x.state.next_query], screened=screened, evidence=digest)
+    """$0: append the hop's windows not already held (by handle) while they fit hop i's cumulative share
+    (i + 1) / max_hops of `TOTAL_CHARS` (unused share carries over). Rejected hits and kept windows count as screened;
+    windows over the share do not (a later hop may re-read them) and wait in `spare` in case the loop stops here."""
+    held = {w.handle for w in x.state.windows}
+    new = [w for w in x.read.windows if w.handle not in held]
+    windows = _fill(x.state.windows, new, (len(x.state.hops) + 1) * TOTAL_CHARS // _MAX_HOPS.get())
+    kept = {w.handle for w in windows}
+    spare = [w for w in new if w.handle not in kept]
+    cut = {w.handle for w in spare}
+    screened = list(dict.fromkeys([*x.state.screened, *(e.handle for e in x.new.items if e.handle not in cut),
+                                   *(w.handle for w in new if w.handle in kept)]))  # fmt: skip
+    hops = [*x.state.hops, x.state.next_query]
+    digest = hop_digest(current_context().sidecar, windows, " ".join([x.state.question, *hops]))  # type: ignore[arg-type]
+    return _Merged(windows=windows, hops=hops, screened=screened, evidence=digest, spare=spare)
 
 
 def next_hop(x: _Audited) -> HopState:
-    """$0: the next loop state; a `next_query` already searched (case/whitespace-insensitive) stops the loop."""
+    """$0: the next loop state; a `next_query` already searched (case/whitespace-insensitive) stops the loop. A
+    stopping hop keeps its `spare` windows within the whole `TOTAL_CHARS`."""
     m, a = x.merged, x.audit
-    repeat = _norm(a.next_query) in {_norm(q) for q in m.hops}
-    return HopState(question=x.question, next_query=a.next_query, windows=m.windows, hops=m.hops,
-                    screened=m.screened, sufficient=a.sufficient or repeat)  # fmt: skip
+    stop = a.sufficient or _norm(a.next_query) in {_norm(q) for q in m.hops}
+    windows = _fill(m.windows, m.spare, TOTAL_CHARS) if stop else m.windows
+    return HopState(question=x.question, next_query=a.next_query, windows=windows, hops=m.hops,
+                    screened=m.screened, sufficient=stop)  # fmt: skip
 
 
 class _Hop(_Graph):
@@ -910,20 +1030,28 @@ class _HopLoop(Loop):
         for o in self._parents:
             o.max_hops = v
 
+    async def _forward(self, x: Any, path: str) -> Any:
+        token = _MAX_HOPS.set(self.max_iter)  # `merge_read` splits the budget over the hops that may run
+        try:
+            return await super()._forward(x, path)
+        finally:
+            _MAX_HOPS.reset(token)
+
 
 class IterativeRetrieve(_Pattern):
     """Multi-hop Loop(search -> screen -> read new [C#] -> gap audit) beside routed SQL rows [T#] (tabular databases).
 
     Loop[max_hops] until `HopAuditor` finds the evidence sufficient or re-proposes a searched query. Each hop searches
-    `next_query` (hop 0: the question), drops hits whose handle an earlier hop screened, screens the rest for
-    relevance to the hop's query and reads the approved ones (<= `per_hop_keep`; none when none passes);
-    `HopAuditor` then judges the question against a compact digest of all windows (<= `TOTAL_CHARS` in all, hop
-    order) and writes the next bridge-entity query. A loop exhausted before `sufficient` marks its frame
+    `next_query` (hop 0: the question), drops hits an earlier hop rejected or kept, screens the rest for relevance to
+    the hop's query and reads around the approved ones (<= `per_hop_keep`; none when none passes) with
+    `KnowledgeExpand` (<= 3 source documents, bounded windows: bridge facts beyond the hit survive); new windows merge
+    within the hop's budget share (`merge_read`). `HopAuditor` then judges the question against `hop_digest` and
+    writes the next bridge-entity query. A loop exhausted before `sufficient` marks its frame
     `converged=False`. `evidence`: every window, in hop order. `table`: with `tabular` (the database's catalog), the
     question's rows behind the s1-decision router of `HybridTabularRetrieve(tabular_mode="routed")`, run concurrently
     with the hops; else the empty table ($0), so the port is the same on every database. Knobs: `max_hops` (here;
     `loop.max_iter` reads and writes it), `loop.body.search.top_k`, `loop.body.approve.keep_k`,
-    `loop.body.auditor` task/rules.
+    `loop.body.read.{per_doc,max_docs,window_chars}`, `loop.body.auditor` task/rules.
     """
 
     input, output = KnowledgeQuery, HybridEvidence
@@ -940,7 +1068,7 @@ class IterativeRetrieve(_Pattern):
             fresh=Fn(fresh_hits, input=_Found, output=EvidenceSet),
             screen=DecisionBatchScorer(),
             approve=_ApproveRelevant(keep_k=per_hop_keep),
-            read=KnowledgeRead(database),
+            read=KnowledgeExpand(database, per_doc=6, max_docs=3, window_chars=2400),
             merge=Fn(merge_read, input=_Read, output=_Merged),
             auditor=HopAuditor(),
             advance=Fn(next_hop, input=_Audited, output=HopState),

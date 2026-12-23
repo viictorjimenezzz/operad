@@ -94,3 +94,5 @@ result), `/benchmarks` (scorecards table), `/cassettes` (list + entries). Data v
 
 ## Wave 5 additions
 - `to_io_graph` `trace_stats` gains `iterations` (Loop: max body iterations in any run), `converged` (Loop: false when any run hit `max_iter`), and `verdicts` (leaves inside a Loop body whose output *produces* a boolean `sufficient`/`ok`: `[{iteration, ok, next_query?, missing_bridge?}]`); all null elsewhere. The Run inspector groups frames under their innermost Map/Loop body.
+
+**Wave 6 additions:** `GET /api/workflows/{digest}/bundle` downloads a `Module.save`-format WorkflowBundle (`<name>-<digest[:12]>.json`, metadata name/operad_version/created_at); `POST /api/workflows/import[?name=]` takes that bundle JSON, 422s on schema_drift or untrusted imports (rebuilds via `from_spec`; trust via `allow_imports` / `OPERAD_TRUSTED_IMPORTS`), publishes alias `draft`, returns `{name, digest}`.

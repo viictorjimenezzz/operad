@@ -10,7 +10,7 @@ import pytest
 from operad_dashboard.app import create_app
 from pydantic import BaseModel
 
-from operad import Agent, Sequential
+from operad import Agent, Module, Sequential, WorkflowSpec
 from operad.core.build import coerce
 from operad.ir.spec import allow_imports
 from operad.platform.sidecar import Pin
@@ -339,3 +339,49 @@ async def test_jobs_are_spend_capped_bounded_one_per_kind_and_judged_per_sample(
     while (await client.get(f"/api/jobs/{job}")).json()["status"] == "running":
         await asyncio.sleep(0.01)
     assert caps == [optimize.DEFAULT_CAP, 5]
+
+
+async def test_bundle_export_import_round_trip_and_rejections(client, tmp_path):
+    spec = Upper().to_spec().model_dump(mode="json")
+    digest = (await client.post("/api/workflows", json={"name": "u", "spec": spec})).json()["digest"]
+    res = await client.get(f"/api/workflows/{digest}/bundle")
+    assert f'u-{digest[:12]}.json' in res.headers["content-disposition"]
+    bundle = res.json()
+    assert {"operad_version", "created_at", "name"} <= bundle["metadata"].keys()
+    (tmp_path / "b.json").write_text(res.text)
+    assert Module.load(tmp_path / "b.json").to_spec().spec_digest == digest  # `operad.load` loads the download
+    assert (await client.post("/api/workflows/import", json=bundle, params={"name": "copy"})).json() == {"name": "copy", "digest": digest}
+    tampered = {**bundle, "spec": {**bundle["spec"], "root": "other:Root"}}
+    bad = await client.post("/api/workflows/import", json=tampered)
+    assert bad.status_code == 422 and "schema_drift" in bad.json()["detail"]
+    spec_json = json.dumps(bundle["spec"]).replace(f"{__name__}:Upper", "evil_pkg:Upper")
+    rogue = {**bundle, "spec": json.loads(spec_json)}
+    rogue["spec"]["spec_digest"] = WorkflowSpec.model_validate(rogue["spec"]).compute_digest()
+    untrusted = await client.post("/api/workflows/import", json=rogue)
+    assert untrusted.status_code == 422 and "allow_imports" in untrusted.json()["detail"]
+    missing = json.loads(spec_json.replace("evil_pkg:Upper", f"{__name__}:Missing"))
+    missing["spec_digest"] = WorkflowSpec.model_validate(missing).compute_digest()
+    assert (await client.post("/api/workflows/import", json={**bundle, "spec": missing})).status_code == 422
+    big = await client.post("/api/workflows/import", content=b" " * (6 << 20))
+    assert big.status_code == 413
+
+
+async def test_import_names_are_suggestions_and_exports_name_any_script(client, monkeypatch):
+    spec = Upper().to_spec().model_dump(mode="json")
+    digest = (await client.post("/api/workflows", json={"name": "工作流", "spec": spec})).json()["digest"]
+    res = await client.get(f"/api/workflows/{digest}/bundle")
+    disposition = res.headers["content-disposition"]
+    assert f'filename="___-{digest[:12]}.json"' in disposition and "filename*=UTF-8''%E5%B7%A5" in disposition
+    bundle = res.json()
+    for bad in ("..", ".", ["x"]):  # unsafe or non-str metadata names: the root class (generics stripped) names it
+        bundle["metadata"]["name"] = bad
+        assert (await client.post("/api/workflows/import", json=bundle)).json()["name"] == "Upper"
+    other = {**bundle, "spec": Upper(task="Shout.").to_spec().model_dump(mode="json")}
+    assert (await client.post("/api/workflows/import", json=other)).status_code == 409  # "Upper" holds another digest
+    assert (await client.post("/api/workflows/import", json=other, params={"name": "u2"})).json()["name"] == "u2"
+    import operad_dashboard.app as studio
+
+    monkeypatch.setattr(studio, "from_spec", lambda spec: None)  # a generic root class, loadable or not
+    generic = {**spec, "root": f"{__name__}:MapIn[{__name__}:Q]"}
+    generic["spec_digest"] = WorkflowSpec.model_validate(generic).compute_digest()
+    assert (await client.post("/api/workflows/import", json={"spec": generic})).json()["name"] == "MapIn"

@@ -4,19 +4,25 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from collections.abc import AsyncIterator, Callable
 from importlib.metadata import version
 from pathlib import Path
 from typing import Any, Literal
+from urllib.parse import quote
 
 import httpx
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 
 from operad import WorkflowOutput, WorkflowSpec, from_spec
+from operad.ir.spec import WorkflowBundle
+from operad.utils.errors import BuildError
 from operad.ir import intent, to_io_graph, to_mermaid
 from operad.platform import gateways, knowledge
+from operad.platform.registry import _check
 from operad_dashboard import optimize
 from operad_dashboard.evidence import evidence
 from operad_dashboard.optimize import FitBody, RepairBody
@@ -24,6 +30,7 @@ from operad_dashboard.scorecards import benchmarks as scorecards
 from operad_dashboard.store import Store
 
 DIST = Path(__file__).resolve().parents[1] / "frontend" / "dist"
+IMPORT_MAX_BYTES = 5 * 1024 * 1024  # bundle upload cap (413 beyond)
 
 
 class IntentBody(BaseModel):
@@ -90,6 +97,14 @@ def _under(env: str, default: str, name: str = "") -> Path:
     return path
 
 
+def _name_ok(name: Any) -> bool:
+    """A registry-safe workflow name (`[\\w.-]+`, no `..`, not ".")."""
+    try:
+        return isinstance(name, str) and name != "." and bool(_check("name", name))
+    except ValueError:
+        return False
+
+
 def _row(line: str) -> dict[str, Any] | None:
     """One cassette row, or None when malformed (skipped by the listing)."""
     try:
@@ -137,6 +152,39 @@ def create_app(data_dir: str | Path | None = None) -> FastAPI:
     def workflow(digest: str) -> dict[str, Any]:
         spec = spec_of(digest)
         return {"spec": spec.model_dump(mode="json"), "graph": to_io_graph(spec), "mermaid": to_mermaid(spec)}
+
+    @app.get("/api/workflows/{digest}/bundle")
+    def export_bundle(digest: str) -> Response:
+        name, spec = _get(lambda: store.find(digest), "workflow")
+        body = store.bundle(name, spec).model_dump_json(indent=2)
+        file = f"{name}-{spec.spec_digest[:12]}.json"  # RFC 6266/5987: ASCII fallback + UTF-8 `filename*`
+        ascii_file = re.sub(r"[^\w.-]", "_", file, flags=re.ASCII)
+        disposition = f"attachment; filename=\"{ascii_file}\"; filename*=UTF-8''{quote(file)}"
+        return Response(body, media_type="application/json", headers={"Content-Disposition": disposition})
+
+    @app.post("/api/workflows/import")
+    async def import_bundle(request: Request, name: str | None = None) -> dict[str, Any]:
+        """A `WorkflowBundle` body (<= `IMPORT_MAX_BYTES`). Without `?name=`, its metadata name (when registry-safe)
+        or root class names it, and a name that already holds other workflows is a 409."""
+        raw = b""
+        async for chunk in request.stream():
+            if len(raw := raw + chunk) > IMPORT_MAX_BYTES:
+                raise HTTPException(413, f"bundle exceeds {IMPORT_MAX_BYTES} bytes")
+        bundle = WorkflowBundle.model_validate_json(raw)  # ValidationError is a ValueError: 422
+        try:  # schema_drift (tampered/missing digest) and untrusted/unloadable imports
+            if not bundle.spec.spec_digest:
+                raise BuildError("schema_drift", "bundle has no spec_digest")
+            await run_in_threadpool(from_spec, bundle.spec)
+        except (BuildError, KeyError, ValueError, ImportError, AttributeError) as e:
+            raise HTTPException(422, f"{type(e).__name__}: {e}") from e
+        if name is None:
+            suggested = bundle.metadata.get("name")
+            name = suggested if _name_ok(suggested) else bundle.spec.root.partition("[")[0].rpartition(":")[2]
+            if (store.registry.root / name).is_dir() and bundle.spec.spec_digest not in store.registry.versions(name):
+                raise HTTPException(409, f"workflow {name!r} already exists: import with an explicit ?name=")
+        elif not _name_ok(name):
+            raise HTTPException(422, f"invalid name {name!r}")
+        return {"name": name, "digest": store.publish(name, bundle.spec)}
 
     @app.post("/api/workflows/from_intent")
     async def build_from_intent(body: IntentBody) -> dict[str, Any]:

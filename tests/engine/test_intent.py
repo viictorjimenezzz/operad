@@ -14,7 +14,7 @@ from operad.core.agent import Agent
 from operad.core.build import Workflow
 from operad.core.llm import LLMResponse
 from operad.ir.intent import (
-    ANSWER_RULE, CALC_RULE, TASK_MAX, IntentArchitect, WorkflowPlanSpec, catalog_digest, compile_plan, lint_plan,
+    ANSWER_RULE, CALC_RULE, HOP_RULE, TASK_MAX, IntentArchitect, WorkflowPlanSpec, catalog_digest, compile_plan, lint_plan,
 )  # fmt: skip
 from operad.ir.spec import from_spec
 from operad.platform import knowledge
@@ -156,6 +156,8 @@ def test_multi_hop_goal_selects_iterative_retrieve_never_a_fixed_chain():
     assert lint_plan(plan, {DB: ""}, goal) == []
     wf = compile_plan(plan, {DB: ""}, goal=goal)
     assert isinstance(wf.hop, IterativeRetrieve) and isinstance(wf.answer, VerifiedSynthesizer) and wf.hop.loop.max_iter == 3
+    writer = wf.answer.loop.body.writer  # direct multi-hop synthesis: bridge facts + exact date/count arithmetic
+    assert {HOP_RULE, CALC_RULE} <= set(writer.pinned_rules) and writer.tools == [NumericCalcTool]
     assert from_spec(wf.to_spec()).spec_digest == wf.spec_digest
     tab = _plan(_step("hop", "IterativeRetrieve", q, database=FIN), ans)
     tables, goal = {FIN: "  table t2_ragbench_financials (9 rows): company"}, "How many years apart? " + goal
@@ -163,6 +165,25 @@ def test_multi_hop_goal_selects_iterative_retrieve_never_a_fixed_chain():
     wf = compile_plan(tab, tables, goal=goal)
     assert wf.hop.output is HybridEvidence and wf.hop.table._routes == ("tabular", "text")  # same port on every db
     assert from_spec(wf.to_spec()).spec_digest == wf.spec_digest and wf.answer.loop.body.writer.tools == [NumericCalcTool]
+
+
+def test_reasoning_goal_selects_mechanism_retrieval_only_there():
+    q = [("query", "input.question")]
+    ans = _step("answer", "Agent", [("w", "r.windows")], task="Answer [C#].", outputs=["answer"])
+    plan = _plan(_step("r", "SearchScreenRead", q, database=DB), ans)
+    goal = "Retrieve the documents that help solve reasoning-intensive questions: coding problems, theorems, scientific laws"
+    wf = compile_plan(plan, {DB: ""}, goal=goal)
+    assert wf.r.reasoning and wf.r.expand and from_spec(wf.to_spec()).r.reasoning and not wf.r.exceptions
+    for other in ("Answer financial questions over 10-K tables and text, computing the requested values",
+                  "Answer enterprise questions from internal policies, procedures and tickets",
+                  "Answer multi-hop questions that combine facts from several Wikipedia articles"):
+        assert not compile_plan(plan, {DB: ""}, goal=other).r.reasoning, other
+    for weak in ("Answer questions on the TV programming schedule", "Explain the algorithmic trading policy",
+                 "Describe the problem-solving training program",
+                 "Apply the underlying principles of our code of conduct policy"):  # weak cues: not reasoning goals
+        assert not compile_plan(plan, {DB: ""}, goal=weak).r.reasoning, weak
+    hop = _plan(_step("r", "IterativeRetrieve", q, database=DB), {**ans, "inputs": [{"field": "w", "source": "r.evidence"}]})
+    assert any("reasoning-intensive" in e for e in lint_plan(hop, {DB: ""}, goal)) and lint_plan(plan, {DB: ""}, goal) == []
 
 
 async def test_from_intent_repairs_once_and_runs_verified(kn, monkeypatch):

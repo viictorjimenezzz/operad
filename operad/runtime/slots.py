@@ -13,6 +13,7 @@ DEFAULT_LIMITS: dict[str, int] = {
     "gpt-6.1-terra": 8,
     "gpt-6.1-sol": 8,
     "knowledge": 4,
+    "knowledge-hedge": 4,  # lexical hedges of slow hybrid searches: never queued behind them
 }
 DEFAULT_LIMIT = 16
 
@@ -22,6 +23,8 @@ class SlotRegistry:
 
     def __init__(self, limits: dict[str, int] | None = None) -> None:
         self.limits = dict(DEFAULT_LIMITS if limits is None else limits)
+        if "knowledge" in self.limits:  # hedges get the search lane's width unless set explicitly
+            self.limits.setdefault("knowledge-hedge", self.limits["knowledge"])
         self._by_loop: WeakKeyDictionary[asyncio.AbstractEventLoop, dict[tuple[str, str, str], asyncio.Semaphore]]
         self._by_loop = WeakKeyDictionary()
 

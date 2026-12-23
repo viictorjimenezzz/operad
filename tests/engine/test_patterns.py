@@ -22,6 +22,7 @@ from operad.agents.patterns import (
     DraftIn,
     HybridTabularRetrieve,
     IterativeRetrieve,
+    MechanismQueries,
     PatchIn,
     ReAct,
     Screened,
@@ -42,7 +43,7 @@ from operad.runtime.context import run_context
 from operad.tools import tool
 from operad.utils.errors import BuildError
 from tests.engine.conftest import FakeLeaf
-from tests.engine.test_knowledge_modules import DB, HEAD, URL, hits
+from tests.engine.test_knowledge_modules import DB, HEAD, RELEASE, URL, hits, ref
 
 
 class Q(BaseModel):
@@ -392,23 +393,29 @@ async def test_iterative_retrieve_stops_when_sufficient_dedups_round_trips(kn, m
     by_query = {"q": hits(0, 1), "q1": hits(1, 2), "q2": hits(2, 3)}  # each hop re-finds the last hop's handle
     search = lambda r: respx.MockResponse(200, json=by_query[json.loads(r.content)["query"]])  # noqa: E731
     kn.post("/knowledge/search").mock(side_effect=search)
-    monkeypatch.setattr(patterns, "TOTAL_CHARS", 1800)  # 3 windows of ~560 chars fit: the 4th is dropped
+    monkeypatch.setattr(patterns, "TOTAL_CHARS", 1800)  # each hop's 600-char share fits one ~560-char window
     m = IterativeRetrieve(DB)
     out = await m.invoke(KnowledgeQuery(query="q"))
-    assert [w.alias for w in out.response.evidence.windows] == ["C1", "C2", "C3"][: hops + 1]
+    # hop 0 cuts C2 (over its share): a stopping hop keeps it, else hop 1 re-screens and re-reads it (C3 likewise)
+    assert [w.alias for w in out.response.evidence.windows] == ["C1", "C2", "C3"][: hops + 1 if hops == 1 else hops]
     assert out.response.table.rows == []  # text-only database: the $0 empty table
-    assert sizes == [2, 1, 1][:hops] and audits[-1].searched == ["q", "q1", "q2"][:hops]  # no handle re-screened
+    assert sizes == [2, 2, 2][:hops] and audits[-1].searched == ["q", "q1", "q2"][:hops]  # kept handles never re-screened
     assert "[C1] " in audits[0].evidence and ": Clause 0: notice" in audits[0].evidence  # unfocused: head digest
     assert len(out.trace.by_path("loop.body")) == hops
     assert out.trace.by_path("loop")[0].converged is (None if hops == 1 else False)  # exhausted: converged=False
-    knobs = {"max_hops", "loop.body.search.top_k", "loop.body.approve.keep_k", "loop.body.auditor.rules"}
+    knobs = {"max_hops", "loop.body.search.top_k", "loop.body.approve.keep_k", "loop.body.read.max_docs",
+             "loop.body.auditor.rules"}  # fmt: skip
     assert knobs <= dict(m.named_parameters()).keys()
     m.max_hops, m.loop.body.approve.keep_k = 2, 8
     back = Workflow.load(m.save(tmp_path / "it.json"))
     assert back.spec_digest == Workflow.from_spec(m.to_spec()).spec_digest == m.spec_digest
     assert (back.loop.max_iter, back.loop.body.approve.keep_k) == (2, 8)
+    read = back.loop.body.read  # deep hop reading around approved hits
+    assert isinstance(read, KnowledgeExpand) and (read.per_doc, read.max_docs, read.window_chars) == (6, 3, 2400)
     m.loop.max_iter = 4  # writes through to the one source of truth
     assert m.max_hops == 4 and Workflow.from_spec(m.to_spec()).loop.max_iter == 4
+    one = await IterativeRetrieve(DB, max_hops=1).invoke(KnowledgeQuery(query="q"))  # one hop: the whole budget,
+    assert [w.alias for w in one.response.evidence.windows] == ["C1", "C2"]  # even when exhausted (hops == 3)
 
 
 async def test_iterative_retrieve_reads_no_rejected_hit_screens_once_stops_on_repeat(kn, monkeypatch):
@@ -422,6 +429,63 @@ async def test_iterative_retrieve_reads_no_rejected_hit_screens_once_stops_on_re
     out = await IterativeRetrieve(DB, max_hops=4).invoke(KnowledgeQuery(query="q"))
     assert out.response.evidence.windows == [] and sizes == [2, 0]  # no fallback read; rejected never re-screened
     assert len(out.trace.by_path("loop.body")) == 2  # " B " repeats the searched "b": the loop stops
+
+
+async def test_hop_digest_is_a_short_excerpt_plus_bridge_facts(kn, monkeypatch):
+    _screen(monkeypatch)
+    audits = []
+
+    async def audit(self, x):
+        audits.append(x)
+        return HopAudit(missing_bridge="", sufficient=True, next_query="")
+
+    monkeypatch.setattr(HopAuditor, "forward", audit)
+    text = "Mara Volden founded the guild. " + "Filler text. " * 40 + "She joined Tessaly Group in March 1907, 12 km away."
+    text += " Done by 1911."
+    kn.post("/knowledge/search").respond(200, json={**RELEASE, "objects": [{"reference": ref(0), "content": text}]})
+    out = await IterativeRetrieve(DB).invoke(KnowledgeQuery(query="guild founder"))
+    excerpt, facts = audits[0].evidence.split(": ", 1)[1].split(" | facts: ")
+    assert len(out.trace.by_path("loop.body")) == 1 and out.response.evidence.windows[0].text == text  # full window kept
+    assert excerpt == "Mara Volden founded the guild."  # the question-bearing sentence, <= DIGEST_CHARS
+    head = patterns.excerpt("x " * 400, "q")  # no focus word: the clipped head
+    assert head.endswith("…") and len(head) == patterns.DIGEST_CHARS
+    assert facts.split("; ") == ["Tessaly Group", "March 1907", "12 km", "1911"]  # only what the excerpt lacks
+    text = "In March 3, 1950 Émile Zola met Victor Hugo and Anna Karenina."  # no stopword/month name, no `and` merge
+    assert patterns.bridge_facts(text) == ["March 3, 1950", "Émile Zola", "Victor Hugo", "Anna Karenina"]
+    for run in ("1," * 50_000, "A-" * 50_000, "Ab-" * 33_000):  # bounded quantifiers: linear, never quadratic
+        start = time.perf_counter()
+        patterns.bridge_facts(run)
+        assert time.perf_counter() - start < 0.5  # the quadratic version took > 120 s on 100k chars
+
+
+async def test_search_screen_read_reasoning_searches_mechanisms_screens_transferable(kn, monkeypatch):
+    queries: list[str] = []
+
+    async def plan(self, req):
+        assert req.schema_name == "MechanismQueries"
+        planned = {"mechanisms": ["dynamic programming", "Bellman equation"], "lexical": "Q"}
+        return LLMResponse(text=json.dumps(planned), model="f")
+
+    async def screen(self, x):  # no `relevance` axis: approve ranks on `transferable_mechanism`
+        return ScoredBatchOut(items=[ScoredItem(index=i, scores={"transferable_mechanism": _decision("relevant")})
+                                     for i in range(len(x.items))])  # fmt: skip
+
+    def search(r):
+        queries.append(json.loads(r.content)["query"])
+        return respx.MockResponse(200, json=hits(len(queries)))
+
+    monkeypatch.setattr(Agent, "_generate", plan)
+    monkeypatch.setattr(DecisionBatchScorer, "forward", screen)
+    kn.post("/knowledge/search").mock(side_effect=search)
+    m = SearchScreenRead(DB, reasoning=True)
+    out = await m.invoke(KnowledgeQuery(query="q"))
+    assert sorted(queries) == ["Bellman equation", "Q", "dynamic programming"] and len(out.response.windows) == 3  # no "q"
+    assert m.expand and list(m.screen.axes) == ["transferable_mechanism"]
+    back = Workflow.from_spec(m.to_spec())
+    assert back.spec_digest == m.spec_digest and back.reasoning and back.planner.output is MechanismQueries
+    legal = SearchScreenRead(DB, reasoning=True, exceptions=True)
+    assert list(legal.screen.axes) == ["transferable_mechanism", "authority_or_exception"]
+    assert not SearchScreenRead(DB, expand=True).planner.reasoning
 
 
 @pytest.mark.parametrize(("mode", "label", "relevant", "fired", "sql"), [

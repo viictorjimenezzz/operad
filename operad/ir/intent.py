@@ -44,12 +44,17 @@ CALC_RULE = ("Compute every number with the `calculate` tool (one expression per
              "evidence, intermediates unrounded); never do arithmetic yourself. A stated decrease, decline or loss in an "
              "amount is negative unless the question asks for its magnitude; ratios and rates keep their natural sign. "
              "Report final values rounded as asked, else percentages and ratios to 2 decimals (wrap the last expression "
-             "in round(x, 2)); when the answer is a single value, end with 'Final answer: <value>' copied from the "
-             "last `calculate` result plus its unit (a percentage keeps its % sign).")  # fmt: skip
+             "in round(x, 2)); when the answer is a single value, always end with 'Final answer: <value>' copied from "
+             "the last `calculate` result plus its unit (a percentage keeps its % sign), never qualified as "
+             "approximate, about or roughly.")  # fmt: skip
 ANSWER_RULE = ("Answer every part of the question directly from the evidence that addresses it, even partially: never "
                "write that the documents do not identify, state or specify something any given evidence addresses, and "
                "never hedge between alternatives. Say the documents lack the information only for a part no given "
                "evidence addresses. When sources conflict, follow the governing, latest or exception-stating one.")  # fmt: skip
+HOP_RULE = ("The evidence was gathered hop by hop: chain its bridge facts (each entity found leads to the next) and "
+            "answer directly from them; compute date, age, year and count differences with `calculate`; never hedge "
+            "or abstain when the bridge facts are in the evidence, and never call a link unresolved that the "
+            "evidence states; end with one direct final answer.")  # fmt: skip
 SYNTHESIS_CONFIG = Configuration(reasoning_effort="low")  # the final writer: evidence-bound, audited, <= 1 patch
 _AMOUNTS = r"number of|how many|totals?|sum of|average|per year|year[- ]over[- ]year|growth|ratios?"
 _COMPARE = r"compare[ds]?|comparison"
@@ -61,8 +66,8 @@ _KEYWORDS = {  # $0 goal/plan heuristics; shared vocabulary is written once abov
              r"less than|exceed\w*"),
     # lint -> HybridTabularRetrieve (narrow: a false positive forces a needless, harmful repair)
     "tabular": (_AMOUNTS,),
-    "exceptions": (_CONFLICT, r"polic(?:y|ies)|legal\w*|laws?|statut\w*|regulat\w*|complian\w*|contract\w*|"
-                   r"exceptions?|exempt\w*|provisos?|amend\w*|overrid\w*|waive\w*|notwithstanding|authorit\w*|"
+    "exceptions": (_CONFLICT, r"polic(?:y|ies)|legal\w*|(?<!scientific )laws?|statut\w*|regulat\w*|complian\w*|"
+                   r"contract\w*|exceptions?|exempt\w*|provisos?|amend\w*|overrid\w*|waive\w*|notwithstanding|authorit\w*|"
                    r"precedence|governing"),
     "multi": (_COMPARE, _CONFLICT, r"across|each|both|multiple|several|inconsisten\w*|extract\w*|spans?|verbatim|"
               r"list (?:all|every)"),
@@ -72,8 +77,13 @@ _KEYWORDS = {  # $0 goal/plan heuristics; shared vocabulary is written once abov
     # lint + architect -> IterativeRetrieve (narrow: "multiple documents" alone is multi-document, not multi-hop)
     "hops": (r"multi[- ]?hop|bridge[- ]?entit(?:y|ies)|chained (?:facts|reasoning)|cross[- ]articles?|"
              r"(?:several|multiple) wikipedia (?:articles|pages)",),
+    # SearchScreenRead searches mechanism-abstracted queries + screens `transferable_mechanism` (`reasoning`)
+    # (strong cues only: "TV programming", "algorithmic trading", "problem-solving training" are not reasoning goals)
+    "reasoning": (r"reasoning[- ]intensive|(?:math|mathematical|scientific|technical) reasoning|theorems?|"
+                  r"coding (?:problems|questions|tasks)|data structures?|scientific (?:laws|principles)|"
+                  r"(?:solution|transferable) mechanisms?",),
 }  # fmt: skip
-_CALC, _TABULAR, _EXCEPTIONS, _MULTI, _DEEP, _SHALLOW, _HOPS = (
+_CALC, _TABULAR, _EXCEPTIONS, _MULTI, _DEEP, _SHALLOW, _HOPS, _REASONING = (
     re.compile(r"\b(?:" + "|".join(a) + r")\b", re.I) for a in _KEYWORDS.values()
 )
 _AUTHORITY = re.compile(r"\b(?:" + _CONFLICT + r"|polic(?:y|ies))\b", re.I)  # keeps the axis beside tabular rows
@@ -239,6 +249,8 @@ def _node(
     exceptions: bool,
     expand: bool,
     deep: bool,
+    reasoning: bool,
+    hop: bool,
 ) -> Module:
     if s.archetype in ("Agent", "VerifiedSynthesizer"):
         inputs = [(_ident(b.field, s.id), _encode(_source(env, b.source, s.id)._type, s.id), "") for b in s.inputs]
@@ -246,7 +258,8 @@ def _node(
         if not outputs:
             raise BuildError("invalid_spec", f"{s.archetype} steps need output_fields", path=s.id)
         verify = verify or s.archetype == "VerifiedSynthesizer"
-        rules = (*PlannedAgent.pinned_rules, *((PATCH_RULE, ANSWER_RULE) if verify else ()), *((CALC_RULE,) if calc else ()))
+        rules = (*PlannedAgent.pinned_rules, *((PATCH_RULE, ANSWER_RULE) if verify else ()), *((HOP_RULE,) if hop else ()),
+                 *((CALC_RULE,) if calc else ()))
         kw: dict[str, Any] = {"tools": [NumericCalcTool]} if calc else {}
         if verify:
             kw["config"] = SYNTHESIS_CONFIG
@@ -265,7 +278,7 @@ def _node(
     if s.archetype == "IterativeRetrieve":
         return IterativeRetrieve(s.database, tabular=tables[s.database] or None)
     if s.archetype == "SearchScreenRead":
-        return SearchScreenRead(s.database, exceptions=exceptions, expand=expand, deep=deep)
+        return SearchScreenRead(s.database, exceptions=exceptions, expand=expand, deep=deep, reasoning=reasoning)
     return getattr(kn, s.archetype)(s.database)
 
 
@@ -288,9 +301,11 @@ def compile_plan(plan: WorkflowPlanSpec, tables: Mapping[str, str], *, goal: str
     screens policy/legal/conflict goals on an extra `authority_or_exception` axis (beside a `HybridTabularRetrieve`,
     whose rows carry the status flags, only for policy/conflict wording) and, for those and multi-part goals, searches
     <= 3 planned queries; for document/policy/procedure goals (not span extraction or numeric ones) it reads around
-    approved hits (`deep`). `HybridTabularRetrieve` gates its SQL behind the s1-decision router (`routed`);
-    `IterativeRetrieve` (multi-hop goals) gets the same routed rows on a database with tables. Every defect is a
-    `BuildError` whose text is fed back for repair.
+    approved hits (`deep`); for reasoning-intensive goals (theorems, data structures, coding problems, scientific laws)
+    it searches mechanism-abstracted queries and screens on `transferable_mechanism` (`reasoning`).
+    `HybridTabularRetrieve` gates its SQL behind the s1-decision router (`routed`); `IterativeRetrieve` (multi-hop goals)
+    gets the same routed rows on a database with tables, and its plan's synthesizer gets `HOP_RULE` + `calculate`.
+    Every defect is a `BuildError` whose text is fed back for repair.
     """
     grounded = any(s.archetype in _DATABASE for s in plan.steps)
     calc, policy = needs_calc(plan, goal), bool(_EXCEPTIONS.search(goal))
@@ -298,6 +313,7 @@ def compile_plan(plan: WorkflowPlanSpec, tables: Mapping[str, str], *, goal: str
     exceptions = policy and (not hybrid or bool(_AUTHORITY.search(goal)))
     expand = policy or bool(_MULTI.search(goal))
     deep = bool(_DEEP.search(goal)) and not _SHALLOW.search(goal)
+    reasoning, hops = bool(_REASONING.search(goal)), any(s.archetype == "IterativeRetrieve" for s in plan.steps)
     inputs = [(_ident(f.name, "input"), f.type, f.description) for f in plan.input_fields]
     steps = [(s.id, {b.field: b.source for b in s.inputs}) for s in plan.steps]
     wf = PlannedWorkflow(input_fields=inputs, steps=steps, output_step=plan.output_step)
@@ -307,8 +323,9 @@ def compile_plan(plan: WorkflowPlanSpec, tables: Mapping[str, str], *, goal: str
             raise BuildError("invalid_spec", f"step id {s.id!r} is duplicated or reserved", path=s.id)
         last = s.id == plan.output_step
         node = _node(
-            s, env, tables, verify=grounded and last, calc=calc and last, exceptions=exceptions, expand=expand, deep=deep
-        )
+            s, env, tables, verify=grounded and last, calc=(calc or hops) and last, exceptions=exceptions, expand=expand,
+            deep=deep, reasoning=reasoning, hop=hops and last,
+        )  # fmt: skip
         setattr(wf, s.id, node)
         env[s.id] = PortProxy(RefExpr(source="step", step=s.id), wf._children[s.id].output)
     if plan.output_step not in wf._children:
@@ -353,6 +370,9 @@ def lint_plan(plan: WorkflowPlanSpec, tables: Mapping[str, str], goal: str = "")
         errors.append("the goal is multi-hop: retrieve with ONE IterativeRetrieve step (it searches each missing "
                       "bridge fact in turn) bound to input.<question>, never a fixed chain of retrieval steps"
                       + (f" ({', '.join(chained)} read earlier steps)" if chained else ""))
+    if _REASONING.search(goal) and not _HOPS.search(goal) and any(s.archetype == "IterativeRetrieve" for s in retrieval):
+        errors.append("the goal is reasoning-intensive retrieval: retrieve with SearchScreenRead (it searches the "
+                      "underlying mechanism, not the surface question), never IterativeRetrieve")
     return errors
 
 
@@ -389,6 +409,8 @@ class IntentArchitect(Agent):
         "retrieve with HybridTabularRetrieve (its SQL planner sees the enum values).",
         "Multi-hop goals (chained facts, bridge entities, facts across several articles): retrieve with ONE "
         "IterativeRetrieve on the question; never chain retrieval steps through an Agent.",
+        "Reasoning-intensive goals (problem solving, theorems, algorithms, coding, scientific laws): retrieve with ONE "
+        "SearchScreenRead on the question (it searches the underlying solution mechanism); never IterativeRetrieve.",
         "Multi-document or multi-part goals: one retrieval step per distinct sub-question (they run in parallel); "
         "dense single-document policy or clinical prose: one focused retrieval feeding one synthesis.",
         "Answer in ONE final VerifiedSynthesizer citing [C#]/[T#] and quoting evidence verbatim; never add a "

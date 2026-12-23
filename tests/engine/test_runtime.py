@@ -153,6 +153,7 @@ def test_slots_survive_multiple_event_loops():
 
 async def test_run_context_slots_override():
     mine = SlotRegistry({"knowledge": 1})
+    assert mine.limits["knowledge-hedge"] == 1  # hedges default to the search lane's width
     assert current_slots() is SLOTS
     async with run_context(slots=mine) as ctx:
         assert ctx.slots is current_slots() is mine
