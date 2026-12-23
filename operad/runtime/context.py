@@ -148,7 +148,7 @@ def check_tenant(tenant: str | None) -> str | None:
 
 
 _BAD_HEADER = re.compile(r"[^\x20-\x7e]")
-_HEADER_MAX = {"tracestate": 512}  # W3C tracestate cap; any other header value: 4096 characters
+_HEADER_MAX = {"tracestate": 512, "caller_scope": 16384}  # W3C tracestate; Foundry caller scopes; else 4096 characters
 # `ExecutionContext` field -> outbound HTTP header (sent only when set; never part of effect / cassette keys).
 _CALLER_HEADERS = {"caller_scope": "X-Uthereal-Caller-Scope", "caller": "x-uthereal-caller",
                   "traceparent": "traceparent", "tracestate": "tracestate"}  # fmt: skip

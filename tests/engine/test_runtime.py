@@ -355,3 +355,12 @@ def test_error_code_reads_through_the_fail_soft_note():  # OTLP uthereal.error.c
 
     assert error_code("external_service: KnowledgeError: knowledge 503: warming") == "upstream_unavailable"
     assert error_code("ValueError: bad") == "internal_error"
+
+
+def test_caller_scope_header_cap_matches_foundry():
+    from operad.runtime.context import _check_header
+
+    assert _check_header("caller_scope", "s" * 16384) and _check_header("caller", "c" * 4096)
+    for name, n in (("caller_scope", 16385), ("caller", 4097)):
+        with pytest.raises(ValueError):
+            _check_header(name, "x" * n)

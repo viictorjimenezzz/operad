@@ -664,7 +664,7 @@ Example (no network): `operad openapi --out workflows-v1.json`.
 | Header | Direction | Routes | Meaning |
 | --- | --- | --- | --- |
 | `X-Uthereal-Tenant` | in | import, invoke, resume | `run_context(tenant=)`. Printable ASCII without `;` `,` `=` or spaces, <= 256 chars; else `422`. |
-| `X-Uthereal-Caller-Scope`, `x-uthereal-caller`, `traceparent`, `tracestate` | in | invoke, resume | `run_context(caller_scope=, caller=, traceparent=, tracestate=)`; forwarded on outbound calls. Printable ASCII only; `tracestate` <= 512, others <= 4096 chars; else `422`. |
+| `X-Uthereal-Caller-Scope`, `x-uthereal-caller`, `traceparent`, `tracestate` | in | invoke, resume | `run_context(caller_scope=, caller=, traceparent=, tracestate=)`; forwarded on outbound calls. Printable ASCII only; `tracestate` <= 512, `X-Uthereal-Caller-Scope` <= 16384 (Foundry's cap), others <= 4096 chars; else `422`. |
 | `Idempotency-Key` | in | import, invoke, resume | See the idempotency rules. |
 | `Prefer: respond-async` | in | invoke, resume | Return `202` at once. |
 | `Last-Event-ID` | in | events/stream | Resume after this `seq`. |

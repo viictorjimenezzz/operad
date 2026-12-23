@@ -43,7 +43,7 @@
 | `operad/platform/service.py` `openapi()` | Title "operad workflows"; `importlib.metadata.version("operad")`. | Keep (D1 installs the distribution). Host `build_openapi()` sets `TITLE`/`VERSION`. |
 | `operad/platform/_http.py` `pooled()`, `headers()`, `credentials()` | Static Bearer from env (`*_TOKEN`) or `PLACEHOLDER_TOKEN`. | Send model calls through `FoundryServiceSettings.gateways_ai_http` (Entra token, CA pin). Send Knowledge calls through the Entra-token client. Remove the static `Authorization` when the client signs requests. |
 | `operad/platform/foundry.py` `PredictNode`, `SolveNode`, `OfficeNode` | Raw POST to `FOUNDRY_URL`. | Call siblings through `uthereal-sdk-internal-foundry-{predict,solve,office}` (Foundry README rule). |
-| `operad/runtime/context.py` `_HEADER_MAX` | `caller_scope` <= 4096 characters. | Raise `caller_scope` to 16384 (`shared/api/auth.py` `CallerScopeHeader`). Else large scopes get `422`. |
+| `operad/runtime/context.py` `_HEADER_MAX` | Done (Wave 22): `caller_scope` <= 16384, the same cap as `shared/api/auth.py` `CallerScopeHeader`. | — |
 | `operad/runtime/trace.py` `to_otlp()` | Resource `service.name="operad"`. | Set `foundry-workflows` (`settings.service_name`). |
 
 ## 2. Production ASGI mount
@@ -78,7 +78,7 @@ calls, `UTHEREAL_TENANT` or `DEFAULT_TENANT` (`_http.py`). Thus put admission in
 | Header | Set by the middleware to | Router validation (`operad/runtime/context.py`) |
 | --- | --- | --- |
 | `X-Uthereal-Tenant` | `admitted.tenant_id` (UUID, `TENANT_ID_PATTERN`). Always set. | `check_tenant`: printable ASCII, no `;` `,` `=` or space, <= 256. |
-| `X-Uthereal-Caller-Scope` | Verified `CallerScope` JSON (`parse_caller_scope`) when the role is `Service` and the caller is a platform principal; else removed. | `_check_header`: printable ASCII, <= 4096 (16384 after §1.1). |
+| `X-Uthereal-Caller-Scope` | Verified `CallerScope` JSON (`parse_caller_scope`) when the role is `Service` and the caller is a platform principal; else removed. | `_check_header`: printable ASCII, <= 16384. |
 | `x-uthereal-caller` | Kept only for a platform principal (`CustomerCaller.from_header`); else removed. | `_check_header`, <= 4096. |
 | `traceparent`, `tracestate` | The host server span context (`HttpTracingMiddleware`), so workflow spans join the request trace. | `_check_header`; `tracestate` <= 512. |
 | `Idempotency-Key`, `Prefer`, `Last-Event-ID` | Unchanged. | Idempotency scope = (operation, tenant, caller scope). |
