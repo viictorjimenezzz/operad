@@ -1,0 +1,411 @@
+{
+ "suite": "graphrag-medical",
+ "mode": "quality",
+ "steps": 6,
+ "minibatch": 8,
+ "max_cost_microusd": 700000,
+ "helper_config": {
+  "backend": "gateways_ai",
+  "model": "gpt-6.1-terra",
+  "host": null,
+  "api": "responses",
+  "reasoning_effort": "medium",
+  "temperature": null,
+  "max_output_tokens": null,
+  "timeout_s": 120.0
+ },
+ "pass_threshold": null,
+ "trainable": [
+  "answer.loop.body.writer.task",
+  "answer.loop.body.writer.rules",
+  "answer.loop.body.writer.examples"
+ ],
+ "val_split": "val",
+ "variant": null,
+ "judge_votes": 3,
+ "train_canary": 8,
+ "val": {
+  "seed": {
+   "n": 40,
+   "mean": 0.4955,
+   "per_stratum": {
+    "complex_reasoning": 0.5288,
+    "contextual_summarization": 0.4043,
+    "creative_generation": 0.4145,
+    "fact_retrieval": 0.6345
+   },
+   "cost_microusd_mean": 629.2,
+   "latency_p50_ms": 11,
+   "latency_p95_ms": 13,
+   "grounding_vetoes": 0,
+   "errors": 0
+  },
+  "fit": {
+   "n": 40,
+   "mean": 0.5023,
+   "per_stratum": {
+    "complex_reasoning": 0.5235,
+    "contextual_summarization": 0.4308,
+    "creative_generation": 0.433,
+    "fact_retrieval": 0.622
+   },
+   "cost_microusd_mean": 677.4,
+   "latency_p50_ms": 3131,
+   "latency_p95_ms": 6862,
+   "grounding_vetoes": 0,
+   "errors": 0
+  },
+  "fit_vs_seed": {
+   "mean_delta": 0.006770803262691168,
+   "ci_low": -0.026557229145989233,
+   "ci_high": 0.0436026247849882,
+   "p_ge_zero": 0.64,
+   "n": 40,
+   "verdict": "Yellow"
+  },
+  "replayed_best_mean": 0.5023
+ },
+ "val_history": [
+  0.49552836641753306,
+  0.5022991696802241,
+  0.4772788168463474,
+  0.46701871074428664,
+  0.5061392303983994
+ ],
+ "event_counts": {
+  "blame": 5,
+  "proposal": 12,
+  "candidate:train": 2,
+  "candidate:canary": 4,
+  "candidate:val": 4,
+  "promoted": 1,
+  "skipped:train": 2,
+  "done": 1
+ },
+ "canary_rejections": 0,
+ "canary_val_rest_samples_skipped": 0,
+ "train_canary_rejections": 0,
+ "diffs": [
+  {
+   "path": "answer.loop.body.writer.task",
+   "old": "Answer `question` from `evidence` (guideline passages [C#] headed by their guideline title): give the points it asks for, each as the guideline states it, in the form it asks for.",
+   "new": "Answer `question` from `evidence` (guideline passages [C#] headed by their guideline title), giving the points it asks for in the form it asks for. Check all relevant passages for major factors, locations, details and implications, and synthesize them directly with citations while excluding unrelated information. Preserve the disease setting, eligibility conditions and uncertainty for any treatment or other specific claim; do not transfer claims between conditions. Before saying information is absent, check the full evidence, and distinguish supported conclusions from limitations without adding unsupported facts."
+  },
+  {
+   "path": "answer.loop.body.writer.rules",
+   "old": [
+    "Cover every part of the question: each test, treatment, risk, step or reason the passages give for it.",
+    "Keep to what the question asks: no background, side notes or advice it did not request.",
+    "Write plain prose, short and direct; for a requested piece of writing (a note, plan, letter or explanation) produce that piece, grounded in the passages.",
+    "When the passages cover the topic only in part, answer from what they state; never refuse."
+   ],
+   "new": [
+    "Cover every part of the question, including all relevant major factors, locations, anatomical details, tests, treatments, steps and reasons supported by the passages.",
+    "Keep to what the question asks: no background, side notes or advice it did not request.",
+    "Write plain prose, short and direct; for a requested piece of writing (a note, plan, letter or explanation) produce that piece, grounded in the passages.",
+    "State requested implications directly; apply specific thresholds and treatment options only within their supported setting and eligibility criteria, and distinguish related conditions.",
+    "Check all passages for relevant evidence, including qualified or indirect information, before saying information is missing; report what they support without overstating it.",
+    "When the passages cover the topic only in part, answer from what they state; never refuse."
+   ]
+  }
+ ],
+ "final_values": {
+  "answer.loop.body.writer.task": "Answer `question` from `evidence` (guideline passages [C#] headed by their guideline title), giving the points it asks for in the form it asks for. Check all relevant passages for major factors, locations, details and implications, and synthesize them directly with citations while excluding unrelated information. Preserve the disease setting, eligibility conditions and uncertainty for any treatment or other specific claim; do not transfer claims between conditions. Before saying information is absent, check the full evidence, and distinguish supported conclusions from limitations without adding unsupported facts.",
+  "answer.loop.body.writer.rules": [
+   "Cover every part of the question, including all relevant major factors, locations, anatomical details, tests, treatments, steps and reasons supported by the passages.",
+   "Keep to what the question asks: no background, side notes or advice it did not request.",
+   "Write plain prose, short and direct; for a requested piece of writing (a note, plan, letter or explanation) produce that piece, grounded in the passages.",
+   "State requested implications directly; apply specific thresholds and treatment options only within their supported setting and eligibility criteria, and distinguish related conditions.",
+   "Check all passages for relevant evidence, including qualified or indirect information, before saying information is missing; report what they support without overstating it.",
+   "When the passages cover the topic only in part, answer from what they state; never refuse."
+  ]
+ },
+ "bootstrapped_examples_count": 0,
+ "data_gaps": [
+  "med_all_1904",
+  "med_all_1964"
+ ],
+ "val_verdict": "Yellow",
+ "fit_spent_microusd": 709946,
+ "live_spend": {
+  "microusd": 709946,
+  "new_effects": {
+   "llm": 302,
+   "knowledge_query": 83,
+   "decision": 32
+  },
+  "search_lexical_fallbacks": 0
+ },
+ "fit_judge_cost_microusd": 0,
+ "leak_check": {
+  "retrieve.planner.task": [],
+  "retrieve.planner.rules": [],
+  "retrieve.planner.examples": [],
+  "retrieve.screen.axes": [],
+  "answer.loop.body.writer.task": [],
+  "answer.loop.body.writer.rules": [],
+  "answer.loop.body.writer.examples": []
+ },
+ "spec_digest": "821dd75e8abbd10ea1bf42744c262b02b195d5f50a1d28135d96578d5b30e858",
+ "leak_check_edited": {
+  "answer.loop.body.writer.task": [],
+  "answer.loop.body.writer.rules": []
+ },
+ "archive": [
+  {
+   "paths": [
+    "answer.loop.body.writer.examples",
+    "answer.loop.body.writer.rules",
+    "answer.loop.body.writer.task"
+   ],
+   "n": 40,
+   "mean": 0.5061,
+   "per_stratum": {
+    "complex_reasoning": 0.5162,
+    "contextual_summarization": 0.446,
+    "creative_generation": 0.4281,
+    "fact_retrieval": 0.6343
+   },
+   "cost_microusd_mean": 626.8,
+   "latency_p50_ms": 2502,
+   "latency_p95_ms": 7298,
+   "grounding_vetoes": 0,
+   "errors": 0
+  },
+  {
+   "paths": [
+    "answer.loop.body.writer.rules",
+    "answer.loop.body.writer.task"
+   ],
+   "n": 40,
+   "mean": 0.5023,
+   "per_stratum": {
+    "complex_reasoning": 0.5235,
+    "contextual_summarization": 0.4308,
+    "creative_generation": 0.433,
+    "fact_retrieval": 0.622
+   },
+   "cost_microusd_mean": 677.4,
+   "latency_p50_ms": 3131,
+   "latency_p95_ms": 6862,
+   "grounding_vetoes": 0,
+   "errors": 0
+  },
+  {
+   "paths": [],
+   "n": 40,
+   "mean": 0.4955,
+   "per_stratum": {
+    "complex_reasoning": 0.5288,
+    "contextual_summarization": 0.4043,
+    "creative_generation": 0.4145,
+    "fact_retrieval": 0.6345
+   },
+   "cost_microusd_mean": 629.2,
+   "latency_p50_ms": 21,
+   "latency_p95_ms": 23,
+   "grounding_vetoes": 0,
+   "errors": 0
+  },
+  {
+   "paths": [
+    "answer.loop.body.writer.rules",
+    "answer.loop.body.writer.task"
+   ],
+   "n": 40,
+   "mean": 0.467,
+   "per_stratum": {
+    "complex_reasoning": 0.455,
+    "contextual_summarization": 0.4493,
+    "creative_generation": 0.3627,
+    "fact_retrieval": 0.601
+   },
+   "cost_microusd_mean": 695.3,
+   "latency_p50_ms": 3835,
+   "latency_p95_ms": 7278,
+   "grounding_vetoes": 0,
+   "errors": 0
+  }
+ ],
+ "events": [
+  {
+   "type": "blame",
+   "node": "answer.loop.body.writer",
+   "failing": 8,
+   "blamed": 4,
+   "data_gaps": 1
+  },
+  {
+   "type": "proposal",
+   "path": "answer.loop.body.writer.task"
+  },
+  {
+   "type": "proposal",
+   "path": "answer.loop.body.writer.rules"
+  },
+  {
+   "type": "candidate",
+   "stage": "train",
+   "mean": 0.4945557781495434,
+   "delta": -0.001161611157906202,
+   "strata": 4
+  },
+  {
+   "type": "candidate",
+   "stage": "canary",
+   "mean": 0.605650451797501,
+   "delta": 0.04468082640635076
+  },
+  {
+   "type": "candidate",
+   "stage": "val",
+   "mean": 0.5022991696802241,
+   "verdict": "Yellow"
+  },
+  {
+   "type": "promoted",
+   "mean": 0.5022991696802241,
+   "verdict": "Yellow",
+   "paths": [
+    "answer.loop.body.writer.rules",
+    "answer.loop.body.writer.task"
+   ]
+  },
+  {
+   "type": "blame",
+   "node": "answer.loop.body.writer",
+   "failing": 8,
+   "blamed": 7,
+   "data_gaps": 1
+  },
+  {
+   "type": "proposal",
+   "path": "answer.loop.body.writer.task"
+  },
+  {
+   "type": "proposal",
+   "path": "answer.loop.body.writer.rules"
+  },
+  {
+   "type": "skipped",
+   "stage": "train",
+   "reason": "train_canary_strata"
+  },
+  {
+   "type": "candidate",
+   "stage": "canary",
+   "mean": 0.5311191163627302,
+   "delta": -0.07453133543477072
+  },
+  {
+   "type": "candidate",
+   "stage": "val",
+   "mean": 0.4772788168463474,
+   "verdict": "Red"
+  },
+  {
+   "type": "blame",
+   "node": "answer.loop.body.writer",
+   "failing": 8,
+   "blamed": 6,
+   "data_gaps": 2
+  },
+  {
+   "type": "proposal",
+   "path": "answer.loop.body.writer.task"
+  },
+  {
+   "type": "proposal",
+   "path": "answer.loop.body.writer.rules"
+  },
+  {
+   "type": "skipped",
+   "stage": "train",
+   "reason": "train_canary_strata"
+  },
+  {
+   "type": "candidate",
+   "stage": "canary",
+   "mean": 0.5403576735342831,
+   "delta": -0.06529277826321789
+  },
+  {
+   "type": "candidate",
+   "stage": "val",
+   "mean": 0.46701871074428664,
+   "verdict": "Red"
+  },
+  {
+   "type": "blame",
+   "node": "answer.loop.body.writer",
+   "failing": 7,
+   "blamed": 5,
+   "data_gaps": 2
+  },
+  {
+   "type": "proposal",
+   "path": "answer.loop.body.writer.task"
+  },
+  {
+   "type": "proposal",
+   "path": "answer.loop.body.writer.rules"
+  },
+  {
+   "type": "proposal",
+   "path": "answer.loop.body.writer.examples"
+  },
+  {
+   "type": "candidate",
+   "stage": "train",
+   "mean": 0.3823284602900131,
+   "delta": -0.0024536630159490876,
+   "strata": 4
+  },
+  {
+   "type": "candidate",
+   "stage": "canary",
+   "mean": 0.6150194436905798,
+   "delta": 0.009368991893078896
+  },
+  {
+   "type": "candidate",
+   "stage": "val",
+   "mean": 0.5061392303983994,
+   "verdict": "Yellow"
+  },
+  {
+   "type": "blame",
+   "node": "answer.loop.body.writer",
+   "failing": 7,
+   "blamed": 5,
+   "data_gaps": 2
+  },
+  {
+   "type": "proposal",
+   "path": "answer.loop.body.writer.task"
+  },
+  {
+   "type": "proposal",
+   "path": "answer.loop.body.writer.rules"
+  },
+  {
+   "type": "proposal",
+   "path": "answer.loop.body.writer.examples"
+  },
+  {
+   "type": "done",
+   "val_history": [
+    0.49552836641753306,
+    0.5022991696802241,
+    0.4772788168463474,
+    0.46701871074428664,
+    0.5061392303983994
+   ],
+   "spent_microusd": 709946,
+   "diffs": [
+    "answer.loop.body.writer.task",
+    "answer.loop.body.writer.rules"
+   ]
+  }
+ ]
+}
