@@ -1,0 +1,44 @@
+{
+ "name": "b2_dev_smoke",
+ "suite": "t2-ragbench",
+ "split": "train",
+ "n": 3,
+ "primary_metric": "verified_acc",
+ "primary_mean": 1.0,
+ "per_stratum": {
+  "ConvFinQA": 1.0,
+  "FinQA": 1.0,
+  "TAT-DQA": 1.0
+ },
+ "secondary": {
+  "alt_gold_match": 1.0,
+  "any_candidate_match": 1.0,
+  "cited_recall": 1.0,
+  "empty_or_error": 0.0,
+  "merged_r10": 1.0,
+  "missing_record": 0.0,
+  "mrr": 0.8333,
+  "mrr_full": 0.8333,
+  "numerical_accuracy_tol": 1.0,
+  "primary": 1.0,
+  "retrieval_r1": 0.6667,
+  "retrieval_r10": 1.0,
+  "verified_acc": 1.0
+ },
+ "citation_grounding_rate": 1.0,
+ "veto_rate": 0.0,
+ "errors": 0,
+ "cost_microusd_mean": 399.7,
+ "cost_microusd_total": 1199,
+ "judge_cost_microusd": 0,
+ "latency_p50_ms": 73,
+ "latency_p95_ms": 73,
+ "vs_baseline": null,
+ "wall_s": 0.1,
+ "scores": {
+  "t2conv_0029": 1.0,
+  "t2td_00092": 1.0,
+  "t2td_07394": 1.0
+ },
+ "tags": {}
+}

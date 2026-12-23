@@ -12,17 +12,23 @@
    assignment is then evaluated once on `val` and promoted only if it passes the quality half of
    the step-4 gate (`mean_delta >= -0.010`, no grounding-veto increase); escalation is a
    coverage move, not a cost move, so no cost cut is required.
-3. Greedy downshift: nodes rank by `cost_share / (1 + blame_count_on_train)` (cost summed over the
-   current candidate's val traces, blame counted over the teacher's failing train runs, ties by
-   latency), so expensive, rarely-blamed nodes compress first. Each node offers `downshift(path,
-   value)` moves for its trainable (`requires_grad`) params (default: model tier `sol -> terra -> luna`, then
-   `reasoning_effort` `high -> medium -> low`, and `top_k` halving down to 8); the first untried
-   move is evaluated. A `.config` move immediately carries <= 3 tag-diverse demos mined from the
-   teacher's passing train traces into `{node}.examples` (teacher-trace distillation).
+3. Greedy downshift: nodes rank by `cost / (1 + min(1, blamed / failing))` (cost summed over the
+   current candidate's val traces, `blamed` counted over the teacher's `failing` train runs, ties by
+   latency): expensive, rarely-blamed nodes compress first, and blame at most halves a node's cost
+   (a node holding most of the cost is never buried by its blame count). Each node offers
+   `downshift(path, value)` moves for its trainable (`requires_grad`) params (default: model tier
+   `sol -> terra -> luna`, then `reasoning_effort` `default -> low`, `high -> medium -> low -> none`;
+   stepping onto `gpt-6-luna` from default/high effort lands on `luna(medium)` first; `top_k` is never
+   downshifted: it busts the search cache for a few % of cost); the first untried move is evaluated.
+   A `.config` move immediately carries <= 3 tag-diverse demos mined from the teacher's passing
+   train traces into `{node}.examples` (teacher-trace distillation).
 4. Gate vs. the teacher for quality and vs. the current candidate for cost:
-   `mean_delta >= -0.010 and cost_cut >= 0.15` and no grounding-veto increase. A rejected move is
-   never retried. `pareto_front` is the non-dominated set over (quality up, mean cost down, p95
-   latency down) of every non-vetoed candidate evaluated.
+   `mean_delta >= -0.010 and cost_cut >= 0.15` and no grounding-veto increase. On a small val
+   (n < 50) a distilled move (it carries demos) saving `cost_cut >= 0.40` may lose up to
+   `distill_floor(n) = max(0.06, 2 / n)`: one or two flipped samples there are noise, and the
+   caller still judges the locked holdout. A rejected move is never retried. `pareto_front` is the
+   non-dominated set over (quality up, mean cost down, p95 latency down) of the teacher, the
+   calibrated candidate and every non-vetoed downshift that cut cost >= 0.15.
 """
 
 from __future__ import annotations
@@ -43,10 +49,16 @@ from .fit import Budget, FitReport, ParetoCandidate, _report, _top, non_dominate
 from .repair import Assignment, CriterionFn, OnEvent, grounding_vetoes, load, scored, snapshot
 
 TIER_LATTICE = ("gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-luna", "s1-decision")
-EFFORT_STEP = {"high": "medium", "medium": "low"}
-TOP_K_FLOOR = 8
+EFFORT_STEP = {None: "low", "high": "medium", "medium": "low", "low": "none"}
+FLOOR_MODEL, FLOOR_EFFORT = "gpt-6-luna", "medium"  # stepping onto luna from default/high effort
 SWEEP = (0.55, 0.65, 0.70, 0.75, 0.80, 0.85, 0.90)
 MIN_RECALL, MAX_QUALITY_DROP, MIN_COST_CUT = 0.98, 0.010, 0.15
+HIGH_SAVINGS, SMALL_VAL = 0.40, 50
+
+
+def distill_floor(n: int) -> float:
+    """Quality drop a distilled high-savings move may take on a small val (module doc, step 4)."""
+    return max(0.06, 2.0 / max(1, n))
 
 
 def _owner(path: str) -> str:
@@ -56,23 +68,24 @@ def _owner(path: str) -> str:
 def default_downshift(path: str, value: Any) -> list[Any]:
     """One-step-down alternatives for the param at `path`, preferred first.
 
-    `.config`: next `TIER_LATTICE` model (engine aliases resolved, e.g. `frontier` -> `gpt-6.1-sol`),
-    then the next `EFFORT_STEP`. `s1-decision` serves `/v1/decisions` (`DecisionAgent`), so only
-    selectors step onto it; generative leaves stop at `gpt-6-luna`. `.top_k`: halve, floor 8.
+    `.config`: next `TIER_LATTICE` model (engine aliases resolved, e.g. `frontier` -> `gpt-6.1-sol`;
+    onto `gpt-6-luna` from default/high effort as `luna(medium)`), then the next `EFFORT_STEP`
+    (only for configs with a `reasoning_effort` field). `s1-decision` serves `/v1/decisions`
+    (`DecisionAgent`), so only selectors step onto it; generative leaves stop at `gpt-6-luna`.
+    No other param is downshifted.
     """
-    field = path.rpartition(".")[2]
-    if field == "top_k":
-        return [value // 2] if isinstance(value, int) and value // 2 >= TOP_K_FLOOR else []
-    if field != "config":
+    if path.rpartition(".")[2] != "config":
         return []
     out = []
     model = resolve_model(value.model) if getattr(value, "model", None) else None
+    effort, has_effort = getattr(value, "reasoning_effort", None), "reasoning_effort" in type(value).model_fields
     if model in TIER_LATTICE[:-1]:
         nxt = TIER_LATTICE[TIER_LATTICE.index(model) + 1]
         if nxt != TIER_LATTICE[-1] or _owner(path).endswith("selector"):
-            out.append(value.model_copy(update={"model": nxt}))
-    if effort := EFFORT_STEP.get(getattr(value, "reasoning_effort", None) or ""):
-        out.append(value.model_copy(update={"reasoning_effort": effort}))
+            mid = has_effort and nxt == FLOOR_MODEL and effort in (None, "high")
+            out.append(value.model_copy(update={"model": nxt, **({"reasoning_effort": FLOOR_EFFORT} if mid else {})}))
+    if has_effort and effort in EFFORT_STEP:
+        out.append(value.model_copy(update={"reasoning_effort": EFFORT_STEP[effort]}))
     return out
 
 
@@ -90,14 +103,14 @@ def calibrate(node: str, runs: Iterable[tuple[WorkflowTrace, bool]], *, floor: f
     return next((t for t in sweep if sum(ok or min(cs) < t for ok, cs in rows) / len(rows) >= MIN_RECALL), None)
 
 
-def _ranked(ctxs: dict[str, EvalContext], blamed: Counter[str]) -> list[str]:
+def _ranked(ctxs: dict[str, EvalContext], blamed: Counter[str], failing: int) -> list[str]:
     cost: Counter[str] = Counter()
     lat: Counter[str] = Counter()
     for c in ctxs.values():
         for f in c.trace.frames:
             cost[f.node_path] += f.cost_microusd
             lat[f.node_path] += f.latency_ms
-    return sorted(cost, key=lambda n: (-cost[n] / (1 + blamed[n]), -lat[n]))
+    return sorted(cost, key=lambda n: (-cost[n] / (1 + min(1.0, blamed[n] / max(1, failing))), -lat[n]))
 
 
 def _objectives(c: ParetoCandidate) -> tuple[float, float, float]:
@@ -128,17 +141,18 @@ async def compress(
 
     async def run(samples: Sequence[Sample], baseline: Scorecard | None = None):
         sc, ctxs = await scored(wf, samples, criterion, baseline=baseline, seed=seed, concurrency=concurrency)
-        budget.charge(sc)
+        budget.charge(ctxs.values())
         return sc, ctxs
 
     t_sc, ctxs = await run(val)
     teacher = ParetoCandidate({}, t_sc)
-    teacher_runs, blamed = [], Counter()
+    teacher_runs, blamed, failing = [], Counter(), 0
     if train and budget.affords(len(train)):
         tr_sc, tr_ctx = await run(train)
         teacher_runs = [(s, tr_ctx[s.id].trace, tr_sc.outcomes[s.id]) for s in train if s.id in tr_ctx]
         for s, _, o in teacher_runs:
             if not passed(o, bar):
+                failing += 1
                 v = await blamer.blame(tr_ctx[s.id], o)
                 blamed.update(v.target_paths if v.kind == "node" else ())
     runs = [(t, passed(o, bar)) for _, t, o in teacher_runs]
@@ -163,7 +177,7 @@ async def compress(
                 emit({"type": "rejected", "stage": "calibration", "delta": delta, "vetoed": vetoed})
         for _ in range(steps):
             live = {**base, **current.assignment}
-            moves = ((p, v) for n in _ranked(ctxs, blamed) for p in params if _owner(p) == n and params[p].requires_grad
+            moves = ((p, v) for n in _ranked(ctxs, blamed, failing) for p in params if _owner(p) == n and params[p].requires_grad
                      for v in downshift(p, live[p]))  # fmt: skip
             path, value = next(((p, v) for p, v in moves if (p, repr(v)) not in tried), (None, None))
             if path is None or not budget.affords(len(val)):
@@ -174,17 +188,19 @@ async def compress(
             if (path.endswith("config") and ex in params and params[ex].requires_grad
                     and (demos := miner.mine(node, teacher_runs, train_ids=ids))):  # fmt: skip
                 cand[ex] = demos
-            applied = load(wf, base, cand, guard=guard, lock=lock)
+            applied = load(wf, base, cand, guard=guard, lock=lock, on_event=emit)
             if path not in applied:  # invalid move (constraint / guard): nothing to evaluate
                 continue
             sc, cand_ctxs = await run(val, t_sc)
             cur = current.scorecard.cost_microusd_mean
             delta, cut = sc.vs_baseline.mean_delta, 1 - sc.cost_microusd_mean / cur if cur else 0.0
             vetoed = grounding_vetoes(sc) > grounding_vetoes(t_sc)
-            seen += [] if vetoed else [ParetoCandidate(applied, sc)]
+            seen += [] if vetoed or cut < MIN_COST_CUT else [ParetoCandidate(applied, sc)]
             history.append(sc.mean)
             emit({"type": "candidate", "path": path, "mean": sc.mean, "delta": delta, "cost_cut": cut})
-            if not vetoed and delta >= -MAX_QUALITY_DROP and cut >= MIN_COST_CUT:
+            distilled = ex in applied and cut >= HIGH_SAVINGS and len(val) < SMALL_VAL
+            drop = distill_floor(len(val)) if distilled else MAX_QUALITY_DROP
+            if not vetoed and delta >= -drop and cut >= MIN_COST_CUT:
                 current, ctxs = ParetoCandidate(applied, sc), cand_ctxs
                 emit({"type": "promoted", "path": path, "mean": sc.mean, "cost_cut": cut})
             else:
@@ -194,4 +210,4 @@ async def compress(
     return _report(wf, base, current.assignment, _top(non_dominated(seen, _objectives)), history, [], budget)
 
 
-__all__ = ["EFFORT_STEP", "MIN_RECALL", "SWEEP", "TIER_LATTICE", "calibrate", "compress", "default_downshift"]
+__all__ = ["EFFORT_STEP", "MIN_RECALL", "SWEEP", "TIER_LATTICE", "calibrate", "compress", "default_downshift", "distill_floor"]

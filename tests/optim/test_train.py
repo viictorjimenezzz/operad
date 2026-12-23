@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import random
 from collections import Counter
 from dataclasses import replace
 from types import SimpleNamespace
@@ -15,7 +16,7 @@ from operad.eval.seam import EvalContext, EvalOutcome, Sample
 from operad.optim import Blamer, LeakageGuard
 from operad.optim.gradient import TextualGradient
 from operad.train import blame, calibrate, default_downshift, fit, repair
-from operad.train.fit import _top, crossover, non_dominated
+from operad.train.fit import Budget, _stratified, _top, canary_floor, crossover, non_dominated
 from operad.train.pareto import _objectives, _ranked
 from operad.runtime.context import current_context
 from operad.runtime.trace import TraceFrame
@@ -181,6 +182,22 @@ async def test_fit_passes_concurrency_to_every_evaluation(mode: str, concurrency
     assert peak[0] == min(concurrency, len(VAL))
 
 
+async def test_fit_canary_covers_worst_strata_lenient_promotion_strict_report_live_budget() -> None:
+    val = [Sample(id=f"c{i}", input={"q": "x"}, stratum=f"s{i}") for i in range(10)]
+    rank = {f"s{i}": 1.0 - i / 10 for i in range(10)}  # s9 scored worst on the seed
+    picked = _stratified(val, 10, random.Random(0), rank)
+    assert [s.stratum for s in picked] == [f"s{i}" for i in range(9, -1, -1)]  # every stratum, worst first
+    assert canary_floor(8) == -0.125 and canary_floor(40) == -0.03  # one flipped sample is noise
+    val = [Sample(id=f"u{i:02}", input={"q": f"WORD{i}" if i else "word0"}, expected=f"WORD{i}") for i in range(24)]
+    wf = qa_wf()
+    rep = await fit(wf, TRAIN, val, Exact(), steps=1, rewriter=rewriter(UPPER))
+    assert wf.params["answer.rules"].value == [UPPER] and rep.val_history == [23 / 24, 1.0]
+    assert rep.val_verdict == "Yellow"  # +1/-0 on n=24: promoted in the loop, strict report stays Yellow
+    budget, replay = Budget(None), SimpleNamespace(cost_microusd=10, trace=SimpleNamespace(replayed_cost_microusd=10))
+    budget.charge([replay, SimpleNamespace(cost_microusd=6, trace=SimpleNamespace(replayed_cost_microusd=0))])
+    assert (budget.spent, budget.unit) == (6, 3.0)  # cassette replays are $0 live
+
+
 def test_crossover_merges_nodes() -> None:
     a = {"planner.task": "A plan", "planner.rules": ["a"]}
     b = {"planner.task": "B plan", "extractor.rules": ["b"]}
@@ -344,7 +361,25 @@ async def test_pareto_calibrates_threshold_through_val_gate_and_ranks_by_blame()
     leaf = {"choice": "a", "confidence": 0.6, "probabilities": {"a": 0.99}}  # the leaf escalates on `confidence`
     assert calibrate("s", [(Trace(frames=[Frame("s", output_dump=leaf)]), False)]) == 0.65
     ctxs = {"a": SimpleNamespace(trace=Trace(frames=[Frame("big", cost_microusd=100), Frame("small", cost_microusd=60)]))}
-    assert _ranked(ctxs, Counter()) == ["big", "small"] and _ranked(ctxs, Counter(big=3)) == ["small", "big"]
+    assert _ranked(ctxs, Counter(), 0) == ["big", "small"] and _ranked(ctxs, Counter(big=3), 3) == ["small", "big"]
+    ctxs["b"] = SimpleNamespace(trace=Trace(frames=[Frame("big", cost_microusd=100)]))
+    assert _ranked(ctxs, Counter(big=37), 37) == ["big", "small"]  # blame at most halves a node's cost
     cfg = Configuration(model="gpt-6-luna", reasoning_effort="medium")
     assert default_downshift("n.config", cfg) == [cfg.model_copy(update={"reasoning_effort": "low"})]
-    assert default_downshift("search.top_k", 16) == [8] and default_downshift("search.top_k", 8) == []
+    efforts = [(c.model, c.reasoning_effort) for c in default_downshift("w.config", Configuration(model="gpt-6.1-terra"))]
+    assert efforts == [("gpt-6-luna", "medium"), ("gpt-6.1-terra", "low")]  # luna(medium) before luna(low)
+    low = Configuration(model="gpt-6-luna", reasoning_effort="low")
+    assert default_downshift("w.config", low) == [low.model_copy(update={"reasoning_effort": "none"})]
+    assert default_downshift("search.top_k", 16) == []  # never bust the search cache
+
+
+async def test_pareto_small_val_distilled_high_savings_and_front_excludes_low_cut() -> None:
+    val = [Sample(id=f"v{i:02}", input={"q": f"w{i}"}, expected=f"W{i}") for i in range(24)]
+    for frozen in (False, True):  # terra -> luna cuts 71% at one flipped sample (-4.2 pp): ok only when distilled
+        wf = tier_wf(lambda x, v: x["q"] == "w0" and v["plan.config"].model == "gpt-6-luna")
+        wf.params["plan.config"].value, wf.params["plan.examples"].requires_grad = Cfg(model="gpt-6.1-terra"), not frozen
+        await fit(wf, TRAIN, val, Exact(), mode="pareto", steps=1)
+        assert wf.params["plan.config"].value.model == ("gpt-6.1-terra" if frozen else "gpt-6-luna")
+    same = lambda p, v: [Cfg(model=v.model)] if p == "plan.config" else []  # noqa: E731  # 0% cost cut
+    rep = await fit(tier_wf(lambda x, v: False), TRAIN, VAL, Exact(), mode="pareto", steps=1, downshift=same)
+    assert len(rep.pareto_front) == 1 and rep.diffs == [] and rep.val_history == [1.0, 1.0]

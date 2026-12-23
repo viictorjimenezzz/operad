@@ -1,0 +1,522 @@
+{
+ "suite": "t2-ragbench",
+ "mode": "pareto",
+ "steps": 6,
+ "max_cost_microusd": 1200000,
+ "teacher_model": "gpt-6.1-terra",
+ "blamer": "llm",
+ "trainable": [
+  "retrieve.search.top_k",
+  "retrieve.table.selector.decide.confidence_threshold",
+  "retrieve.table.selector.decide.config",
+  "retrieve.table.tabular.planner.examples",
+  "retrieve.table.tabular.planner.config",
+  "solve.loop.body.writer.examples",
+  "solve.loop.body.writer.config",
+  "deepen.otherwise.solve.loop.body.writer.examples",
+  "deepen.otherwise.solve.loop.body.writer.config"
+ ],
+ "teacher_val": {
+  "n": 24,
+  "mean": 1.0,
+  "per_stratum": {
+   "ConvFinQA": 1.0,
+   "FinQA": 1.0,
+   "TAT-DQA": 1.0
+  },
+  "cost_microusd_mean": 2706.3,
+  "latency_p50_ms": 1665,
+  "latency_p95_ms": 2056,
+  "grounding_vetoes": 0,
+  "errors": 0,
+  "model_latency_ms": {
+   "p50": 1863,
+   "p95": 2331
+  }
+ },
+ "val_history": [
+  1.0,
+  0.9583333333333334,
+  0.9583333333333334,
+  0.9583333333333334
+ ],
+ "event_counts": {
+  "candidate": 3,
+  "promoted": 1,
+  "rejected": 2,
+  "done": 1
+ },
+ "fit_final_values": {
+  "solve.loop.body.writer.config": {
+   "backend": "gateways_ai",
+   "model": "gpt-6-luna",
+   "host": null,
+   "api": "responses",
+   "reasoning_effort": "low",
+   "temperature": null,
+   "max_output_tokens": null,
+   "timeout_s": 120.0
+  },
+  "solve.loop.body.writer.examples": [
+   {
+    "sample_id": "t2test_1797",
+    "input": {
+     "draft": null,
+     "audit": null,
+     "question": "What was Spirent's free cash flow in 2019, as reported in their financial statements for that year?",
+     "evidence": "[C1] Spirent Communications Plc \u2014 2019 Financial Report | Finance income and costs continued (2018\u20132019)\nFree cash flow for 2019 almost doubled year-on-year coming in at $100.1 million, compared to $50.9 million in 2018, resulting in a free cash flow conversion which represented 123 per cent of adjusted earnings (2018 77 per cent)."
+    },
+    "output": {
+     "reasoning": "The 2019 financial report states free cash flow directly.",
+     "operands": [
+      {
+       "name": "fcf_2019",
+       "label": "Free cash flow 2019",
+       "value": "100.1",
+       "scale": "millions",
+       "source": "[C1]"
+      }
+     ],
+     "expression": "fcf_2019",
+     "result_kind": "amount",
+     "found_all": true
+    },
+    "tags": [
+     "t2-ragbench",
+     "train"
+    ]
+   },
+   {
+    "sample_id": "t2td_02337",
+    "input": {
+     "draft": null,
+     "audit": null,
+     "question": "What was the net decrease in Marathon Oil's proved undeveloped reserves for the year 2018, as reflected in the changes in proved undeveloped reserves table?",
+     "evidence": "[C1] Marathon Oil \u2014 2018 Financial Report | supplementary information on oil and gas producing activ (2016\u20132022)\nAs of December 31, 2018, Marathon Oil reported 529 mmboe of proved undeveloped reserves, a decrease of 17 mmboe from December 31, 2017."
+    },
+    "output": {
+     "reasoning": "The reported 2018 net decrease in proved undeveloped reserves was 17 mmboe.",
+     "operands": [
+      {
+       "name": "decrease",
+       "label": "2018 decrease in proved undeveloped reserves",
+       "value": "17",
+       "scale": "millions",
+       "source": "[C1]"
+      }
+     ],
+     "expression": "-decrease",
+     "result_kind": "amount",
+     "found_all": true
+    },
+    "tags": [
+     "t2-ragbench",
+     "train"
+    ]
+   },
+   {
+    "sample_id": "t2conv_0143",
+    "input": {
+     "draft": null,
+     "audit": null,
+     "question": "What is the net change in rent expense for American Tower from 2003 to 2004?",
+     "evidence": "[C1] American Tower \u2014 2004 Financial Report | american tower corporation and subsidiaries notes to con (2002\u20132019; in thousands)\nAmerican Tower's aggregate rent expense under operating leases, including the effect of straight-line rent expense, approximated $118,741,000 for 2004, $113,956,000 for 2003, and $109,644,000 for 2002."
+    },
+    "output": {
+     "reasoning": "Subtract 2003 rent expense from 2004 rent expense.",
+     "operands": [
+      {
+       "name": "rent_2004",
+       "label": "Rent expense 2004",
+       "value": "118,741,000",
+       "scale": "units",
+       "source": "[C1]"
+      },
+      {
+       "name": "rent_2003",
+       "label": "Rent expense 2003",
+       "value": "113,956,000",
+       "scale": "units",
+       "source": "[C1]"
+      }
+     ],
+     "expression": "rent_2004 - rent_2003",
+     "result_kind": "amount",
+     "found_all": true
+    },
+    "tags": [
+     "t2-ragbench",
+     "train"
+    ]
+   }
+  ]
+ },
+ "front": [
+  {
+   "values": {},
+   "n": 24,
+   "mean": 1.0,
+   "per_stratum": {
+    "ConvFinQA": 1.0,
+    "FinQA": 1.0,
+    "TAT-DQA": 1.0
+   },
+   "cost_microusd_mean": 2706.3,
+   "latency_p50_ms": 15,
+   "latency_p95_ms": 15,
+   "grounding_vetoes": 0,
+   "errors": 0,
+   "model_latency_ms": {
+    "p50": 1863,
+    "p95": 2331
+   },
+   "replay_mean": 1.0,
+   "delta_vs_teacher": 0.0
+  },
+  {
+   "values": {
+    "solve.loop.body.writer.config": {
+     "backend": "gateways_ai",
+     "model": "gpt-6-luna",
+     "host": null,
+     "api": "responses",
+     "reasoning_effort": "low",
+     "temperature": null,
+     "max_output_tokens": null,
+     "timeout_s": 120.0
+    },
+    "solve.loop.body.writer.examples": [
+     {
+      "sample_id": "t2test_1797",
+      "input": {
+       "draft": null,
+       "audit": null,
+       "question": "What was Spirent's free cash flow in 2019, as reported in their financial statements for that year?",
+       "evidence": "[C1] Spirent Communications Plc \u2014 2019 Financial Report | Finance income and costs continued (2018\u20132019)\nFree cash flow for 2019 almost doubled year-on-year coming in at $100.1 million, compared to $50.9 million in 2018, resulting in a free cash flow conversion which represented 123 per cent of adjusted earnings (2018 77 per cent)."
+      },
+      "output": {
+       "reasoning": "The 2019 financial report states free cash flow directly.",
+       "operands": [
+        {
+         "name": "fcf_2019",
+         "label": "Free cash flow 2019",
+         "value": "100.1",
+         "scale": "millions",
+         "source": "[C1]"
+        }
+       ],
+       "expression": "fcf_2019",
+       "result_kind": "amount",
+       "found_all": true
+      },
+      "tags": [
+       "t2-ragbench",
+       "train"
+      ]
+     },
+     {
+      "sample_id": "t2td_02337",
+      "input": {
+       "draft": null,
+       "audit": null,
+       "question": "What was the net decrease in Marathon Oil's proved undeveloped reserves for the year 2018, as reflected in the changes in proved undeveloped reserves table?",
+       "evidence": "[C1] Marathon Oil \u2014 2018 Financial Report | supplementary information on oil and gas producing activ (2016\u20132022)\nAs of December 31, 2018, Marathon Oil reported 529 mmboe of proved undeveloped reserves, a decrease of 17 mmboe from December 31, 2017."
+      },
+      "output": {
+       "reasoning": "The reported 2018 net decrease in proved undeveloped reserves was 17 mmboe.",
+       "operands": [
+        {
+         "name": "decrease",
+         "label": "2018 decrease in proved undeveloped reserves",
+         "value": "17",
+         "scale": "millions",
+         "source": "[C1]"
+        }
+       ],
+       "expression": "-decrease",
+       "result_kind": "amount",
+       "found_all": true
+      },
+      "tags": [
+       "t2-ragbench",
+       "train"
+      ]
+     },
+     {
+      "sample_id": "t2conv_0143",
+      "input": {
+       "draft": null,
+       "audit": null,
+       "question": "What is the net change in rent expense for American Tower from 2003 to 2004?",
+       "evidence": "[C1] American Tower \u2014 2004 Financial Report | american tower corporation and subsidiaries notes to con (2002\u20132019; in thousands)\nAmerican Tower's aggregate rent expense under operating leases, including the effect of straight-line rent expense, approximated $118,741,000 for 2004, $113,956,000 for 2003, and $109,644,000 for 2002."
+      },
+      "output": {
+       "reasoning": "Subtract 2003 rent expense from 2004 rent expense.",
+       "operands": [
+        {
+         "name": "rent_2004",
+         "label": "Rent expense 2004",
+         "value": "118,741,000",
+         "scale": "units",
+         "source": "[C1]"
+        },
+        {
+         "name": "rent_2003",
+         "label": "Rent expense 2003",
+         "value": "113,956,000",
+         "scale": "units",
+         "source": "[C1]"
+        }
+       ],
+       "expression": "rent_2004 - rent_2003",
+       "result_kind": "amount",
+       "found_all": true
+      },
+      "tags": [
+       "t2-ragbench",
+       "train"
+      ]
+     }
+    ]
+   },
+   "n": 24,
+   "mean": 0.9583,
+   "per_stratum": {
+    "ConvFinQA": 1.0,
+    "FinQA": 1.0,
+    "TAT-DQA": 0.875
+   },
+   "cost_microusd_mean": 290.0,
+   "latency_p50_ms": 2292,
+   "latency_p95_ms": 3347,
+   "grounding_vetoes": 0,
+   "errors": 0,
+   "model_latency_ms": {
+    "p50": 2488,
+    "p95": 3494
+   },
+   "replay_mean": 0.9583,
+   "delta_vs_teacher": -0.0417
+  }
+ ],
+ "chosen": {
+  "values": {
+   "solve.loop.body.writer.config": {
+    "backend": "gateways_ai",
+    "model": "gpt-6-luna",
+    "host": null,
+    "api": "responses",
+    "reasoning_effort": "low",
+    "temperature": null,
+    "max_output_tokens": null,
+    "timeout_s": 120.0
+   },
+   "solve.loop.body.writer.examples": [
+    {
+     "sample_id": "t2test_1797",
+     "input": {
+      "draft": null,
+      "audit": null,
+      "question": "What was Spirent's free cash flow in 2019, as reported in their financial statements for that year?",
+      "evidence": "[C1] Spirent Communications Plc \u2014 2019 Financial Report | Finance income and costs continued (2018\u20132019)\nFree cash flow for 2019 almost doubled year-on-year coming in at $100.1 million, compared to $50.9 million in 2018, resulting in a free cash flow conversion which represented 123 per cent of adjusted earnings (2018 77 per cent)."
+     },
+     "output": {
+      "reasoning": "The 2019 financial report states free cash flow directly.",
+      "operands": [
+       {
+        "name": "fcf_2019",
+        "label": "Free cash flow 2019",
+        "value": "100.1",
+        "scale": "millions",
+        "source": "[C1]"
+       }
+      ],
+      "expression": "fcf_2019",
+      "result_kind": "amount",
+      "found_all": true
+     },
+     "tags": [
+      "t2-ragbench",
+      "train"
+     ]
+    },
+    {
+     "sample_id": "t2td_02337",
+     "input": {
+      "draft": null,
+      "audit": null,
+      "question": "What was the net decrease in Marathon Oil's proved undeveloped reserves for the year 2018, as reflected in the changes in proved undeveloped reserves table?",
+      "evidence": "[C1] Marathon Oil \u2014 2018 Financial Report | supplementary information on oil and gas producing activ (2016\u20132022)\nAs of December 31, 2018, Marathon Oil reported 529 mmboe of proved undeveloped reserves, a decrease of 17 mmboe from December 31, 2017."
+     },
+     "output": {
+      "reasoning": "The reported 2018 net decrease in proved undeveloped reserves was 17 mmboe.",
+      "operands": [
+       {
+        "name": "decrease",
+        "label": "2018 decrease in proved undeveloped reserves",
+        "value": "17",
+        "scale": "millions",
+        "source": "[C1]"
+       }
+      ],
+      "expression": "-decrease",
+      "result_kind": "amount",
+      "found_all": true
+     },
+     "tags": [
+      "t2-ragbench",
+      "train"
+     ]
+    },
+    {
+     "sample_id": "t2conv_0143",
+     "input": {
+      "draft": null,
+      "audit": null,
+      "question": "What is the net change in rent expense for American Tower from 2003 to 2004?",
+      "evidence": "[C1] American Tower \u2014 2004 Financial Report | american tower corporation and subsidiaries notes to con (2002\u20132019; in thousands)\nAmerican Tower's aggregate rent expense under operating leases, including the effect of straight-line rent expense, approximated $118,741,000 for 2004, $113,956,000 for 2003, and $109,644,000 for 2002."
+     },
+     "output": {
+      "reasoning": "Subtract 2003 rent expense from 2004 rent expense.",
+      "operands": [
+       {
+        "name": "rent_2004",
+        "label": "Rent expense 2004",
+        "value": "118,741,000",
+        "scale": "units",
+        "source": "[C1]"
+       },
+       {
+        "name": "rent_2003",
+        "label": "Rent expense 2003",
+        "value": "113,956,000",
+        "scale": "units",
+        "source": "[C1]"
+       }
+      ],
+      "expression": "rent_2004 - rent_2003",
+      "result_kind": "amount",
+      "found_all": true
+     },
+     "tags": [
+      "t2-ragbench",
+      "train"
+     ]
+    }
+   ]
+  },
+  "n": 24,
+  "mean": 0.9583,
+  "per_stratum": {
+   "ConvFinQA": 1.0,
+   "FinQA": 1.0,
+   "TAT-DQA": 0.875
+  },
+  "cost_microusd_mean": 290.0,
+  "latency_p50_ms": 11,
+  "latency_p95_ms": 14,
+  "grounding_vetoes": 0,
+  "errors": 0,
+  "model_latency_ms": {
+   "p50": 2488,
+   "p95": 3494
+  },
+  "delta_vs_teacher": -0.0417
+ },
+ "chosen_rule": "fit",
+ "chosen_vs_teacher_val": {
+  "mean_delta": -0.041666666666666664,
+  "ci_low": -0.125,
+  "ci_high": 0.0,
+  "p_ge_zero": 0.1825,
+  "n": 24,
+  "verdict": "Yellow"
+ },
+ "chosen_spec_digest": "edb18a116e533a24dc996835a908380a9c05badb38924dacd5a6e30d3f1a7b1e",
+ "fit_spent_microusd_incl_replayed": 263020,
+ "live_spend": {
+  "microusd": 327663,
+  "new_effects": {
+   "llm": 144,
+   "tool": 8,
+   "knowledge_query": 5
+  },
+  "search_lexical_fallbacks": 0
+ },
+ "fit_judge_cost_microusd": 0,
+ "leak_check": {
+  "retrieve.table.selector.decide.task": [],
+  "retrieve.table.selector.decide.rules": [],
+  "retrieve.table.selector.decide.criteria": [],
+  "retrieve.table.tabular.planner.task": [],
+  "retrieve.table.tabular.planner.rules": [],
+  "retrieve.table.tabular.planner.examples": [],
+  "solve.loop.body.writer.task": [],
+  "solve.loop.body.writer.rules": [
+   "gold number '2019'"
+  ],
+  "solve.loop.body.writer.examples": [],
+  "deepen.otherwise.solve.loop.body.writer.task": [],
+  "deepen.otherwise.solve.loop.body.writer.rules": [
+   "gold number '2019'"
+  ],
+  "deepen.otherwise.solve.loop.body.writer.examples": []
+ },
+ "events": [
+  {
+   "type": "candidate",
+   "path": "solve.loop.body.writer.config",
+   "mean": 0.9583333333333334,
+   "delta": -0.041666666666666664,
+   "cost_cut": 0.8928593422835325
+  },
+  {
+   "type": "promoted",
+   "path": "solve.loop.body.writer.config",
+   "mean": 0.9583333333333334,
+   "cost_cut": 0.8928593422835325
+  },
+  {
+   "type": "candidate",
+   "path": "solve.loop.body.writer.config",
+   "mean": 0.9583333333333334,
+   "delta": -0.041666666666666664,
+   "cost_cut": -0.016956459261388224
+  },
+  {
+   "type": "rejected",
+   "path": "solve.loop.body.writer.config",
+   "delta": -0.041666666666666664,
+   "cost_cut": -0.016956459261388224,
+   "vetoed": false
+  },
+  {
+   "type": "candidate",
+   "path": "retrieve.table.selector.decide.config",
+   "mean": 0.9583333333333334,
+   "delta": -0.041666666666666664,
+   "cost_cut": 0.0
+  },
+  {
+   "type": "rejected",
+   "path": "retrieve.table.selector.decide.config",
+   "delta": -0.041666666666666664,
+   "cost_cut": 0.0,
+   "vetoed": false
+  },
+  {
+   "type": "done",
+   "val_history": [
+    1.0,
+    0.9583333333333334,
+    0.9583333333333334,
+    0.9583333333333334
+   ],
+   "spent_microusd": 263020,
+   "diffs": [
+    "solve.loop.body.writer.config",
+    "solve.loop.body.writer.examples"
+   ]
+  }
+ ]
+}

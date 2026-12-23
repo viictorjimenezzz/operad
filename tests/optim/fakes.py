@@ -20,6 +20,7 @@ class Frame:
     tool_calls: list[dict[str, Any]] = field(default_factory=list)
     minted_citations: list[str] = field(default_factory=list)
     cost_microusd: int = 0
+    replayed_cost_microusd: int = 0
     latency_ms: float = 0.0
     error: str | None = None
 
@@ -30,6 +31,10 @@ class Trace:
     edges: list[tuple[str, str]] = field(default_factory=list)
     unfired: dict[str, list[str]] = field(default_factory=dict)
     run_id: str = "run"
+
+    @property
+    def replayed_cost_microusd(self) -> int:
+        return sum(f.replayed_cost_microusd for f in self.frames)
 
 
 @dataclass

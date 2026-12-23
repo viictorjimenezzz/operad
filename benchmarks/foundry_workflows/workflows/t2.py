@@ -1,24 +1,25 @@
-"""`T2FinancialWorkflow` (Baseline B seed) for `t2-ragbench`: numeric QA over filing tables.
+"""`T2FinancialWorkflow` v2 (Baseline B seed) for `t2-ragbench`: numeric QA over filing tables.
 
-    question -> Parallel(table: SQLPlanner(luna, effort none) -> SafeTabular(t2_ragbench_financials),
-                         text:  SearchScreenRead(t2-ragbench, approve = screen-approved + top-4 ranks))
-             -> Fn(render_evidence)                       $0: titled [C#] excerpts + [T#] rows
-             -> VerifiedSynthesizer(FormulaWriter)        luna (effort low): operands + expression, $0 DraftAuditor
-             -> ToolNode(calculate)                       $0 Decimal arithmetic + unit scale
-             -> Fn(compose)                               "Final answer: <value>" + citations
+    question -> HybridTabularRetrieve(routed)     top-8 query-focused windows [C#]; s1-decision router runs
+                                                  SQLPlanner(luna, effort none) -> rows [T#] only for tabular queries
+             -> Fn(render_evidence)               $0: titled [C#] excerpts + [T#] rows
+             -> VerifiedSynthesizer(FormulaWriter) luna (effort low): operands + expression + found_all, $0 audit
+             -> Guard(found_all, else Deepen)     KnowledgeExpand on the rank-1 filing -> re-solve (F2)
+             -> Fn(bind) -> ToolNode(NumericCalcTool)  $0 Decimal arithmetic over scale-normalised operands
+             -> Fn(compose)                       "Final answer: <value>" + citations
 
     uv run --no-sync python -m benchmarks.foundry_workflows.workflows.t2 --split train --limit 8
+
+Every prompt is a generic goal charter; nothing in it is specific to any split's questions.
 """
 
 from __future__ import annotations
 
 import argparse
-import ast
 import asyncio
 import json
-import operator
 import re
-from decimal import Decimal, InvalidOperation, localcontext
+from decimal import Decimal, InvalidOperation
 from functools import cache
 from pathlib import Path
 from typing import Any, Literal
@@ -26,19 +27,20 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field
 
 from benchmarks.foundry_workflows import datasets
-from operad import Agent, Configuration, Fn, Parallel, ToolNode, Workflow, tool
-from operad.agents import SearchScreenRead, SQLPlanner, VerifiedSynthesizer
-from operad.agents.patterns import PATCH_RULE, PatchIn, Screened
+from operad import Agent, Configuration, Fn, Guard, ToolNode, Workflow
+from operad.agents import VerifiedSynthesizer
+from operad.agents.patterns import PATCH_RULE, HybridEvidence, HybridTabularRetrieve, PatchIn
 from operad.eval.seam import EvalContext
-from operad.platform.knowledge import KnowledgeQuery, KnowledgeTabular, ReadRequest, TableOut, TabularQuery
+from operad.platform.knowledge import KnowledgeExpand, ReadRequest, TableOut, VerbatimSet
 from operad.platform.sidecar import FocusedVerbatimWindow
 from operad.runtime.context import current_context
-from operad.utils.errors import KnowledgeError
+from operad.tools.calc import NumericCalcTool
 
 DB = "t2-ragbench"
 SUITE = "t2-ragbench"
 MAX_TABLE_ROWS = 40
-TOP_RANKS = 4  # search ranks always read, whatever the screen says
+DEEP_KEEP = 3  # search windows kept beside the expanded rank-1 filing on a deepen pass
+LUNA_LOW = Configuration(model="gpt-6-luna", reasoning_effort="low")
 CATALOG = (
     "table t2_ragbench_financials (one row per reported cell of a filing table): company VARCHAR (full name, match "
     "with ILIKE), line_item VARCHAR (row label, lower case), fiscal_period VARCHAR, fiscal_year INTEGER (period the "
@@ -64,17 +66,18 @@ Scale = Literal["units", "thousands", "millions", "billions", "percent"]
 
 class Operand(BaseModel):
     name: str = Field(description="Identifier used in `expression`, e.g. rev_2015.")
-    label: str = Field(description="Line item, entity and period.")
+    label: str = Field(description="Short line item and period, e.g. net revenue 2015.")
     value: str = Field(description="The number exactly as printed, e.g. 1,570 or (23.4).")
     scale: Scale
     source: str = Field(description="Its citation, e.g. [C3] or [T1].")
 
 
 class Solution(BaseModel):
-    reasoning: str
+    reasoning: str = Field(description="One short sentence: which figures answer the question and how.")
     operands: list[Operand]
     expression: str
-    result_kind: Literal["amount", "percent", "ratio", "number"]
+    result_kind: Literal["amount", "percent", "ratio", "number", "year"]
+    found_all: bool = Field(description="False when an operand the answer needs is not in `evidence`.")
 
 
 class SolveIn(PatchIn[Solution]):
@@ -85,22 +88,26 @@ class SolveIn(PatchIn[Solution]):
 class EvidenceIn(BaseModel):
     windows: list[FocusedVerbatimWindow]
     table: TableOut
+    more: list[FocusedVerbatimWindow] = []  # in-document expansion; replaces same-alias windows, read first
 
 
 class EvidenceText(BaseModel):
     text: str
 
 
-class CalcResult(BaseModel):
-    ok: bool
-    value: str
-    display: str
-    error: str
+class DeepenIn(BaseModel):
+    question: str
+    retrieved: HybridEvidence
+    solution: Solution
+
+
+class CalcIn(BaseModel):
+    expression: str
 
 
 class ComposeIn(BaseModel):
     solution: Solution
-    result: CalcResult
+    value: str  # calculator result ("" when it failed)
 
 
 # -- leaves -----------------------------------------------------------------------------------
@@ -108,45 +115,41 @@ class FormulaWriter(Agent):
     input, output = SolveIn, Solution
     role = "You are a meticulous financial analyst."
     task = (
-        "Answer the numeric `question` from `evidence`: filing excerpts [C#], each headed by its document title "
-        "(company, report year, table caption, units), and SQL rows [T#] extracted from filing tables. Pick the "
-        "operands the answer needs, each with its citation, and write `expression`, arithmetic over operand names "
-        "(+ - * / parentheses, numeric constants) whose value is the answer; a deterministic calculator evaluates it."
+        "Answer the numeric `question` from `evidence` (filing excerpts [C#] headed by their document title: company, "
+        "report year, caption, units; SQL rows [T#]): pick the cited operands it needs and write `expression` over "
+        "their names (+ - * / ** parentheses, numeric constants); a calculator evaluates it."
     )
-    pinned_rules = (
-        "Match the company, line item, fiscal year or period, and scale the question asks; prefer [C#] text over "
-        "[T#] rows, which can be mis-extracted.",
-        "Change from X to Y is Y - X; percentage change is (Y - X) / X * 100; for change, ratio or average "
-        "questions take every period's operand, from the same table when possible.",
-        "Copy each value as printed and set `scale` from the table header or title units (e.g. '$ in thousands'); "
-        "parenthesized values are negative. Never convert units inside `expression`.",
-        "result_kind: percent for percentages and percentage changes (expression already x100), ratio for "
-        "proportions or ratios not asked as a percent, amount for money, number for counts and per-share values.",
-        "When the evidence states the asked quantity itself (a total, index level, rate or reported change), its "
-        "expression is that single operand; compute only what the evidence does not state.",
-        "Cite in `source` with [C#]/[T#] aliases from `evidence` only; never use quotation marks.",
-        PATCH_RULE,
+    rules = (
+        "Match the company, line item, period and scale the question asks; prefer [C#] text over [T#] rows.",
+        "When the evidence states the asked quantity itself, `expression` is that single operand. Change is new - old; "
+        "percentage change is (new - old) / old * 100; take every period's operand from the same table when possible.",
+        "Copy values as printed and set `scale` from the table or title units; parenthesized values are negative. "
+        "The calculator reconciles operands of different scales: never multiply or divide by 1,000 to convert units.",
+        "A stated decrease, decline or loss in an amount is negative unless the question asks for its magnitude; "
+        "ratios and rates keep their natural sign.",
+        "result_kind: percent for percentages (expression already x100), ratio for proportions or ratios not asked as "
+        "a percent, amount for money, number for counts and per-share values, year when the answer is a year (decide "
+        "it yourself; its expression is the year alone, e.g. 2019).",
+        "Always commit to one non-empty expression: when an exact figure is missing, use the closest figure the "
+        "evidence gives for it and set `found_all` false.",
     )
+    pinned_rules = ("Cite each operand's `source` with [C#]/[T#] aliases from `evidence` only; never use quotation marks.",
+                    PATCH_RULE)  # fmt: skip
+    config = LUNA_LOW
 
 
-class SafeTabular(KnowledgeTabular):
-    """KnowledgeTabular that turns a rejected SQL plan into an empty table instead of failing the run."""
+def writer() -> VerifiedSynthesizer:
+    return VerifiedSynthesizer(FormulaWriter())
 
-    async def _answer(self, sc: Any, ticket: Any, x: TabularQuery) -> TableOut:
+
+class SafeCalc(ToolNode):
+    """`ToolNode(NumericCalcTool)` whose rejected expression yields an empty result instead of failing the run."""
+
+    async def forward(self, x: Any) -> Any:
         try:
-            return await super()._answer(sc, ticket, x)
-        except KnowledgeError:
-            return TableOut(alias="", columns=[], rows=[], truncated=False)
-
-
-class TableLookup(Workflow[KnowledgeQuery, TableOut]):
-    def __init__(self) -> None:
-        super().__init__()
-        self.planner = SQLPlanner(context=CATALOG, config=Configuration(model="gpt-6-luna", reasoning_effort="none"))
-        self.tabular = SafeTabular(DB)
-
-    def forward(self, x):
-        return self.tabular(sql=self.planner(x).sql)
+            return await super().forward(x)
+        except RuntimeError:
+            return self.output(result="")
 
 
 # -- $0 transforms ----------------------------------------------------------------------------
@@ -159,8 +162,9 @@ def _titles() -> dict[str, str]:
 
 def render_evidence(x: EvidenceIn) -> EvidenceText:
     sc = current_context().sidecar  # type: ignore[union-attr]
+    more = {w.alias for w in x.more}
     blocks = []
-    for w in x.windows:
+    for w in [*x.more, *(w for w in x.windows if w.alias not in more)]:
         title = _titles().get(sc.get(w.alias).reference["identity"].get("id_datasource", ""), "")
         blocks.append(f"[{w.alias}] {title}\n{w.text}")
     t = x.table
@@ -170,100 +174,116 @@ def render_evidence(x: EvidenceIn) -> EvidenceText:
     return EvidenceText(text="\n\n".join(blocks) or "(no evidence found)")
 
 
-def approve_or_top(x: Screened) -> ReadRequest:
-    """Screen-approved aliases plus the top search ranks: a table's 220-char receipt often hides the asked row."""
-    rel = {s.index: s.scores["relevance"] for s in x.scores}
-    ranked = sorted((i for i in rel if rel[i].choice == "relevant"), key=lambda i: -rel[i].probabilities.get("relevant", 0.0))
-    keep = list(dict.fromkeys([*ranked[:8], *range(min(TOP_RANKS, len(x.evidence)))]))
-    return ReadRequest(aliases=[x.evidence[i].alias for i in keep], focus=x.query)
+def keep_solution(x: DeepenIn) -> Solution:
+    return x.solution
+
+
+def rank1(x: DeepenIn) -> ReadRequest:
+    """The rank-1 search hit alone: `KnowledgeExpand` reads its filing around the question."""
+    return ReadRequest(aliases=[w.alias for w in x.retrieved.evidence.windows[:1]], focus=x.question)
+
+
+class DeepenEvidenceIn(BaseModel):
+    retrieved: HybridEvidence
+    more: VerbatimSet
+
+
+def deepened(x: DeepenEvidenceIn) -> EvidenceIn:
+    """The expanded rank-1 filing first, then the next DEEP_KEEP search windows."""
+    return EvidenceIn(windows=x.retrieved.evidence.windows[: 1 + DEEP_KEEP], table=x.retrieved.table, more=x.more.windows)
 
 
 _MULT = {"units": 1, "thousands": 10**3, "millions": 10**6, "billions": 10**9, "percent": 1}
 _WORD = {"thousands": "thousand", "millions": "million", "billions": "billion"}
-_OPS = {ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul, ast.Div: operator.truediv}
+_NAME = re.compile(r"\b[A-Za-z_]\w*\b")
 
 
 def _number(text: str) -> Decimal:
     s = text.strip().translate({0x2212: "-", 0x2013: "-", 0xA0: " "})
     neg = s.startswith("(") and s.endswith(")")
-    s = re.sub(r"[^\d.\-]", "", s)
-    v = Decimal(s)
+    v = Decimal(re.sub(r"[^\d.\-]", "", s))
     return -abs(v) if neg else v
 
 
-def _eval(node: ast.AST, env: dict[str, Decimal]) -> Decimal:
-    if isinstance(node, ast.Expression):
-        return _eval(node.body, env)
-    if isinstance(node, ast.BinOp) and type(node.op) in _OPS:
-        return _OPS[type(node.op)](_eval(node.left, env), _eval(node.right, env))
-    if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.USub | ast.UAdd):
-        v = _eval(node.operand, env)
-        return -v if isinstance(node.op, ast.USub) else v
-    if isinstance(node, ast.Constant) and isinstance(node.value, int | float):
-        return Decimal(str(node.value))
-    if isinstance(node, ast.Name) and node.id in env:
-        return env[node.id]
-    if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in ("abs", "min", "max"):
-        args = [_eval(a, env) for a in node.args]
-        return {"abs": lambda: abs(args[0]), "min": lambda: min(args), "max": lambda: max(args)}[node.func.id]()
-    raise ValueError(f"unsupported expression element {ast.dump(node)[:80]}")
+def _shared(s: Solution) -> str:
+    amounts = {o.scale for o in s.operands if o.scale != "percent"}
+    return amounts.pop() if len(amounts) == 1 else "units"
+
+
+def bind(s: Solution) -> CalcIn:
+    """Operand names -> printed values (amounts of mixed scale normalised to units) for `NumericCalcTool`."""
+    shared, env = _shared(s), {}
+    for o in s.operands:
+        try:
+            env[o.name] = _number(o.value) * (1 if o.scale in ("percent", shared) else _MULT[o.scale])
+        except InvalidOperation:
+            continue
+    expr = _NAME.sub(lambda m: f"({env[m[0]]:f})" if m[0] in env else m[0], s.expression.replace("^", "**"))
+    return CalcIn(expression=expr.strip())
 
 
 def _fmt(v: Decimal, places: int) -> str:
-    q = v.quantize(Decimal(1).scaleb(-places))
-    s = f"{q:f}"
+    s = f"{v.quantize(Decimal(1).scaleb(-places)):f}"
     return s.rstrip("0").rstrip(".") if "." in s else s
 
 
-@tool
-def calculate(operands: list[Operand], expression: str, result_kind: str) -> CalcResult:
-    """Evaluate `expression` over the operands with Decimal math; amounts keep their shared scale word."""
-    amounts = {o.scale for o in operands if o.scale != "percent"}
-    shared = amounts.pop() if len(amounts) == 1 else "units"
-    try:
-        with localcontext() as ctx:
-            ctx.prec = 28
-            env = {o.name: _number(o.value) * (1 if o.scale in ("percent", shared) else _MULT[o.scale]) for o in operands}
-            v = _eval(ast.parse(expression.replace("^", "**").strip(), mode="eval"), env)
-    except (SyntaxError, ValueError, KeyError, InvalidOperation, ZeroDivisionError, IndexError) as exc:
-        return CalcResult(ok=False, value="", display="", error=f"{type(exc).__name__}: {exc}"[:200])
-    if result_kind == "percent":
-        display = f"{_fmt(v, 2 if abs(v) >= 1 else 4)}%"
-    elif result_kind == "ratio":
-        display = _fmt(v, 4)
-    else:
-        display = _fmt(v, 2 if abs(v) >= 1 else 4) + (f" {_WORD[shared]}" if shared in _WORD else "")
-    return CalcResult(ok=True, value=_fmt(v, 6), display=display, error="")
-
-
 def compose(x: ComposeIn) -> Answer:
-    s, r = x.solution, x.result
+    s = x.solution
     cites = list(dict.fromkeys(m for o in s.operands for m in re.findall(r"[CT]\d+", o.source)))
     marks = f" [{', '.join(cites)}]" if cites else ""
+    final = "not computable"
+    if x.value:
+        v, shared = Decimal(x.value), _shared(s)
+        if s.result_kind == "year":
+            final = _fmt(v, 0)
+        elif s.result_kind == "percent":
+            final = f"{_fmt(v, 2 if abs(v) >= 1 else 4)}%"
+        elif s.result_kind == "ratio":
+            final = _fmt(v, 4)
+        else:
+            final = _fmt(v, 2 if abs(v) >= 1 else 4) + (f" {_WORD[shared]}" if shared in _WORD else "")
     terms = "; ".join(f"{o.name} = {o.label}: {o.value} {o.scale} {o.source}" for o in s.operands)
-    final = r.display if r.ok else "not computable"
     derivation = f"{terms}; {s.expression} = {final}".replace('"', "'")
     return Answer(answer=f"Final answer: {final}{marks}", derivation=derivation, citations=cites)
 
 
 # -- workflow ---------------------------------------------------------------------------------
+class Deepen(Workflow[DeepenIn, Solution]):
+    """F2: read the rank-1 filing around the question (sibling tables, notes) and solve again."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.target = Fn(rank1, input=DeepenIn, output=ReadRequest)
+        self.expand = KnowledgeExpand(DB, max_docs=2)  # one alias in: one filing read
+        self.merge = Fn(deepened, input=DeepenEvidenceIn, output=EvidenceIn)
+        self.evidence = Fn(render_evidence, input=EvidenceIn, output=EvidenceText)
+        self.solve = writer()
+
+    def forward(self, x):
+        more = self.expand(self.target(x))
+        ev = self.evidence(self.merge(retrieved=x.retrieved, more=more))
+        return self.solve(question=x.question, evidence=ev.text)
+
+
 class T2FinancialWorkflow(Workflow[Question, Answer]):
     def __init__(self) -> None:
         super().__init__()
-        text = SearchScreenRead(DB)
-        text.approve = Fn(approve_or_top, input=Screened, output=ReadRequest)
-        self.retrieve = Parallel(table=TableLookup(), text=text)
+        self.retrieve = HybridTabularRetrieve(DB, catalog=CATALOG, tabular_mode="routed")
+        self.retrieve.table.tabular.planner.config = Configuration(model="gpt-6-luna", reasoning_effort="none")
         self.evidence = Fn(render_evidence, input=EvidenceIn, output=EvidenceText)
-        self.solve = VerifiedSynthesizer(FormulaWriter(config=Configuration(model="gpt-6-luna", reasoning_effort="low")))
-        self.calc = ToolNode(calculate)
+        self.solve = writer()
+        self.deepen = Guard(lambda x: x.solution.found_all, then=Fn(keep_solution, input=DeepenIn, output=Solution),
+                            otherwise=Deepen())  # fmt: skip
+        self.bind = Fn(bind, input=Solution, output=CalcIn)
+        self.calc = SafeCalc(NumericCalcTool)
         self.compose = Fn(compose, input=ComposeIn, output=Answer)
 
     def forward(self, x):
         r = self.retrieve(query=x.question)
-        ev = self.evidence(windows=r.text.windows, table=r.table)
-        s = self.solve(question=x.question, evidence=ev.text)
-        c = self.calc(operands=s.operands, expression=s.expression, result_kind=s.result_kind)
-        return self.compose(solution=s, result=c)
+        ev = self.evidence(windows=r.evidence.windows, table=r.table)
+        s = self.deepen(question=x.question, retrieved=r, solution=self.solve(question=x.question, evidence=ev.text))
+        c = self.calc(expression=self.bind(s).expression)
+        return self.compose(solution=s, value=c.result)
 
 
 def to_record(ctx: EvalContext) -> dict[str, Any]:
@@ -296,7 +316,7 @@ if __name__ == "__main__":
     ap.add_argument("--split", default="train", choices=("train", "val"))
     ap.add_argument("--limit", type=int)
     ap.add_argument("--concurrency", type=int, default=2)
-    ap.add_argument("--name", default="b_seed")
+    ap.add_argument("--name", default="b2_seed")
     a = ap.parse_args()
     # run the importable module, not `__main__`: tool cassette keys and spec import paths use `__module__`
     from benchmarks.foundry_workflows.workflows import t2

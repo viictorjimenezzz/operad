@@ -27,12 +27,17 @@ Conventions (shared with `pullback`, `rewrite`, `bootstrap`):
   fallback: `fit`/`repair` resolve the run's bar as explicit arg > `criterion.pass_threshold`
   > the `Blamer`'s own, and hand that one bar to the blamer and the example miner.
 - Node summaries show `trace.full_prompt(frame)` (registry prefix + suffix) and clip every
-  text to head(220) + " ... " + tail(220) so tail exception clauses stay visible.
+  text to head(220) + " ... " + tail(220) so tail exception clauses stay visible. A screen frame
+  (`DecisionBatchScorer`-shaped output: `items[].scores[axis].choice`) keeps head/tail(400) of its
+  prompt and input (criteria/axes) and shows its output as `axis: relevant=[...], irrelevant=[...]`,
+  so an inverted criterion is visible.
 
 Decision (deterministic first, LLM second):
-1. passing outcome -> `no_fault`; `error` frame -> `external_service`; loop,
-   guard or budget stop -> `control_flow`; gold key content (numbers, else salient tokens)
-   < 50% covered by all platform outputs -> `data_gap` unless the LLM disagrees.
+1. passing outcome -> `no_fault`; `error` frame (or run error) matching 503/429/timeout ->
+   `external_service`, even when the node then returned an empty result; loop, guard or budget
+   stop -> `control_flow`; answer-novel gold key content < 50% covered by all platform outputs
+   (`_evidence_lacks`) -> `data_gap` unless the LLM blames a node other than a wide search
+   (>= 8 hits on a query holding >= half the question's content words) or returns `no_fault`.
 2. LLM names the earliest defective node (or `no_fault` for purely stylistic
    critiques); the answer is validated against the trace, routers/unfired branches
    credit the selector, transforms credit their upstream producer, and platform
@@ -47,6 +52,7 @@ from __future__ import annotations
 import json
 import math
 import re
+from bisect import bisect_left
 from collections import Counter
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
@@ -75,7 +81,8 @@ STOPWORDS = frozenset(
 _EXTERNAL = re.compile(r"\b(?:503|429)\b|time[d ]?\s?out|connection", re.I)
 _NUMBER = re.compile(r"\d[\d,]*(?:\.\d+)?")
 _WORD = re.compile(r"[a-z][a-z0-9-]*")
-_HEAD = 220
+_HEAD, _SCREEN_HEAD = 220, 400
+_WIDE = 8  # hits minted by a search node that already cast a wide net (frames record hits, not top_k)
 # Answer-bearing keys of a gold record, in priority order (`gold_answer_text`).
 ANSWER_KEYS = ("answer", "gold_answer", "answers", "answer_facts", "expected_answer", "final_answer")
 _ID_KEY = re.compile(r"(?:^|_)ids?(?:_|$)|^(?:doc|source)", re.I)  # id, *_id(s), id_*, doc*, source*
@@ -136,7 +143,9 @@ class BlamerAgent(Agent[BlameInput, BlameDecision]):
     task = "Walk the nodes in order and name the earliest node whose output was defective given its input."
     rules = (
         "Return `no_fault` when the critique is purely stylistic or subjective.",
-        "Return `data_gap` only when `evidence_lacks_gold` is true and no better query could have found the answer.",
+        "Return `data_gap` when `evidence_lacks_gold` is true and the retrieval queries/SQL already reasonably "
+        "targeted the question's entities, topic, and period (do not speculate about hypothetical broader queries "
+        "unless a query is clearly off-topic or missing key entities/periods).",
         "Blame a router (or its unfired branch) when the wrong branch fired.",
         "Blame a retrieval node only when its knobs (top_k, mode) lost the evidence; a bad query blames its writer.",
         "Pick `failure_tag` from its closed list.",
@@ -192,8 +201,8 @@ def upstream(path: str, trace: WorkflowTrace, kinds: Iterable[str]) -> str | Non
     return None
 
 
-def _clip(text: str) -> str:
-    return text if len(text) <= 2 * _HEAD + 5 else f"{text[:_HEAD]} ... {text[-_HEAD:]}"
+def _clip(text: str, head: int = _HEAD) -> str:
+    return text if len(text) <= 2 * head + 5 else f"{text[:head]} ... {text[-head:]}"
 
 
 def credit_path(path: str, trace: WorkflowTrace) -> str | None:
@@ -234,16 +243,17 @@ class Blamer:
         if hits:
             f = next((h for h in hits if h.node_kind != "composite"), hits[-1])
             return abstain("external_service", [f.node_path], f.error)
+        if ctx.error and _EXTERNAL.search(ctx.error):  # raised before any frame recorded it
+            return abstain("external_service", why=ctx.error)
         for f in frames:
             if _stopped(f):
                 return abstain("control_flow", [f.node_path], as_text(f.output_dump))
-        if ctx.error and _EXTERNAL.search(ctx.error):  # raised before any frame recorded it
-            return abstain("external_service", why=ctx.error)
         if ctx.error and "BudgetExceeded" in ctx.error:
             return abstain("control_flow", why=ctx.error)
 
         platform = [f for f in frames if f.node_kind == "platform"]
-        gap = _evidence_lacks(ctx.expected, platform)
+        written = [f for f in frames if f.node_kind == "cognitive"]
+        gap = _evidence_lacks(ctx.expected, platform, question=ctx.input, written=written)
         decision = None
         if self.llm is not None:
             x = BlameInput(
@@ -257,7 +267,7 @@ class Blamer:
             decision = BlameDecision.model_validate((await self.llm(x)).response)
             if decision.kind == "no_fault":
                 return abstain("no_fault", why=decision.rationale)
-        if gap and (decision is None or decision.kind == "data_gap"):
+        if gap and (decision is None or decision.kind == "data_gap" or _wide_search(decision.node_path, platform, ctx.input)):
             why = decision.rationale if decision else "gold key content absent from all retrieved evidence"
             return abstain("data_gap", [f.node_path for f in platform], why)
 
@@ -305,16 +315,85 @@ def _stopped(f: TraceFrame) -> bool:
     )
 
 
-def _evidence_lacks(expected: Any, platform: list[TraceFrame]) -> bool:
+def _content(text: str) -> set[str]:
+    return {w for w in _WORD.findall(text.lower()) if len(w) > 3 and w not in STOPWORDS}
+
+
+def _leaves(x: Any) -> str:
+    """String and numeric leaves of a dump (table cells are often numbers); never keys or JSON syntax."""
+    if isinstance(x, BaseModel):
+        x = x.model_dump(mode="json")
+    if isinstance(x, Mapping):
+        x = list(x.values())
+    if isinstance(x, (list, tuple)):
+        return "\n".join(_leaves(v) for v in x)
+    return x if isinstance(x, str) else str(x) if isinstance(x, (int, float)) and not isinstance(x, bool) else ""
+
+
+def _evidence_lacks(
+    expected: Any, platform: list[TraceFrame], *, question: Any = None, written: Iterable[TraceFrame] = ()
+) -> bool:
+    """Answer-novel gold key content (content words and numbers not in `question`; numbers alone only
+    when the gold has no novel words) < 50% covered by the leaves of all platform outputs. A numeric-only
+    miss is no gap when every novel gold number is `_derivable` from the evidence's numbers (a derived
+    figure never appears verbatim). What `written` (cognitive) outputs quote is never evidence: a writer
+    always quotes some present number, right or wrong; the parameter is kept for call-site stability."""
     if expected is None or not platform:
         return False
-    gold = gold_answer_text(expected)
-    key = numbers(gold) or {w for w in _WORD.findall(gold.lower()) if len(w) > 3 and w not in STOPWORDS}
-    if not key:
+    gold, asked = gold_answer_text(expected), all_text(question)
+    words, nums = _content(gold) - set(_WORD.findall(asked.lower())), numbers(gold) - numbers(asked)
+    if not (key := words | nums):
         return False
-    have = {n for f in platform for n in numbers(as_text(f.output_dump))}
-    have |= set(_WORD.findall(" ".join(all_text(f.output_dump) for f in platform).lower()))
-    return len(key & have) / len(key) < 0.5
+    evidence = "\n".join(_leaves(f.output_dump) for f in platform)
+    present = numbers(evidence)
+    if len(key & (present | set(_WORD.findall(evidence.lower())))) / len(key) >= 0.5:
+        return False
+    if words:
+        return True
+    pool = sorted({v for v in map(float, present | numbers(asked)) if v and not _label(v)})  # asked: stated operands
+    return not all(_derivable(n, pool) for n in nums)
+
+
+def _label(v: float) -> bool:
+    """Integers below 10 ([C1] aliases, ranks, footnotes) and years label evidence; they are never operands."""
+    return v.is_integer() and (v < 10 or 1900 <= v <= 2100)
+
+
+_SCALES = (1.0, 100.0, 0.01)  # percent vs ratio (-25% vs -0.25)
+
+
+def _derivable(gold: str, pool: list[float]) -> bool:
+    """Unsigned `gold` is, up to a x100 percent/ratio rescale, a `pool` number or one +, -, x, / or percent
+    change of two `pool` numbers (sorted, unsigned, nonzero), within the gold's printed precision (half its
+    last digit, capped at 1% of it: the t2 scorer's tolerance, tightened so a large pool rarely matches by chance)."""
+    g = float(gold)
+    tol = min(0.5 * 10.0 ** -len(gold.partition(".")[2]), 0.01 * g)
+    for s in _SCALES:
+        t, eps = g * s, tol * s
+        i = bisect_left(pool, t)
+        if any(abs(b - t) <= eps for b in pool[max(0, i - 1) : i + 1]):
+            return True
+        for a in pool:
+            needs = [t - a, a - t, a + t, a * (1 + t), a * (1 - t), a / (1 + t)]  # sums, differences, % changes
+            if t:
+                needs += [t / a, a / t, t * a]
+            for x in needs:
+                i = bisect_left(pool, x)
+                for b in pool[max(0, i - 1) : i + 1]:
+                    rs = (a + b, a - b, a * b, a / b, (b - a) / a, (a - b) / b)
+                    if any(abs(abs(r) - t) <= eps for r in rs):
+                        return True
+    return False
+
+
+def _wide_search(path: str, platform: list[TraceFrame], question: Any) -> bool:
+    """`path` is a platform node that minted >= `_WIDE` hits on a query holding >= half the question's content words."""
+    core = _content(all_text(question))
+    return bool(core) and any(
+        f.node_path == path and len(f.minted_citations) >= _WIDE
+        and len(core & set(_WORD.findall(all_text(f.input_dump).lower()))) >= len(core) / 2
+        for f in platform
+    )  # fmt: skip
 
 
 def _named_or_last(frames: list[TraceFrame], text: str) -> str | None:
@@ -327,6 +406,18 @@ def _named_or_last(frames: list[TraceFrame], text: str) -> str | None:
     return cognitive[-1] if cognitive else None
 
 
+def _screen(out: Any) -> str | None:
+    """A `DecisionBatchScorer` output (`items[].scores[axis].choice`) as `axis: choice=[indices]; ...`, else None."""
+    items = out.get("items") if isinstance(out, Mapping) else None
+    if not items or not all(isinstance(i, Mapping) and isinstance(i.get("scores"), Mapping) for i in items):
+        return None
+    by: dict[str, dict[str, list[Any]]] = {}
+    for i in items:
+        for axis, d in i["scores"].items():
+            by.setdefault(axis, {}).setdefault(str(d.get("choice")), []).append(i.get("index"))
+    return "; ".join(f"{a}: " + ", ".join(f"{c}={ix}" for c, ix in cs.items()) for a, cs in by.items())
+
+
 def _cone(trace: WorkflowTrace) -> list[NodeView]:
     counts = Counter(f.node_path for f in trace.frames)
     contracts = getattr(trace, "contracts", {})  # proposed seam field: node_path -> contract summary
@@ -334,14 +425,16 @@ def _cone(trace: WorkflowTrace) -> list[NodeView]:
     views: list[NodeView] = []
     for f in _first_frames(trace).values():
         kind = f"{f.node_kind}/{f.composite_kind}" if f.composite_kind else f.node_kind
+        screen = _screen(f.output_dump)
+        head = _HEAD if screen is None else _SCREEN_HEAD
         views.append(
             NodeView(
                 path=f.node_path,
                 kind=kind,
                 frames=counts[f.node_path],
-                input=_clip(as_text(f.input_dump)),
-                output=_clip(as_text(f.output_dump)),
-                prompt=_clip(full_prompt(f) or ""),
+                input=_clip(as_text(f.input_dump), head),
+                output=_clip(as_text(f.output_dump)) if screen is None else screen,
+                prompt=_clip(full_prompt(f) or "", head),
             )
         )
         views += [

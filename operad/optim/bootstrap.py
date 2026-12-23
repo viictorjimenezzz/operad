@@ -1,8 +1,11 @@
 """Trace-bootstrapped few-shot mining and hard contrastive anchors (04-SOTA-DESIGN §2.2.2, B4).
 
 `BootstrapExampleMiner` harvests real `(input_dump, output_dump)` pairs of one node from
-passing train runs only (zero synthetic examples). Demos over `max_tokens` (~ len(json) / 4)
-are dropped, identical inputs are de-duplicated, and `k` demos are picked greedily by
+passing train runs only (zero synthetic examples). A demo over `max_tokens` (~ len(json) / 4)
+whose output cites evidence (`[C#]`/`[T#]` aliases: a RAG writer) is first projected onto its
+cited evidence (`cited_projection`) and then budgeted at `writer_max_tokens` (writer inputs carry
+whole evidence sets, 400-5,000 tokens); any other demo over `max_tokens` is dropped. Identical
+inputs are de-duplicated, and `k` demos are picked greedily by
 `new stratum/tag coverage + 0.5 * hardness`, ties broken by fewer tokens then
 `(sample_id, input)`. `hardness = min(1, (1 - score) + max decision entropy)` rewards
 near-boundary passes, so coverage always dominates. Offering a sample id outside
@@ -28,8 +31,11 @@ from pydantic import BaseModel, ConfigDict
 
 from operad.eval.seam import EvalOutcome, Sample, WorkflowTrace
 from operad.optim.blamer import PASS_THRESHOLD, as_text, passed
+from operad.optim.losses.grounding import all_text
 
 Run = tuple[Sample, WorkflowTrace, EvalOutcome]
+_ALIAS = re.compile(r"(?<![A-Za-z0-9])[CT]\d+(?![A-Za-z0-9])")
+_BLOCK = re.compile(r"\n\n(?=\[[CT]\d+\])")  # rendered evidence text: "[C3] title\n..." blocks
 
 
 class Demo(BaseModel):
@@ -59,6 +65,29 @@ def decisions(x: Any) -> Iterator[Mapping[str, Any]]:
 
 def entropy(x: Any) -> float:
     return max((float(d.get("entropy", 0.0)) for d in decisions(x)), default=0.0)
+
+
+def cited_projection(x: Any, cited: set[str]) -> Any:
+    """`x` keeping only cited evidence: list items with an uncited `alias` are dropped (and a list item
+    whose non-empty list this empties, e.g. a document left without passages); in rendered evidence
+    text, `[alias]`-headed blocks are kept only when cited."""
+    if isinstance(x, str):
+        blocks = _BLOCK.split(x)
+        heads = [_ALIAS.match(b[1:]) if b.startswith("[") else None for b in blocks]
+        return "\n\n".join(b for b, h in zip(blocks, heads) if h is None or h.group() in cited)
+    if isinstance(x, Mapping):
+        return {k: cited_projection(v, cited) for k, v in x.items()}
+    if not isinstance(x, list):
+        return x
+    out = []
+    for v in x:
+        if isinstance(v, Mapping) and isinstance(v.get("alias"), str) and v["alias"] not in cited:
+            continue
+        p = cited_projection(v, cited)
+        if isinstance(v, Mapping) and any(isinstance(w, list) and w and not p[k] for k, w in v.items()):
+            continue
+        out.append(p)
+    return out
 
 
 def _tokens(x: Any) -> set[str]:
@@ -94,6 +123,7 @@ def hard_anchors(node: str, passing: Iterable[Run], failing: Iterable[Run], *, k
 class BootstrapExampleMiner:
     k: int = 3
     max_tokens: int = 350
+    writer_max_tokens: int = 1600
     pass_threshold: float = PASS_THRESHOLD
 
     def mine(self, node_path: str, runs: Iterable[Run], *, train_ids: set[str]) -> list[Demo]:
@@ -110,9 +140,13 @@ class BootstrapExampleMiner:
                 if not isinstance(f.input_dump, Mapping) or not isinstance(f.output_dump, Mapping):
                     continue
                 demo = Demo(sample_id=sample.id, input=dict(f.input_dump), output=dict(f.output_dump), tags=sample.tags)
+                budget = self.max_tokens
+                if demo.tokens > budget and (cited := set(_ALIAS.findall(all_text(demo.output)))):
+                    demo = Demo(sample_id=sample.id, input=cited_projection(demo.input, cited), output=demo.output, tags=sample.tags)
+                    budget = self.writer_max_tokens
                 hard = min(1.0, max(0.0, 1.0 - outcome.score) + entropy(demo.output))
                 key = json.dumps(demo.input, sort_keys=True, default=str)
-                if demo.tokens <= self.max_tokens and (key not in pool or sample.id < pool[key][0].sample_id):
+                if demo.tokens <= budget and (key not in pool or sample.id < pool[key][0].sample_id):
                     pool[key] = (demo, cover, hard)
         candidates = [pool[key] for key in sorted(pool, key=lambda key: (pool[key][0].sample_id, key))]
         chosen: list[Demo] = []
@@ -125,4 +159,4 @@ class BootstrapExampleMiner:
         return chosen
 
 
-__all__ = ["BootstrapExampleMiner", "Demo", "decisions", "entropy", "hard_anchors"]
+__all__ = ["BootstrapExampleMiner", "Demo", "cited_projection", "decisions", "entropy", "hard_anchors"]

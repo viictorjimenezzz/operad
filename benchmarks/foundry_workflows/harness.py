@@ -65,7 +65,9 @@ class SuiteCriterion:
             record["judge"] = await self._judge(sample, record["answer"])
         s = scorers.score(self.suite, sample, record)
         self.details[ctx.sample_id] = {"score": s, "cited_doc_ids": record.get("cited_doc_ids", [])}
-        primary = float(s["primary"] or 0.0)
+        if s["primary"] is None:  # scorer excludes the item (e.g. t2 verified manifest "excluded"): unrated, not 0
+            return EvalOutcome(score=math.nan, tags=["unrated"])
+        primary = float(s["primary"])
         return EvalOutcome(score=primary, gradient=TextualGradient(
             message=f"{scorers.PRIMARY[self.suite]}={primary:.3f}", severity=1.0 - primary))
 
@@ -143,7 +145,9 @@ async def criterion(suite: str, to_record: ToRecord) -> AsyncIterator[CompositeC
 
 
 def baseline_a_scores(suite: str, split: str = "val") -> dict[str, float]:
-    """Per-sample primary scores of the committed Day-0 Baseline A run (for `paired_bootstrap`)."""
+    """Per-sample scores of the committed Day-0 Baseline A run on the suite's CURRENT primary metric
+    (for `paired_bootstrap`); items the scorer leaves unscored (None) are omitted, as in `SuiteCriterion`."""
     path = HERE / f"baselines/day0_monolithic.{suite}.{split}.jsonl"
     rows = [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
-    return {r["id"]: float(r["score"]["primary"] or 0.0) for r in rows}
+    key = scorers.PRIMARY[suite]
+    return {r["id"]: float(r["score"][key]) for r in rows if r["score"].get(key) is not None}

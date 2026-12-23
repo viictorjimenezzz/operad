@@ -39,6 +39,7 @@ class TraceFrame(Protocol):
     tool_calls: Sequence[Mapping[str, Any]]
     minted_citations: Sequence[str]
     cost_microusd: int
+    replayed_cost_microusd: int  # the part of `cost_microusd` served from a cassette ($0 live)
     latency_ms: float
     error: str | None  # proposed: exception text when the node raised (503/timeout/...)
 
@@ -53,6 +54,7 @@ class WorkflowTrace(Protocol):
     edges: Sequence[tuple[str, str]]
     # router_path -> branch node paths that did not fire.
     unfired: Mapping[str, Sequence[str]]
+    replayed_cost_microusd: int  # summed over leaf frames
 
 
 @runtime_checkable

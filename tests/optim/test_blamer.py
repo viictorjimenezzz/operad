@@ -150,3 +150,53 @@ async def test_summaries_use_full_prompt_and_head_tail_clip() -> None:
     assert v.failure_tag == "precision_spill"
     assert (await Blamer(pass_threshold=0.5).blame(ctx(trace), EvalOutcome(score=0.6))).kind == "no_fault"
     assert (await Blamer().blame(ctx(trace), EvalOutcome(score=0.6))).kind == "node"
+
+
+async def test_wave3_external_first_novel_gap_screen_guardrail_and_screen_summary() -> None:
+    loop = Frame("refine", node_kind="composite", composite_kind="loop", output_dump={"converged": False})
+    down = Frame("search", node_kind="platform", output_dump={"items": []}, error="KnowledgeError: HTTP 503")
+    for trace, err in ((Trace(frames=[loop]), "HTTP 503"), (Trace(frames=[down, loop]), None)):  # outage beats the stop
+        run = EvalContext(sample_id="s", input="q", predicted="", expected="x", trace=trace, error=err)
+        assert (await Blamer().blame(run, FAIL)).kind == "external_service"
+
+    def rag(q: str, evidence: str, gold: str, out: dict, hits: int = 3) -> EvalContext:
+        frames = [Frame("search", node_kind="platform", input_dump={"query": q}, output_dump={"hits": [evidence]},
+                        minted_citations=[f"c{i}" for i in range(hits)]), Frame("answer", output_dump=out)]  # fmt: skip
+        return EvalContext(sample_id="s", input={"question": q}, predicted="", expected=gold, trace=Trace(frames=frames))
+
+    lacks = [
+        ("Who must approve termination requests?", "termination requests must be filed",
+         "Termination requests must be approved by the board"),
+        ("When is the claim due?", "see section 5 on travel", "Submit within 5 business days via the approvals portal"),
+        ("What was the revenue change from 2018 to 2019?", "revenue 2019: 410; 2018: 395", "20"),
+    ]  # question words never count; a stray `5` no longer hides absent words; a figure no operands derive
+    for q, ev, gold in lacks:
+        assert (await Blamer().blame(rag(q, ev, gold, {"answer": "not found"}), FAIL)).kind == "data_gap"
+    derivable = ("What was the revenue change from 2018 to 2019?", "revenue 2019: 120; 2018: 100", "20")
+    assert (await Blamer().blame(rag(*derivable, {"answer": "not found"}), FAIL)).kind == "node"  # 120 - 100
+    for hits, kind in ((8, "data_gap"), (3, "node")):  # LLM blames a search that already cast a wide, on-topic net
+        v = await Blamer(llm(node_path="search", failure_tag="retrieval_miss")).blame(rag(*lacks[0], {}, hits=hits), FAIL)
+        assert v.kind == kind
+
+    scores = [{"index": i, "scores": {"relevance": {"choice": c}}} for i, c in enumerate(("relevant", "irrelevant", "relevant"))]
+    trace = Trace(frames=[Frame("screen", rendered_prompt="relevance: " + "c" * 700, output_dump={"items": scores})])
+    leaf = llm(node_path="screen", failure_tag="decision_boundary")
+    await Blamer(leaf).blame(ctx(trace), FAIL)
+    (node,) = leaf.seen[0].nodes
+    assert node.output == "relevance: relevant=[0, 2], irrelevant=[1]" and node.prompt == "relevance: " + "c" * 700
+
+
+def test_numeric_gap_needs_gold_derivable_from_evidence_not_any_quoted_operand() -> None:
+    from operad.optim.blamer import _evidence_lacks
+    from operad.runtime.trace import TraceFrame
+
+    def lacks(gold: str, evidence: str, quoted: str) -> bool:
+        ev = TraceFrame(node_path="search", node_kind="platform", node_class="K", output_dump={"hits": [evidence]})
+        wr = TraceFrame(node_path="writer", node_kind="cognitive", node_class="W",
+                        output_dump={"operands": [{"value": quoted}]})  # fmt: skip
+        q = {"question": "What were the segment's net sales in 2010?"}
+        return _evidence_lacks({"gold_answer": gold}, [ev], question=q, written=[wr])
+
+    assert lacks("13235.0", "Segment net sales 2010: 8,246", "8,246")  # a quoted present operand is no derivation
+    assert not lacks("3315.0", "net sales: 1,570 (Q1) and 1,745 (Q2)", "1,570")  # 1,570 + 1,745
+    assert not lacks("-25", "pension cost ratio -0.25 [C4]", "0.25")  # -25% vs -0.25: scale-insensitive

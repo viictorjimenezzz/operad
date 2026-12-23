@@ -11,13 +11,21 @@ cluster + the hardest passing same-stratum anchors at v* (`bootstrap.hard_anchor
 v*.examples <- demos mined from passing train runs; candidate = parent + edits; optional
 module-level crossover of the two best archive members.
 
-Multi-fidelity gate (B1): `val` splits once into a seed-deterministic stratified `canary`
-(<= 8, round-robin over strata) and `val_rest`. A candidate runs the canary first and is
-fast-rejected on any grounding-veto increase or `canary_delta <= -0.02` vs. best on the
-same ids; survivors run `val_rest`, and the gate sees the full val (canary + rest scores,
-paired on the champion's ids): a grounding-veto increase rejects; Green paired bootstrap
-(B=2000: mean_delta > 0, P(delta >= 0) >= 0.85) promotes; the per-stratum non-dominated
-archive keeps <= 6 members. `val_history` lists full-val means only.
+Multi-fidelity gate (B1): after the seed's val run, `val` splits once into a seed-deterministic
+stratified `canary` and `val_rest`. The canary covers every stratum (`max(8, n_strata)` samples,
+capped by `len(val)`), round-robin from the seed's worst stratum, so extra slots go to failing
+strata. A candidate runs the canary first and is fast-rejected on any grounding-veto increase or
+`canary_delta < -max(0.03, 1 / len(canary))` vs. best on the same ids (noise-aware: one flipped
+sample is tolerated, judge-scored metrics move several pp per changed answer); survivors run
+`val_rest`, and the gate sees the full val (canary + rest scores, paired on the champion's ids).
+
+Selection is lenient in the loop, strict in the report. In the loop a grounding-veto increase
+rejects, and a candidate becomes `best` when `mean > best.mean` and (`P(delta >= 0) >= 0.70` or
+`mean_delta >= 0.005`): on a small val (n = 24..30) a clean +1/-0 step is only Yellow under the
+strict test, and discarding it starves the search. `FitReport.val_verdict` is the strict B=2000
+paired bootstrap of best vs. the seed on val (Green: mean_delta > 0, P(delta >= 0) >= 0.85); the
+caller judges the final val and the locked holdout. The per-stratum non-dominated archive keeps
+<= 6 members. `val_history` lists full-val means only.
 """
 
 from __future__ import annotations
@@ -25,7 +33,7 @@ from __future__ import annotations
 import asyncio
 import random
 from collections import Counter, defaultdict
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from itertools import zip_longest
 from typing import Any, Literal
@@ -35,16 +43,24 @@ from pathlib import Path
 
 from operad.eval import Sample, Scorecard, assert_disjoint
 from operad.eval.evaluate import scorecard
-from operad.eval.seam import Leaf, Workflow
+from operad.eval.stats import Verdict, paired_bootstrap
+from operad.eval.seam import EvalContext, Leaf, Workflow
 from operad.optim.blamer import Blamer, passed
 from operad.optim.bootstrap import BootstrapExampleMiner, hard_anchors
 from operad.optim.gradient import TextualGradient
 from operad.optim.pullback import pullback
-from operad.optim.rewrite import LeakageGuard, PinnedLock, Rewrite, RewriteRejected, propose
+from operad.optim.rewrite import LeakageGuard, PinnedLock, Rewrite, RewriteRejected, proposable, propose
 
-from .repair import Assignment, CriterionFn, OnEvent, calibrated, cassette, grounding_vetoes, load, node_views, scored, snapshot
+from .repair import (Assignment, CriterionFn, OnEvent, calibrated, cassette, grounding_vetoes, load, node_views, rejected,
+                     scored, snapshot)  # fmt: skip
 
-ARCHIVE, CANARY, CANARY_FLOOR = 6, 8, -0.02
+ARCHIVE, CANARY = 6, 8
+PROMOTE_P, PROMOTE_DELTA = 0.70, 0.005  # lenient in-loop promotion (module doc)
+
+
+def canary_floor(n: int) -> float:
+    """Fast-reject below this canary mean delta: one flipped sample (or 3 pp) is noise."""
+    return -max(0.03, 1.0 / max(1, n))
 
 
 @dataclass(frozen=True)
@@ -62,6 +78,7 @@ class FitReport:
     bootstrapped_examples_count: int
     data_gaps: list[str]  # train ids blamed as `data_gap`
     spent_microusd: int
+    val_verdict: Verdict | None = None  # strict B=2000 paired bootstrap, best vs. seed on val (quality mode)
 
 
 @dataclass
@@ -70,10 +87,9 @@ class Budget:
     observed per-sample cost, fits, so the loop stops as soon as `spent > cap`. The cap is
     checked after each evaluation: the first (probe) evaluation is unprojected and the
     projection is an estimate, so overshoot is bounded by one evaluation's cost, not zero.
-    `fit` skips even the probe when `cap <= 0`. Helper-LLM (blamer, rewriter) spend is counted
-    through `meter`, from each output's `cost_microusd` (`WorkflowOutput`/`OperadOutput`).
-    Cassette replays are $0 but the engine stamps their recorded cost on the frame and frames carry
-    no replay marker, so with `cassette_path` the charged spend overstates live spend (caps trip early)."""
+    `fit` skips even the probe when `cap <= 0`. Only live spend counts: each run is charged its cost
+    minus `trace.replayed_cost_microusd` (cassette replays are $0). Helper-LLM (blamer, rewriter)
+    spend is counted through `meter`, from each output's `cost_microusd` (`WorkflowOutput`/`OperadOutput`)."""
 
     cap: int | None
     spent: int = 0
@@ -82,9 +98,10 @@ class Budget:
     def affords(self, n: int) -> bool:
         return self.cap is None or self.spent + n * self.unit <= self.cap
 
-    def charge(self, sc: Scorecard) -> None:
-        self.spent += sc.cost_microusd_total
-        self.unit = max(self.unit, sc.cost_microusd_total / max(1, sc.n))
+    def charge(self, ctxs: Collection[EvalContext]) -> None:
+        live = sum(c.cost_microusd - c.trace.replayed_cost_microusd for c in ctxs)
+        self.spent += live
+        self.unit = max(self.unit, live / max(1, len(ctxs)))
 
     def meter(self, leaf: Leaf | None) -> Leaf | None:
         if leaf is None:
@@ -126,11 +143,12 @@ def _archive(cands: list[ParetoCandidate], best: ParetoCandidate) -> list[Pareto
     return _top(front, best)
 
 
-def _stratified(train: Sequence[Sample], k: int, rng: random.Random) -> list[Sample]:
+def _stratified(train: Sequence[Sample], k: int, rng: random.Random, rank: Mapping[str, float] | None = None) -> list[Sample]:
+    """Round-robin over strata, lowest `rank` (e.g. seed score) first, then by name."""
     groups: dict[str, list[Sample]] = defaultdict(list)
     for s in train:
         groups[s.stratum].append(s)
-    shuffled = [rng.sample(g, len(g)) for _, g in sorted(groups.items())]
+    shuffled = [rng.sample(g, len(g)) for _, g in sorted(groups.items(), key=lambda kv: ((rank or {}).get(kv[0], 0.0), kv[0]))]
     return [s for row in zip_longest(*shuffled) for s in row if s is not None][:k]
 
 
@@ -149,11 +167,12 @@ def _merge(grads: Iterable[dict[str, TextualGradient]]) -> dict[str, TextualGrad
     }
 
 
-def _report(wf: Workflow, base: Assignment, best: Assignment, front, history, gaps, budget: Budget) -> FitReport:
+def _report(wf: Workflow, base: Assignment, best: Assignment, front, history, gaps, budget: Budget,
+            verdict: Verdict | None = None) -> FitReport:  # fmt: skip
     kinds = {p: q.kind for p, q in wf.named_parameters()}
     n_demos = sum(len(v) for p, v in best.items() if kinds[p] == "examples")
     diffs = [Rewrite(p, base[p], v) for p, v in best.items()]
-    return FitReport(wf, front, history, diffs, n_demos, gaps, budget.spent)
+    return FitReport(wf, front, history, diffs, n_demos, gaps, budget.spent, verdict)
 
 
 async def fit(
@@ -203,28 +222,31 @@ async def _fit(wf, train, val, criterion, mode, steps, blamer, rewriter, minibat
             downshift=downshift, blamer=blamer, emit=emit, concurrency=concurrency,
         )  # fmt: skip
     rng, base, params, ids = random.Random(seed), snapshot(wf), dict(wf.named_parameters()), {s.id for s in train}
-    canary = _stratified(val, CANARY, random.Random(seed))
-    cids = {s.id for s in canary}
-    rest = [s for s in val if s.id not in cids]
 
     async def run(samples: Sequence[Sample], baseline: Scorecard | None = None):
         sc, ctxs = await scored(wf, samples, criterion, baseline=baseline, seed=seed, concurrency=concurrency)
-        budget.charge(sc)
+        budget.charge(ctxs.values())
         return sc, ctxs
+
+    seed_sc = (await run(val))[0]
+    k = min(len(val), max(CANARY, len({s.stratum for s in val})))
+    canary = _stratified(val, k, random.Random(seed), seed_sc.per_stratum)
+    cids = {s.id for s in canary}
+    rest = [s for s in val if s.id not in cids]
 
     async def gate(champ: Scorecard) -> Scorecard | None:
         """Canary first; the full-val scorecard (canary + rest) for survivors, else None."""
         c_sc, c_ctxs = await run(canary, baseline=champ)
         delta = c_sc.vs_baseline.mean_delta
         emit({"type": "candidate", "stage": "canary", "mean": c_sc.mean, "delta": delta})
-        if grounding_vetoes(c_sc) > grounding_vetoes(champ, cids) or delta <= CANARY_FLOOR or not budget.affords(len(rest)):
+        if grounding_vetoes(c_sc) > grounding_vetoes(champ, cids) or delta < canary_floor(len(canary)) or not budget.affords(len(rest)):
             emit({"type": "rejected", "stage": "canary", "delta": delta})
             return None
         r_sc, r_ctxs = await run(rest)
         ctxs, outs = {**c_ctxs, **r_ctxs}, {**c_sc.outcomes, **r_sc.outcomes}
         return scorecard(val, [(ctxs.get(s.id), outs[s.id]) for s in val], baseline=champ, seed=seed)
 
-    best = ParetoCandidate({}, (await run(val))[0])
+    best = ParetoCandidate({}, seed_sc)
     archive, history, tried, gaps, wins = [best], [best.scorecard.mean], [{}], [], {}
     try:  # exceptions propagate, but the live workflow always ends on `best`
         for _ in range(steps):
@@ -253,10 +275,12 @@ async def _fit(wf, train, val, criterion, mode, steps, blamer, rewriter, minibat
             edits: Assignment = {}
             grads = _merge(pullback(v, t, params) for (_, t, _), v in hit) if rewriter is not None else {}
             for path, grad in grads.items():
+                if not proposable(params[path]):  # e.g. `examples`: mined below, never rewritten
+                    continue
                 try:
                     edits[path] = await propose(rewriter, params[path], grad, failures=failures, anchors=anchors, path=path)
-                except RewriteRejected:  # non-rewritable kind or invalid proposal
-                    continue
+                except RewriteRejected as e:  # invalid proposal
+                    emit(rejected(path, e))
             ex = f"{node}.examples" if node else "examples"
             if ex in params and params[ex].requires_grad and (
                 demos := BootstrapExampleMiner(pass_threshold=bar).mine(node, wins.values(), train_ids=ids)
@@ -268,7 +292,7 @@ async def _fit(wf, train, val, criterion, mode, steps, blamer, rewriter, minibat
             if len(archive) >= 2:
                 cands.append(crossover(archive[0].assignment, archive[1].assignment))
             for cand in cands:
-                applied = load(wf, base, cand, guard=guard, lock=lock)  # drops leaking edits
+                applied = load(wf, base, cand, guard=guard, lock=lock, on_event=emit)  # drops leaking edits
                 if applied in tried or not budget.affords(len(canary)):
                     continue
                 tried.append(applied)
@@ -279,14 +303,15 @@ async def _fit(wf, train, val, criterion, mode, steps, blamer, rewriter, minibat
                 if grounding_vetoes(sc) > grounding_vetoes(best.scorecard):
                     emit({"type": "rejected", "stage": "val", "reason": "grounding_veto"})
                     continue
-                new = ParetoCandidate(applied, sc)
-                if sc.verdict == "Green":
+                new, b = ParetoCandidate(applied, sc), sc.vs_baseline
+                if sc.mean > best.scorecard.mean and (b.p_ge_zero >= PROMOTE_P or b.mean_delta >= PROMOTE_DELTA):
                     best = new
-                    emit({"type": "promoted", "mean": sc.mean, "paths": sorted(applied)})
+                    emit({"type": "promoted", "mean": sc.mean, "verdict": sc.verdict, "paths": sorted(applied)})
                 archive = _archive([*archive, new], best)
     finally:
         load(wf, base, best.assignment, guard=guard, lock=lock)
-    return _report(wf, base, best.assignment, archive, history, gaps, budget)
+    verdict = paired_bootstrap(best.scorecard.scores, seed_sc.scores, seed=seed).verdict if best.assignment else None
+    return _report(wf, base, best.assignment, archive, history, gaps, budget, verdict)
 
 
 __all__ = ["Budget", "FitReport", "ParetoCandidate", "crossover", "fit", "non_dominated"]

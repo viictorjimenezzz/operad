@@ -140,7 +140,22 @@ def _t2_splits() -> tuple[dict[str, list[str]], dict[str, dict[str, Any]]]:
         if r["id"] not in taken_ids and r["original_id"] not in taken_orig and _norm(r["question"]) not in taken_q:
             by_stratum[r["hardness_signals"]["sub_dataset"]].append(r["id"])
     train = _stratified(by_stratum, dict.fromkeys(("FinQA", "TAT-DQA", "ConvFinQA"), 20), "t2-ragbench:train")
+    train = [q for q in train if not _t2_gold_anomaly(_t2_pool()[q])]
     return {"train": train, "val": dev, "holdout": [q for q in export if q not in set(dev)]}, export
+
+
+def _t2_gold_anomaly(row: dict[str, Any]) -> bool:
+    """Train-only label hygiene: a gold the official scorer cannot parse (lists, dates, prose: 0 for any answer), or
+    an unscaled-decimal ConvFinQA percent gold (`0.23` for a percentage question that is not a proportion/ratio)."""
+    from benchmarks.foundry_workflows.scorers import _official  # lazy: scorers imports this module
+
+    t2 = _official("t2-ragbench")
+    gold, q = t2.parse_gold(row["gold_answer"]), row["question"]
+    if gold is None:
+        return True
+    value, pct, _ = gold
+    return (row["hardness_signals"]["sub_dataset"] == "ConvFinQA" and not pct and 0 < abs(value) < 1
+            and re.search(r"percent|%", q, re.I) is not None and t2.PROPORTION_Q.search(q) is None)
 
 
 @cache

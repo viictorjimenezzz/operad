@@ -1,0 +1,88 @@
+{
+ "suite": "enterpriserag",
+ "teacher": {
+  "n": 60,
+  "mean": 0.7699,
+  "per_stratum": {
+   "basic": 0.898,
+   "completeness": 0.6111,
+   "conflicting_info": 0.5714,
+   "constrained": 0.8439,
+   "high_level": 0.0,
+   "info_not_found": 1.0,
+   "intra_document_reasoning": 0.6167,
+   "miscellaneous": 0.5,
+   "project_related": 0.5339,
+   "semantic": 0.8156
+  },
+  "cost_microusd_mean": 5775.1,
+  "latency_p50_ms": 31615,
+  "latency_p95_ms": 43751,
+  "grounding_vetoes": 0,
+  "errors": 0,
+  "model_latency_ms": {
+   "p50": 4594,
+   "p95": 7035
+  }
+ },
+ "candidate": {
+  "n": 60,
+  "mean": 0.7699,
+  "per_stratum": {
+   "basic": 0.898,
+   "completeness": 0.6111,
+   "conflicting_info": 0.5714,
+   "constrained": 0.8439,
+   "high_level": 0.0,
+   "info_not_found": 1.0,
+   "intra_document_reasoning": 0.6167,
+   "miscellaneous": 0.5,
+   "project_related": 0.5339,
+   "semantic": 0.8156
+  },
+  "cost_microusd_mean": 5775.1,
+  "latency_p50_ms": 143,
+  "latency_p95_ms": 585,
+  "grounding_vetoes": 0,
+  "errors": 0,
+  "model_latency_ms": {
+   "p50": 4594,
+   "p95": 7035
+  }
+ },
+ "candidate_values": {
+  "screen.confidence_threshold": 0.8
+ },
+ "candidate_vs_teacher": {
+  "mean_delta": 0.0,
+  "ci_low": 0.0,
+  "ci_high": 0.0,
+  "p_ge_zero": 0.5,
+  "n": 60,
+  "verdict": "Yellow"
+ },
+ "cost_cut": 0.0,
+ "wall_p95_cut": 0.9866,
+ "model_latency_p95_cut": 0.0,
+ "model_latency_p50_cut": 0.0,
+ "live_spend": {
+  "teacher": {
+   "microusd": 346506,
+   "new_effects": {
+    "llm": 120,
+    "knowledge_query": 301,
+    "decision": 60
+   },
+   "search_lexical_fallbacks": 0
+  },
+  "candidate": {
+   "microusd": 0,
+   "new_effects": {},
+   "search_lexical_fallbacks": 0
+  }
+ },
+ "judge_cost_microusd": {
+  "teacher": 10215,
+  "candidate": 0
+ }
+}

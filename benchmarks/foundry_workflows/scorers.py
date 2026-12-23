@@ -2,7 +2,8 @@
 
 `score(suite, sample, record) -> dict` with `primary` set to the suite headline:
 - legalbench-rag: `union_char_f1` (deterministic char-span P/R/F1 over a byte-exact rebuild of the 714-doc corpus).
-- t2-ragbench: `numerical_accuracy_tol` (deterministic, scale/sign aware) + `verified_acc` (hub verified-gold manifest).
+- t2-ragbench: `verified_acc` (hub verified-gold manifest over the deterministic, scale/sign aware
+  `numerical_accuracy_tol`, reported as secondary; manifest-`excluded` items score None = unrated).
 - enterpriserag: fact coverage (`gpt-6-luna` judge verdict precomputed by `judge_enterprise`), abstention on
   `info_not_found`, deterministic `cited_recall` / `zero_extra` over `expected_doc_ids`.
 """
@@ -23,7 +24,7 @@ from operad.eval.seam import Sample
 SCORERS = U / "bench-hub/scorers"
 LBR_CORPUS = HERE / ".cache/legalbench-rag"
 T2_VERIFIED = SCORERS / "data/t2-ragbench_verified_manifest.json"
-PRIMARY = {"legalbench-rag": "union_char_f1", "t2-ragbench": "numerical_accuracy_tol", "enterpriserag": "fact_score"}
+PRIMARY = {"legalbench-rag": "union_char_f1", "t2-ragbench": "verified_acc", "enterpriserag": "fact_score"}
 
 JUDGE_PROMPT = (
     "You are a strict grader. You receive a question, a candidate answer, and a numbered list of required facts. "
