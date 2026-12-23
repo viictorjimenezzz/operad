@@ -1,11 +1,17 @@
-"""Lean projections of a `WorkflowSpec`: Mermaid flowchart and the canonical Studio node/edge graph."""
+"""Lean projections of a `WorkflowSpec`: Mermaid flowchart, the canonical Studio node/edge graph, and the static
+execution envelope."""
 
 from __future__ import annotations
 
 import re
+from collections import Counter
 from collections.abc import Iterator
+from functools import reduce
 from itertools import pairwise
+from operator import or_
 from typing import Any
+
+from pydantic import BaseModel
 
 from operad.core.config import resolve_model
 from operad.ir.expr import Const, FieldMap, PredicateExpr, RefExpr, refs
@@ -55,6 +61,12 @@ def _pretty(e: RefExpr | Const | PredicateExpr) -> str:
 
 def _value(n: NodeSpec, name: str) -> Any:
     return (n.params.get(name) or {}).get("value")
+
+
+def _model(n: NodeSpec) -> str | None:
+    cfg = _value(n, "config") or n.attrs.get("config") or {}
+    model = cfg.get("model") if isinstance(cfg, dict) else None
+    return resolve_model(model) if model else None
 
 
 def _calibration(outs: list[dict[str, Any]]) -> dict[str, Any]:
@@ -110,8 +122,6 @@ def _node(spec: WorkflowSpec, n: NodeSpec, kids: list[str], ran: dict[str, list[
     mine = ran.get(n.path, [])
     loop = n.composite_kind == "loop"
     body = ran.get(join(n.path, "body"), []) if loop else []  # body frames carry the iteration index
-    cfg = _value(n, "config") or n.attrs.get("config") or {}
-    model = cfg.get("model") if isinstance(cfg, dict) else None
     is_decision = "confidence_threshold" in n.params and bool({"criteria", "axes"} & n.params.keys())
     decision = {"confidence_threshold": _value(n, "confidence_threshold"),
                 **{k: list(_value(n, k) or {}) for k in ("axes", "criteria") if k in n.params}} if is_decision else None  # fmt: skip
@@ -140,7 +150,7 @@ def _node(spec: WorkflowSpec, n: NodeSpec, kids: list[str], ran: dict[str, list[
         "composite_kind": n.composite_kind,
         "input_type": spec.types[n.input_type].name,
         "output_type": spec.types[n.output_type].name,
-        "model": resolve_model(model) if model else None,
+        "model": _model(n),
         "is_decision_leaf": is_decision,
         "decision": decision,
         "pinned_rules": list(n.pinned_rules),
@@ -233,3 +243,77 @@ def to_io_graph(spec: WorkflowSpec, trace: WorkflowTrace | None = None) -> dict[
         edges.append({"id": eid, "source": s, "target": d, "edge_kind": kind, "field_mappings": maps, "fired": hit})
     root = spec.nodes[0].class_path.rpartition(":")[2] if spec.nodes else spec.root
     return {"spec_digest": spec.spec_digest, "root": root, "nodes": nodes, "edges": edges}
+
+
+_KNOWLEDGE = "operad.platform.knowledge:"
+_SERVICE = {f"operad.platform.foundry:{c}" for c in ("PredictNode", "SolveNode", "OfficeNode")}
+
+
+class Envelope(BaseModel):
+    """Static pre-flight bounds of one run: see `execution_envelope`."""
+
+    node_count: int
+    max_llm_calls: int
+    max_knowledge_calls: int
+    max_service_calls: int
+    max_hops: int
+    per_item: list[str]
+    models: list[str]
+    bound_databases: list[str]
+    has_tools: bool
+    has_images: bool
+    has_loops: bool
+    has_cascades: bool
+    pinned_rules_digest: str
+
+
+def execution_envelope(spec: WorkflowSpec) -> Envelope:
+    """$0, deterministic: bounds of one run from the spec alone (nothing is built, imported or executed).
+
+    Calls count node executions. A cognitive leaf: 1 LLM call, + `max_tool_rounds` with tools (a `DecisionBatchScorer`
+    call packs <= 64 questions per request and counts 1; the one truncation retry a call may add is not counted). An
+    `operad.platform.knowledge` node: 1 knowledge call. A Foundry `PredictNode` / `SolveNode` / `OfficeNode`: 1 service
+    call. A Loop: init + `max_iter` x body + finalize. A Guard or single-label Router: selector + its costliest branch;
+    a multi-label Router: all routes. A graph: each child once per traced step; Sequential / Parallel: each child once.
+    A Map's item count is input-dependent: its body counts once (per item) and its path is in `per_item`; with
+    `per_item` empty every `max_*_calls` is a hard upper bound. `max_hops`: the most times a loop body can run (nested
+    bounds multiply; 0 without loops). `pinned_rules_digest` equals the loaded module's `pinned_rules_digest()`.
+    """
+    kids: dict[str, dict[str, NodeSpec]] = {n.path: {} for n in spec.nodes}
+    for n in spec.nodes:
+        if n.parent is not None:
+            kids[n.parent][n.name] = n
+    steps = Counter((e.parent, e.step.split("#")[0]) for e in spec.edges)
+    per_item: list[str] = []
+    hops = [0]
+
+    def calls(n: NodeSpec, mult: int) -> Counter[str]:
+        if n.node_kind != "composite":
+            kind = ("llm" if n.node_kind == "cognitive" else "knowledge" if n.class_path.startswith(_KNOWLEDGE)
+                    else "service" if n.class_path in _SERVICE else None)  # fmt: skip
+            return Counter({kind: 1 + n.attrs.get("max_tool_rounds", 0)} if kind else {})
+        loop, graph = n.composite_kind == "loop", n.composite_kind in ("graph", "pattern")
+        it = n.attrs["max_iter"] if loop else 1
+        if loop:
+            hops.append(mult * it)
+        sub = {k: calls(c, mult * it if k == "body" else mult) for k, c in kids[n.path].items()}
+        sel = kids[n.path].get("selector")
+        if n.composite_kind == "router" and (sel is None or "label" in spec.types[sel.output_type].json_schema.get("properties", {})):
+            return sub.pop("selector", Counter()) + reduce(or_, sub.values(), Counter())  # Guard / single-label Router
+        if n.composite_kind == "map" and sub["body"]:
+            per_item.append(n.path)
+        times = {k: steps[n.path, k] if graph else it if k == "body" else 1 for k in sub}
+        return sum((Counter({t: v * times[k] for t, v in c.items()}) for k, c in sub.items()), Counter())
+
+    total = calls(spec.nodes[0], 1)
+    return Envelope(
+        node_count=len(spec.nodes), max_llm_calls=total["llm"], max_knowledge_calls=total["knowledge"],
+        max_service_calls=total["service"], max_hops=max(hops), per_item=sorted(per_item),
+        models=sorted({m for n in spec.nodes if (m := _model(n))}),
+        bound_databases=sorted({n.attrs["database"] for n in spec.nodes if n.class_path.startswith(_KNOWLEDGE)}),
+        has_tools=any({"tool", "tools"} & n.attrs.keys() for n in spec.nodes),
+        has_images=any(t.name == "ImagePart" or "ImagePart" in t.json_schema.get("$defs", {}) for t in spec.types.values()),
+        has_loops=any(n.composite_kind == "loop" for n in spec.nodes),
+        has_cascades=any(n.class_path == "operad.agents.patterns:ConfidenceCascade" for n in spec.nodes),
+        pinned_rules_digest=sha256_hex({n.path: n.pinned_rules for n in spec.nodes if n.pinned_rules}),
+    )

@@ -15,6 +15,7 @@ from typing import Any
 
 from operad import WorkflowOutput, WorkflowRegistry, WorkflowSpec, cassette_context, from_spec
 from operad.ir.spec import WorkflowBundle
+from operad.ir.views import execution_envelope
 from operad.platform.registry import _check
 from operad.platform.service import jsonable
 from operad.runtime.context import BudgetMeter
@@ -81,6 +82,7 @@ class Store:
                     "root": _short(spec.root),
                     "nodes": len(spec.nodes),
                     "created_at": path.stat().st_mtime,
+                    "envelope": execution_envelope(spec),
                 })  # fmt: skip
         return out
 

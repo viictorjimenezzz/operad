@@ -8,7 +8,7 @@ from __future__ import annotations
 import asyncio
 import re
 from collections.abc import Awaitable, Callable, Hashable, Iterable
-from typing import Any, TypeVar
+from typing import Any, Literal, TypeVar
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -104,6 +104,8 @@ class FocusedVerbatimWindow(BaseModel):
 
 
 class KnowledgeTableRef(BaseModel):
+    """A verified table passed by reference to sibling services (Predict / Solve / Office), never as CSV prose."""
+
     model_config = ConfigDict(frozen=True)
     handle: str
     alias: str
@@ -111,6 +113,8 @@ class KnowledgeTableRef(BaseModel):
     sql: str
     columns: list[str]
     rows: list[list[Any]]
+    source_mode: Literal["verified_tabular", "ko_projection"] = "verified_tabular"
+    snapshot_sha256: str | None = None
 
 
 class BindTicket:

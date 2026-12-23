@@ -16,10 +16,13 @@ def _load(path: str, trust: list[str]):
 
 
 def _inspect(a: argparse.Namespace) -> int:
+    from operad.ir.views import execution_envelope
+
     wf = _load(a.bundle, a.trust)
     print(wf.summary())
     print(f"\nspec_digest: {wf.spec_digest}")
     print(f"pinned_rules: {wf.pinned_rules_digest()}")
+    print(f"envelope: {execution_envelope(wf.to_spec()).model_dump_json(indent=2)}")
     if a.mermaid:
         print(f"\n```mermaid\n{wf.to_mermaid()}\n```")
     return 0
@@ -88,7 +91,7 @@ def _openapi(a: argparse.Namespace) -> int:
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="operad", description=__doc__)
     sub = p.add_subparsers(dest="cmd", required=True)
-    for name, fn, help_ in (("inspect", _inspect, "summary, digests and graph of a bundle"), ("replay", _replay, "$0 replay of a bundle on a cassette")):
+    for name, fn, help_ in (("inspect", _inspect, "summary, digests, envelope and graph of a bundle"), ("replay", _replay, "$0 replay of a bundle on a cassette")):
         s = sub.add_parser(name, help=help_)
         s.set_defaults(fn=fn)
         s.add_argument("bundle")

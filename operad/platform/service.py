@@ -6,7 +6,6 @@ never needs it (`pip install 'operad[dashboard]'`). Contract: `.conductor/foundr
 # No `from __future__ import annotations`: FastAPI resolves the route signatures' local (lazily imported) names.
 import asyncio
 import json
-from collections import OrderedDict
 from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine
 from typing import Any, Protocol
 
@@ -14,6 +13,7 @@ from pydantic import BaseModel, Field
 
 from operad.core.module import WorkflowOutput
 from operad.ir.spec import WorkflowBundle
+from operad.ir.views import Envelope, execution_envelope
 from operad.runtime.context import _check_header, check_tenant
 from operad.utils.errors import ErrorCode, error_code, error_text
 from operad.utils.hashing import sha256_hex
@@ -22,16 +22,12 @@ KEEPALIVE_S = 15.0  # SSE `: keepalive` period while a run is quiet
 IDEMPOTENCY_MAX = 1024  # remembered Idempotency-Keys per process (oldest finished dropped first; running ones stay)
 IMPORT_MAX_BYTES = 5 * 1024 * 1024  # bundle import body cap (413 beyond)
 INVOKE_MAX_BYTES = 64 * 1024 * 1024  # any other POST (invoke inputs may carry ImagePart images)
-TENANT = "X-Uthereal-Tenant"
-Code = ErrorCode
-_CODES: dict[int, Code] = {400: "invalid_request", 402: "budget_exceeded", 404: "not_found", 405: "invalid_request",
-                           409: "conflict", 413: "invalid_request", 422: "invalid_request", 502: "upstream_unavailable",
-                           503: "upstream_unavailable"}  # fmt: skip
-_STATUS: dict[Code, int] = {"budget_exceeded": 402, "upstream_unavailable": 502}
+_CODES: dict[int, ErrorCode] = {**dict.fromkeys((400, 405, 413, 422), "invalid_request"), 402: "budget_exceeded", 404: "not_found",
+                                409: "conflict", **dict.fromkeys((502, 503), "upstream_unavailable")}  # fmt: skip
 
 
 class ErrorResponse(BaseModel):
-    code: Code
+    code: ErrorCode
     message: str
     details: dict[str, Any] | None = None
 
@@ -40,18 +36,17 @@ class Status(BaseModel):
     status: str
 
 
-class WorkflowInfo(BaseModel):
+class Imported(BaseModel):
     name: str
     digest: str
+    envelope: Envelope
+
+
+class WorkflowInfo(Imported):
     aliases: dict[str, str]
     root: str
     nodes: int
     created_at: float
-
-
-class Imported(BaseModel):
-    name: str
-    digest: str
 
 
 class InvokeBody(BaseModel):
@@ -77,8 +72,9 @@ class RunResult(BaseModel):
 
 
 class WorkflowStore(Protocol):
-    """What the router needs from a backing store (`operad_dashboard.store.Store` implements it). `run(id)["summary"]`
-    holds `status` and, once finished, `last_seq` (its `run_end` seq; absent: 1)."""
+    """What the router needs from a backing store (`operad_dashboard.store.Store` implements it). `workflows()` rows
+    are `WorkflowInfo` fields. `run(id)["summary"]` holds `status` and, once finished, `last_seq` (its `run_end` seq;
+    absent: 1)."""
 
     def ready(self) -> bool: ...
     def workflows(self) -> list[dict[str, Any]]: ...
@@ -91,14 +87,12 @@ class WorkflowStore(Protocol):
 
 
 class ApiError(Exception):
-    def __init__(self, status: int, message: str, details: dict[str, Any] | None = None) -> None:
-        super().__init__(message)
-        self.status, self.message, self.details = status, message, details
+    """`ApiError(status, message, details=None)`: answered as that `ErrorResponse`."""
 
 
 def run_status(exc: Exception) -> int:
     """HTTP status of a failed run (its request already validated), by `error_code`: 402 budget, 502 upstream, else 500."""
-    return _STATUS.get(error_code(exc), 500)
+    return {"budget_exceeded": 402, "upstream_unavailable": 502}.get(error_code(exc), 500)
 
 
 def jsonable(x: Any) -> Any:
@@ -122,10 +116,6 @@ def _error(status: int, message: str, details: dict[str, Any] | None = None, hea
     return JSONResponse(body.model_dump(mode="json"), status, headers=headers)
 
 
-def _contract_path(path: str) -> bool:
-    return path in ("/healthz", "/readyz", "/workflows/v1") or path.startswith("/workflows/v1/")
-
-
 def add_error_handler(app: Any) -> None:
     """App-level: requests no route matches (404 / 405) under the contract paths answer an `ErrorResponse` too;
     any other path keeps FastAPI's handler. For an app that mounts `workflows_router` at its root."""
@@ -133,7 +123,8 @@ def add_error_handler(app: Any) -> None:
     from starlette.exceptions import HTTPException
 
     async def handle(request: Any, exc: HTTPException) -> Any:
-        if _contract_path(request.url.path):
+        path = request.url.path
+        if path in ("/healthz", "/readyz", "/workflows/v1") or path.startswith("/workflows/v1/"):
             return _error(exc.status_code, str(exc.detail), headers=exc.headers)
         return await http_exception_handler(request, exc)
 
@@ -143,7 +134,6 @@ def add_error_handler(app: Any) -> None:
 def workflows_router(store: WorkflowStore) -> Any:
     """The `APIRouter`; every `/workflows/v1` error (request validation included) is an `ErrorResponse`."""
     from fastapi import APIRouter, Header, Query, Request
-    from fastapi.concurrency import run_in_threadpool
     from fastapi.encoders import jsonable_encoder
     from fastapi.exceptions import RequestValidationError
     from fastapi.responses import JSONResponse, Response, StreamingResponse
@@ -173,7 +163,7 @@ def workflows_router(store: WorkflowStore) -> Any:
                         request._body = bytes(raw)
                     return await handler(request)
                 except ApiError as e:
-                    return _error(e.status, e.message, e.details)
+                    return _error(*e.args)
                 except RequestValidationError as e:
                     return _error(422, "invalid request", {"errors": jsonable_encoder(e.errors())})
                 except HTTPException as e:
@@ -183,12 +173,11 @@ def workflows_router(store: WorkflowStore) -> Any:
 
             return route
 
-    errs = {s: {"model": ErrorResponse} for s in (404, 409, 422, 500)}
+    errs = lambda *extra: {s: {"model": ErrorResponse} for s in (*extra, 404, 409, 422, 500)}
     router = APIRouter(route_class=ErrorRoute)
-    seen: OrderedDict[tuple[str, str, str], tuple[str, asyncio.Task[tuple[int, bytes, dict[str, str]]]]] = OrderedDict()
+    seen: dict[tuple[str, str, str], tuple[str, asyncio.Task[Response]]] = {}  # insertion-ordered: oldest first
 
-    async def idempotent(key: str | None, tenant: str | None, op: str, fingerprint: Any,
-                         make: Callable[[], Awaitable[Response]]) -> Response:  # fmt: skip
+    async def idempotent(key: str | None, tenant: str | None, op: str, fingerprint: Any, make: Callable[[], Coroutine[Any, Any, Response]]) -> Response:
         """Same `Idempotency-Key` (per op and tenant, in this process) + same request: the first response again (a run
         that started is never repeated: `make` answers its failures itself); + a different request: 409. A request
         `make` rejects (raises) before any work forgets its key. The work runs as a task: a disconnect never cancels it."""
@@ -199,26 +188,21 @@ def workflows_router(store: WorkflowStore) -> Any:
             raise ApiError(409, "Idempotency-Key reused with a different request", {"idempotency_key": key})
         if hit is None:
 
-            async def work() -> tuple[int, bytes, dict[str, str]]:
-                r = await make()
-                return r.status_code, bytes(r.body), {k: v for k, v in r.headers.items() if k != "content-length"}
-
             def forget(t: asyncio.Task[Any]) -> None:
                 if (t.cancelled() or t.exception() is not None) and seen.get(slot, (None, None))[1] is t:
                     del seen[slot]
-
-            hit = seen[slot] = (fp, store.spawn(work()))
+            hit = seen[slot] = (fp, store.spawn(make()))
             hit[1].add_done_callback(forget)
             if len(seen) > IDEMPOTENCY_MAX and (old := next((k for k, (_, t) in seen.items() if t.done()), None)):
                 del seen[old]  # the oldest finished; running entries are never evicted
-        status, body, headers = await asyncio.shield(hit[1])
-        return Response(body, status, headers)
+        return await asyncio.shield(hit[1])  # a stateless Response: safe to send again
 
-    def find_run(run_id: str) -> dict[str, Any]:
+    def found(call: Callable[[], Any], what: str) -> Any:
+        """`call()`, its KeyError (an unknown id) a 404."""
         try:
-            return store.run(run_id)
+            return call()
         except KeyError:
-            raise ApiError(404, f"unknown run {run_id}") from None
+            raise ApiError(404, f"unknown {what}") from None
 
     @router.get("/healthz", operation_id="workflows_health_get", response_model=Status)
     def healthz() -> dict[str, str]:
@@ -232,35 +216,30 @@ def workflows_router(store: WorkflowStore) -> Any:
             ok = False
         return {"status": "ready"} if ok else _error(503, "workflow store is not accessible or not writable")
 
-    @router.get("/workflows/v1", operation_id="workflows_workflows_list", response_model=list[WorkflowInfo], responses=errs)
+    @router.get("/workflows/v1", operation_id="workflows_workflows_list", response_model=list[WorkflowInfo], responses=errs())
     def list_workflows() -> Any:
         return store.workflows()
 
     idem = Header(None, alias="Idempotency-Key")
-    tenant_h = Header(None, alias=TENANT, description="Per-request tenant (`x-uth-attribution` account)")
+    tenant_h = Header(None, alias="X-Uthereal-Tenant", description="Per-request tenant (`x-uth-attribution` account)")
 
-    @router.post("/workflows/v1/import", operation_id="workflows_workflows_import", response_model=Imported,
-                 responses={413: {"model": ErrorResponse}, **errs})  # fmt: skip
+    @router.post("/workflows/v1/import", operation_id="workflows_workflows_import", response_model=Imported, responses=errs(413))
     async def import_workflow(bundle: WorkflowBundle, name: str | None = None, idempotency_key: str | None = idem,
                               tenant: str | None = tenant_h) -> Any:  # fmt: skip
         async def make() -> Response:
             try:
-                name_, digest = await run_in_threadpool(store.import_bundle, bundle, name)
+                name_, digest = await asyncio.to_thread(invalid, store.import_bundle, bundle, name)
             except FileExistsError as e:
                 raise ApiError(409, str(e)) from None
-            except ValueError as e:
-                raise ApiError(422, str(e)) from None
-            return JSONResponse({"name": name_, "digest": digest})
+            return JSONResponse(Imported(name=name_, digest=digest, envelope=execution_envelope(bundle.spec)).model_dump(mode="json"))
 
         return await idempotent(idempotency_key, tenant, "import", [bundle.model_dump(mode="json"), name], make)
 
     @router.post("/workflows/v1/{digest}/invoke", operation_id="workflows_runs_invoke", response_model=RunResult,
-                 responses={202: {"model": Accepted}, 402: {"model": ErrorResponse}, 502: {"model": ErrorResponse}, **errs})  # fmt: skip
-    async def invoke(digest: str, body: InvokeBody, prefer: str | None = Header(None, alias="Prefer"),
-                     idempotency_key: str | None = idem, tenant: str | None = tenant_h,
-                     caller_scope: str | None = Header(None, alias="X-Uthereal-Caller-Scope"),
-                     caller: str | None = Header(None, alias="x-uthereal-caller"),
-                     traceparent: str | None = Header(None, alias="traceparent"),
+                 responses={202: {"model": Accepted}, **errs(402, 502)})  # fmt: skip
+    async def invoke(digest: str, body: InvokeBody, prefer: str | None = Header(None, alias="Prefer"), idempotency_key: str | None = idem,
+                     tenant: str | None = tenant_h, caller_scope: str | None = Header(None, alias="X-Uthereal-Caller-Scope"),
+                     caller: str | None = Header(None, alias="x-uthereal-caller"), traceparent: str | None = Header(None, alias="traceparent"),
                      tracestate: str | None = Header(None, alias="tracestate")) -> Any:  # fmt: skip
         """Sync: 200 `RunResult`. `Prefer: respond-async`: 202 + `Location` (poll it or stream its events). A failed
         run: 402/502/500 `ErrorResponse` with `details.run_id`. Sync responses carry X-Uth-Cost-Microusd. Caller
@@ -271,10 +250,8 @@ def workflows_router(store: WorkflowStore) -> Any:
                    (("caller_scope", caller_scope), ("caller", caller), ("traceparent", traceparent), ("tracestate", tracestate))}  # fmt: skip
 
         async def make() -> Response:
-            try:
-                run_id, execute = invalid(store.new_run, digest, body.input, body.max_cost_microusd, None, who, **context)
-            except KeyError:
-                raise ApiError(404, f"unknown workflow {digest}") from None
+            run_id, execute = found(lambda: invalid(store.new_run, digest, body.input, body.max_cost_microusd, None, who, **context),
+                                    f"workflow {digest}")  # fmt: skip
             try:  # the run started: from here every failure is a cached response, never a re-run
                 if respond_async:
                     store.spawn(execute)
@@ -290,51 +267,47 @@ def workflows_router(store: WorkflowStore) -> Any:
 
         return await idempotent(idempotency_key, tenant, "invoke", [digest, body, respond_async], make)
 
-    @router.get("/workflows/v1/runs/{run_id}", operation_id="workflows_runs_get", response_model=RunResult, responses=errs)
+    @router.get("/workflows/v1/runs/{run_id}", operation_id="workflows_runs_get", response_model=RunResult, responses=errs())
     def get_run(run_id: str) -> Any:
-        doc = find_run(run_id)
-        cost = str(doc["summary"]["cost_microusd"])
-        return JSONResponse(_result(doc["summary"], doc["output"]), headers={"X-Uth-Cost-Microusd": cost})
+        doc = found(lambda: store.run(run_id), f"run {run_id}")
+        return JSONResponse(_result(doc["summary"], doc["output"]), headers={"X-Uth-Cost-Microusd": str(doc["summary"]["cost_microusd"])})
 
     @router.get("/workflows/v1/runs/{run_id}/events/stream", operation_id="workflows_runs_events_stream",
                 response_class=StreamingResponse, responses={200: {"content": {"text/event-stream": {}}},
-                                                             204: {"description": "finished run: nothing after the cursor"}, **errs})  # fmt: skip
+                                                             204: {"description": "finished run: nothing after the cursor"}, **errs()})  # fmt: skip
     def stream_events(run_id: str, after: int = Query(0, ge=0),
                       last_event_id: int | None = Header(None, ge=0, alias="Last-Event-ID")) -> Any:  # fmt: skip
         """Resumable SSE `id: <seq>` / `event: node_start|node_end|run_end` / `data: <json>`: only events after
         max(`?after`, `Last-Event-ID`); `: keepalive` while quiet; ends after `run_end`. A finished run with nothing
         after the cursor: 204 (ends an `EventSource`'s reconnects)."""
-        summary = find_run(run_id)["summary"]
+        summary = found(lambda: store.run(run_id), f"run {run_id}")["summary"]
         start = max(after, last_event_id or 0)
         if summary["status"] != "running" and start >= summary.get("last_seq", 1):
             return Response(status_code=204)
 
         async def body() -> AsyncIterator[str]:
             events = aiter(store.events(run_id, start))
-            nxt = asyncio.ensure_future(anext(events))
+            nxt = asyncio.ensure_future(anext(events, None))
             try:
                 while True:
                     if not (await asyncio.wait({nxt}, timeout=KEEPALIVE_S))[0]:
                         yield ": keepalive\n\n"
                         continue
-                    try:
-                        ev = nxt.result()
-                    except StopAsyncIteration:
+                    if (ev := nxt.result()) is None:
                         return
                     yield f"id: {ev['seq']}\nevent: {ev['event']}\ndata: {json.dumps(jsonable(ev['data']))}\n\n"
                     if ev["event"] == "run_end":
                         return
-                    nxt = asyncio.ensure_future(anext(events))
+                    nxt = asyncio.ensure_future(anext(events, None))
             finally:
                 nxt.cancel()
 
-        headers = {"Cache-Control": "no-store", "X-Accel-Buffering": "no"}
-        return StreamingResponse(body(), media_type="text/event-stream", headers=headers)
+        return StreamingResponse(body(), media_type="text/event-stream", headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
 
-    @router.get("/workflows/v1/runs/{run_id}/otel", operation_id="workflows_runs_otel", responses=errs)
+    @router.get("/workflows/v1/runs/{run_id}/otel", operation_id="workflows_runs_otel", responses=errs())
     def otel(run_id: str) -> dict[str, Any]:
         """OTLP/JSON `ExportTraceServiceRequest` of the run's trace (409 while running or without output)."""
-        doc = find_run(run_id)
+        doc = found(lambda: store.run(run_id), f"run {run_id}")
         if doc["output"] is None:
             raise ApiError(409, f"run is {doc['summary']['status']} with no output", {"run_id": run_id})
         return WorkflowOutput.model_validate(doc["output"]).trace.to_otlp()

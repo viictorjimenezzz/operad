@@ -6,8 +6,9 @@ from typing import Literal
 
 from pydantic import BaseModel
 
-from operad import DecisionAgent, DecisionBatchScorer, Fn, Guard, Loop, Router, Sequential
-from operad.ir.views import to_io_graph
+from operad import DecisionAgent, DecisionBatchScorer, Fn, Guard, Loop, Map, Router, Sequential, from_spec, tool
+from operad.agents.retrieval import IterativeRetrieve
+from operad.ir.views import execution_envelope, to_io_graph
 from operad.runtime.trace import TraceFrame, WorkflowTrace
 from operad.utils.hashing import sha256_hex
 from tests.engine.conftest import FakeLeaf
@@ -178,3 +179,40 @@ async def test_fired_flags_for_composite_decision_selector_and_guard():
         g = to_io_graph(gd.to_spec(), (await gd(Q(text=text))).trace)
         assert {e["target"]: e["fired"] for e in g["edges"] if e["edge_kind"] == "guard"} == {"then": fired == "then", "otherwise": fired == "otherwise"}
         assert by_path(g)[""]["trace_stats"]["iterations"] is None and by_path(g)[""]["trace_stats"]["converged"] is None
+
+
+@tool
+def double(n: int) -> int:
+    """Double `n`."""
+    return 2 * n
+
+
+def test_envelope_bounds_loops_routers_maps_and_tools():
+    two = lambda: Sequential(Echo(), Echo())
+    body = Sequential(Echo(), Guard(lambda x: x.text == "", then=Echo(), otherwise=two()))
+    cases = [(Loop(body, until=lambda s: s.text == "done", max_iter=3), 9, 3),  # 3 x (1 + max(1, 2))
+             (Router(Pick(), {"a": Echo(), "b": two()}), 3, 0),  # selector + costliest route
+             (Router(PickA(), {"a": Echo(), "b": two()}, merge=Fn(first, input=Joined, output=Q)), 4, 0)]  # multi-label: all
+    for wf, llm, hops in cases:
+        e = execution_envelope(wf.to_spec())
+        assert (e.max_llm_calls, e.max_hops, e.has_loops, e.per_item) == (llm, hops, hops > 0, [])
+    e = execution_envelope(Map(Echo()).to_spec())
+    assert (e.max_llm_calls, e.per_item, e.models) == (1, [""], ["gpt-6-luna"])  # input-dependent item count
+    e = execution_envelope(Echo(tools=[double], max_tool_rounds=2).to_spec())
+    assert (e.max_llm_calls, e.has_tools, e.has_images, e.max_knowledge_calls) == (3, True, False, 0)
+
+
+def test_envelope_platform_nodes_cascades_and_pinned_rules_digest():
+    spec = IterativeRetrieve("kb", max_hops=3).to_spec()
+    e = execution_envelope(spec)
+    assert (e.max_llm_calls, e.max_knowledge_calls, e.max_service_calls, e.max_hops) == (6, 6, 0, 3)  # 3 hops x 2
+    assert (e.bound_databases, e.models, e.has_cascades, e.node_count) == (["kb"], ["gpt-6-luna", "s1-decision"], False, len(spec.nodes))
+    data = spec.model_dump()  # class paths are matched as strings: nothing is imported
+    for n in data["nodes"]:
+        n["class_path"] = {"loop.body.read": "operad.platform.foundry:SolveNode",
+                           "": "operad.agents.patterns:ConfidenceCascade"}.get(n["path"], n["class_path"])  # fmt: skip
+    e = execution_envelope(type(spec).model_validate(data))
+    assert (e.max_knowledge_calls, e.max_service_calls, e.has_cascades) == (3, 3, True)
+    wf = Sequential(Echo(), DecisionAgent(input=Q, pinned_rules=("Never guess.",)))
+    digest = execution_envelope(wf.to_spec()).pinned_rules_digest
+    assert digest == wf.pinned_rules_digest() == from_spec(wf.to_spec()).pinned_rules_digest() != Echo().pinned_rules_digest()

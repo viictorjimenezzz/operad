@@ -12,6 +12,7 @@ from pydantic import BaseModel
 from operad import Agent
 from operad.core.build import coerce
 from operad.ir.spec import WorkflowBundle, allow_imports
+from operad.ir.views import execution_envelope
 from operad.runtime.context import current_context
 
 allow_imports(__name__)
@@ -79,6 +80,8 @@ async def test_import_is_idempotent_per_key(app, monkeypatch):
     r = await c.post(f"{V1}/import?name=other", json=bundle, headers={"Idempotency-Key": "k"})
     assert r.status_code == 409 and r.json()["code"] == "conflict" and len(calls) == 1
     assert [w["digest"] for w in (await c.get(V1)).json()] == [first.json()["digest"]]
+    envelope = execution_envelope(Who().to_spec()).model_dump(mode="json")
+    assert first.json()["envelope"] == (await c.get(V1)).json()[0]["envelope"] == envelope and envelope["max_llm_calls"] == 1
 
 
 async def test_invoke_sync_async_run_get_and_resumable_sse(app):
@@ -160,3 +163,6 @@ def test_openapi_is_deterministic(tmp_path):
     assert params == {"Idempotency-Key", "X-Uthereal-Tenant", "X-Uthereal-Caller-Scope", "x-uthereal-caller", "traceparent",
                       "tracestate", "Prefer"}  # fmt: skip
     assert doc["paths"][f"{V1}/runs/{{run_id}}/events/stream"]["get"]["parameters"][-1]["name"] == "Last-Event-ID"
+    ref = {"$ref": "#/components/schemas/Envelope"}
+    assert doc["components"]["schemas"]["Imported"]["properties"]["envelope"] == ref == doc["components"]["schemas"]["WorkflowInfo"]["properties"]["envelope"]
+    assert doc["components"]["schemas"]["Envelope"]["properties"]["max_llm_calls"]["type"] == "integer"

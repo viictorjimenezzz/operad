@@ -38,6 +38,7 @@ def test_inspect_and_tamper(tmp_path, capsys):
     assert main(["inspect", str(path), "--mermaid"]) == 0
     out = capsys.readouterr().out
     assert wf.summary() in out and wf.spec_digest in out and "pinned_rules:" in out and "mermaid" in out
+    assert '"max_llm_calls": 1' in out.partition("envelope: ")[2]
     path.write_text(path.read_text().replace("Fetch.", "Evil.", 1))
     assert main(["inspect", str(path)]) == 1
     assert "schema_drift" in capsys.readouterr().err
