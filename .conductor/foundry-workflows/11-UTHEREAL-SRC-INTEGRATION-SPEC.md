@@ -2,7 +2,7 @@
 
 > Scope: promote `operad` (engine, `/workflows/v1` service) into `uthereal-src/services/foundry/workflows`, aligned with
 > `services/foundry/{predict,solve,shared}` and `services/foundry/AGENTS.md`. Base: `feature/workflows-engine` @ `4177aba`
-> plus Wave 22. References are `file` + symbol (Wave 22 edits move line numbers). "Host app" = the `uthereal-src` FastAPI
+> plus Waves 22 and 23. References are `file` + symbol (Wave 22 edits move line numbers). "Host app" = the `uthereal-src` FastAPI
 > app. "Router" = `operad.platform.service.workflows_router`. "Store" = an object that implements `WorkflowStore`.
 
 ## 0. Decisions to confirm before the port
@@ -51,7 +51,7 @@
 | Item | Rule |
 | --- | --- |
 | App | `create_foundry_app(title=TITLE, version=VERSION, settings=..., roles=ROLES, routers=(service_routes,), readiness_checks=(store_ready,), lifespan_hook=serving, job_settings=..., operation_prefix="workflows")`. |
-| Router health routes | The router adds `/healthz` and `/readyz`. `create_foundry_app` adds its own after `routers=`, so the router's routes match first and skip the admission readiness. Drop them: `service_routes.routes = [r for r in router.routes if r.path not in ("/healthz", "/readyz")]`. |
+| Router flags | CLOSED (`d09379c`): `service_routes = workflows_router(store, include_health=False, require_positive_budget=True)`. `include_health=False` leaves out `/healthz` and `/readyz`: the host probes (with admission readiness) answer. `require_positive_budget=True`: invoke without `max_cost_microusd` > 0 gets `422 invalid_request` before any run. No route filter is needed. |
 | Readiness | `async def store_ready() -> bool: return await asyncio.to_thread(store.ready)`. Add a DB ping and a blob probe for D3. |
 | Lifespan | `serving` yields, then calls `await store.drain()` (<= `DRAIN_S` = 10 s, `apps/dashboard/operad_dashboard/store.py`) and `await operad.platform._http.aclose_all()`. Same order as `operad_dashboard.app.create_app` `lifespan`. |
 | Server | `uvicorn.run(app, host=settings.host, port=settings.port, access_log=False, timeout_graceful_shutdown=HTTP_SHUTDOWN_SECONDS)`. Open SSE streams never end on their own: this bound cuts them so the drain runs. |
@@ -73,7 +73,7 @@ calls, `UTHEREAL_TENANT` or `DEFAULT_TENANT` (`_http.py`). Thus put admission in
 | Admit | `await request.app.state.admission.admit(Request(scope), ROLES_FOR_ROUTE)` (Entra v2 Bearer, signature, audience, roles). `tenant_id is None`: `400 tenant_required`. Refusal: answer `ErrorResponse{code, message}` (shared `install_error_handlers` shape) from the middleware. |
 | Roles | `Foundry.Workflows.Run` (list, invoke, resume, runs get, events, otel); `Foundry.Workflows.Manage` (import); `Foundry.Workflows.Service` (forwarded caller scope); `Foundry.Erase`. Add them to `services/identity/api/roles.json` and `local.services` in one PR. |
 | Rewrite | Remove every inbound copy of the headers below, then set them from the admitted caller. The router then sees only verified values. |
-| Budget | Foundry rule: every run has a positive `max_cost_microusd`. The router accepts `null` (no cap). Reject `null`/`0` with `422`, or set a per-role default before the router. |
+| Budget | CLOSED (`d09379c`): `require_positive_budget=True` (section 2) rejects `null` and `0` with `422`. To use a per-role default instead, set it in the middleware. |
 
 | Header | Set by the middleware to | Router validation (`operad/runtime/context.py`) |
 | --- | --- | --- |
@@ -110,6 +110,7 @@ Every `os.environ` / `os.getenv` read in `operad/` and `apps/dashboard/operad_da
 | `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` | `runtime/trace.py` : `post_otlp` | unset | OTLP/HTTP JSON endpoint. | Shared collector. |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | `runtime/trace.py` : `post_otlp` | unset | Base; `/v1/traces` is added. | Shared collector. |
 | `OTEL_EXPORTER_OTLP_TRACES_HEADERS`, `OTEL_EXPORTER_OTLP_HEADERS` | `runtime/trace.py` : `post_otlp` | unset | `k=v,k2=v2`, URL-encoded. | As platform. |
+| `OPERAD_OTLP_AUTO_EXPORT` | dashboard `store.py` : `AUTO_EXPORT_ENV` | unset (off) | `1` + an OTLP endpoint: each `ok` run pushes its trace. Error, rejected and cancelled runs carry no trace. Drained at shutdown (`DRAIN_S`). | Host `Store` does the same (section 6). |
 | `OPERAD_DATA_DIR` | dashboard `app.py` : `create_app` | `.operad-studio` | Local Store root. | Not used (D3). |
 | `OPERAD_MAX_RUNS` | dashboard `store.py` : `max_runs` | unset (no cap) | Finished runs kept on disk. | Not used; retention lives in D3. |
 | `OPERAD_CASSETTE_DIR`, `OPERAD_BENCHMARKS_DIR`, `OPERAD_STUDIO_HOSTS` | dashboard `app.py` (Studio routes only) | `<data>/cassettes`, `benchmarks/foundry_workflows`, unset | Studio only. | Not used. |
@@ -122,9 +123,10 @@ The host adds its own `FOUNDRY_WORKFLOWS_*` (shared `FoundryServiceSettings`: ho
 
 | Item | Rule |
 | --- | --- |
-| Export | `operad openapi [--out FILE]`: OpenAPI 3.1.0, sorted keys, no network, no store. Needs FastAPI (else exit 2). 9 paths. Byte-identical over runs (sha256 `d008a5c8…41bf1` at `4177aba` + Wave 22 worktree). |
+| Export | `operad openapi [--out FILE]`: OpenAPI 3.1.0, sorted keys, no network, no store. Needs FastAPI (else exit 2). Includes the two erasure operations. Byte-identical over runs: record the sha256 of the Wave 23 output at promotion. |
 | Host export | `api/router.py` `build_openapi()`: `UtherealAPI(title=TITLE, version=VERSION)` + `include_router(service_routes)` (no runtime). Write `api/openapi.json`; regenerate `contract.lock.json` and the SDK partition in the same change (Predict README "API" rule). |
-| Cortex codegen | Generate tools from `api/openapi.json`. Operation ids are stable: `workflows_workflows_list`, `workflows_workflows_import`, `workflows_runs_invoke`, `workflows_runs_resume`, `workflows_runs_get`, `workflows_runs_events_stream`, `workflows_runs_otel` (+ `workflows_health_get`, `workflows_readiness_get`, dropped in §2). |
+| Erasure routes | CLOSED (`d09379c`): `workflows_erasures_create` (`POST /workflows/v1/erasures`), `workflows_erasures_get` (`GET /workflows/v1/erasures/{erasure_id}`): 11 operations in all, same ids as `build_erasure_router(operation_prefix="workflows")`. Role `Foundry.Erase`. The `Erasure` receipt holds counts only. Client: `WorkflowClient.create_erasure`, `get_erasure`. |
+| Cortex codegen | Generate tools from `api/openapi.json`. Operation ids are stable: `workflows_workflows_list`, `workflows_workflows_import`, `workflows_runs_invoke`, `workflows_runs_resume`, `workflows_runs_get`, `workflows_runs_events_stream`, `workflows_runs_otel` (+ `workflows_health_get`, `workflows_readiness_get`, absent with `include_health=False`, §2). |
 | CI: contract | `build_openapi()` output must equal `api/openapi.json` (diff = fail). |
 | CI: bundles | For each committed bundle: `python -m operad.cli check BUNDLE [--trust PREFIX]`. Prints one JSON line `{ok, name, digest, nodes, pinned_rules_digest, envelope}`. Exit 0 ok; 1 `BuildError` (`schema_drift`, cyclic graph, untrusted import); 2 file or JSON error. |
 | CI: imports | `--trust PREFIX` imports the prefix: it must be on `sys.path`. The `operad` console script does not add the working directory; use `python -m operad.cli` from the repo root, or install the package. |
@@ -136,7 +138,7 @@ The host adds its own `FOUNDRY_WORKFLOWS_*` (shared `FoundryServiceSettings`: ho
 | --- | --- |
 | Server spans | Host `HttpTracingMiddleware` (OTel SDK) traces each request. |
 | Workflow spans | `WorkflowTrace.to_otlp()`: one span per frame, OTLP/JSON. Nothing exports them on its own. |
-| Push | After each run, the Store calls `await output.trace.export_otlp()` (`False` on failure, never raises). Remote: `WorkflowClient.export_otlp(run_id, endpoint=None, *, headers=None, timeout_s=5.0, **who)` = `get_otel` + POST. Pull: `GET /workflows/v1/runs/{run_id}/otel`. |
+| Push | CLOSED (`d09379c`): with `OPERAD_OTLP_AUTO_EXPORT=1` the Store calls `await output.trace.export_otlp()` after each `ok` run, in a tracked task (`False` on failure, never raises; drained at shutdown). Error, rejected and cancelled runs have no trace, so nothing is pushed. Remote: `WorkflowClient.export_otlp(run_id, endpoint=None, *, headers=None, timeout_s=5.0, **who)` = `get_otel` + POST. Pull: `GET /workflows/v1/runs/{run_id}/otel`. |
 | Endpoint | `endpoint` arg, else `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`, else `OTEL_EXPORTER_OTLP_ENDPOINT` + `/v1/traces`. No platform token is sent. The collector must accept OTLP/HTTP JSON. |
 | Trace join | `traceId` = the run's `traceparent` trace id (§3 sets it to the server span), else `run_id`. Root frames take the `traceparent` span id as parent. |
 | `uthereal.*` attributes | `service="workflows"`, `operation` (node path), `model`, `outcome`, `duration_ms`, `error.code`, `account` (run tenant). Plus `operad.*` cost, token and digest attributes (README §12). |
@@ -157,7 +159,7 @@ The host adds its own `FOUNDRY_WORKFLOWS_*` (shared `FoundryServiceSettings`: ho
 | Slots | `SLOTS` semaphores per process per loop (`DEFAULT_LIMITS`). | Total lane width = replicas x limit. Size `gateways-ai` and Knowledge quotas with that product. |
 | `prime_once` | Per-process key set. | Per replica is correct (cache warm-up hint only). |
 | Bounds | Cassette locks weak; Store LRUs 512 / 4096; Knowledge releases 1024; pools <= 32 bases per loop. | Same per replica. Retention moves to DB/blob TTLs. |
-| Erasure | None in the Store. | `erasure_fences` + `build_erasure_router(prefix="/workflows", service_key="foundry.workflows", ...)`: delete runs, cassettes, registry namespace of the tenant. |
+| Erasure | CLOSED for one process (`d09379c`): `POST /workflows/v1/erasures` (section 8.1). Receipts are files, idempotency is per process. | Shared stores: runs, cassettes, registry, idempotency and erasure receipts in Postgres / Blob; `erasure_fences` closes the concurrent-run gap. |
 
 ## 8. Security notes
 
@@ -172,6 +174,14 @@ The host adds its own `FOUNDRY_WORKFLOWS_*` (shared `FoundryServiceSettings`: ho
 | Headers out | CR/LF and non-ASCII rejected on all caller headers (`422`); tenant cannot forge `x-uth-attribution` fields. |
 | Serialization | Zero `pickle` in `operad/` (Foundry rule holds). |
 
+### 8.1 Erasure and retrieval (CLOSED in Wave 23)
+
+| Topic | Rule |
+| --- | --- |
+| Erasure | `POST /workflows/v1/erasures` (`X-Uthereal-Tenant` required, else `422`) cancels the tenant's live runs, then deletes its runs, per-run cassettes, run index, SSE logs, cached idempotency answers and registry namespace `tenants/<sha256(tenant)>/`. Shared data and other tenants stay. Receipt: `Erasure{erasure_id, tenant, status, deleted_runs, deleted_workflows, completed_at}` (`d09379c`). |
+| Differences from `shared/api/erasures.py` | `200` receipt, not a `202` job. Tenant from the header, not a body `account`. `Idempotency-Key` memory is per process, not a persisted fence. A run that starts during the erasure is not fenced. |
+| Fail-soft search | `SearchScreenRead` and `IterativeRetrieve` build their Knowledge search and read nodes with `fail_soft=True` (`73b2bc9`). One `503` keeps sibling citations; all fail: the writer abstains; a client `4xx` still raises. Their `spec_digest` changed: re-save bundles. Studio marks such frames `degraded` (`a2b3636`). |
+
 ## 9. Promotion checklist
 
 | # | Step | Verify |
@@ -180,11 +190,11 @@ The host adds its own `FOUNDRY_WORKFLOWS_*` (shared `FoundryServiceSettings`: ho
 | 2 | Green base in `operad`. | `uv run --no-sync python -c "import operad"`; `uv run --no-sync pytest tests/ apps/dashboard/tests -q`; `uv run --no-sync operad openapi \| shasum -a 256` twice (equal). |
 | 3 | Copy `operad/` to `services/foundry/workflows/engine/` with the trimmed `pyproject.toml`; add group `foundry-workflows` and the uv source. | `uv run --group foundry-workflows python -c "import operad, sys; assert 'fastapi' not in sys.modules"` (Python 3.12: root pin `~=3.12.0`). |
 | 4 | Apply §1.1 adaptations, one commit each. | Offline tests per seam (respx for the Entra client). |
-| 5 | Add `api/`, `src/settings.py`, `src/admission.py`, `src/store.py`, `src/migrations/0001_baseline.sql`. | `tests/offline/test_service.py` over the host app with `IDENTITY_ADMISSION_LOCAL_*`: forged `X-Uthereal-Tenant` is replaced; other-tenant run = `404`; no Bearer = `401` + `WWW-Authenticate`. |
+| 5 | Add `api/`, `src/settings.py`, `src/admission.py`, `src/store.py`, `src/migrations/0001_baseline.sql`. | `tests/offline/test_service.py` over the host app with `IDENTITY_ADMISSION_LOCAL_*`: forged `X-Uthereal-Tenant` is replaced; `workflows_router(include_health=False, require_positive_budget=True)`: no router probes, invoke with budget 0 = `422`; other-tenant run = `404`; no Bearer = `401` + `WWW-Authenticate`. |
 | 6 | Generate `api/openapi.json`, `contract.lock.json`, SDK partition. | CI diff of `build_openapi()` = empty. |
 | 7 | Add bundle CI gate. | `python -m operad.cli check BUNDLE --trust PREFIX` exit 0 for each bundle. |
 | 8 | Identity: roles in `roles.json`, service in `local.services`, login `foundry_workflows`, schema `workflows`, bucket `foundry.workflows`. | `tofu plan` shows only the new identity, schema and bucket. |
 | 9 | Image + release target (`infra/image/server`, `infra/release/target.json`), one worker, termination grace >= 30 s. | Container starts; `/readyz` = 200 after admission loads. |
 | 10 | Staging: one replica, live Knowledge + `gateways-ai`. | `OPERAD_INTEGRATION=1` tests; invoke, pause/resume, SSE resume, `otel`; `X-Uth-Cost-Microusd` > 0. |
-| 11 | Multi-replica (§7) after shared idempotency, run store and SSE affinity land. | Two replicas: same `Idempotency-Key` on both = one run; SSE reconnect on the other replica resumes by `seq`. |
+| 11 | Multi-replica (§7) after shared idempotency, run store, erasure receipts and SSE affinity land. | Two replicas: same `Idempotency-Key` on both = one run; SSE reconnect on the other replica resumes by `seq`. |
 | 12 | Register Cortex tools from `api/openapi.json`; add the consumer to `contract-consumers.json`. | Cortex tool call reaches `workflows_runs_invoke` with a verified tenant. |

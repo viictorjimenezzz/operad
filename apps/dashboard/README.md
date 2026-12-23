@@ -130,7 +130,7 @@ whitespace or control characters. A client disconnect on `/invoke` does not canc
 
 ## Foundry service (`/workflows/v1`)
 
-`create_app()` mounts `workflows_router(store)` over the Studio `Store`, before the SPA catch-all. `create_app(studio=False)` (`--service-only`) mounts only the service routes: `/api/*` has no ownership checks, so never expose it to tenants.
+`create_app()` mounts `workflows_router(store)` over the Studio `Store`, before the SPA catch-all. `create_app(studio=False)` (`--service-only`) mounts only the service routes: `/api/*` has no ownership checks, so never expose it to tenants. `create_app(include_health=, require_positive_budget=)` and `operad-dashboard --no-health --require-positive-budget` set the router flags (`operad/README.md` section 16); `operad studio` does not pass them.
 Full contract (headers, `ErrorResponse` codes, idempotency, SSE resume): [`operad/README.md` section 16](../../operad/README.md#16-foundry-service-operadplatformservice).
 
 | Method | Path | `operation_id` |

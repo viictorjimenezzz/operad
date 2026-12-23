@@ -264,6 +264,7 @@ Import every name from `operad.agents`. Retrieval patterns, `QueryPlanner`, `SQL
 | `straggler_grace_s` | See "Straggler grace" below. `None` (default): no trim. |
 | `per_source` | Keep <= N hits per source document (also `IterativeRetrieve`, `KnowledgeSearch`). Sent to the bridge; enforced locally after fusion, on an over-fetch of `min(3 * top_k, 100)`. Default `None`: off. |
 | `min_keep` | `approve.min_keep`: when fewer hits pass the screen, backfill by the approve score, never past `keep_k` (`min_keep > keep_k`: `BuildError`). Default 0: off. |
+| fail-soft (`SearchScreenRead`, `IterativeRetrieve`) | Their Knowledge search nodes (and `deep` / hop reads) are built with `fail_soft=True` (section 9). A `503` on one query keeps the sibling citations; if all fail, the writer abstains. A client `4xx` still raises. Part of the spec: it is in `spec_digest`. |
 | `dual_search` (`IterativeRetrieve`, `KnowledgeSearch`) | Each search also runs `lexical`; lists fuse with `rrf_fuse`, cut to `top_k`. Default off. |
 
 | Live result (all three knobs stay off) | Arms | Outcome |
@@ -556,7 +557,7 @@ with cassette_context("calc.jsonl", mode="replay"):
 | Item | Detail |
 | --- | --- |
 | `WorkflowSpec` | `version="operad.workflow.v1"`, `root`, `types` (JSON schemas), `nodes` (`NodeSpec`), `edges` (`EdgeSpec` with `RefExpr`/`FieldMap`), `spec_digest`. |
-| `spec_digest` | SHA-256 of canonical JSON without `requires_grad`. It is an integrity check, not authentication. Wave 14 changed the spec JSON of `Select`, `SelfRefine`, `BestOfN`, `ReAct`, `ConfidenceCascade`, `SearchScreenRead` and `IterativeRetrieve`: their digests changed. Re-save older bundles and registry entries. Effect keys (cassettes) did not change. |
+| `spec_digest` | SHA-256 of canonical JSON without `requires_grad`. It is an integrity check, not authentication. The digest covers every node option, such as the `fail_soft` flag of the `SearchScreenRead` and `IterativeRetrieve` search and read nodes. A bundle saved from an older spec has a different digest: re-save it. Effect keys (cassettes) do not depend on it. |
 | `WorkflowBundle` | `{spec, metadata}`; `save` is atomic. |
 | Trusted imports | `from_spec` imports each `class_path`. It loads only `operad.*`, `allow_imports(*prefixes)` and `OPERAD_TRUSTED_IMPORTS` (comma-separated). Other paths raise `invalid_spec`, and so does a path that reaches past them: a dunder segment, a segment that is a module, or a class / function defined outside the trusted prefixes (`operad.x:os.sys.exit`). A `SystemExit` raised in a node is a `RuntimeError` node error. |
 | `WorkflowRegistry(root)` | `publish(name, module_or_spec, alias="draft")`, `promote(name, ref="draft", to="stable")`, `resolve`, `load(name, ref="stable")`, `versions`. Layout `<root>/<name>/<digest>.json` + `@<alias>` files. |

@@ -94,7 +94,7 @@ Bundles with classes outside `operad.` need `--trust PREFIX` or `OPERAD_TRUSTED_
 
 ## Foundry service
 
-The Studio mounts `/healthz`, `/readyz` and `/workflows/v1/*` (list, import, invoke, runs, resume, resumable SSE events, otel) beside its `/api/*`. Foundry deploys `operad studio --service-only`: only the service routes, no `/api/*`.
+The Studio mounts `/healthz`, `/readyz` and `/workflows/v1/*` (list, import, invoke, runs, resume, resumable SSE events, otel, tenant erasures) beside its `/api/*`. Foundry deploys `operad studio --service-only`: only the service routes, no `/api/*`.
 A run that reaches an `ApprovalGate` answers `status: "paused"`; `POST /workflows/v1/runs/{run_id}/resume` decides it (same `run_id`, prefix replayed at $0).
 Each route has an `operation_id` (`workflows_<noun>_<verb>`); each error is `ErrorResponse{code, message, details}`.
 Routes, headers, error codes, idempotency rules and `WorkflowClient`: [`operad/README.md` section 16](operad/README.md#16-foundry-service-operadplatformservice).
