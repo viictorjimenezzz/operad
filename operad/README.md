@@ -21,10 +21,11 @@ Terms: a **module** is a `Module[In, Out]` instance; a **node** is one module in
 | `named_parameters()`, `parameters()` | Dotted paths (`loop.body.search.top_k`) to `Parameter` objects. |
 | `mark_trainable(*globs)` / `freeze_parameters(*globs)` | Set `requires_grad` on paths that match an `fnmatch` glob (no glob: all). Return `self`. |
 | `all_pinned_rules()` | `{path: pinned_rules}` for nodes that have pinned rules. |
+| `pinned_rules_digest()` | SHA-256 (`sha256_hex`) of `all_pinned_rules()`: one fingerprint that proves no pinned rule moved. `operad inspect` prints it. |
 | `await evaluate(...)`, `await repair(...)`, `await fit(...)` | Lazy calls to `operad.eval.evaluate`, `operad.train.repair`, `operad.train.fit`. |
 | `a >> b` | `Sequential(a, b)`. |
 
-`WorkflowOutput` (alias `OperadOutput`) fields: `response` (also `.output`), `run_id`, `spec_digest`,
+`WorkflowOutput` fields: `response` (also `.output`), `run_id`, `spec_digest`,
 `hash_content`, `latency_ms`, `input_tokens`, `cached_input_tokens`, `output_tokens`, `cost_microusd`,
 `citations` (`VerifiedCitationBinding` list), `artifacts` (`{"tables": [...]}` when tables exist), `trace`.
 
@@ -53,9 +54,10 @@ To run offline, override `async def forward(self, x)`; the root README quickstar
 
 | Item | Rule |
 | --- | --- |
-| Fields | `url`, `data_base64`, `media_type="image/png"`, `detail` (`low`, `high`, `auto`). Exactly one of `url` / `data_base64`, else `ValueError`. `data_base64` must be valid base64; a `sha256:` ref is rejected (re-run from the raw input). `src`: `url` or the `data:` URL. |
-| Where | Input fields typed `ImagePart`, `ImagePart \| None` or `list[ImagePart]` (top level only). Any other input shape with an image, or any image in `output`: `BuildError("port_mismatch")` at build. |
-| Rendering | The text JSON holds `"<image n>"` (1-based, render order). `agent.request(x)` gives the user content as `[{"type": "text"}, {"type": "image", "url", "detail"}, ...]`. `/v1/responses` sends `input_text` + `input_image`; `/v1/chat/completions` sends `text` + `image_url`. |
+| Fields | `url`, `data_base64`, `media_type="image/png"`, `detail` (`low`, `high`, `auto`). Exactly one of `url` / `data_base64`, else `ValueError`. `src`: `url` or the `data:` URL. |
+| Base64 | `data_base64` and the payload of a `data:` URL must be valid base64. Whitespace or newlines inside it are removed (stored unwrapped). A `sha256:` ref is rejected (re-run from the raw input). A `data:` URL that is not `data:<type>/<subtype>;base64,<data>`: `ValueError`. |
+| Where | Top-level input fields typed `ImagePart`, `list[ImagePart]` or `Sequence[ImagePart]`, each also `\| None`. Any other input shape with an image, or any image in `output`: `BuildError("port_mismatch")` at build. |
+| Rendering | The prompt dump redacts images (`context=REDACT`): no base64 is serialized for the text. The text JSON holds `"<image n>"` (1-based, render order). `agent.request(x)` gives the user content as `[{"type": "text"}, {"type": "image", "url", "detail"}, ...]`. `/v1/responses` sends `input_text` + `input_image`; `/v1/chat/completions` sends `text` + `image_url`. |
 | Keys | Effect keys and trace dumps hash each `data:` URL (from `url` or `data_base64`) as `sha256:<hex>` (`blob_ref`): no base64 in keys, cassettes or traces. |
 | Trace | `TraceFrame.input_dump` and `output_dump` hold the `blob_ref` (`model_dump(context=REDACT)`). Do not rebuild inputs from them: use the raw input. |
 
@@ -202,14 +204,14 @@ Import every name from `operad.agents`. Retrieval patterns, `QueryPlanner`, `SQL
 | `ReAct` | `(reasoner, tools, *, max_steps=4)` | Reasoner output: `label: Literal[<tools>, "finish"]`, `args_json: str`. Returns the last decision. |
 | `SearchScreenRead` | `(database, *, top_k=16, keep_k=8, exceptions=False, expand=False, deep=False, reasoning=False, source=None, kinds=None, primary_axis=None)` | Search -> 1 `DecisionBatchScorer` screen -> approve <= `keep_k` -> read. See flags below. |
 | `HybridTabularRetrieve` | `(database, *, catalog="", tabular_mode="always")` | `KnowledgeRetrieve` windows `[C#]` + `SQLPlanner` -> `KnowledgeTabular` rows `[T#]`. Output `HybridEvidence{evidence, table}`. |
-| `IterativeRetrieve` | `(database, *, max_hops=3, top_k=8, per_hop_keep=4, tabular=None, tabular_mode="fallback")` | Loop(search -> drop seen -> screen -> `KnowledgeExpand` -> merge -> `HopAuditor`) until sufficient or a repeated query. Output `HybridEvidence`. |
+| `IterativeRetrieve` | `(database, *, max_hops=3, top_k=8, per_hop_keep=4, tabular=None, tabular_mode="fallback")` | Loop(search -> drop seen -> screen -> `KnowledgeExpand` -> merge -> `HopAuditor`) until sufficient or a repeated query. The final hop (`max_hops`) skips the digest and the `HopAuditor` call (the loop exits there regardless): `max_hops` hops cost `max_hops - 1` audits. Output `HybridEvidence`. |
 | `QueryPlanner` | `(*, reasoning=False)` | `fast` model. `Queries{lexical, conceptual}`; with `reasoning`: `MechanismQueries{mechanisms, lexical}` on `luna`/`low`. |
 | `SQLPlanner` | `()` | One DuckDB `SELECT` over the catalog in `context`. |
 
 | `SearchScreenRead` flag | Effect |
 | --- | --- |
 | `exceptions` | Adds the `authority_or_exception` screen axis. Exceptions rank first. |
-| `expand` | Searches the question + 2 `QueryPlanner` queries (`Map`), merges hits. |
+| `expand` | Searches the question + 2 `QueryPlanner` queries (`Map`), merges hits. Without `reasoning`, the question search runs concurrently with the planner (no duplicate search when the planner repeats the question). |
 | `reasoning` | Implies `expand`. Mechanism queries; screens on `transferable_mechanism`. |
 | `merge.screen_k` | Knob (`hyper`, default 16; choices 8, 12, 16, 24, 32). With `expand`: the screen reads only the top `screen_k` fused hits. |
 | `deep` | Reads with `KnowledgeExpand` around approved hits; approval ranks source documents (`approve.min_docs`). |
@@ -228,7 +230,7 @@ Import every name from `operad.agents`. Retrieval patterns, `QueryPlanner`, `SQL
 | Duplicates | `key` identifies an item; the first occurrence stays. A repeat inside one list counts once. |
 | Order | Descending score. A tie keeps first-appearance order, read rank by rank across the lists. |
 
-Trainable knob paths (examples): `search.top_k`, `approve.keep_k`, `max_hops`, `loop.body.read.max_docs`.
+Trainable knob paths (examples): `search.top_k`, `approve.keep_k`, `max_hops`, `loop.body.read.max_docs`, `loop.body.audit.otherwise.auditor` (the `HopAuditor`; `audit.then` is the final-hop pass-through).
 Use `named_parameters()` for the full list.
 
 ## 9. Platform nodes (`operad.platform`)
@@ -290,15 +292,16 @@ Reasoning tokens count against `max_output_tokens`. The cap only clips runaway r
 ## 12. Runtime (`operad.runtime`)
 
 `async with run_context(*, run_id=None, max_cost_microusd=None, budget=None, observers=(), cassette=None,
-slots=None, tenant=None) as ctx:` opens one run. Context variables isolate concurrent runs.
+slots=None, tenant=None, caller_scope=None, caller=None, traceparent=None, tracestate=None) as ctx:` opens one run. Context variables isolate concurrent runs.
 
 | Concept | Detail |
 | --- | --- |
 | Effects | `effect(kind, request, call, key=)` is the only side-effect boundary. Kinds: `llm`, `decision`, `knowledge_query`, `knowledge_ask`, `tool`. Key: `sha256(sha256({kind, **key}) + ":" + n)`; `n` counts earlier identical effects in the run. |
 | Tenant | `tenant` (`ctx.tenant`): the Uthereal tenant of this run. `GatewaysAI` and the Knowledge client send `X-Uthereal-Tenant: <t>` and `x-uth-attribution: tenant=<t>;operation=<op>`. `None`: the client's `tenant=` / `UTHEREAL_TENANT` / default. A nested `run_context` without `tenant` inherits the outer one. Knowledge coalescing, LRU and disk-cache keys hold the effective tenant; `knowledge_*` effect keys hold it only when `ctx.tenant` is set; `llm` keys never do. |
+| Caller context | `caller_scope`, `caller`, `traceparent`, `tracestate` (all `None` by default; control characters: `ValueError`; a nested run inherits them). Clients send them as `X-Uthereal-Caller-Scope`, `x-uthereal-caller`, `traceparent`, `tracestate` (`outbound_headers()`), only when set. They never enter effect or cassette keys. `caller_scope` keys the in-process Knowledge caches (coalescing, LRU, disk): two scopes never share an answer. |
 | Budget | `BudgetMeter` reserves before a priced call (`llm`, `decision`) and settles after. Over the cap: `BudgetExceeded`. A priced call without a reported cost under a cap fails closed. |
 | Cassettes | `cassette_context(path, mode)`, JSONL `{key, kind, response}`. See the mode table. |
-| Trace | `WorkflowTrace{run_id, spec_digest, frames, edges, prompt_registry}`. `full_prompt(frame)` = registered prefix + `"\n\n"` + `rendered_prompt`. Also `by_path`, `unfired`, cost and token totals. |
+| Trace | `WorkflowTrace{run_id, spec_digest, tenant, frames, edges, prompt_registry}`. `full_prompt(frame)` = registered prefix + `"\n\n"` + `rendered_prompt`. Also `by_path`, `unfired`, cost and token totals. |
 | `TraceFrame` | `node_path`, `node_kind`, `iteration_or_item_index`, `input_dump`, `output_dump`, `model`, `tool_calls`, `minted_citations`, `effect_keys`, usage, `status`, `error`, `fired_branches`, `converged`, `seq`, `parent_seq`. `seq` is the start order of the frame in its run. `parent_seq` is the `seq` of the enclosing frame (`None` at the root); it is exact for concurrent `Map` items and `Loop` iterations. |
 | Stream | `Module.stream`. See the next table. |
 | OTLP export | `WorkflowTrace.to_otel_spans()`, `WorkflowTrace.to_otlp()`. See the tables below. |
@@ -331,6 +334,16 @@ slots=None, tenant=None) as ctx:` opens one run. Context variables isolate concu
 | --- | --- |
 | `node_kind`, `composite_kind`, `node_class`, `model`, `spec_digest` | string |
 | `cost_microusd`, `replayed_cost_microusd`, `input_tokens`, `cached_input_tokens`, `output_tokens`, `minted_citations_count`, `iteration_or_item_index` | int (JSON string, per proto3) |
+
+| Span attribute (`uthereal.` prefix) | Value |
+| --- | --- |
+| `service` | `"workflows"` |
+| `operation` | `node_path` (else `node_class`) |
+| `model` | Frame model |
+| `outcome` | Frame `status` |
+| `duration_ms` | `round(latency_ms)` |
+| `error.code` | Text of the error before the first `:` (error frames only) |
+| `account` | `WorkflowTrace.tenant` (set when the run has a tenant) |
 
 A `None` value drops the attribute. `to_otlp()` wraps the spans in an `ExportTraceServiceRequest`
 (`service.name="operad"`). Send it with `POST <collector>/v1/traces`.
@@ -366,10 +379,10 @@ asyncio.run(main())
 | Cassette mode | Hit | Miss | Recorded error envelope `{"__error__", "message", "status"}` |
 | --- | --- | --- | --- |
 | `record` | not read | live call, append | not read |
-| `replay` | replayed, $0 | `CassetteMiss` | re-raises the recorded `GatewayError` / `KnowledgeError` |
+| `replay` | replayed, $0 | `CassetteMiss` | re-raises the recorded `GatewayError` / `KnowledgeError` (a subclass under its base name); an unknown name replays as `GatewayError` |
 | `record_missing` (default) | replayed, $0 | live call, append | retried live; a success overwrites it |
 
-In every mode, a live `GatewayError` or `KnowledgeError` is recorded as an envelope and then raised.
+In every mode, a live `GatewayError` or `KnowledgeError` is recorded (base class name) as an envelope and then raised. `OutputTruncated` is raised by the agent after its effects return, so it is never recorded.
 A failing tool body is recorded as `{"__tool_error__": msg}`, so replay reproduces the failure.
 
 ## 13. Tools (`operad.tools`)
@@ -409,5 +422,57 @@ with cassette_context("calc.jsonl", mode="replay"):
 | Command | Behavior | Exit codes |
 | --- | --- | --- |
 | `operad inspect BUNDLE [--mermaid] [--trust PREFIX]` | Summary, `spec_digest`, pinned-rules SHA-256, optional Mermaid graph. | 0; 1 `BuildError`; 2 file or JSON error |
-| `operad replay BUNDLE CASSETTE --input JSON [--json] [--trust PREFIX]` | $0 replay in `replay` mode. Prints response, digest, cost, latency, tokens. | 0; 1 cassette miss or `BuildError`; 2 file or input error |
+| `operad replay BUNDLE CASSETTE --input JSON [--json] [--trust PREFIX]` | $0 replay in `replay` mode. Prints response, digest, recorded cost, `replayed_cost_microusd` (the share served at $0), latency, tokens. | 0; 1 cassette miss or `BuildError`; 2 file or input error |
 | `operad studio [--host] [--port] [--data-dir]` | Starts the Studio. Needs `operad[dashboard]`. | 2 when Studio is not installed |
+| `operad openapi [--out FILE]` | Prints the OpenAPI 3.1 JSON of the `/workflows/v1` router (sorted keys; no network, no provider). Needs `operad[dashboard]`. | 0; 2 FastAPI missing |
+
+Example (no network): `operad openapi --out workflows-v1.json`.
+
+## 16. Foundry service (`operad.platform.service`)
+
+`workflows_router(store)` returns a FastAPI `APIRouter` over a `WorkflowStore` (`ready`, `workflows`, `import_bundle`, `new_run`, `spawn`, `run`, `events`). Studio mounts it with its `Store`; Foundry mounts it with its own. `import operad` never imports FastAPI. `openapi()` returns the OpenAPI 3.1 document of the router. Contract: [`studio-api-wave2.md`](../.conductor/foundry-workflows/design/studio-api-wave2.md).
+
+| Method | Path | `operation_id` | Purpose |
+| --- | --- | --- | --- |
+| GET | `/healthz` | `workflows_health_get` | `200 {"status": "ok"}`. |
+| GET | `/readyz` | `workflows_readiness_get` | `200 {"status": "ready"}`; `503` `ErrorResponse` when the registry or runs directory is not writable. |
+| GET | `/workflows/v1` | `workflows_workflows_list` | `[{name, digest, aliases, root, nodes, created_at}]`. |
+| POST | `/workflows/v1/import[?name=]` | `workflows_workflows_import` | Body `WorkflowBundle` -> `{name, digest}`. |
+| POST | `/workflows/v1/{digest}/invoke` | `workflows_runs_invoke` | Body `{input, max_cost_microusd?}` -> `RunResult` (`200`) or `202` with `Prefer: respond-async`. |
+| GET | `/workflows/v1/runs/{run_id}` | `workflows_runs_get` | `RunResult` (`output: null` while running). |
+| GET | `/workflows/v1/runs/{run_id}/events/stream` | `workflows_runs_events_stream` | Resumable SSE. |
+| GET | `/workflows/v1/runs/{run_id}/otel` | `workflows_runs_otel` | `WorkflowTrace.to_otlp()`. |
+
+`RunResult`: `{run_id, digest, status, output, citations, tables, cost_microusd, duration_ms, error}`.
+
+| Header | Direction | Routes | Meaning |
+| --- | --- | --- | --- |
+| `X-Uthereal-Tenant` | in | import, invoke | `run_context(tenant=)`. Printable ASCII without `;` `,` `=` or spaces, <= 256 chars; else `422`. |
+| `X-Uthereal-Caller-Scope`, `x-uthereal-caller`, `traceparent`, `tracestate` | in | invoke | `run_context(caller_scope=, caller=, traceparent=, tracestate=)`; forwarded on outbound calls. Printable ASCII only; `tracestate` <= 512, others <= 4096 chars; else `422`. |
+| `Idempotency-Key` | in | import, invoke | See the idempotency rules. |
+| `Prefer: respond-async` | in | invoke | Return `202` at once. |
+| `Last-Event-ID` | in | events/stream | Resume after this `seq`. |
+| `X-Uth-Cost-Microusd` | out | invoke (sync, failed run too), runs get | Run cost. |
+| `X-Operad-Run-Id` | out | invoke | Run id. |
+| `Location: /workflows/v1/runs/{run_id}`, `Preference-Applied: respond-async` | out | invoke (`202`) | Poll or stream this run. |
+| `Cache-Control: no-store`, `X-Accel-Buffering: no` | out | events/stream | No caching or proxy buffering. |
+
+Each `/workflows/v1` error (request validation included) is `ErrorResponse{code, message, details: dict | null}`. `/api/*` keeps the Studio error shape.
+
+| `code` | Status | Cause |
+| --- | --- | --- |
+| `invalid_request` | 400, 405, 413, 422 | Validation, unsafe digest, bad tenant or caller header, input the workflow rejects; body over 5 MiB (import) or 64 MiB (other POSTs). |
+| `not_found` | 404 | Unknown workflow or run. |
+| `conflict` | 409 | `Idempotency-Key` reuse, import name clash, otel of a run without output. |
+| `budget_exceeded` | 402 | `BudgetExceeded`. |
+| `upstream_unavailable` | 502, 503 | `GatewayError` / `KnowledgeError`; readiness failure. |
+| `internal_error` | 500 | Any other failure, including a failure after the run started (the response stays cached for its `Idempotency-Key`). |
+
+A failed run answers `ErrorResponse` with `details.run_id`.
+
+| Rule | Detail |
+| --- | --- |
+| Idempotency | `Idempotency-Key` on import and invoke; scope: operation + `X-Uthereal-Tenant`; last 1024 keys, in memory. Same key + same request: replay of the first response; nothing runs or publishes again (a failed run included). Same key + different request: `409`. A request rejected before any work (`404`, `422`) forgets its key. A client disconnect never cancels the work. |
+| Async | `Prefer: respond-async`: `202 {run_id, status: "running"}` + `Location`. Poll `runs_get` or stream the events. |
+| SSE frames | `id: <seq>\nevent: node_start\|node_end\|run_end\ndata: <json>\n\n`. `seq` starts at 1. |
+| SSE resume | Only events with `seq > max(?after, Last-Event-ID)`. `: keepalive` every 15 s while quiet. The stream ends after `run_end`. A finished run with the cursor at or past its last `seq`: `204` (stops `EventSource` reconnects). A retired run whose log is gone: only `run_end`, with its original `seq`. |

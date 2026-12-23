@@ -95,6 +95,23 @@ Request header `X-Uthereal-Tenant: <tenant>` on `POST /api/workflows/{digest}/ru
 The run stores its tenant; blame, repair and fit re-run under that tenant. A tenant must not contain `;`, `,`, `=`,
 whitespace or control characters. A client disconnect on `/invoke` does not cancel the run.
 
+## Foundry service (`/workflows/v1`)
+
+`create_app()` mounts `workflows_router(store)` over the Studio `Store`, before the SPA catch-all. `/api/*` does not change.
+Full contract (headers, `ErrorResponse` codes, idempotency, SSE resume): [`operad/README.md` section 16](../../operad/README.md#16-foundry-service-operadplatformservice).
+
+| Method | Path | `operation_id` |
+| --- | --- | --- |
+| GET | `/healthz`, `/readyz` | `workflows_health_get`, `workflows_readiness_get` |
+| GET | `/workflows/v1` | `workflows_workflows_list` |
+| POST | `/workflows/v1/import[?name=]` | `workflows_workflows_import` |
+| POST | `/workflows/v1/{digest}/invoke` | `workflows_runs_invoke` |
+| GET | `/workflows/v1/runs/{run_id}` | `workflows_runs_get` |
+| GET | `/workflows/v1/runs/{run_id}/events/stream` | `workflows_runs_events_stream` |
+| GET | `/workflows/v1/runs/{run_id}/otel` | `workflows_runs_otel` |
+
+`operad openapi [--out FILE]` prints the OpenAPI 3.1 JSON of these routes.
+
 Repair and fit jobs call `operad.train`. Each job has a spend cap: `max_cost_microusd`, else $2
 (`optimize.DEFAULT_CAP`). Default trainable globs: `task`, `rules`, `*.task`, `*.rules`.
 

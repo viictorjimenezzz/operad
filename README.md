@@ -86,8 +86,17 @@ print(wf.summary())  # Markdown table: path, class, kind, model, trainable, pinn
 | `operad inspect BUNDLE [--mermaid]` | Print summary, `spec_digest`, pinned-rules hash, Mermaid graph. |
 | `operad replay BUNDLE CASSETTE --input '{...}' [--json]` | $0 deterministic replay from a cassette. |
 | `operad studio [--host] [--port] [--data-dir]` | Start the Studio (needs `operad[dashboard]`). |
+| `operad openapi [--out FILE]` | Print the OpenAPI 3.1 JSON of the `/workflows/v1` service (needs `operad[dashboard]`; no network). Example: `operad openapi --out workflows-v1.json`. |
 
 Bundles with classes outside `operad.` need `--trust PREFIX` or `OPERAD_TRUSTED_IMPORTS`.
+
+## Foundry service
+
+The Studio mounts `/healthz`, `/readyz` and `/workflows/v1/*` (list, import, invoke, runs, resumable SSE events, otel).
+Each route has an `operation_id` (`workflows_<noun>_<verb>`); each error is `ErrorResponse{code, message, details}`.
+Routes, headers, error codes and idempotency rules: [`operad/README.md` section 16](operad/README.md#16-foundry-service-operadplatformservice).
+A run sends `X-Uthereal-Tenant`, `X-Uthereal-Caller-Scope`, `x-uthereal-caller`, `traceparent` and `tracestate` to
+GatewaysAI and Knowledge when `run_context` sets them. Spans carry `uthereal.*` attributes.
 
 ## Environment variables
 
@@ -118,7 +127,7 @@ Bundles with classes outside `operad.` need `--trust PREFIX` or `OPERAD_TRUSTED_
 | `operad/core` | `Module`, `Agent`, parameters, `Configuration` + tiers, `Workflow` + `PortProxy`, operators, prompt rendering |
 | `operad/ir` | `RefExpr`/`FieldMap`/`PredicateExpr`, `WorkflowSpec`/`WorkflowBundle`, views (`to_mermaid`, `to_io_graph`), `from_intent` |
 | `operad/runtime` | `run_context`, `BudgetMeter`, effects, `WorkflowTrace`, model-lane slots |
-| `operad/platform` | `GatewaysAI`, Knowledge client + nodes, `ArtifactSidecar`, `WorkflowRegistry` |
+| `operad/platform` | `GatewaysAI`, Knowledge client + nodes, `ArtifactSidecar`, `WorkflowRegistry`, Foundry service router (`service.py`) |
 | `operad/agents` | Leaves (`leaves.py`), patterns (`patterns.py`), retrieval patterns (`retrieval.py`) |
 | `operad/tools` | `Tool`, `@tool`, `ToolNode`, `calc.calculate` |
 | `operad/utils` | Cassettes, errors, hashing, atomic files |
