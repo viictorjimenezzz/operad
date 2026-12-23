@@ -67,6 +67,7 @@ RESULTS = harness.RESULTS
 VOLATILE = {"name", "wall_s", "latency_p50_ms", "latency_p95_ms"}  # wall-time fields: differ under replay
 PREFIX, CASSETTE = "", None  # `--prefix` on every result name; `--cassette` overrides the suite's cassette file
 VAL, VARIANT, JUDGE, VOTES, HOLDOUT = "val", None, "judge.jsonl", 1, "holdout"  # `--val`, `--variant`, `--judge-cassette`, `--judge-votes`, `--holdout`
+GRACE = None  # `--grace`: the seed's `straggler_grace_s` (enterpriserag; tombstones replay as trims)
 HASHSEED = os.environ.get("PYTHONHASHSEED", "random")
 
 
@@ -85,7 +86,8 @@ async def prep(suite: str, mode: str = "record_missing") -> None:
 async def seed(suite: str) -> Any:
     """Fresh seed workflow, built inside the suite cassette (call with no cassette context open)."""
     with cassette_context(_cassette(suite), "record_missing", replay_errors=True):
-        wf = getattr(_module(suite), SUITES[suite]["factory"])(**({"variant": VARIANT} if VARIANT else {}))
+        kw = {**({"variant": VARIANT} if VARIANT else {}), **({"straggler_grace_s": GRACE} if GRACE is not None else {})}
+        wf = getattr(_module(suite), SUITES[suite]["factory"])(**kw)
         return await wf if inspect.isawaitable(wf) else wf
 
 
@@ -429,10 +431,12 @@ if __name__ == "__main__":
     ap.add_argument("--holdout", default="holdout", help="the locked split holdout-* evaluates once (e.g. holdout_fresh)")
     ap.add_argument("--val", default="val", help="the gate split fit selects on (e.g. val60)")
     ap.add_argument("--variant", help="seed variant passed to the suite factory (e.g. minimal)")
+    ap.add_argument("--grace", type=float, help="seed straggler_grace_s passed to the suite factory (e.g. 5.0)")
     ap.add_argument("--trainable", help="quality: comma-separated param globs (default: TRAINABLE)")
     ap.add_argument("--pass-threshold", type=float, help="quality: fit pass_threshold (default: the blamer's 0.8)")
     args = ap.parse_args()
     PREFIX, CASSETTE, VAL, VARIANT, JUDGE, VOTES, HOLDOUT = (args.prefix, args.cassette, args.val, args.variant, args.judge_cassette,
                                                          args.judge_votes, args.holdout)
+    GRACE = args.grace
     SLOTS.limits["knowledge"] = args.search_concurrency  # Knowledge search lane (gateway lanes keep their limits)
     asyncio.run(PHASES[args.phase](args.suite, args))
