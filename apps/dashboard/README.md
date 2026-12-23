@@ -135,6 +135,16 @@ Full contract (headers, `ErrorResponse` codes, idempotency, SSE resume): [`opera
 
 The envelope has `has_checkpoints` (an `ApprovalGate`). A paused run has `status="paused"` and a `checkpoint`; resume it with `POST .../resume` `{approved, comment?, override?}` (tenant and caller scope must match, else the unknown-run `404`; `409` when not paused). Its SSE log stays open: `run_paused`, then `run_resumed` ... `run_end`. Rules: [`operad/README.md` section 16](../../operad/README.md#16-foundry-service-operadplatformservice).
 
+| Namespace rule | Detail |
+| --- | --- |
+| Service routes | A tenant request (`X-Uthereal-Tenant`) imports into `tenants/<sha256(tenant)>/<name>` under `<data-dir>/`. It sees its own namespace + the shared one (`registry/`), never another tenant's. A digest it cannot see: unknown-digest `404`. `GET /workflows/v1` lists own rows first, then shared. No tenant: shared namespace. |
+| `/api/*` | Developer view of every namespace. Import, publish and promote write to the shared namespace. |
+| Plan roots | `PlannedWorkflow` (`from_intent`) imports as `planned_<12 hex of spec digest>` without `?name=`: no `409`; the same bundle is idempotent. |
+| Shutdown | Lifespan (Studio and `--service-only`): cancel and await run and job tasks up to `DRAIN_S = 10 s`; persist live runs as `cancelled` ("server shutdown"); close pooled HTTP clients. |
+| Bounds | Spec cache LRU 512; run index LRU 4,096. |
+
+Full store contract: [`operad/README.md` section 16](../../operad/README.md#16-foundry-service-operadplatformservice).
+
 `operad openapi [--out FILE]` prints the OpenAPI 3.1 JSON of these routes.
 
 Repair and fit jobs call `operad.train`. Each job has a spend cap: `max_cost_microusd`, else $2

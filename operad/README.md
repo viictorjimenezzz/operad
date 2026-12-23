@@ -59,6 +59,7 @@ Output parsing: the first JSON object, decoded from the first `{` that decodes (
 | Item | Rule |
 | --- | --- |
 | Fields | `url`, `data_base64`, `media_type="image/png"`, `detail` (`low`, `high`, `auto`). Exactly one of `url` / `data_base64`, else `ValueError`. `src`: `url` or the `data:` URL. |
+| URL | `url` is `data:image/...;base64` or `https://` to a public host (literal-host check, no DNS). `ValidationError`: http, file, ftp or other schemes; userinfo; single-label hosts; `*.localhost`; private, loopback, link-local or reserved IP literals (IPv4-mapped IPv6 included). |
 | Base64 | `data_base64` and the payload of a `data:` URL must be valid base64. Whitespace or newlines inside it are removed (stored unwrapped). A `sha256:` ref is rejected (re-run from the raw input). A `data:` URL that is not `data:<type>/<subtype>;base64,<data>`: `ValueError`. |
 | Where | Top-level input fields typed `ImagePart`, `list[ImagePart]` or `Sequence[ImagePart]`, each also `\| None`. Any other input shape with an image, or any image in `output`: `BuildError("port_mismatch")` at build. |
 | Rendering | The prompt dump redacts images (`context=REDACT`): no base64 is serialized for the text. The text JSON holds `"<image n>"` (1-based, render order). `agent.request(x)` gives the user content as `[{"type": "text"}, {"type": "image", "url", "detail"}, ...]`. `/v1/responses` sends `input_text` + `input_image`; `/v1/chat/completions` sends `text` + `image_url`. |
@@ -244,7 +245,7 @@ Import every name from `operad.agents`. Retrieval patterns, `QueryPlanner`, `SQL
 | `VerifiedSynthesizer` | `(draft_agent, patch_agent=None, *, max_iter=2)` | Loop(write -> `DraftAuditor`) until `audit.ok`. The writer input subclasses `PatchIn[Out]` (`draft`, `audit`). |
 | `DraftAuditor` | `()` | $0. Errors: unknown `[C#]`/`[T#]`, no citation while evidence exists, quote (>= 20 chars) not verbatim. Warnings: typed conflicts. |
 | `Debate` | `(proposers, critic, synthesizer, *, rounds=1)` | Loop(Parallel proposers -> critic) -> synthesizer. Proposer input declares `feedback: str`. |
-| `ReAct` | `(reasoner, tools, *, max_steps=4)` | Reasoner output: `label: Literal[<tools>, "finish"]`, `args_json: str`. Returns the last decision. |
+| `ReAct` | `(reasoner, tools, *, max_steps=4)` | Reasoner output: `label: Literal[<tools>, "finish"]`, `args_json: str`. Returns the last decision. A reasoner input that subclasses `Scratchpad` (default `steps`) sends turn 1's exact prompt + one trailing `<update>` with the steps, so turns 2..N reuse turn 1's cached prefix (live 3-turn: turns 2-3 cached 97.6% / 95.9%, 1,188 -> 543 µ$). |
 | `SearchScreenRead` | `(database, *, top_k=16, keep_k=8, exceptions=False, expand=False, deep=False, reasoning=False, source=None, kinds=None, primary_axis=None, straggler_grace_s=None, per_source=None, min_keep=0)` | Search -> 1 `DecisionBatchScorer` screen -> approve <= `keep_k` -> read. See flags below. |
 | `HybridTabularRetrieve` | `(database, *, catalog="", tabular_mode="always")` | `KnowledgeRetrieve` windows `[C#]` + `SQLPlanner` -> `KnowledgeTabular` rows `[T#]`. Output `HybridEvidence{evidence, table}`. |
 | `IterativeRetrieve` | `(database, *, max_hops=3, top_k=8, per_hop_keep=4, tabular=None, tabular_mode="fallback", straggler_grace_s=None, dual_search=False, per_source=None)` | Loop(search -> drop seen -> screen -> `KnowledgeExpand` -> merge -> `HopAuditor`) until sufficient or a repeated query. The final hop (`max_hops`) skips the digest and the `HopAuditor` call (the loop exits there regardless): `max_hops` hops cost `max_hops - 1` audits. Output `HybridEvidence`. |
@@ -300,6 +301,7 @@ Live (22 hard questions, `t2-ragbench` + `enterpriserag`, 5 wrong fast answers):
 | Live result (`VerifiedSynthesizer`, writer) | Outcome |
 | --- | --- |
 | Patch-turn prompt cache | The gateway reuses a cached prefix only at message boundaries: an earlier prompt + appended messages hits about 99%; a prompt that differs inside a message gets 0, even with a 6.6k-token identical prefix. Patch turns therefore send the exact draft prompt + one trailing `<update>` message: first-send cache 0% -> 93%, 836 -> 262 µ$ per patch on the 10 hardest enterpriserag questions, patch success 19/20 -> 20/20, fact_score unchanged within noise. |
+| `PATCH_RULE` | Copy every unflagged draft sentence verbatim; change only the citation, quote or claim the audit errors name. Live (6 hard enterpriserag questions, 2 runs): exact preservation 9/12 -> 11/12, audit ok 12/12, 0 vetoes, patch cache ~93%; fact_score neutral; patches ~20% costlier (longer drafts). |
 | Evidence distillation before the writer (10 hardest `enterpriserag` questions, replayed retrieval) | 0.687 vs 0.662 (noise band ±0.05) at +29% cost. No lift; not shipped. |
 
 ```python
@@ -564,13 +566,13 @@ Example (no network): `operad openapi --out workflows-v1.json`.
 
 ## 16. Foundry service (`operad.platform.service`)
 
-`workflows_router(store)` returns a FastAPI `APIRouter` over a `WorkflowStore` (`ready`, `workflows`, `import_bundle`, `new_run`, `spawn`, `run`, `events`). Studio mounts it with its `Store`; Foundry mounts it with its own. `import operad` never imports FastAPI. `openapi()` returns the OpenAPI 3.1 document of the router. Contract: [`studio-api-wave2.md`](../.conductor/foundry-workflows/design/studio-api-wave2.md).
+`workflows_router(store)` returns a FastAPI `APIRouter` over a `WorkflowStore` (`ready`, `workflows`, `import_bundle`, `new_run`, `spawn`, `run`, `events`; contract below). Studio mounts it with its `Store`; Foundry mounts it with its own. `import operad` never imports FastAPI. `openapi()` returns the OpenAPI 3.1 document of the router. Contract: [`studio-api-wave2.md`](../.conductor/foundry-workflows/design/studio-api-wave2.md).
 
 | Method | Path | `operation_id` | Purpose |
 | --- | --- | --- | --- |
 | GET | `/healthz` | `workflows_health_get` | `200 {"status": "ok"}`. |
 | GET | `/readyz` | `workflows_readiness_get` | `200 {"status": "ready"}`; `503` `ErrorResponse` when the registry or runs directory is not writable. |
-| GET | `/workflows/v1` | `workflows_workflows_list` | `[{name, digest, aliases, root, nodes, created_at}]`. |
+| GET | `/workflows/v1` | `workflows_workflows_list` | `[{name, digest, aliases, root, nodes, created_at}]`; header `X-Uthereal-Tenant`: own rows first, then shared. |
 | POST | `/workflows/v1/import[?name=]` | `workflows_workflows_import` | Body `WorkflowBundle` -> `{name, digest}`. |
 | POST | `/workflows/v1/{digest}/invoke` | `workflows_runs_invoke` | Body `{input, max_cost_microusd?}` -> `RunResult` (`200`) or `202` with `Prefer: respond-async`. |
 | POST | `/workflows/v1/runs/{run_id}/resume` | `workflows_runs_resume` | Body `{approved, comment?, override?}` -> `RunResult` (`200`) or `202` with `Prefer: respond-async`. Decides the paused run's checkpoint; see "Pause and resume". |
@@ -608,6 +610,32 @@ Example (no network): `operad openapi --out workflows-v1.json`.
 | `rejected` | A resume with `approved: false`. Not an error: `error` holds the rejection text. |
 
 `replayed_cost_microusd` is the part of `cost_microusd` replayed from the cassette at $0 (a resumed prefix).
+
+### Registry namespaces
+
+| Rule | Detail |
+| --- | --- |
+| Namespace | A request with a tenant imports into `tenants/<sha256(tenant)>/<name>`. A request without a tenant uses the shared namespace (`registry/`, the operator catalog). |
+| Visibility | A tenant sees its own namespace + the shared one. Never another tenant's. Invoke of a digest the caller cannot see: the unknown-digest `404`. |
+| Studio `/api/*` | Developer view of every namespace. Its import, publish and promote write to the shared namespace. |
+| Plan roots | A `PlannedWorkflow` root (from `from_intent`) imports as `planned_<12 hex of spec digest>` without `?name=`: no `409`; the same bundle is idempotent. |
+
+### Store contract (`WorkflowStore`)
+
+| Member | Contract |
+| --- | --- |
+| `workflows(tenant)` | Rows of the tenant's namespace, then the shared one (`None`: shared only). |
+| `import_bundle(bundle, name, tenant)` | Publish `draft` in the tenant's namespace -> `(name, digest)`. |
+| `new_run(digest, x, cap, cassette, tenant, run_id=None, *, namespace=, **context)` | `(run_id, execute)`. `ValueError` before any run exists: input or `approvals` override rejected. Loads (registry, spec, `from_spec`, validation) run off the event loop. `run_id` set: resume that paused run, budget = its cap less its live spend; no longer paused: `409`. |
+| `spawn(coro)`, `events(run_id, after)` | Start a task tracked for shutdown; replay then follow the SSE log. |
+| `run(id)` | `{summary, ...}`. Summary: `status`, `digest`, `tenant`, `caller_scope`, `budget_cap_microusd`, `cassette`, `approvals`, `checkpoint` (while paused), `last_seq`. |
+
+### Shutdown and bounds
+
+| Rule | Detail |
+| --- | --- |
+| Lifespan | Studio and `--service-only` (FastAPI lifespan): cancel run and job tasks, await them up to `DRAIN_S = 10 s`; persist still-live runs as `cancelled` (`error` "server shutdown"), so a `202` run id answers after a restart; close pooled HTTP clients (`operad.platform._http.aclose_all()`). |
+| Bounded caches | Cassette locks: `WeakValueDictionary`. Studio specs: LRU 512. Run index: LRU 4,096. Knowledge clients: bounded memo. |
 
 ### Pause and resume
 
