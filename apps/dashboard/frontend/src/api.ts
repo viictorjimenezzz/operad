@@ -274,6 +274,9 @@ export interface BenchFit {
   leaks: number | null;
   chosen?: string | null;
   diffs?: string[];
+  /** A quality fit that reverted to the seed, and why. */
+  abstained?: boolean | null;
+  abstain_reason?: string | null;
   /** A `*.blocked.json` record: the fit produced no result, for this reason (e.g. "0 proposals in 8 steps"). */
   blocked?: string;
 }

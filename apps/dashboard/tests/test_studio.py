@@ -491,7 +491,7 @@ def test_gate2_abstention_needs_answered_controls_and_a_stale_duplicate_never_de
 
 def test_gate1_latest_wave_per_suite_and_meta_bootstrap_row(tmp_path):
     """Wave 6 Finding #4: a suite's newer-wave `gate1_seed_vs_a` drops all its older-wave splits (no point-means row
-    either); a suite with only older evidence keeps it; a `gate1_meta_bootstrap` file adds one pooled row."""
+    either); a suite with only older evidence keeps it; a `gate1_meta_bootstrap` file (`gates.py meta`) adds one pooled row."""
     from operad_dashboard.scorecards import benchmarks
 
     for sub in ("baselines", "results", "evidence"):
@@ -508,14 +508,70 @@ def test_gate1_latest_wave_per_suite_and_meta_bootstrap_row(tmp_path):
     labels = lambda: [c["label"] for c in benchmarks(tmp_path)["gates"][0]["checks"] if c["label"].endswith("vs A")]  # noqa: E731
     assert sorted(labels()) == ["x holdout_fresh m (seed) vs A", "y val m (seed) vs A"]
     assert len(benchmarks(tmp_path)["gates"][0]["checks"]) == 8
-    suites = [{"suite": "x", "split": "holdout_fresh", "n": 10}, {"suite": "y", "split": "val", "n": 10}]
-    cuts = {"cost_cut": 0.6, "wall_p50_cut": 0.3, "wall_p95_cut": 0.4, "model_latency_p50_cut": 0.5, "model_latency_p95_cut": 0.7}
-    put("evidence/w7_gate1_meta_bootstrap.json", {"gate": 1, "suites": suites, "bootstrap": {**boot, "n": 20, "verdict": "Green"}, **cuts})
+    suites = [{"suite": "x", "split": "holdout_fresh", "n_paired": 10}, {"suite": "y", "split": "val", "n_paired": 10}]
+    cuts = {"cost": 0.6541, "model_p50": 0.5591, "model_p95": 0.7355, "wall_p50_n_weighted_mean_of_suite_cuts": 0.3864,
+            "wall_p95_n_weighted_mean_of_suite_cuts": 0.4417}  # fmt: skip
+    meta = lambda v: {"gate": 1, "pooled": {"n_weighted": {**boot, "n": 20, "verdict": v}}, "pooled_cuts": cuts, "suites": suites}  # noqa: E731
+    put("evidence/w7_gate1_meta_bootstrap.json", meta("Yellow"))  # `gates.py meta`
     b = benchmarks(tmp_path)
-    assert b["errors"] == [] and labels()[-1] == "pooled meta-bootstrap (2 suites) vs A"
-    assert b["gates"][0]["checks"][-1]["ok"] is True and b["gates"][0]["checks"][-1]["value"] == (
-        "+2.0 pp [-3.0 pp, +7.0 pp] Green, n 20 (x holdout_fresh n 10, y val n 10); cost -60.0%, p50 / p95 -30.0% / -40.0% (model -50.0% / -70.0%)")
-    assert b["gates"][0]["status"] == "fail"  # the per-suite quality rows stay Yellow
+    assert b["errors"] == [] and labels()[-1] == "pooled meta-bootstrap (2 suites, n-weighted) vs A"
+    assert (b["gates"][0]["checks"][-1]["ok"], b["gates"][0]["checks"][-1]["value"]) == (False,  # Yellow fails, as a per-suite row
+        "+2.0 pp [-3.0 pp, +7.0 pp] Yellow, n 20 (x holdout_fresh n 10, y val n 10); cost -65.4%, wall p50 / p95 -38.6% / -44.2% (model -55.9% / -73.6%)")
+    put("evidence/w7_gate1_meta_bootstrap.json", meta("Green"))
+    b = benchmarks(tmp_path)
+    assert b["gates"][0]["checks"][-1]["ok"] is True and b["gates"][0]["status"] == "fail"  # the per-suite quality rows stay Yellow
+
+
+def test_gate4_newer_seed_ending_fit_supersedes_its_holdout_and_keeps_abstained(tmp_path):
+    """A suite's newer-wave `fit_quality` that ended on the seed (no diff, or abstained) replaces its older holdout rows by
+    one neutral row; a newer fit that shipped a diff keeps them. Gate 4 passes on one Green holdout at 0 vetoes / leaks and
+    fails while a latest-wave row fails."""
+    from operad_dashboard.scorecards import benchmarks
+
+    (tmp_path / "results").mkdir()
+    put = lambda name, doc: (tmp_path / "results" / name).write_text(json.dumps(doc))  # noqa: E731
+    boot = lambda v: {"mean_delta": 0.1 if v == "Green" else -0.1, "ci_low": -0.2, "ci_high": 0.2, "p_ge_zero": 0.5, "n": 20, "verdict": v}  # noqa: E731
+    holdout = lambda s, v: {"suite": s, "seed": {"grounding_vetoes": 0}, "fit_quality": {"grounding_vetoes": 0}, "fit_vs_seed": boot(v)}  # noqa: E731
+    fit = lambda s, diffs, why=None: {"suite": s, "mode": "quality", "val": {"fit_vs_seed": boot("Yellow")}, "diffs": [{"path": p} for p in diffs],  # noqa: E731
+                                      "leak_check_edited": {}, "canary_rejections": 0, "abstained": why is not None, "abstain_reason": why}  # fmt: skip
+    put("w5_holdout_gate4.a.json", holdout("a", "Red"))
+    put("w5_fit_quality.a.json", fit("a", ["w.task"]))
+    put("w7_fit_quality.a.json", fit("a", []))  # newer, on the seed: supersedes the w5 Red
+    put("w7_holdout_gate4.b.json", holdout("b", "Green"))
+    put("w7_fit_quality.b.json", fit("b", ["w.examples"]))
+    put("w5_holdout_gate4.c.json", holdout("c", "Red"))
+    put("w7_fit_quality.c.json", fit("c", [], "confirm Red"))
+    put("w7_fit_seed.c.val.json", {"suite": "c", "split": "val", "n": 20, "primary_mean": 0.5})
+    b = benchmarks(tmp_path)
+    g4 = b["gates"][3]
+    assert b["errors"] == [] and g4["status"] == "pass"
+    assert [(c["label"], c["value"], c["ok"]) for c in g4["checks"] if c["label"].endswith("(w7)")] == [
+        ("a fit (w7)", "no change shipped (0 promotions; holdout preserved)", None), ("c fit (w7)", "abstained: confirm Red", None)]
+    assert [c["ok"] for c in g4["checks"] if c["label"].startswith("b ")] == [True, None, True, True, None]
+    (f,) = b["suites"][0]["fits"]
+    assert (f["abstained"], f["abstain_reason"], f["diffs"]) == (True, "confirm Red", [])
+    put("w5_holdout_gate4.d.json", holdout("d", "Red"))
+    put("w7_fit_quality.d.json", fit("d", ["w.rules"]))  # newer, but shipped a diff: d keeps its latest holdout rows
+    g4 = benchmarks(tmp_path)["gates"][3]
+    assert g4["status"] == "fail" and [c["label"] for c in g4["checks"] if c["ok"] is False] == ["d holdout fit vs Day-0 seed"]
+
+
+def test_gate2_grounding_is_scoped_to_the_latest_wave_per_suite_and_split(tmp_path):
+    """An older-wave arm below 1.0 is superseded by a newer arm of its (suite, split); another split keeps its own latest
+    wave; the worst latest-wave rate shows with its file."""
+    from operad_dashboard.scorecards import benchmarks
+
+    (tmp_path / "results").mkdir()
+    put = lambda name, split, rate: (tmp_path / "results" / f"{name}.x.{split}.json").write_text(json.dumps(  # noqa: E731
+        {"suite": "x", "split": split, "n": 20, "primary_mean": 0.7, "citation_grounding_rate": rate}))  # fmt: skip
+    row = lambda: next(c for c in benchmarks(tmp_path)["gates"][1]["checks"] if c["label"].startswith("citation grounding"))  # noqa: E731
+    put("w5_seed", "val", 0.9)
+    put("w7_seed", "val", 1.0)
+    assert (row()["label"], row()["value"], row()["ok"]) == ("citation grounding rate (min of 1 latest-wave val/holdout arms)", 1.0, True)
+    put("w6_seed", "holdout_fresh", 0.9875)  # no newer arm on holdout_fresh: it stays
+    assert (row()["value"], row()["ok"], row()["evidence"]) == (0.9875, False, ["results/w6_seed.x.holdout_fresh.json"])
+    put("w7_fit_quality_best", "val", 0.97)
+    assert (row()["value"], row()["ok"], row()["evidence"]) == (0.97, False, ["results/w7_fit_quality_best.x.val.json"])
 
 
 def test_gate2_w6_build_rejection_supersedes_w5_and_flips_gate2(tmp_path):
