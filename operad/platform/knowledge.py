@@ -21,7 +21,7 @@ from urllib.parse import quote
 from pydantic import BaseModel, Field
 
 from operad.core.parameters import hyper
-from operad.platform._http import Secret, ServiceNode, client_error, credentials, headers, send, tenant_key
+from operad.platform._http import Secret, ServiceNode, credentials, headers, send, tenant_key
 from operad.platform.gateways import _memo
 from operad.platform.sidecar import (
     ArtifactSidecar,
@@ -33,7 +33,7 @@ from operad.platform.sidecar import (
 from operad.runtime.context import current_context, current_frame, current_tenant
 from operad.runtime.effects import effect
 from operad.runtime.fanout import bounded, gather, grace, note_trimmed
-from operad.utils.errors import BuildError, KnowledgeError
+from operad.utils.errors import BuildError, KnowledgeError, is_external_error
 from operad.utils.files import atomic_write
 from operad.utils.hashing import canonical_json, sha256_hex
 
@@ -275,7 +275,7 @@ class KnowledgeClient:
                     for t in sorted(done, key=lambda t: t is hedge):  # a tie goes to the primary
                         if t.exception() is None:
                             return t.result() if t is primary else _fallback(t.result())
-                        if t is primary and client_error(t.exception()):
+                        if t is primary and not is_external_error(t.exception()):  # a defect: never masked
                             raise t.exception()  # type: ignore[misc]
             if (exc := primary.exception()) is None:
                 return primary.result()
@@ -698,7 +698,7 @@ class KnowledgeTabular(_KnowledgeNode):
         try:
             res = await client.tabular_query(self.database, x.sql, max_rows=self.max_rows, publication_id=pin.publication_id)
         except KnowledgeError as exc:
-            if not 400 <= exc.status < 500:
+            if is_external_error(exc):
                 raise
             return empty_table(str(exc)[:300])
         await ticket.turn()

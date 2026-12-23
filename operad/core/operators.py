@@ -20,7 +20,7 @@ from operad.core.module import Module
 from operad.core.render import static_prefix
 from operad.ir.expr import PredicateExpr, RefExpr, evaluate, resolve
 from operad.ir.spec import NodeSpec, join
-from operad.runtime.context import current_context, current_frame
+from operad.runtime.context import _WARM as _WARM, current_context, current_frame, prime_once  # _WARM: eval's, for now
 from operad.runtime.fanout import gather
 from operad.runtime.trace import trace_dump
 from operad.utils.cassette import current_cassette
@@ -324,9 +324,6 @@ class MapOut(BaseModel, Generic[O]):
     items: list[O]
 
 
-_WARM: set[tuple[str, str]] = set()  # process-level (model, prompt_cache_key) pairs already primed
-
-
 class Map(Module):
     """Run `body` over `items` concurrently (no clones: same Parameters); frames carry the item index."""
 
@@ -343,7 +340,7 @@ class Map(Module):
 
     def _cold_keys(self) -> set[tuple[str, str]]:
         keys = {(resolve_model(m.config.model), static_prefix(m)[1]) for _, m in self.body.named_modules() if isinstance(m, Agent)}
-        return keys - _WARM
+        return {k for k in keys if prime_once(k)}  # the ones not primed yet in this process, now marked
 
     async def _item(self, i: int, item: Any, path: str, sem: asyncio.Semaphore | None, lead: asyncio.Event | None, ms: int) -> Any:
         if lead is not None and i:  # followers wait (bounded) for the leader to warm the prompt cache
@@ -361,9 +358,8 @@ class Map(Module):
         ctx = current_context()
         cassette = ctx.cassette if ctx is not None else current_cassette()
         ms, lead = int(os.environ.get("OPERAD_PRIMER_MS", "400")), None
-        if len(x.items) > 1 and ms > 0 and (cassette is None or cassette.mode != "replay") and (cold := self._cold_keys()):
-            _WARM.update(cold)  # 1-leader: item 0 warms the provider prompt cache for the rest
-            lead = asyncio.Event()
+        if len(x.items) > 1 and ms > 0 and (cassette is None or cassette.mode != "replay") and self._cold_keys():
+            lead = asyncio.Event()  # 1-leader: item 0 warms the provider prompt cache for the rest
         p = join(path, "body")
         return self.output(items=await gather(self._item(i, it, p, sem, lead, ms) for i, it in enumerate(x.items)))
 
@@ -380,8 +376,7 @@ class Loop(Module):
     _trace_graph = Map._trace_graph
 
     def __init__(self, body: Module, *, until: Callable[[Any], Any] | PredicateExpr, max_iter: int) -> None:
-        if max_iter < 1:
-            raise ValueError("max_iter must be >= 1")
+        _require(max_iter >= 1, f"max_iter must be >= 1, got {max_iter}", reason="invalid_spec")
         super().__init__()
         self.body, self.max_iter = body, max_iter
         self.input, self.output = body.input, body.output

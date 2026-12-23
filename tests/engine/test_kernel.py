@@ -522,6 +522,18 @@ async def test_map_runs_body_without_clone():
     assert sorted(f.iteration_or_item_index for f in out.trace.by_path("body")) == [0, 1, 2]
 
 
+async def test_map_leader_primes_a_cold_prompt_once_per_process(monkeypatch):
+    monkeypatch.setenv("OPERAD_PRIMER_MS", "2000")
+    m = Map(FakeLeaf(lambda x: {"text": x.text}, delay=0.05, input=Q, output=A, task="Echo (Map priming test)."))
+
+    async def wall() -> float:
+        t0 = time.perf_counter()
+        await m(m.input(items=[{"text": t} for t in "abc"]))
+        return time.perf_counter() - t0
+
+    assert await wall() >= 0.1 and await wall() < 0.09  # cold: the leader ran alone; then warm: all items at once
+
+
 async def test_map_descendant_frames_inherit_item_index():
     out = await Map(Sequential(Upper(), Fn(inc, input=A, output=A)))(MapIn[Q](items=[{"text": t} for t in "abc"]))
     for path in ("body.0", "body.1"):
@@ -614,6 +626,12 @@ async def test_tombstones_trim_only_inside_a_grace_scope(tmp_path):
         await run("replay", None)
     assert type(miss.value) is CassetteMiss
     assert await run("record_missing", None) == [{"text": "hit"}, {"text": "slow"}]  # ... run live
+
+
+@pytest.mark.parametrize("max_iter", [0, -1])
+def test_loop_max_iter_below_one_is_invalid_spec(max_iter):
+    with pytest.raises(BuildError, match="invalid_spec"):
+        Loop(Fn(inc, input=A, output=A), until=lambda s: s.score >= 1, max_iter=max_iter)
 
 
 @pytest.mark.parametrize(("bound", "max_iter", "score", "iters"), [(3, 10, 3, 3), (100, 4, 4, 4)])

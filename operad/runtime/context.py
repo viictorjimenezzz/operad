@@ -7,7 +7,7 @@ import asyncio
 import re
 import time
 import uuid
-from collections.abc import AsyncIterator, Callable, Iterable, Iterator, Mapping
+from collections.abc import AsyncIterator, Callable, Hashable, Iterable, Iterator, Mapping
 from contextlib import asynccontextmanager, contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
@@ -120,6 +120,14 @@ _FRAME: ContextVar[TraceFrame | None] = ContextVar("operad_frame", default=None)
 _SINKS: ContextVar[tuple[list[TraceFrame], ...]] = ContextVar("operad_sinks", default=())
 current_context = _CONTEXT.get
 current_frame = _FRAME.get
+_WARM: set[Hashable] = set()  # process-wide: every key `prime_once` has seen
+
+
+def prime_once(key: Hashable) -> bool:
+    """True the first time `key` is seen in this process (the caller primes it, e.g. a prompt cache), else False."""
+    cold = key not in _WARM
+    _WARM.add(key)
+    return cold
 
 
 def current_tenant(default: str | None = None) -> str | None:

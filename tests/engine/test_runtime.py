@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import gc
 
+import httpx
 import pytest
 
 from operad.runtime import SLOTS, SlotRegistry, WorkflowTrace, current_context, current_slots, effect, node_frame, run_context
@@ -12,7 +13,8 @@ from operad.runtime.fanout import gather
 from operad.runtime.context import FIRST_RESERVE_MICROUSD, outbound_headers
 from operad.utils import cassette
 from operad.utils.cassette import CassetteSession, cassette_context
-from operad.utils.errors import BudgetExceeded, CassetteMiss, GatewayError, KnowledgeError, OutputTruncated
+from operad.utils.errors import (ApprovalRejected, BudgetExceeded, BuildError, CassetteMiss, GatewayError, KnowledgeError,
+                                 OutputTruncated, WorkflowPaused, is_external_error)  # fmt: skip
 from operad.utils.hashing import canonical_json
 
 
@@ -324,3 +326,30 @@ def test_extract_strings_and_dump_json():
     x = {"a": ["s", 1, True, (2.5, {"b": "t"})], "img": ImagePart(url="data:image/png;base64,AAAA")}
     assert list(extract_strings(x)) == ["s", "t", "data:image/png;base64,AAAA", "image/png", "auto"]
     assert dump_json({"é": 1, "a": None}) == '{"a":null,"é":1}'
+
+
+def test_prime_once_is_true_once_per_key_and_shares_the_eval_alias():
+    from operad.core.operators import _WARM
+    from operad.runtime import prime_once
+
+    assert prime_once(("m", "prime-once-test")) and not prime_once(("m", "prime-once-test"))
+    assert ("m", "prime-once-test") in _WARM  # the same set `operad/eval` still imports
+
+
+@pytest.mark.parametrize(("exc", "external"), [
+    (GatewayError(503, "x"), True), (GatewayError(500, "x"), True), (KnowledgeError(429, "x"), True),
+    (KnowledgeError(408, "x"), True), (GatewayError(0, "ConnectError: refused"), True), (TimeoutError(), True),
+    (httpx.ReadError("peer closed"), True), (httpx.ConnectTimeout("t"), True),
+    (GatewayError(400, "x"), False), (KnowledgeError(404, "x"), False), (OutputTruncated("S", 10, 10), False),
+    (CassetteMiss("k"), False), (ValueError("x"), False), (BuildError("invalid_spec", "x"), False),
+    (BudgetExceeded("x"), False), (ApprovalRejected("n"), False), (WorkflowPaused("c", "n", None, "p"), False),
+])  # fmt: skip
+def test_is_external_error_truth_table(exc, external):
+    assert is_external_error(exc) is external
+
+
+def test_error_code_reads_through_the_fail_soft_note():  # OTLP uthereal.error.code of a fail-soft frame
+    from operad.utils.errors import error_code
+
+    assert error_code("external_service: KnowledgeError: knowledge 503: warming") == "upstream_unavailable"
+    assert error_code("ValueError: bad") == "internal_error"

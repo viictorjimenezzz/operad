@@ -15,7 +15,7 @@ from pydantic import BaseModel
 
 from operad.core.module import Module
 from operad.runtime.context import current_context, current_frame, current_slots, current_tenant, outbound_headers
-from operad.utils.errors import GatewayError, KnowledgeError, error_text
+from operad.utils.errors import GatewayError, KnowledgeError, error_text, is_external_error
 
 if TYPE_CHECKING:
     import httpx
@@ -114,11 +114,6 @@ async def aclose_all() -> None:
     await asyncio.gather(*(http.aclose() for http in _POOLS.pop(asyncio.get_running_loop(), {}).values()))
 
 
-def client_error(exc: BaseException | None) -> bool:
-    """A non-retryable 4xx (not 408/429) service error: the request itself is wrong, so nothing may mask it."""
-    return isinstance(exc, GatewayError | KnowledgeError) and 400 <= exc.status < 500 and exc.status not in (408, 429)
-
-
 class ServiceNode(Module):
     """A platform node whose `_call(sidecar, x)` reaches one service; `fail_soft` returns `_empty`: README section 9."""
 
@@ -140,7 +135,7 @@ class ServiceNode(Module):
         try:
             return await self._call(current_context().sidecar, x)  # type: ignore[union-attr]  # nodes run inside invoke()
         except self._errors as exc:
-            if not self.fail_soft or client_error(exc):
+            if not self.fail_soft or not is_external_error(exc):  # a client 4xx is a defect: never soft
                 raise
             msg = f"external_service: {error_text(exc)}"
             if (frame := current_frame()) is not None:  # `node_frame` exit keeps it: no exception escapes

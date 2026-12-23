@@ -24,7 +24,7 @@ _RUN_CODES: dict[str, ErrorCode] = {"BudgetExceeded": "budget_exceeded", "Gatewa
 def error_code(e: BaseException | str) -> ErrorCode:
     """Foundry code (README section 16) of a failed run, from the exception or its `error_text`; any Gateways / Knowledge
     failure (subclasses by their message) is upstream_unavailable. A `WorkflowPaused` run has not failed: no code."""
-    name, _, msg = (e if isinstance(e, str) else error_text(e)).partition(": ")
+    name, _, msg = (e if isinstance(e, str) else error_text(e)).removeprefix("external_service: ").partition(": ")
     fallback = "upstream_unavailable" if msg.startswith(("gateways_ai ", "knowledge ")) else "internal_error"
     return _RUN_CODES.get(name, fallback)
 
@@ -69,6 +69,14 @@ class KnowledgeError(RuntimeError):
     def __init__(self, status: int, message: str) -> None:
         self.status = status
         super().__init__(f"knowledge {status}: {message}")
+
+
+def is_external_error(e: BaseException) -> bool:
+    """An upstream outage, not this run's fault: a Gateways / Knowledge / Foundry status 0 (no answer), 408, 429 or 5xx, a
+    timeout or an httpx transport error. Not a client 4xx, `OutputTruncated` or `CassetteMiss` (a stale fixture)."""
+    if isinstance(status := getattr(e, "status", None), int) and not isinstance(e, OutputTruncated):
+        return status in (0, 408, 429) or status >= 500
+    return isinstance(e, TimeoutError) or any(c.__name__ == "TransportError" for c in type(e).__mro__)  # httpx, unimported
 
 
 class WorkflowPaused(BaseException):
