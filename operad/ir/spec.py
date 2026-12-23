@@ -248,8 +248,7 @@ def from_spec(spec: WorkflowSpec | dict[str, Any] | str) -> Module:
             raise BuildError("invalid_spec", f"{node.class_path} is not a Module subclass", path=node.path)
         m = cls._from_spec(node, {c.name: make(c) for c in kids.get(node.path, ())})
         for name, ps in node.params.items():
-            p = m._params.get(name)
-            if p is None:
+            if (p := m._params.get(name)) is None:
                 raise BuildError("schema_drift", f"unknown parameter {name!r}", path=node.path)
             p.set(ps["value"])
             p.requires_grad = ps["requires_grad"]

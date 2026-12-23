@@ -1,7 +1,5 @@
 """operad: typed, compiled, self-improving cognitive workflows over Uthereal Knowledge.
-
-Every export imports on first access (PEP 562), so `import operad` stays cheap.
-"""
+Every export imports on first access (PEP 562), so `import operad` stays cheap."""
 
 from typing import TYPE_CHECKING
 

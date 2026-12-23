@@ -110,16 +110,14 @@ class Module(Generic[In, Out]):
         d["_spec_cache"] = None
         d["_version"] = 0  # cache key for this module's prefix/spec; bumped by `_touch` (self + ancestors)
         d["_parents"] = WeakSet()
-        unknown = set(param_overrides) - set(self._param_fields)
-        if unknown:
+        if unknown := set(param_overrides) - set(self._param_fields):
             raise TypeError(f"{type(self).__name__}: unknown parameters {sorted(unknown)}")
         d["_params"] = {n: f.make(self, *([param_overrides[n]] if n in param_overrides else [])) for n, f in self._param_fields.items()}
 
     # -- child registry -------------------------------------------------------------------
     def __setattr__(self, name: str, value: Any) -> None:
         d = self.__dict__
-        children = d.get("_children")
-        if children is None:  # still inside __init__: nothing is cached yet
+        if (children := d.get("_children")) is None:  # still inside __init__: nothing is cached yet
             object.__setattr__(self, name, value)
             return
         public = not name.startswith("_")
@@ -214,8 +212,7 @@ class Module(Generic[In, Out]):
 
     # -- execution --------------------------------------------------------------------------
     def __call__(self, x: Any = None, /, **fields: Any) -> Any:
-        tracer = TRACER.get()
-        if tracer is not None:
+        if (tracer := TRACER.get()) is not None:
             return tracer.call(self, x, fields)
         return self.invoke(self.input(**fields) if fields else x)
 
@@ -223,8 +220,7 @@ class Module(Generic[In, Out]):
         self.build()
         if not isinstance(x, self.input):
             x = self.input.model_validate(x)
-        ctx = current_context()
-        if ctx is None:
+        if (ctx := current_context()) is None:
             async with run_context() as ctx:
                 return await self._invoke(ctx, x)
         return await self._invoke(ctx, x)
@@ -235,8 +231,7 @@ class Module(Generic[In, Out]):
         queue: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue()
         run_id = ctx_kw.pop("run_id", None) or uuid.uuid4().hex
         observers = [*ctx_kw.pop("observers", ()), lambda ev: queue.put_nowait(_stream_event(ev))]
-        outer = current_context()
-        if outer is not None:  # tenant / caller fields are inherited by `run_context` itself
+        if (outer := current_context()) is not None:  # tenant / caller fields are inherited by `run_context` itself
             if not {"budget", "max_cost_microusd"} & ctx_kw.keys():
                 ctx_kw["budget"] = outer.budget
             ctx_kw.setdefault("slots", outer.slots)
@@ -310,8 +305,7 @@ class Module(Generic[In, Out]):
 
     def _edges(self) -> list[tuple[str, str]]:
         """Root `_trace_graph` edges, cached per `_version` (structure only; `WorkflowTrace` copies the list)."""
-        cached = self.__dict__.get("_edges_cache")
-        if cached is None or cached[0] != self._version:
+        if (cached := self.__dict__.get("_edges_cache")) is None or cached[0] != self._version:
             cached = self.__dict__["_edges_cache"] = (self._version, self._trace_graph("")[2])
         return cached[1]
 

@@ -85,10 +85,8 @@ async def send(
     kind: str, base: str, lane: str, method: str, path: str, *, retry: Callable[[httpx.Response | None, Exception | None], bool],
     delays: Iterable[float], error: type[Exception], budget_s: float = math.inf, **kw: Any,
 ) -> httpx.Response:  # fmt: skip
-    """One request per attempt on a `kind`/`lane` slot, over the pooled HTTP/1.1 keep-alive client of (running loop,
-    `base`). A failure (>= 400 or transport) that `retry(resp, exc)` accepts sleeps the next of `delays` (slot
-    released) and retries; with no delay left, or a sleep that would end over `budget_s` after the call began, it
-    raises `error(status or 0, text)`."""
+    """One request per attempt on a `kind`/`lane` slot over `pooled(kind, base)`; a failure (>= 400, transport)
+    that `retry(resp, exc)` accepts sleeps the next `delays` (slot released) within `budget_s`, else raises `error`."""
     import httpx
 
     delays, deadline = iter(delays), time.monotonic() + budget_s

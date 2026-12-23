@@ -23,11 +23,8 @@ _PREFIX = b'{"key":"'  # `canonical_json` sorts keys, so every line `put` writes
 
 
 class CassetteSession:
-    """Indexes the file once (`record` mode never reads it); `put` appends one line and flushes. Entries are kept
-    as their JSONL lines and parsed on every `get`: a caller mutating a response never changes the cassette.
-    Later lines win on reload; a torn line (crash mid-write) falls back to that key's previous line, else a
-    miss. Lines split on b"\\n" only: raw U+2028/U+0085 inside JSON strings are data. Modes and `replay_errors`:
-    `operad/README.md` section 12."""
+    """Indexes the file once (`record` mode never reads it); `put` appends one line and flushes. Lines, torn tails,
+    modes and `replay_errors`: `operad/README.md` section 12 (Cassettes)."""
 
     def __init__(self, path: str | Path, mode: CassetteMode = "record_missing", *, replay_errors: bool = False) -> None:
         self.path = Path(path)

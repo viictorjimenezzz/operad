@@ -127,8 +127,7 @@ class Agent(Leaf[In, Out]):
         )
 
     async def forward(self, x: In) -> Out:
-        """An unparsable reply gets one repair turn (its validation error types; a new effect key, charged) through
-        `_generate`, on the request last sent (tool history, tools, a raised cap), then raises."""
+        """An unparsable reply gets one repair turn through `_generate`, then raises (`operad/README.md` section 2)."""
         req, resp = await self._generate(self.request(x))
         if (frame := current_frame()) is not None:
             frame.model = resp.model
@@ -156,8 +155,7 @@ class Agent(Leaf[In, Out]):
         by_name, frame = {t.name: t for t in self.tools}, current_frame()
 
         async def run(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
-            t = by_name.get(name)
-            if t is None:
+            if (t := by_name.get(name)) is None:
                 return {"error": f"KeyError: unknown tool {name!r}; available: {sorted(by_name)}"}
             return await t.respond(arguments)
 

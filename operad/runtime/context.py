@@ -35,9 +35,7 @@ FIRST_RESERVE_MICROUSD: dict[str, int] = {"predict": 10_000, "solve": 50_000, "o
 
 @dataclass
 class BudgetMeter:
-    """Fail-closed spend cap: paid effects `reserve` the largest cost seen for their kind, then `settle`; until a
-    kind has settled once, its first call runs alone (the probe, reserving `FIRST_RESERVE_MICROUSD`) and same-kind
-    calls wait."""
+    """Fail-closed spend cap: paid effects `reserve`, then `settle`; reserves and probes: README section 12 (Budget)."""
 
     max_cost_microusd: int | None = None
     spent_microusd: int = 0
@@ -50,8 +48,7 @@ class BudgetMeter:
             raise BudgetExceeded(f"spent {self.spent_microusd} >= max {self.max_cost_microusd} micro-USD")
 
     async def reserve(self, kind: str) -> BudgetToken:
-        mx = self.max_cost_microusd
-        if mx is None:
+        if (mx := self.max_cost_microusd) is None:
             return kind, 0, None
         while kind not in self._estimate and (pending := self._probe.get(kind)) is not None:
             await pending.wait()

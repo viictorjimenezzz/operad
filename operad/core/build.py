@@ -147,9 +147,7 @@ class PortProxy:
 
 def trace_predicate(fn: Callable[[Any], Any] | PredicateExpr, source: Literal["input", "state"], tp: type) -> PredicateExpr:
     """Trace `lambda x: <predicate>` over a symbolic port of type `tp`."""
-    if isinstance(fn, PredicateExpr):
-        return fn
-    return as_predicate(fn(PortProxy(RefExpr(source=source), tp)))
+    return fn if isinstance(fn, PredicateExpr) else as_predicate(fn(PortProxy(RefExpr(source=source), tp)))
 
 
 # -- traced graphs --------------------------------------------------------------------------
@@ -198,8 +196,7 @@ class _Tracer:
             self.names.setdefault(id(c), n)
 
     def call(self, child: Module, x: Any, fields: dict[str, Any]) -> PortProxy:
-        name = self.names.get(id(child))
-        if name is None:  # a child assigned inside forward(), after the names were cached
+        if (name := self.names.get(id(child))) is None:  # a child assigned in forward(), after the names were cached
             if (name := next((n for n, c in self.owner._children.items() if c is child), None)) is None:
                 raise BuildError("trace_failed", f"{type(child).__name__} is not a registered child of {type(self.owner).__name__}")
             self.names[id(child)] = name
@@ -254,7 +251,13 @@ class Workflow(Module[In, Out]):
 
     def _set_graph(self, graph: tuple[Step, ...]) -> None:
         from operad.core.operators import _no_gate  # lazy: operators imports this module
-        for s in graph:
+        seen: set[str] = set()
+        for s in graph:  # topological dataflow (a loaded spec too): each step reads only earlier, known steps
+            last = s is graph[-1]
+            ok = (s.id == OUTPUT_STEP) == last and (last or s.child in self._children) and s.id not in seen
+            if not ok or not seen >= set(s.deps) == set(step_deps(s.binding)):
+                raise BuildError("invalid_spec", "unknown step, or a cyclic / out-of-order dataflow edge", path=s.id)
+            seen.add(s.id)
             if "#" in s.id:  # a child called again runs at the same node_path
                 _no_gate(self._children[s.child], s.id)
         self._graph = graph

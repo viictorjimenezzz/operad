@@ -31,8 +31,7 @@ effect_digest = _DIGEST.get  # the running effect's cassette key, inside its `ca
 def _replayed(err: dict[str, Any]) -> GatewayError | KnowledgeError:
     """The recorded error with its recorded `str(exc)` verbatim; an unknown name replays as a `GatewayError`."""
     name, msg = err["__error__"], err.get("message", "")
-    cls = RECORDED_ERRORS.get(name)
-    if cls is None:
+    if (cls := RECORDED_ERRORS.get(name)) is None:
         cls, msg = GatewayError, f"{name}: {msg}"
     exc = cls.__new__(cls)
     exc.args, exc.status = (msg,), err.get("status", 0)
@@ -43,9 +42,8 @@ async def effect(
     kind: EffectKind, request: dict[str, Any], call: Callable[[], Awaitable[dict[str, Any]]], *,
     key: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Run `call` (or replay it); `key` is caller-chosen key material and must never hold secrets.
-    Cassette key: `sha256(base:n)`, `base = sha256({"kind", **key})`, `n` = earlier identical effects in the run.
-    Budgeting, recorded errors and trim tombstones (`Trimmed` in a `grace` scope): `operad/README.md` sections 8, 12."""
+    """Run `call` (or replay it); `key` is caller-chosen key material and must never hold secrets. Cassette key,
+    budgeting, recorded errors and trim tombstones (`Trimmed` in a `grace` scope): `operad/README.md` sections 8, 12."""
     ctx = current_context()
     cassette = ctx.cassette if ctx is not None else current_cassette()
     base = sha256_hex({"kind": kind, **(key or request)})

@@ -42,8 +42,7 @@ def reasoning_efforts(model: str) -> tuple[str, ...] | None:
 
 def check_reasoning(model: str, effort: str | None) -> None:
     """ValueError when `model` takes reasoning efforts but not `effort` (it would answer HTTP 400)."""
-    allowed = reasoning_efforts(model)
-    if effort is not None and allowed is not None and effort not in allowed:
+    if effort is not None and (allowed := reasoning_efforts(model)) is not None and effort not in allowed:
         raise ValueError(f"reasoning_effort={effort!r} is not supported by {resolve_model(model)!r}; use one of {allowed}")
 
 

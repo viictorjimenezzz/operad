@@ -15,8 +15,7 @@ _DIGEST = re.compile(r"[0-9a-f]{64}")
 
 def _check(kind: str, value: str) -> str:
     """`value` as a single safe path segment (ValueError otherwise): names/aliases `[\\w.-]+` without `..`, digests sha256 hex."""
-    ok = _DIGEST.fullmatch(value) if kind == "digest" else _NAME.fullmatch(value) and ".." not in value
-    if not ok:
+    if not (_DIGEST.fullmatch(value) if kind == "digest" else _NAME.fullmatch(value) and ".." not in value):
         raise ValueError(f"invalid {kind} {value!r}")
     return value
 

@@ -209,8 +209,7 @@ class ArtifactSidecar:
         b = self.get(alias)
         start = 0
         if focus and len(b.text) > max_chars and (words := focus.split()):
-            m = re.search(r"\s+".join(map(re.escape, words)), b.text, re.IGNORECASE)
-            if m is not None:
+            if (m := re.search(r"\s+".join(map(re.escape, words)), b.text, re.IGNORECASE)) is not None:
                 start = max(0, min(m.start() - (max_chars - (m.end() - m.start())) // 2, len(b.text) - max_chars))
             else:
                 tokens = sorted({t for t in re.findall(r"[A-Za-z0-9]{3,}", focus.casefold())}, key=lambda t: (-len(t), t))[:12]
@@ -257,8 +256,7 @@ class ArtifactSidecar:
 
     async def coalesce(self, key: Hashable, factory: Callable[[], Awaitable[T]]) -> T:
         """Share one in-flight/completed call per key within the run; failures reach all waiters, uncached."""
-        fut = self._inflight.get(key)
-        if fut is not None:
+        if (fut := self._inflight.get(key)) is not None:
             return await asyncio.shield(fut)
         fut = self._inflight[key] = asyncio.get_running_loop().create_future()
         try:

@@ -279,8 +279,7 @@ class KnowledgeClient:
                             return t.result() if t is primary else _fallback(t.result())
                         if t is primary and client_error(t.exception()):
                             raise t.exception()  # type: ignore[misc]
-            exc = primary.exception()
-            if exc is None:
+            if (exc := primary.exception()) is None:
                 return primary.result()
             retryable = isinstance(exc, KnowledgeError) and exc.status in (0, 503, 504)
             if hedge is not None:  # both legs failed: the hedge already was the lexical retry
@@ -648,10 +647,7 @@ def _reading_key(reading: dict[str, int | None], alias: str) -> tuple[bool, int]
 
 class KnowledgeExpand(_KnowledgeNode):
     """Approved aliases -> verbatim windows read around them: one source-scoped element search per document.
-    The first `max_docs` documents (`source_of`) each get a focus-ranked `DocumentElement` search (a record-type
-    source, `FEW_ELEMENTS`, also an unfiltered one); hits bind as new `[C#]`s, each document returning <= `DOC_CHARS`
-    (all <= `TOTAL_CHARS`) of `window_chars` windows, approved first, then by rank, in reading order. Other approved
-    aliases, and those of reads `grace_s` trimmed (`fanout.grace`), get their plain focused window (`KnowledgeRead`)."""
+    Searches, budgets, window order and `grace_s` trims: `operad/README.md` section 9 (`KnowledgeExpand`)."""
 
     input, output = ReadRequest, VerbatimSet
     per_doc = hyper(12, (6, 12, 20))

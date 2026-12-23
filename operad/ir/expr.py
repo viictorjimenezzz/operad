@@ -59,8 +59,7 @@ def as_predicate(x: Any) -> PredicateExpr:
     """Coerce a predicate, a symbolic port (truthiness), or anything exposing `_ref`."""
     if isinstance(x, PredicateExpr):
         return x
-    ref = getattr(x, "_ref", None)
-    if isinstance(ref, RefExpr):
+    if isinstance(ref := getattr(x, "_ref", None), RefExpr):
         return PredicateExpr(op="truthy", args=[ref])
     raise BuildError("trace_failed", f"expected a symbolic predicate, got {type(x).__name__}")
 

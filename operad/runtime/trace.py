@@ -94,12 +94,8 @@ class WorkflowTrace(BaseModel):
 
     @property
     def unfired(self) -> dict[str, list[str]]:
-        out: dict[str, list[str]] = {}
-        for f in self.frames:
-            if f.unfired_branches:
-                prefix = f"{f.node_path}." if f.node_path else ""
-                out[f.node_path] = [f"{prefix}{b}" for b in f.unfired_branches]
-        return out
+        return {f.node_path: [f"{f.node_path}.{b}" if f.node_path else b for b in f.unfired_branches]
+                for f in self.frames if f.unfired_branches}
 
     def by_path(self, path: str) -> list[TraceFrame]:
         return [f for f in self.frames if f.node_path == path]

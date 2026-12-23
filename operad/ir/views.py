@@ -28,13 +28,10 @@ def _label(spec: WorkflowSpec, name: str) -> str:
 
 
 def to_mermaid(spec: WorkflowSpec) -> str:
-    lines = ["flowchart TD"]
-    for n in spec.nodes:
-        lines.append(f'  {_id(n.path)}["{_label(spec, n.name)} · {n.composite_kind or n.node_kind}"]')
     arrows = {"contains": "-->", "loop_back": "-.->|loop|"}
-    for s, d, kind in dict.fromkeys((s, d, k) for s, d, k, _ in _typed_edges(spec, _kids(spec))):
-        lines.append(f"  {_id(s)} {arrows.get(kind, '==>')} {_id(d)}")
-    return "\n".join(lines)
+    nodes = [f'  {_id(n.path)}["{_label(spec, n.name)} · {n.composite_kind or n.node_kind}"]' for n in spec.nodes]
+    edges = dict.fromkeys((s, d, k) for s, d, k, _ in _typed_edges(spec, _kids(spec)))
+    return "\n".join(["flowchart TD", *nodes, *(f"  {_id(s)} {arrows.get(k, '==>')} {_id(d)}" for s, d, k in edges)])
 
 
 _OPS = {"eq": "==", "ne": "!=", "lt": "<", "le": "<=", "gt": ">", "ge": ">="}
@@ -253,9 +250,8 @@ class Envelope(BaseModel):
 
 
 def execution_envelope(spec: WorkflowSpec) -> Envelope:
-    """$0, deterministic: bounds of one run from the spec alone (nothing is built, imported or executed).
-    Calls count effects. A Loop: `max_iter` x body; a Guard or single-label Router: selector + its costliest branch;
-    a graph: each child once per traced step. Fields and per-node counting rules: `operad/README.md` section 16."""
+    """$0, deterministic: bounds of one run from the spec alone (nothing is built, imported or executed); calls
+    count effects. Fields and counting rules (Loop, Guard / Router, graph steps): `operad/README.md` section 16."""
     kids = _kids(spec)
     steps = Counter((e.parent, e.step.split("#")[0]) for e in spec.edges)
     per_item: dict[str, set[str]] = {}

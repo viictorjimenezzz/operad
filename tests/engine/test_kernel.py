@@ -13,10 +13,12 @@ from pathlib import Path
 from typing import Literal
 
 import pytest
+import respx
 from pydantic import BaseModel, ValidationError
 
 import operad
 from operad.core import Configuration, Fn, Guard, Loop, Map, Parallel, Router, Select, Sequential, Workflow
+from operad.core.agent import Agent
 from operad.core.build import compatible, field_type
 from operad.core.llm import LLMResponse
 from operad.core.module import Module
@@ -358,6 +360,39 @@ async def test_spec_json_round_trip_without_rerunning_forward(monkeypatch):
     o1, o2 = await wf(Q(text="Ab")), await wf2(Q(text="Ab"))
     assert o1.response == o2.response == A(text="Q", score=3) and o1.hash_content == o2.hash_content
     assert o1.spec_digest == spec.spec_digest
+
+
+class Chain(Workflow[Q, A]):
+    def __init__(self) -> None:
+        super().__init__()
+        self.llm, self.join, self.post = Agent(input=Q, output=A), Joiner(), Fn(ident, input=A, output=A)
+
+    def forward(self, x):
+        return self.post(self.join(left=x.text, right=x.text))
+
+
+class LLMChain(Chain):  # `join` also reads the real (gateway) LLM leaf
+    def forward(self, x):
+        return self.post(self.join(left=x.text, right=self.llm(x).text))
+
+
+@pytest.mark.parametrize("cls", [Chain, LLMChain])
+@pytest.mark.parametrize("source", ["post", "ghost"])  # a cycle (join <-> post), an unknown step
+async def test_cyclic_or_dangling_spec_edges_are_invalid_spec_before_any_provider_call(cls, source):
+    spec = cls().to_spec().model_dump(mode="json")
+    (edge,) = [e for e in spec["edges"] if e["step"] == "join"]
+    edge["binding"]["fields"]["left"] = {"source": "step", "step": source, "path": ["text"]}
+    edge["depends_on"], spec["spec_digest"] = sorted({source, *edge["depends_on"]}), ""
+    with respx.mock(assert_all_called=False) as gw, pytest.raises(BuildError) as e:
+        gw.route().respond(500)
+        await from_spec(spec).invoke(Q(text="x"))
+    assert e.value.reason == "invalid_spec" and e.value.path == "join" and not gw.calls
+    edge["depends_on"] = [d for d in edge["depends_on"] if d != source]  # deps must match the binding's refs
+    with pytest.raises(BuildError, match="invalid_spec"):
+        from_spec(spec)
+    loop = from_spec(Big().to_spec())  # Loop back-edges (node-level `is_back_edge`) stay legal
+    assert any(n.is_back_edge for n in loop.to_spec().nodes)
+    assert (await loop(Q(text="Ab"))).response == A(text="Q", score=3)
 
 
 async def test_bundle_save_load_round_trip_and_tamper_is_schema_drift(tmp_path):

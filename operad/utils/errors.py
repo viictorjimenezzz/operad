@@ -26,9 +26,8 @@ def error_code(e: BaseException | str) -> ErrorCode:
     budget_exceeded, upstream_unavailable (any Gateways / Knowledge failure, subclasses by their message), conflict
     (`ApprovalRejected`) or internal_error. A `WorkflowPaused` run has not failed: it has no code."""
     name, _, msg = (e if isinstance(e, str) else error_text(e)).partition(": ")
-    if name in _RUN_CODES:
-        return _RUN_CODES[name]
-    return "upstream_unavailable" if msg.startswith(("gateways_ai ", "knowledge ")) else "internal_error"
+    fallback = "upstream_unavailable" if msg.startswith(("gateways_ai ", "knowledge ")) else "internal_error"
+    return _RUN_CODES.get(name, fallback)
 
 
 class BuildError(Exception):

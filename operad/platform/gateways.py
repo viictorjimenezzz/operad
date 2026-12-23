@@ -34,8 +34,7 @@ _SCHEMA_KEYS = frozenset({"type", "anyOf", "oneOf", "allOf", "$ref", "enum", "co
 
 def _memo(cache: dict[Any, tuple[Any, Any]], key: Any, anchor: Any, compute: Callable[[], T]) -> T:
     """Identity memo: `anchor` (whose `id()` is in `key`) is held by the entry, so the id cannot be reused."""
-    hit = cache.get(key)
-    if hit is None:
+    if (hit := cache.get(key)) is None:
         if len(cache) >= _MEMO_MAX:
             cache.clear()
         hit = cache[key] = (anchor, compute())
@@ -87,9 +86,7 @@ def strict_violation(schema: dict[str, Any]) -> str | None:
 
 def _wire_content(content: Any, api: Api) -> Any:
     """Neutral content (text, or `text` / `image` blocks: `LLMRequest`) in `api`'s wire form."""
-    if isinstance(content, str):
-        return content
-    return [_wire_block(b, api) for b in content]
+    return content if isinstance(content, str) else [_wire_block(b, api) for b in content]
 
 
 def _wire_block(b: dict[str, Any], api: Api) -> dict[str, Any]:
@@ -196,8 +193,7 @@ def _usage(data: dict[str, Any], inp: str, out: str) -> dict[str, int]:
 def _with_cost(out: LLMResponse | DecisionResponse, resp: httpx.Response, data: dict[str, Any]) -> dict[str, Any]:
     """Effect response; `cost_microusd` only when the bridge reported it (budgeted runs fail closed otherwise)."""
     dumped = out.model_dump(mode="json", exclude={"cost_microusd"})
-    total = ((data.get("uth") or {}).get("cost_microusd") or {}).get("total")
-    if total is None:
+    if (total := ((data.get("uth") or {}).get("cost_microusd") or {}).get("total")) is None:
         total = resp.headers.get("x-uth-cost-microusd")
     if total is not None:
         dumped["cost_microusd"] = max(int(total), 0)  # a hostile upstream never refunds the budget
@@ -251,8 +247,7 @@ class GatewaysAI:
             resp = await self._post(path, body, model, req.operation)
             data = resp.json()
             parsed = (_parse_responses if self.api == "responses" else _parse_chat)(data)
-            cache_read = ((data.get("uth") or {}).get("usage") or {}).get("cache_read")
-            if cache_read is not None:
+            if (cache_read := ((data.get("uth") or {}).get("usage") or {}).get("cache_read")) is not None:
                 parsed["cached_input_tokens"] = cache_read
             out = LLMResponse(model=model, latency_ms=(time.perf_counter() - t0) * 1000, **parsed)
             return _with_cost(out, resp, data)

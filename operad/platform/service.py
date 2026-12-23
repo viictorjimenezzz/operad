@@ -210,10 +210,7 @@ def workflows_router(store: WorkflowStore) -> Any:
     seen: dict[tuple[str, Who, str], tuple[str, asyncio.Task[Sent]]] = {}  # insertion-ordered: oldest first
 
     async def idempotent(key: str | None, who: Who, op: str, fingerprint: Any, make: Callable[[], Coroutine[Any, Any, Response]]) -> Response:
-        """Same `Idempotency-Key` (per op, tenant and caller scope, in this process) + same request: the first response again (a run
-        that started is never repeated: `make` answers its failures itself); + a different request: 409. A request
-        `make` rejects (raises) before any work forgets its key. The work runs as a task: a disconnect never cancels it.
-        Kept as bytes, never as a Response: middleware (GZip, CORS) rewrites the Response it sends."""
+        """`make()` under an `Idempotency-Key`, kept as bytes (middleware rewrites a Response): README section 16."""
         if not key:
             return await make()
         slot, fp = (op, who, key), sha256_hex(jsonable_encoder(fingerprint))

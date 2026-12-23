@@ -135,9 +135,7 @@ class Fn(Module):
 
 
 class ApprovalGate(Module):
-    """Human checkpoint, `In -> In`, run at most once per run: its decision is `run_context(approvals={node_path:
-    decision})`. None (or a stale `checkpoint_id`) raises `WorkflowPaused`; `{"approved": True, "override"?: {...}}`
-    passes `x` on; any other is `ApprovalRejected`. Decisions and resume: `operad/README.md` section 5."""
+    """Human checkpoint `In -> In`, decided by `run_context(approvals={node_path: decision})`: README section 5."""
 
     _spec_fields, _spec_paths = ("input", "prompt"), ("input",)
 

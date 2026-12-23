@@ -31,9 +31,8 @@ def _bullets(items: Any) -> str:
 
 def static_prefix(agent: Agent) -> tuple[str, str]:
     """(system prefix, prompt_cache_key); re-rendered only when this agent's `_version` moves."""
-    cached = agent.__dict__.get("_prefix")
     version = agent._version
-    if cached is not None and cached[0] == version:
+    if (cached := agent.__dict__.get("_prefix")) is not None and cached[0] == version:
         return cached[1], cached[2]
     schema = json.dumps(type_spec(agent.output).json_schema, sort_keys=True, separators=(",", ":"))
     examples = "\n".join(

@@ -1,9 +1,7 @@
 """Higher-order patterns: traced graphs (`composite_kind="pattern"`) of plain operators, 1:1 in `to_spec()`/traces.
-
 Leaf contracts (FieldMaps): critic/judge in `{question, candidate}`, out `{score, critique}` / `{score}`; refiner in
 `{question, candidate, critique}` -> `Out`; Debate proposers take `feedback: str`; a `VerifiedSynthesizer` writer's
-input subclasses `PatchIn[Out]`.
-"""
+input subclasses `PatchIn[Out]`."""
 
 from __future__ import annotations
 
