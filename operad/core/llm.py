@@ -2,11 +2,20 @@
 
 from __future__ import annotations
 
+import binascii
+from base64 import b64decode
 from typing import Any, Literal, Protocol, Self
 
-from pydantic import BaseModel, Field, SerializationInfo, field_serializer, model_validator
+from pydantic import BaseModel, Field, SerializationInfo, ValidationInfo, field_serializer, field_validator, model_validator
 
-from operad.utils.hashing import blob_ref
+from operad.utils.hashing import redact_src
+
+
+def _is_base64(v: str) -> bool:
+    try:
+        return bool(b64decode(v, validate=True))
+    except binascii.Error:
+        return False
 
 
 class ImagePart(BaseModel):
@@ -18,15 +27,24 @@ class ImagePart(BaseModel):
     media_type: str = "image/png"
     detail: Literal["low", "high", "auto"] = "auto"
 
+    @field_validator("url", "data_base64")
+    @classmethod
+    def _not_redacted(cls, v: str | None, info: ValidationInfo) -> str | None:
+        """A redacted trace dump (`sha256:<hex>`) fed back is an error, never an image the model cannot see."""
+        if v is not None and (v.startswith("sha256:") or (info.field_name == "data_base64" and not _is_base64(v))):
+            raise ValueError(f"ImagePart.{info.field_name} is not image data (a redacted trace `input_dump`? "
+                             "re-run from the raw input)")  # fmt: skip
+        return v
+
     @model_validator(mode="after")
     def _one_source(self) -> Self:
         if (self.url is None) == (self.data_base64 is None):
             raise ValueError("ImagePart needs exactly one of url / data_base64")
         return self
 
-    @field_serializer("data_base64")
+    @field_serializer("url", "data_base64")
     def _redact(self, v: str | None, info: SerializationInfo) -> str | None:
-        return blob_ref(v) if v is not None and (info.context or {}).get("redact_blobs") else v
+        return redact_src(self.src) if v is not None and (info.context or {}).get("redact_blobs") else v
 
     @property
     def src(self) -> str:

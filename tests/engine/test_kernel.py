@@ -375,6 +375,15 @@ def test_from_spec_rejects_untrusted_import_paths(monkeypatch):
     assert load("json:dumps") is json.dumps
 
 
+def test_moved_spec_paths_still_load_and_unresolvable_ones_are_invalid_spec():
+    from operad.agents import retrieval
+
+    assert load("operad.agents.patterns:SearchScreenRead") is retrieval.SearchScreenRead  # moved in Wave 9
+    for path in ("operad.agents.patterns:Gone", "operad.agents.nope:X"):
+        with pytest.raises(BuildError, match="invalid_spec"):
+            load(path)
+
+
 def test_cassette_survives_a_torn_tail(tmp_path):
     path = tmp_path / "c.jsonl"
     path.write_text(canonical_json({"key": "a", "kind": "llm", "response": {"v": 1}}) + '\n{"key":"a","kind":"llm","resp')

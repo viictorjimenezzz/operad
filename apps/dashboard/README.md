@@ -59,6 +59,7 @@ The engine variables (tokens, tenant, timeouts, caches) are in the [root README]
 | POST | `/api/workflows` | `{name, spec}` -> `{name, digest}`. |
 | POST | `/api/workflows/{name}/promote` | `{ref="draft", to="stable"}` -> `{name, digest}`. |
 | POST | `/api/workflows/{digest}/runs` | `{input, max_cost_microusd?, cassette?: {path, mode}}` -> `202 {run_id}`. `mode`: `replay` (default) or `record_missing`. |
+| POST | `/api/workflows/{digest}/invoke` | Body as `/runs`. Synchronous: runs, persists like `/runs`, returns `200` `WorkflowOutput` JSON. Failure: `{detail, run_id}`. Response headers (errors too): `X-Operad-Run-Id`, `X-Uth-Cost-Microusd`. |
 | POST | `/api/runs` | Ingest an external run `{spec, output, name?}` -> `{run_id}`. |
 | GET | `/api/runs` | Run summaries, newest first. |
 | GET | `/api/runs/{run_id}` | Summary + `output` (the response). |
@@ -81,11 +82,18 @@ The engine variables (tokens, tenant, timeouts, caches) are in the [root README]
 | Status | Cause |
 | --- | --- |
 | 202 | Run, repair or fit started. |
-| 400 | Fit without train/val runs, or with a run in both; run without a recorded input. |
+| 400 | Fit without train/val runs, or with a run in both; run without a recorded input; repair/fit runs from more than one tenant. |
+| 402 | `/invoke`: `BudgetExceeded`. |
 | 404 | Unknown workflow, run, frame, job or cassette; path outside the configured directory. |
 | 409 | Run has no output yet; a job of the same kind runs; import name holds other workflows. |
 | 413 | Import body > 5 MiB. |
-| 422 | `ValueError` (unsafe name or digest, forged `spec_digest`, invalid output); import with `schema_drift` or untrusted imports. |
+| 422 | `/runs`, `/invoke`: the input does not validate against the workflow input (no run starts). Invalid `X-Uthereal-Tenant`. `ValueError` or `BuildError` (unsafe name or digest, forged `spec_digest`, invalid output, unloadable spec); import with `schema_drift` or untrusted imports. |
+| 502 | `/invoke`: `GatewayError`, `KnowledgeError` or `OutputTruncated`. Any other error during an `/invoke` run: 500. |
+
+Request header `X-Uthereal-Tenant: <tenant>` on `POST /api/workflows/{digest}/runs`, `.../invoke` and
+`/api/workflows/from_intent` runs the work under `run_context(tenant=...)`. Without it: `UTHEREAL_TENANT`, else the default.
+The run stores its tenant; blame, repair and fit re-run under that tenant. A tenant must not contain `;`, `,`, `=`,
+whitespace or control characters. A client disconnect on `/invoke` does not cancel the run.
 
 Repair and fit jobs call `operad.train`. Each job has a spend cap: `max_cost_microusd`, else $2
 (`optimize.DEFAULT_CAP`). Default trainable globs: `task`, `rules`, `*.task`, `*.rules`.

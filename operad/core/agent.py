@@ -12,7 +12,7 @@ from operad.core.config import Configuration, check_reasoning, resolve_model
 from operad.core.llm import ImagePart, LLMRequest, LLMResponse
 from operad.core.module import In, Module, Out
 from operad.core.parameters import config, examples, rules, text
-from operad.core.render import static_prefix, user_parts
+from operad.core.render import has_image, image_fields, static_prefix, user_parts
 from operad.ir.spec import NodeSpec, import_path, type_spec
 from operad.runtime.context import current_context, current_frame
 from operad.runtime.fanout import gather
@@ -108,9 +108,10 @@ class Agent(Leaf[In, Out]):
             check_reasoning(self.config.model, self.config.reasoning_effort)
         except ValueError as exc:
             raise BuildError("invalid_spec", str(exc)) from exc
-        schema = type_spec(self.output).json_schema
-        if self.output is ImagePart or "ImagePart" in schema.get("$defs", ()):
+        image_fields(self.input)  # BuildError on an image shape the renderer would leak into the text
+        if has_image(self.output):
             raise BuildError("port_mismatch", f"{self.output.__name__}: ImagePart is input-only")
+        schema = type_spec(self.output).json_schema
         bad = strict_violation(schema)
         if bad is not None:
             msg = f"strict structured output cannot express {self.output.__name__}.{bad}; use list of pairs"

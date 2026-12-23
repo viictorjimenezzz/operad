@@ -7,7 +7,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
-from operad.utils.hashing import sha256_hex
+from operad.utils.hashing import REDACT, sha256_hex
 
 NodeKind = Literal["cognitive", "platform", "transform", "composite"]
 CompositeKind = Literal["sequential", "parallel", "router", "map", "loop", "pattern", "graph"]
@@ -52,6 +52,11 @@ _FACTORIES = tuple((k, f.default_factory) for k, f in TraceFrame.model_fields.it
 # Shared by every fast frame: all fields count as set, and pydantic's `fields_set.add(name)` on assignment
 # never grows it (names are already present), so frames carry no per-instance set.
 _ALL_FIELDS = set(TraceFrame.model_fields)
+
+
+def trace_dump(x: BaseModel) -> Any:
+    """A frame's `input_dump` / `output_dump`: JSON mode, blobs (`ImagePart` data) redacted to `blob_ref`s."""
+    return x.model_dump(mode="json", context=REDACT)
 
 
 def new_frame(**fields: Any) -> TraceFrame:

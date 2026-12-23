@@ -1,8 +1,9 @@
 """Studio records -> `operad.train` / `operad.optim`: stored runs become `Sample`s and `EvalContext`s.
 
-A run's input is its root frame's `input_dump`; its `EvalContext` is rebuilt from the stored `WorkflowOutput`
-(response, trace, citations, cost, latency). The criterion is built per sample (`StudioCriterion`). Every job
-runs under a hard spend cap (`max_cost_microusd`, else `DEFAULT_CAP`).
+A run's input is its stored raw request input (ingested runs: the root frame's redacted `input_dump`); its
+`EvalContext` is rebuilt from the stored `WorkflowOutput` (response, trace, citations, cost, latency). The
+criterion is built per sample (`StudioCriterion`). Every job runs under a hard spend cap (`max_cost_microusd`,
+else `DEFAULT_CAP`) and as the stored runs' tenant.
 """
 
 from __future__ import annotations
@@ -81,15 +82,23 @@ class StudioCriterion:
         return out
 
 
-def sample(run_id: str, out: WorkflowOutput, expected: Any = None) -> Sample:
-    root = next((f for f in out.trace.frames if f.node_path == ""), None)
-    if root is None or root.input_dump is None:
-        raise HTTPException(400, f"run {run_id} has no recorded input (root frame input_dump)")
-    return Sample(id=run_id, input=root.input_dump, expected=expected)
+def sample(run_id: str, doc: Mapping[str, Any], out: WorkflowOutput, expected: Any = None) -> Sample:
+    """The stored run doc's raw `input`; without one (ingested), the root `input_dump`: trace dumps redact image
+    data, so re-running an ingested image run fails loudly (`ImagePart` rejects a `blob_ref`)."""
+    x = doc.get("input")
+    if x is None:
+        root = next((f for f in out.trace.frames if f.node_path == ""), None)
+        if root is None or root.input_dump is None:
+            raise HTTPException(400, f"run {run_id} has no recorded input (root frame input_dump)")
+        x = root.input_dump
+    return Sample(id=run_id, input=x, expected=expected)
 
 
-def samples(run_ids: Iterable[str], load: Callable[[str], WorkflowOutput], expected: Mapping[str, Any]) -> list[Sample]:
-    return [sample(r, load(r), expected.get(r)) for r in run_ids]
+def samples(
+    run_ids: Iterable[str], load: Callable[[str], tuple[dict[str, Any], WorkflowOutput]], expected: Mapping[str, Any]
+) -> list[Sample]:
+    """`load`: run id -> (stored run doc, output)."""
+    return [sample(r, *load(r), expected.get(r)) for r in run_ids]
 
 
 def context(s: Sample, out: WorkflowOutput) -> EvalContext:

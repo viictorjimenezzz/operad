@@ -49,6 +49,38 @@ Prompt layout: the system prefix holds `role`, `pinned_rules`, `output_schema`, 
 message is `<input>{sorted JSON}</input>`. Fields that the input model lists in `render_last` go last.
 To run offline, override `async def forward(self, x)`; the root README quickstart does this.
 
+### Images (`ImagePart`)
+
+| Item | Rule |
+| --- | --- |
+| Fields | `url`, `data_base64`, `media_type="image/png"`, `detail` (`low`, `high`, `auto`). Exactly one of `url` / `data_base64`, else `ValueError`. `data_base64` must be valid base64; a `sha256:` ref is rejected (re-run from the raw input). `src`: `url` or the `data:` URL. |
+| Where | Input fields typed `ImagePart`, `ImagePart \| None` or `list[ImagePart]` (top level only). Any other input shape with an image, or any image in `output`: `BuildError("port_mismatch")` at build. |
+| Rendering | The text JSON holds `"<image n>"` (1-based, render order). `agent.request(x)` gives the user content as `[{"type": "text"}, {"type": "image", "url", "detail"}, ...]`. `/v1/responses` sends `input_text` + `input_image`; `/v1/chat/completions` sends `text` + `image_url`. |
+| Keys | Effect keys and trace dumps hash each `data:` URL (from `url` or `data_base64`) as `sha256:<hex>` (`blob_ref`): no base64 in keys, cassettes or traces. |
+| Trace | `TraceFrame.input_dump` and `output_dump` hold the `blob_ref` (`model_dump(context=REDACT)`). Do not rebuild inputs from them: use the raw input. |
+
+```python
+from pydantic import BaseModel
+from operad import Agent, ImagePart
+
+class Look(BaseModel):
+    question: str
+    pages: list[ImagePart]
+
+class Seen(BaseModel):
+    text: str
+
+class Reader(Agent[Look, Seen]):
+    role = "You read page images."
+    task = "Answer from the images."
+
+reader = Reader().build()
+x = Look(question="Total?", pages=[ImagePart(data_base64="iVBORw0KGgo=", detail="low")])
+print(reader.request(x).messages[1]["content"])  # no network
+# [{'type': 'text', 'text': '<input>\n{"pages":["<image 1>"],"question":"Total?"}\n</input>'},
+#  {'type': 'image', 'url': 'data:image/png;base64,iVBORw0KGgo=', 'detail': 'low'}]
+```
+
 ## 3. Parameters
 
 | Factory | Parameter class | `kind` | Constraint keywords |
@@ -134,10 +166,10 @@ Write a sync `def forward(self, x)`. `build()` calls it once with a `PortProxy`.
 `DecisionOut`: `choice`, `confidence`, `probabilities`, `entropy` (nats), `needs_escalation`
 (`confidence < confidence_threshold`).
 
-## 8. Patterns (`operad.agents`, `operad.agents.patterns`)
+## 8. Patterns (`operad.agents`)
 
 Each pattern is a traced graph (`composite_kind="pattern"`) of plain operators. Leaves are never cloned.
-`QueryPlanner` is in `operad.agents.patterns` only; the other names are also in `operad.agents`.
+Import every name from `operad.agents`. Retrieval patterns, `QueryPlanner`, `SQLPlanner` and `rrf_fuse` live in `operad.agents.retrieval`.
 
 | Pattern | Constructor | Behavior and knobs |
 | --- | --- | --- |
@@ -237,11 +269,12 @@ Reasoning tokens count against `max_output_tokens`. The cap only clips runaway r
 ## 12. Runtime (`operad.runtime`)
 
 `async with run_context(*, run_id=None, max_cost_microusd=None, budget=None, observers=(), cassette=None,
-slots=None) as ctx:` opens one run. Context variables isolate concurrent runs.
+slots=None, tenant=None) as ctx:` opens one run. Context variables isolate concurrent runs.
 
 | Concept | Detail |
 | --- | --- |
 | Effects | `effect(kind, request, call, key=)` is the only side-effect boundary. Kinds: `llm`, `decision`, `knowledge_query`, `knowledge_ask`, `tool`. Key: `sha256(sha256({kind, **key}) + ":" + n)`; `n` counts earlier identical effects in the run. |
+| Tenant | `tenant` (`ctx.tenant`): the Uthereal tenant of this run. `GatewaysAI` and the Knowledge client send `X-Uthereal-Tenant: <t>` and `x-uth-attribution: tenant=<t>;operation=<op>`. `None`: the client's `tenant=` / `UTHEREAL_TENANT` / default. A nested `run_context` without `tenant` inherits the outer one. Knowledge coalescing, LRU and disk-cache keys hold the effective tenant; `knowledge_*` effect keys hold it only when `ctx.tenant` is set; `llm` keys never do. |
 | Budget | `BudgetMeter` reserves before a priced call (`llm`, `decision`) and settles after. Over the cap: `BudgetExceeded`. A priced call without a reported cost under a cap fails closed. |
 | Cassettes | `cassette_context(path, mode)`, JSONL `{key, kind, response}`. See the mode table. |
 | Trace | `WorkflowTrace{run_id, spec_digest, frames, edges, prompt_registry}`. `full_prompt(frame)` = registered prefix + `"\n\n"` + `rendered_prompt`. Also `by_path`, `unfired`, cost and token totals. |
@@ -268,8 +301,8 @@ slots=None) as ctx:` opens one run. Context variables isolate concurrent runs.
 | Span field | Rule |
 | --- | --- |
 | `traceId` | `run_id` if it is 32 hex characters, else `sha256(run_id)[:32]`. |
-| `spanId` | `sha256([run_id, node_path, iteration_or_item_index, n])[:16]`; `n` counts earlier frames with the same path and index. Same trace, same ids. |
-| `parentSpanId` | Span of the frame whose `seq` equals `parent_seq`. Absent for the root. |
+| `spanId` | `sha256([run_id, seq])[:16]` (a frame without `seq`: `sha256([run_id, "#<frame index>"])`). Same trace, same ids. |
+| `parentSpanId` | Span of the frame whose `seq` equals `parent_seq`. Absent for a root (a frame without `parent_seq`). |
 | `name`, `kind` | `node_path` (else `node_class`); `1` (internal). |
 | Time, `status` | Start = `started_at`, end = start + `latency_ms` (ns strings). `{"code": 1}` ok; `{"code": 2, "message": error}` error. |
 

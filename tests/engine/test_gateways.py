@@ -269,12 +269,52 @@ async def test_image_inputs_wire_forms_hashed_keys_and_cassette_parity(respx_moc
         {"type": "input_image", "image_url": "https://x/a.png", "detail": "low"},
         {"type": "input_image", "image_url": f"data:image/png;base64,{B64}", "detail": "auto"}]  # fmt: skip
     assert B64[:64] not in path.read_text() and path.stat().st_size < 2000
-    assert out.trace.frames[0].input_dump["photo"]["data_base64"] == blob_ref(B64) and B64 not in out.trace.model_dump_json()
+    ref = blob_ref(x.photo.src)  # one scheme: trace dumps hold the effect key's image ref
+    assert out.trace.frames[0].input_dump["photo"]["data_base64"] == ref and B64 not in out.trace.model_dump_json()
+    assert gateways._input_material(agent.request(x).messages)[0]["content"][2]["url"] == ref
     assert x.model_dump()["photo"]["data_base64"] == B64  # only trace dumps redact
     with cassette_context(path, "replay"):
         assert (await agent.invoke(x)).response == out.response and route.call_count == 1
         with pytest.raises(CassetteMiss):  # another image is another key
-            await agent.invoke(x.model_copy(update={"photo": ImagePart(data_base64=B64 + "AA")}))
+            await agent.invoke(x.model_copy(update={"photo": ImagePart(data_base64=B64 + "AAAA")}))
+
+
+async def test_image_shapes_are_checked_by_type_and_redacted_dumps_fail_loudly():
+    from pydantic import ValidationError, create_model
+
+    from operad.core import Agent, Module
+    from operad.utils.errors import BuildError
+    from operad.utils.hashing import REDACT, blob_ref
+
+    class Pic(ImagePart):
+        pass
+
+    class Holder(BaseModel):
+        img: Pic
+
+    for t in (dict[str, ImagePart], tuple[ImagePart, ...], list[ImagePart | str], ImagePart | str, Holder, list[list[Pic]]):
+        with pytest.raises(BuildError, match="top-level"):
+            Agent(input=create_model("In", f=(t, ...)), output=Inner).build()
+    for t in (Pic, ImagePart | None, list[Pic]):
+        Agent(input=create_model("In", f=(t, ...)), output=Inner).build()
+    with pytest.raises(BuildError, match="input-only"):  # by type: a subclass named anything, nested in a model
+        Agent(input=Ask, output=create_model("O", h=(Holder, ...))).build()
+
+    inline, by_url = ImagePart(data_base64=B64), ImagePart(url=f"data:image/png;base64,{B64}")
+    ref = blob_ref(inline.src)  # trace dumps and effect keys hash the same `src`
+    assert inline.model_dump(context=REDACT)["data_base64"] == by_url.model_dump(context=REDACT)["url"] == ref
+    for bad in (inline.model_dump(context=REDACT), by_url.model_dump(context=REDACT), {"data_base64": "not base64!"}):
+        with pytest.raises(ValidationError, match="not image data"):
+            ImagePart.model_validate(bad)
+
+    class Echo(Module):  # a non-LLM node may output images: its output_dump is redacted too
+        input = output = Holder
+
+        async def forward(self, x):
+            return x
+
+    out = await Echo().invoke(Holder(img=Pic(data_base64=B64)))
+    assert out.trace.frames[0].output_dump["img"]["data_base64"] == ref and B64 not in out.trace.model_dump_json()
 
 
 @respx.mock(base_url=URL)
@@ -289,3 +329,7 @@ async def test_tenant_headers_follow_the_active_run(respx_mock):
     await client.generate(req)
     seen = [(c.request.headers["x-uthereal-tenant"], c.request.headers["x-uth-attribution"]) for c in route.calls]
     assert seen == [("t-a", "tenant=t-a;operation=op")] * 2 + [("env-t", "tenant=env-t;operation=op")]
+    for forged in ("t-a;operation=x", "t a", "t=a", "t\x01"):  # could forge `x-uth-attribution` fields
+        with pytest.raises(ValueError, match="invalid tenant"):
+            async with run_context(tenant=forged):
+                pass

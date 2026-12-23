@@ -19,8 +19,8 @@ from operad.core.parameters import Parameter, ParamField
 from operad.ir.expr import PredicateExpr
 from operad.runtime.context import current_context, node_frame, run_context, trace_sink
 from operad.runtime.effects import USAGE
-from operad.runtime.trace import CompositeKind, NodeKind, WorkflowTrace
-from operad.utils.errors import BuildError
+from operad.runtime.trace import CompositeKind, NodeKind, WorkflowTrace, trace_dump
+from operad.utils.errors import BuildError, error_text
 from operad.utils.hashing import sha256_hex
 
 if TYPE_CHECKING:
@@ -248,7 +248,7 @@ class Module(Generic[In, Out]):
                 yield ev
             error = task.exception()  # CancelledError (cancelled from elsewhere) propagates without `run_end`
             out = None if error else task.result()
-            msg = None if error is None else f"{type(error).__name__}: {error}"
+            msg = None if error is None else error_text(error)
             yield {"type": "run_end", "run_id": run_id, "status": "error" if error else "ok", "output": out, "error": msg}
             if error is not None:
                 raise error
@@ -291,7 +291,7 @@ class Module(Generic[In, Out]):
     async def _run(self, x: Any, path: str, index: int | None = None) -> Any:
         with node_frame(path, self, x, index=index) as frame:
             y = await self._forward(x, path)
-            frame.output_dump = y.model_dump(mode="json")
+            frame.output_dump = trace_dump(y)
         return y
 
     async def _forward(self, x: Any, path: str) -> Any:

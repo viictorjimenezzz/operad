@@ -16,7 +16,7 @@ from operad.core.llm import DecisionResponse, LLMRequest, LLMResponse, ToolCall
 from operad.platform._http import credentials, headers, send
 from operad.runtime.effects import effect
 from operad.utils.errors import GatewayError
-from operad.utils.hashing import blob_ref, sha256_hex
+from operad.utils.hashing import redact_src, sha256_hex
 
 if TYPE_CHECKING:
     import httpx
@@ -111,10 +111,10 @@ def _wire_block(b: dict[str, Any], api: Api) -> dict[str, Any]:
 
 
 def _input_material(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Non-system messages; image `data:` URLs become `sha256:<hex>`, so key material never holds raw base64."""
+    """Non-system messages; image `data:` URLs become `redact_src` refs (as in trace dumps): no raw base64 in keys."""
 
     def block(b: dict[str, Any]) -> dict[str, Any]:
-        return {**b, "url": blob_ref(b["url"])} if b.get("url", "").startswith("data:") else b
+        return {**b, "url": redact_src(b["url"])} if "url" in b else b
 
     return [
         {**m, "content": [block(b) for b in m["content"]]} if isinstance(m.get("content"), list) else m

@@ -417,4 +417,11 @@ class VerifiedSynthesizer(_Pattern):
         return cls(*((w.otherwise, w.then) if isinstance(w, Guard) else (w,)), max_iter=loop.max_iter)
 
 
-from operad.agents.retrieval import Screened  # noqa: E402, F401  # re-export for benchmarks/foundry_workflows/workflows/t2.py
+def __getattr__(name: str) -> Any:
+    """Names moved to `operad.agents.retrieval` still resolve here (saved `operad.agents.patterns:X` spec paths)."""
+    from operad.agents import retrieval
+
+    try:
+        return getattr(retrieval, name)
+    except AttributeError:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}") from None

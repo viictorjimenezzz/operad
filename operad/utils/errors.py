@@ -15,6 +15,11 @@ BuildReason = Literal[
 ]
 
 
+def error_text(e: BaseException) -> str:
+    """`Type: message`, the one rendering of a failure in run summaries, stream events and transport errors."""
+    return f"{type(e).__name__}: {e}"
+
+
 class BuildError(Exception):
     """Raised by zero-token `build()` checks and spec (de)serialization."""
 

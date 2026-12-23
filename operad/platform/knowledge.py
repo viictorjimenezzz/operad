@@ -402,9 +402,8 @@ class KnowledgeClient:
     def _key(route: str, database: str, publication_id: str | None, material: Any) -> dict[str, Any]:
         """Effect key; a per-request `run_context(tenant=...)` joins it (runs without one keep the default keys)."""
         key = {"route": route, "database": database, "publication_or_snapshot": publication_id, "input_hash": sha256_hex(material)}
-        ctx = current_context()
-        if ctx is not None and ctx.tenant is not None:
-            key["tenant"] = ctx.tenant
+        if (tenant := current_tenant()) is not None:
+            key["tenant"] = tenant
         return key
 
     async def _send(

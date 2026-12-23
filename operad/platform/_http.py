@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any
 from weakref import WeakKeyDictionary
 
 from operad.runtime.context import current_slots, current_tenant
+from operad.utils.errors import error_text
 
 if TYPE_CHECKING:
     import httpx
@@ -87,6 +88,6 @@ async def send(
         delay = backoff(resp, exc)
         if delay is None:
             if resp is None:
-                raise error(0, f"{type(exc).__name__}: {exc}") from exc
+                raise error(0, error_text(exc)) from exc
             raise error(resp.status_code, resp.text[:500])
         await asyncio.sleep(delay)

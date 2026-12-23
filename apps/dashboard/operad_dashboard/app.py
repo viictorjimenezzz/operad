@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import re
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
 from importlib.metadata import version
 from pathlib import Path
 from typing import Any, Literal
@@ -24,6 +25,7 @@ from operad.ir import intent, to_io_graph, to_mermaid
 from operad.platform import gateways, knowledge
 from operad.platform.registry import _check
 from operad.runtime import run_context
+from operad.runtime.context import check_tenant
 from operad_dashboard import optimize
 from operad_dashboard.evidence import evidence
 from operad_dashboard.optimize import FitBody, RepairBody
@@ -117,12 +119,22 @@ def _row(line: str) -> dict[str, Any] | None:
 
 
 def _status(exc: Exception) -> int:
-    """`/invoke` failure status: 402 budget, 422 invalid input/spec, 502 Gateways/Knowledge service, else 500."""
+    """Status of a failure raised during an `/invoke` run (the request already validated): 402 budget, 502
+    Gateways/Knowledge service (`OutputTruncated` too), else 500 (a model/schema fault, ValueError included)."""
     if isinstance(exc, BudgetExceeded):
         return 402
-    if isinstance(exc, (ValueError, BuildError)):  # pydantic ValidationError is a ValueError
-        return 422
     return 502 if isinstance(exc, (GatewayError, KnowledgeError)) else 500
+
+
+def _tenant(request: Request) -> str | None:
+    """The request's `TENANT_HEADER` (empty: None; a malformed one is a ValueError, so 422)."""
+    return check_tenant(request.headers.get(TENANT_HEADER))
+
+
+async def _as_tenant(tenant: str | None, work: Awaitable[Any]) -> Any:
+    """Await `work` in a run scoped to `tenant` (blame/repair/fit re-execute as the stored runs' tenant)."""
+    async with run_context(tenant=tenant):
+        return await work
 
 
 def _sse(stream: AsyncIterator[dict[str, Any]]) -> StreamingResponse:
@@ -138,8 +150,9 @@ def create_app(data_dir: str | Path | None = None) -> FastAPI:
     app = FastAPI(title="operad studio")
     app.state.store = store
 
-    @app.exception_handler(ValueError)  # unsafe names/digests, forged spec_digest, invalid ingested output
-    async def invalid(_: Request, exc: ValueError) -> JSONResponse:
+    @app.exception_handler(ValueError)  # unsafe names/digests, forged spec_digest, invalid ingested output / run input
+    @app.exception_handler(BuildError)  # a stored spec that no longer loads (moved/removed import path)
+    async def invalid(_: Request, exc: Exception) -> JSONResponse:
         return JSONResponse({"detail": str(exc)}, status_code=422)
 
     def tapes(name: str = "") -> Path:
@@ -199,7 +212,7 @@ def create_app(data_dir: str | Path | None = None) -> FastAPI:
 
     @app.post("/api/workflows/from_intent")
     async def build_from_intent(body: IntentBody, request: Request) -> dict[str, Any]:
-        async with run_context(tenant=request.headers.get(TENANT_HEADER)):
+        async with run_context(tenant=_tenant(request)):
             module = await intent.from_intent(body.goal, knowledge=body.knowledge)
         spec = module.to_spec()
         name = body.name or f"intent-{spec.spec_digest[:8]}"
@@ -216,7 +229,7 @@ def create_app(data_dir: str | Path | None = None) -> FastAPI:
     # -- runs ---------------------------------------------------------------------------------
     def new_run(digest: str, body: RunBody, request: Request) -> tuple[str, Any]:
         cassette = {"path": str(tapes(body.cassette.path)), "mode": body.cassette.mode} if body.cassette else None
-        args = (digest, body.input, body.max_cost_microusd, cassette, request.headers.get(TENANT_HEADER))
+        args = (digest, body.input, body.max_cost_microusd, cassette, _tenant(request))
         return _get(lambda: store.new_run(*args), "workflow")
 
     @app.post("/api/workflows/{digest}/runs", status_code=202)
@@ -227,9 +240,12 @@ def create_app(data_dir: str | Path | None = None) -> FastAPI:
 
     @app.post("/api/workflows/{digest}/invoke")
     async def invoke(digest: str, body: RunBody, request: Request) -> JSONResponse:
-        """Synchronous run (persisted like `/runs`): the WorkflowOutput JSON, or `{detail, run_id}` with `_status`."""
+        """Synchronous run (persisted like `/runs`): the WorkflowOutput JSON. 404 unknown digest, 422 an input the
+        workflow rejects / bad tenant header / unloadable spec (no run). A failed run answers `{detail, run_id}`:
+        402 budget, 502 Gateways/Knowledge (`OutputTruncated` too), else 500. A client disconnect never cancels the
+        run (shielded task): it completes, persisted, and its spend is not repeated."""
         run_id, execute = new_run(digest, body, request)
-        summary, out, error = await execute
+        summary, out, error = await asyncio.shield(store.spawn(execute))
         headers = {"X-Uth-Cost-Microusd": str(summary["cost_microusd"]), "X-Operad-Run-Id": run_id}
         if error is not None:
             return JSONResponse({"detail": summary["error"], "run_id": run_id}, _status(error), headers=headers)
@@ -280,8 +296,12 @@ def create_app(data_dir: str | Path | None = None) -> FastAPI:
         return _sse(store.events(run_id))
 
     # -- blame / repair / fit (operad.optim + operad.train over stored runs; see optimize.py) ---
-    def load(run_id: str) -> WorkflowOutput:
-        return output_of(run_id)[1]
+    def tenant_of(docs: Iterable[dict[str, Any]]) -> str | None:
+        """The one tenant of the stored runs a job re-executes (400 when they span several)."""
+        tenants = {d["summary"].get("tenant") for d in docs}
+        if len(tenants) > 1:
+            raise HTTPException(400, f"runs span tenants {sorted(map(str, tenants))}: one job runs as one tenant")
+        return next(iter(tenants), None)
 
     def publisher(name: str, alias: str) -> optimize.Publish:
         return lambda wf: store.publish(name, wf.to_spec(), alias=alias)
@@ -295,16 +315,19 @@ def create_app(data_dir: str | Path | None = None) -> FastAPI:
     @app.post("/api/runs/{run_id}/blame")
     async def blame(run_id: str, body: RepairBody | None = None) -> dict[str, Any]:
         body = body or RepairBody()
-        _, out = output_of(run_id)
-        return await optimize.blame(optimize.sample(run_id, out, body.expected), out, body)
+        doc, out = output_of(run_id)
+        return await _as_tenant(doc["summary"].get("tenant"), optimize.blame(optimize.sample(run_id, doc, out, body.expected), out, body))
 
     @app.post("/api/runs/{run_id}/repair", status_code=202)
     async def repair(run_id: str, body: RepairBody | None = None) -> dict[str, str]:
         body = body or RepairBody()
         doc, out = output_of(run_id)
         name, spec = _get(lambda: store.find(doc["spec_digest"]), "workflow")
-        s, canary = optimize.sample(run_id, out, body.expected), optimize.samples(body.canary_run_ids, load, {})
-        return start_job("repair", lambda emit: optimize.repair_job(from_spec(spec), s, canary, body, emit, publisher(name, "repair")))
+        runs = {r: output_of(r) for r in body.canary_run_ids}
+        s, canary = optimize.sample(run_id, doc, out, body.expected), optimize.samples(body.canary_run_ids, runs.__getitem__, {})
+        tenant = tenant_of([doc, *(d for d, _ in runs.values())])
+        return start_job("repair", lambda emit: _as_tenant(tenant, optimize.repair_job(
+            from_spec(spec), s, canary, body, emit, publisher(name, "repair"))))
 
     @app.post("/api/workflows/{digest}/fit", status_code=202)
     async def fit(digest: str, body: FitBody) -> dict[str, str]:
@@ -313,8 +336,11 @@ def create_app(data_dir: str | Path | None = None) -> FastAPI:
             raise HTTPException(400, "fit needs train_run_ids and val_run_ids: stored runs whose inputs become Samples")
         if both := sorted(set(body.train_run_ids) & set(body.val_run_ids)):
             raise HTTPException(400, f"runs in both train and val: {both}")
-        train, val = (optimize.samples(ids, load, body.expected) for ids in (body.train_run_ids, body.val_run_ids))
-        return start_job("fit", lambda emit: optimize.fit_job(from_spec(spec), train, val, body, emit, publisher(name, "fit")))
+        runs = {r: output_of(r) for r in (*body.train_run_ids, *body.val_run_ids)}
+        train, val = (optimize.samples(ids, runs.__getitem__, body.expected) for ids in (body.train_run_ids, body.val_run_ids))
+        tenant = tenant_of(d for d, _ in runs.values())
+        return start_job("fit", lambda emit: _as_tenant(tenant, optimize.fit_job(
+            from_spec(spec), train, val, body, emit, publisher(name, "fit"))))
 
     @app.get("/api/jobs/{job_id}")
     def job(job_id: str) -> dict[str, Any]:
