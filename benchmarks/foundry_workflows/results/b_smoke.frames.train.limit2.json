@@ -1,0 +1,40 @@
+{
+ "name": "b_smoke",
+ "suite": "frames",
+ "split": "train",
+ "n": 2,
+ "primary_metric": "judge_correct",
+ "primary_mean": 1.0,
+ "per_stratum": {
+  "multiple_constraints": 1.0,
+  "numerical": 1.0
+ },
+ "secondary": {
+  "all_support_cited": 0.5,
+  "all_support_r10": 1.0,
+  "all_support_r10_cited_first": 1.0,
+  "all_support_retrieved": 1.0,
+  "gold_recall_cited": 0.8334,
+  "gold_recall_r10": 1.0,
+  "gold_recall_r10_cited_first": 1.0,
+  "gold_recall_retrieved": 1.0,
+  "judge_correct": 1.0,
+  "judged": 1.0,
+  "primary": 1.0
+ },
+ "citation_grounding_rate": 1.0,
+ "veto_rate": 0.0,
+ "errors": 0,
+ "cost_microusd_mean": 478.5,
+ "cost_microusd_total": 957,
+ "judge_cost_microusd": 0,
+ "latency_p50_ms": 42976,
+ "latency_p95_ms": 52335,
+ "vs_baseline": null,
+ "wall_s": 55.0,
+ "scores": {
+  "frames_full_013": 1.0,
+  "frames_full_081": 1.0
+ },
+ "tags": {}
+}

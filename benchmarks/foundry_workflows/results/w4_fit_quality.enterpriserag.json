@@ -1,0 +1,995 @@
+{
+ "suite": "enterpriserag",
+ "mode": "quality",
+ "steps": 8,
+ "minibatch": 8,
+ "max_cost_microusd": 900000,
+ "helper_config": {
+  "backend": "gateways_ai",
+  "model": "gpt-6.1-terra",
+  "host": null,
+  "api": "responses",
+  "reasoning_effort": "medium",
+  "temperature": null,
+  "max_output_tokens": null,
+  "timeout_s": 120.0
+ },
+ "trainable": [
+  "plan.task",
+  "plan.rules",
+  "plan.examples",
+  "screen.axes",
+  "answer.loop.body.writer.task",
+  "answer.loop.body.writer.rules",
+  "answer.loop.body.writer.examples"
+ ],
+ "val_split": "val60",
+ "variant": "minimal",
+ "val": {
+  "seed": {
+   "n": 60,
+   "mean": 0.5567,
+   "per_stratum": {
+    "basic": 0.6143,
+    "completeness": 0.1125,
+    "conflicting_info": 0.9048,
+    "constrained": 0.8049,
+    "high_level": 0.6667,
+    "info_not_found": 1.0,
+    "intra_document_reasoning": 0.7333,
+    "miscellaneous": 0.75,
+    "project_related": 0.221,
+    "semantic": 0.3602
+   },
+   "cost_microusd_mean": 776.1,
+   "latency_p50_ms": 32516,
+   "latency_p95_ms": 107318,
+   "grounding_vetoes": 0,
+   "errors": 0
+  },
+  "fit": {
+   "n": 60,
+   "mean": 0.7311,
+   "per_stratum": {
+    "basic": 0.9048,
+    "completeness": 0.325,
+    "conflicting_info": 0.7238,
+    "constrained": 0.8854,
+    "high_level": 0.6667,
+    "info_not_found": 1.0,
+    "intra_document_reasoning": 0.8,
+    "miscellaneous": 1.0,
+    "project_related": 0.4179,
+    "semantic": 0.5163
+   },
+   "cost_microusd_mean": 659.2,
+   "latency_p50_ms": 84855,
+   "latency_p95_ms": 194021,
+   "grounding_vetoes": 0,
+   "errors": 0
+  },
+  "fit_vs_seed": {
+   "mean_delta": 0.1744195156695157,
+   "ci_low": 0.09576769179894179,
+   "ci_high": 0.26505390211640206,
+   "p_ge_zero": 1.0,
+   "n": 60,
+   "verdict": "Green"
+  },
+  "replayed_best_mean": 0.7311
+ },
+ "val_history": [
+  0.5566534391534392,
+  0.5857275132275132,
+  0.6196825396825397,
+  0.6108002645502645,
+  0.6690928978428978,
+  0.6311441798941799,
+  0.6115873015873016,
+  0.7031837606837607,
+  0.7310729548229548,
+  0.6787250712250713,
+  0.6983811558811559
+ ],
+ "event_counts": {
+  "blame": 8,
+  "proposal": 22,
+  "candidate:canary": 10,
+  "candidate:val": 10,
+  "promoted": 5,
+  "rejected": 1,
+  "done": 1
+ },
+ "canary_rejections": 0,
+ "canary_val_rest_samples_skipped": 0,
+ "diffs": [
+  {
+   "path": "answer.loop.body.writer.task",
+   "old": "Answer the question using only the passages in `documents`, citing each claim's [C#] right after it.",
+   "new": "Answer the question using only the passages in `documents`, citing each claim's [C#] right after it. Synthesize all directly relevant documented details, including incident context and technical mechanisms where applicable, rather than substituting broader features. Distinguish current recommendations from legacy support and note migration compatibility; preserve the source's attribution and confidence, especially for suspected causes, and do not imply unsupported recommendations or confirmation."
+  },
+  {
+   "path": "answer.loop.body.writer.rules",
+   "old": [
+    "Never use quotation marks."
+   ],
+   "new": [
+    "Never use quotation marks.",
+    "Include relevant incident context supported by the evidence, such as affected location, symptoms and cause, rather than stopping at identification.",
+    "State the current recommendation explicitly, distinguishing it from legacy support and noting concurrent support during migration when documented.",
+    "Synthesize all documented optimizations relevant to the requested scope, including attention and hardware-aware kernel selection where supported; do not substitute broader platform features.",
+    "Preserve source attribution and confidence for suspected causes, including any vendor acknowledgment, without presenting hypotheses as confirmed or inventing evidence."
+   ]
+  },
+  {
+   "path": "answer.loop.body.writer.examples",
+   "old": [],
+   "new": [
+    {
+     "sample_id": "qst_0046",
+     "input": {
+      "draft": null,
+      "audit": null,
+      "question": "In the Medicore procurement email thread about data use and telemetry, what turnaround timeline did Redwood propose for delivering the operational runbook?",
+      "documents": [
+       {
+        "source": "Telemetry opt-out, prompt/response ownership and telemetry routing (Medicore) | gmail email_thread | status: open | updated: 2026-11-17",
+        "passages": [
+         {
+          "alias": "C1",
+          "text": "Would Medicore be ok with a 5-business-day turnaround for the runbook and 7\u201310 business days for the redline & evidence pack?"
+         }
+        ]
+       }
+      ]
+     },
+     "output": {
+      "answer": "Redwood proposed a five-business-day turnaround for the operational runbook. [C1]"
+     },
+     "tags": [
+      "enterpriserag",
+      "train"
+     ]
+    },
+    {
+     "sample_id": "qst_0468",
+     "input": {
+      "draft": null,
+      "audit": null,
+      "question": "In the chat about an office cat knocking over equipment and jokes about caching, what was the short bash command meme about forcefully ending a process named after a cat?",
+      "documents": [
+       {
+        "source": "#memes: Found this gem from the infra camera \u2014 office cat knocked over a rack and made it look like it's... optimizing for 'l... | slack thread | status: open | updated: 2024-03-23",
+        "passages": [
+         {
+          "alias": "C30",
+          "text": "Alex Kim: also added a micro meme:\n```bash\n# when the GPU terminates but you still call it graceful\nkill -9 purr\n```"
+         }
+        ]
+       }
+      ]
+     },
+     "output": {
+      "answer": "The meme was `kill -9 purr`, joking about forcefully ending a cat-named process [C30]."
+     },
+     "tags": [
+      "enterpriserag",
+      "train"
+     ]
+    },
+    {
+     "sample_id": "qst_0493",
+     "input": {
+      "draft": null,
+      "audit": null,
+      "question": "What are the exact Azure Marketplace metering dimension names and units we use for Hosted API (input tokens, output tokens, embeddings, rerank), and what rounding/aggregation policy do we apply when reporting usage to Azure?",
+      "documents": [
+       {
+        "source": "GCP Marketplace: SKU & Billing Dimensions (v2) | confluence page | status: published | updated: 2026-02-20 | decision: accepted",
+        "passages": [
+         {
+          "alias": "C33",
+          "text": "GCP Marketplace: SKU & Billing Dimensions (v2)\nTool: confluence\nKind: page\nKey: confluence/product-docs/pricing-and-packaging/gcp-marketplace-sku-and-billing-dimensions\nStatus: published\nCreated: 2026-01-18\nUpdated: 2026-02-20\nauthor: Soojin Lee\nreviewers: Cole Summers\nreviewers: Nadia Rahman\nreviewers: Stephanie Nguyen\nreviewers: Naomi Feldman\nreviewers: Sofia Mendes\nspace: product-docs\nLabels: marketplace, gcp, skus, metering, billing, packaging\nspace: product-docs\nowner_team: product\nconfidentiality: internal\ncreated_at_stored: 2026-01-18\nlast_updated: 2026-02-20\nrelated_pages: sources/confluence/product-docs/pricing-and-packaging/marketplace-sku-catalog-v2.json\nrelated_pages: sources/confluence/product-docs/pricing-and-packaging/aws-marketplace-offer-structure.json\nrelated_pages: sources/confluence/finance-and-legal/revrec-and-billing/marketplace-revrec-and-invoicing-notes.json\nrelated_pages: sources/confluence/product-docs/design-specs/marketplace-subscription-to-org-provisioning-flow.json"
+         }
+        ]
+       },
+       {
+        "source": "GCP Marketplace onboarding + billing review (Redwood Inference) | fireflies meeting | status: open | updated: 2026-01-16",
+        "passages": [
+         {
+          "alias": "C57",
+          "text": "Redwood and the GCP Marketplace team reviewed how Redwood\u2019s new marketplace SKUs map to GCP billing dimensions (usage-based token/embedding meters vs subscription/commit dimensions), and what identifiers must be carried end-to-end (consumerId/entitlement) to ensure correct metering. GCP emphasized keeping dimension names stable, ensuring aggregation and rounding are consistent, and making the onboarding flow resilient to entitlement propagation delays. The group aligned on a staging test plan: subscribe with a test buyer account, validate entitlement lookup, provision/link a Redwood org, generate an API key, send test inference traffic, confirm metering events appear with the expected dimensions, and verify cancellation/plan change behavior. Redwood will send a proposed dimension list and sample metering payloads for review."
+         },
+         {
+          "alias": "C59",
+          "text": "Cole Summers says the planned design uses one \u201chosted_tokens_1k\u201d dimension instead of separate \u201chosted_input_tokens_1k\u201d and \u201chosted_output_tokens_1k\u201d dimensions; the console can still show the breakdown for observability while billing uses total tokens."
+         }
+        ]
+       }
+      ]
+     },
+     "output": {
+      "answer": "The provided records do not specify the exact Azure Marketplace dimension names or units for Hosted API input tokens, output tokens, embeddings, or rerank, nor do they state an Azure-specific rounding or aggregation policy. The GCP documentation passage is only a page title and metadata, while the GCP meeting notes describe a proposed single `hosted_tokens_1k` dimension and emphasize consistent aggregation and rounding; those details are not identified as Azure policy. [C33] [C57] [C59]"
+     },
+     "tags": [
+      "enterpriserag",
+      "train"
+     ]
+    }
+   ]
+  },
+  {
+   "path": "plan.task",
+   "old": "Write a lexical search query, a conceptual search query and one DuckDB SELECT over enterpriserag_operations (catalog in <context>) returning id_datasource and title that locates the records the question needs.",
+   "new": "Write a lexical search query, a conceptual search query and one DuckDB SELECT over enterpriserag_operations (catalog in <context>) returning id_datasource and title that locates the records the question needs. When enumerating a specific document type, target its identifying terms or metadata rather than admitting records based only on broader related topics."
+  },
+  {
+   "path": "plan.rules",
+   "old": [
+    "Use only tables and columns listed in <context>."
+   ],
+   "new": [
+    "Use only tables and columns listed in <context>.",
+    "When enumerating documents for a complete count, target the requested document type rather than all records about the broader subject, so unrelated records do not crowd out matches."
+   ]
+  },
+  {
+   "path": "plan.examples",
+   "old": [],
+   "new": [
+    {
+     "sample_id": "qst_0474",
+     "input": {
+      "question": "Which serving-runtime optimizations are explicitly called out as part of Redwood's inference engine design?"
+     },
+     "output": {
+      "lexical": "\"Redwood\" \"inference engine\" \"serving runtime\" optimization optimizations",
+      "conceptual": "Find documents describing Redwood's inference engine design and identify the explicitly stated optimizations for its serving runtime, such as inference performance, execution, or deployment improvements.",
+      "sql": "SELECT id_datasource, title FROM enterpriserag_operations WHERE lower(title) LIKE '%redwood%' OR lower(source_path) LIKE '%redwood%' OR lower(title) LIKE '%inference%' OR lower(source_path) LIKE '%inference%'"
+     },
+     "tags": [
+      "enterpriserag",
+      "train"
+     ]
+    },
+    {
+     "sample_id": "qst_0382",
+     "input": {
+      "question": "In the Feb 12, 2026 incident where daily usage exports briefly overstated output tokens (while invoices stayed correct), what was the root cause and what mitigation + follow-up steps were taken to prevent a repeat?"
+     },
+     "output": {
+      "lexical": "\"Feb 12, 2026\" incident daily usage exports overstated output tokens invoices correct root cause mitigation follow-up",
+      "conceptual": "Find the incident report and related discussion about a February 12, 2026 bug that caused daily usage exports to temporarily report too many output tokens even though invoices were accurate. Identify the technical root cause, immediate mitigation, and follow-up actions or safeguards intended to prevent recurrence.",
+      "sql": "SELECT DISTINCT id_datasource, title\nFROM enterpriserag_operations\nWHERE (created_at BETWEEN DATE '2026-02-11' AND DATE '2026-02-13'\n       OR updated_at BETWEEN DATE '2026-02-11' AND DATE '2026-02-13')\n  AND (lower(title) LIKE '%usage%'\n       OR lower(title) LIKE '%export%'\n       OR lower(title) LIKE '%token%'\n       OR lower(title) LIKE '%invoice%');"
+     },
+     "tags": [
+      "enterpriserag",
+      "train"
+     ]
+    },
+    {
+     "sample_id": "qst_0464",
+     "input": {
+      "question": "For the casual soccer game being organized on Friday after work, what was the agreed maximum number of players?"
+     },
+     "output": {
+      "lexical": "\"casual soccer\" OR \"pickup soccer\" OR \"soccer game\" Friday \"after work\" \"maximum number of players\" OR \"player limit\" OR \"max players\"",
+      "conceptual": "Find the internal conversation or record organizing an informal soccer game on Friday after work. Look for the agreed cap on the number of players, including wording such as player limit, maximum attendance, or team size.",
+      "sql": "SELECT id_datasource, title\nFROM enterpriserag_operations\nWHERE lower(title) LIKE '%soccer%'\n   OR lower(title) LIKE '%football%'\n   OR lower(title) LIKE '%pickup%';"
+     },
+     "tags": [
+      "enterpriserag",
+      "train"
+     ]
+    }
+   ]
+  }
+ ],
+ "final_values": {
+  "answer.loop.body.writer.task": "Answer the question using only the passages in `documents`, citing each claim's [C#] right after it. Synthesize all directly relevant documented details, including incident context and technical mechanisms where applicable, rather than substituting broader features. Distinguish current recommendations from legacy support and note migration compatibility; preserve the source's attribution and confidence, especially for suspected causes, and do not imply unsupported recommendations or confirmation.",
+  "answer.loop.body.writer.rules": [
+   "Never use quotation marks.",
+   "Include relevant incident context supported by the evidence, such as affected location, symptoms and cause, rather than stopping at identification.",
+   "State the current recommendation explicitly, distinguishing it from legacy support and noting concurrent support during migration when documented.",
+   "Synthesize all documented optimizations relevant to the requested scope, including attention and hardware-aware kernel selection where supported; do not substitute broader platform features.",
+   "Preserve source attribution and confidence for suspected causes, including any vendor acknowledgment, without presenting hypotheses as confirmed or inventing evidence."
+  ],
+  "answer.loop.body.writer.examples": [
+   {
+    "sample_id": "qst_0046",
+    "input": {
+     "draft": null,
+     "audit": null,
+     "question": "In the Medicore procurement email thread about data use and telemetry, what turnaround timeline did Redwood propose for delivering the operational runbook?",
+     "documents": [
+      {
+       "source": "Telemetry opt-out, prompt/response ownership and telemetry routing (Medicore) | gmail email_thread | status: open | updated: 2026-11-17",
+       "passages": [
+        {
+         "alias": "C1",
+         "text": "Would Medicore be ok with a 5-business-day turnaround for the runbook and 7\u201310 business days for the redline & evidence pack?"
+        }
+       ]
+      }
+     ]
+    },
+    "output": {
+     "answer": "Redwood proposed a five-business-day turnaround for the operational runbook. [C1]"
+    },
+    "tags": [
+     "enterpriserag",
+     "train"
+    ]
+   },
+   {
+    "sample_id": "qst_0468",
+    "input": {
+     "draft": null,
+     "audit": null,
+     "question": "In the chat about an office cat knocking over equipment and jokes about caching, what was the short bash command meme about forcefully ending a process named after a cat?",
+     "documents": [
+      {
+       "source": "#memes: Found this gem from the infra camera \u2014 office cat knocked over a rack and made it look like it's... optimizing for 'l... | slack thread | status: open | updated: 2024-03-23",
+       "passages": [
+        {
+         "alias": "C30",
+         "text": "Alex Kim: also added a micro meme:\n```bash\n# when the GPU terminates but you still call it graceful\nkill -9 purr\n```"
+        }
+       ]
+      }
+     ]
+    },
+    "output": {
+     "answer": "The meme was `kill -9 purr`, joking about forcefully ending a cat-named process [C30]."
+    },
+    "tags": [
+     "enterpriserag",
+     "train"
+    ]
+   },
+   {
+    "sample_id": "qst_0493",
+    "input": {
+     "draft": null,
+     "audit": null,
+     "question": "What are the exact Azure Marketplace metering dimension names and units we use for Hosted API (input tokens, output tokens, embeddings, rerank), and what rounding/aggregation policy do we apply when reporting usage to Azure?",
+     "documents": [
+      {
+       "source": "GCP Marketplace: SKU & Billing Dimensions (v2) | confluence page | status: published | updated: 2026-02-20 | decision: accepted",
+       "passages": [
+        {
+         "alias": "C33",
+         "text": "GCP Marketplace: SKU & Billing Dimensions (v2)\nTool: confluence\nKind: page\nKey: confluence/product-docs/pricing-and-packaging/gcp-marketplace-sku-and-billing-dimensions\nStatus: published\nCreated: 2026-01-18\nUpdated: 2026-02-20\nauthor: Soojin Lee\nreviewers: Cole Summers\nreviewers: Nadia Rahman\nreviewers: Stephanie Nguyen\nreviewers: Naomi Feldman\nreviewers: Sofia Mendes\nspace: product-docs\nLabels: marketplace, gcp, skus, metering, billing, packaging\nspace: product-docs\nowner_team: product\nconfidentiality: internal\ncreated_at_stored: 2026-01-18\nlast_updated: 2026-02-20\nrelated_pages: sources/confluence/product-docs/pricing-and-packaging/marketplace-sku-catalog-v2.json\nrelated_pages: sources/confluence/product-docs/pricing-and-packaging/aws-marketplace-offer-structure.json\nrelated_pages: sources/confluence/finance-and-legal/revrec-and-billing/marketplace-revrec-and-invoicing-notes.json\nrelated_pages: sources/confluence/product-docs/design-specs/marketplace-subscription-to-org-provisioning-flow.json"
+        }
+       ]
+      },
+      {
+       "source": "GCP Marketplace onboarding + billing review (Redwood Inference) | fireflies meeting | status: open | updated: 2026-01-16",
+       "passages": [
+        {
+         "alias": "C57",
+         "text": "Redwood and the GCP Marketplace team reviewed how Redwood\u2019s new marketplace SKUs map to GCP billing dimensions (usage-based token/embedding meters vs subscription/commit dimensions), and what identifiers must be carried end-to-end (consumerId/entitlement) to ensure correct metering. GCP emphasized keeping dimension names stable, ensuring aggregation and rounding are consistent, and making the onboarding flow resilient to entitlement propagation delays. The group aligned on a staging test plan: subscribe with a test buyer account, validate entitlement lookup, provision/link a Redwood org, generate an API key, send test inference traffic, confirm metering events appear with the expected dimensions, and verify cancellation/plan change behavior. Redwood will send a proposed dimension list and sample metering payloads for review."
+        },
+        {
+         "alias": "C59",
+         "text": "Cole Summers says the planned design uses one \u201chosted_tokens_1k\u201d dimension instead of separate \u201chosted_input_tokens_1k\u201d and \u201chosted_output_tokens_1k\u201d dimensions; the console can still show the breakdown for observability while billing uses total tokens."
+        }
+       ]
+      }
+     ]
+    },
+    "output": {
+     "answer": "The provided records do not specify the exact Azure Marketplace dimension names or units for Hosted API input tokens, output tokens, embeddings, or rerank, nor do they state an Azure-specific rounding or aggregation policy. The GCP documentation passage is only a page title and metadata, while the GCP meeting notes describe a proposed single `hosted_tokens_1k` dimension and emphasize consistent aggregation and rounding; those details are not identified as Azure policy. [C33] [C57] [C59]"
+    },
+    "tags": [
+     "enterpriserag",
+     "train"
+    ]
+   }
+  ],
+  "plan.task": "Write a lexical search query, a conceptual search query and one DuckDB SELECT over enterpriserag_operations (catalog in <context>) returning id_datasource and title that locates the records the question needs. When enumerating a specific document type, target its identifying terms or metadata rather than admitting records based only on broader related topics.",
+  "plan.rules": [
+   "Use only tables and columns listed in <context>.",
+   "When enumerating documents for a complete count, target the requested document type rather than all records about the broader subject, so unrelated records do not crowd out matches."
+  ],
+  "plan.examples": [
+   {
+    "sample_id": "qst_0474",
+    "input": {
+     "question": "Which serving-runtime optimizations are explicitly called out as part of Redwood's inference engine design?"
+    },
+    "output": {
+     "lexical": "\"Redwood\" \"inference engine\" \"serving runtime\" optimization optimizations",
+     "conceptual": "Find documents describing Redwood's inference engine design and identify the explicitly stated optimizations for its serving runtime, such as inference performance, execution, or deployment improvements.",
+     "sql": "SELECT id_datasource, title FROM enterpriserag_operations WHERE lower(title) LIKE '%redwood%' OR lower(source_path) LIKE '%redwood%' OR lower(title) LIKE '%inference%' OR lower(source_path) LIKE '%inference%'"
+    },
+    "tags": [
+     "enterpriserag",
+     "train"
+    ]
+   },
+   {
+    "sample_id": "qst_0382",
+    "input": {
+     "question": "In the Feb 12, 2026 incident where daily usage exports briefly overstated output tokens (while invoices stayed correct), what was the root cause and what mitigation + follow-up steps were taken to prevent a repeat?"
+    },
+    "output": {
+     "lexical": "\"Feb 12, 2026\" incident daily usage exports overstated output tokens invoices correct root cause mitigation follow-up",
+     "conceptual": "Find the incident report and related discussion about a February 12, 2026 bug that caused daily usage exports to temporarily report too many output tokens even though invoices were accurate. Identify the technical root cause, immediate mitigation, and follow-up actions or safeguards intended to prevent recurrence.",
+     "sql": "SELECT DISTINCT id_datasource, title\nFROM enterpriserag_operations\nWHERE (created_at BETWEEN DATE '2026-02-11' AND DATE '2026-02-13'\n       OR updated_at BETWEEN DATE '2026-02-11' AND DATE '2026-02-13')\n  AND (lower(title) LIKE '%usage%'\n       OR lower(title) LIKE '%export%'\n       OR lower(title) LIKE '%token%'\n       OR lower(title) LIKE '%invoice%');"
+    },
+    "tags": [
+     "enterpriserag",
+     "train"
+    ]
+   },
+   {
+    "sample_id": "qst_0464",
+    "input": {
+     "question": "For the casual soccer game being organized on Friday after work, what was the agreed maximum number of players?"
+    },
+    "output": {
+     "lexical": "\"casual soccer\" OR \"pickup soccer\" OR \"soccer game\" Friday \"after work\" \"maximum number of players\" OR \"player limit\" OR \"max players\"",
+     "conceptual": "Find the internal conversation or record organizing an informal soccer game on Friday after work. Look for the agreed cap on the number of players, including wording such as player limit, maximum attendance, or team size.",
+     "sql": "SELECT id_datasource, title\nFROM enterpriserag_operations\nWHERE lower(title) LIKE '%soccer%'\n   OR lower(title) LIKE '%football%'\n   OR lower(title) LIKE '%pickup%';"
+    },
+    "tags": [
+     "enterpriserag",
+     "train"
+    ]
+   }
+  ]
+ },
+ "bootstrapped_examples_count": 6,
+ "data_gaps": [],
+ "val_verdict": "Green",
+ "fit_spent_microusd_incl_replayed": 576958,
+ "live_spend": {
+  "microusd": 595382,
+  "new_effects": {
+   "llm": 943,
+   "knowledge_query": 1321,
+   "decision": 387
+  },
+  "search_lexical_fallbacks": 320
+ },
+ "fit_judge_cost_microusd": 106734,
+ "leak_check": {
+  "plan.task": [],
+  "plan.rules": [],
+  "plan.examples": [],
+  "screen.axes": [],
+  "answer.loop.body.writer.task": [],
+  "answer.loop.body.writer.rules": [],
+  "answer.loop.body.writer.examples": []
+ },
+ "spec_digest": "c9e9a00b4f20e38a75c6eb28980f11cf620f3f5145c4e72092e063dc138cf8a7",
+ "leak_check_edited": {
+  "answer.loop.body.writer.task": [],
+  "answer.loop.body.writer.rules": [],
+  "answer.loop.body.writer.examples": [],
+  "plan.task": [],
+  "plan.rules": [],
+  "plan.examples": []
+ },
+ "archive": [
+  {
+   "paths": [
+    "answer.loop.body.writer.examples",
+    "answer.loop.body.writer.rules",
+    "answer.loop.body.writer.task",
+    "plan.examples",
+    "plan.rules",
+    "plan.task"
+   ],
+   "n": 60,
+   "mean": 0.7311,
+   "per_stratum": {
+    "basic": 0.9048,
+    "completeness": 0.325,
+    "conflicting_info": 0.7238,
+    "constrained": 0.8854,
+    "high_level": 0.6667,
+    "info_not_found": 1.0,
+    "intra_document_reasoning": 0.8,
+    "miscellaneous": 1.0,
+    "project_related": 0.4179,
+    "semantic": 0.5163
+   },
+   "cost_microusd_mean": 659.2,
+   "latency_p50_ms": 84855,
+   "latency_p95_ms": 194021,
+   "grounding_vetoes": 0,
+   "errors": 0
+  },
+  {
+   "paths": [
+    "answer.loop.body.writer.examples",
+    "answer.loop.body.writer.rules",
+    "answer.loop.body.writer.task",
+    "plan.examples",
+    "plan.rules",
+    "plan.task"
+   ],
+   "n": 60,
+   "mean": 0.7032,
+   "per_stratum": {
+    "basic": 0.8333,
+    "completeness": 0.325,
+    "conflicting_info": 0.9048,
+    "constrained": 0.9,
+    "high_level": 1.0,
+    "info_not_found": 1.0,
+    "intra_document_reasoning": 0.8,
+    "miscellaneous": 0.75,
+    "project_related": 0.3625,
+    "semantic": 0.4943
+   },
+   "cost_microusd_mean": 695.9,
+   "latency_p50_ms": 107331,
+   "latency_p95_ms": 213337,
+   "grounding_vetoes": 0,
+   "errors": 0
+  },
+  {
+   "paths": [
+    "answer.loop.body.writer.examples",
+    "answer.loop.body.writer.rules",
+    "answer.loop.body.writer.task",
+    "plan.examples",
+    "plan.rules",
+    "plan.task"
+   ],
+   "n": 60,
+   "mean": 0.6984,
+   "per_stratum": {
+    "basic": 0.9048,
+    "completeness": 0.4125,
+    "conflicting_info": 0.7381,
+    "constrained": 0.8299,
+    "high_level": 1.0,
+    "info_not_found": 1.0,
+    "intra_document_reasoning": 0.8,
+    "miscellaneous": 0.25,
+    "project_related": 0.386,
+    "semantic": 0.4743
+   },
+   "cost_microusd_mean": 656.0,
+   "latency_p50_ms": 99118,
+   "latency_p95_ms": 223477,
+   "grounding_vetoes": 0,
+   "errors": 0
+  },
+  {
+   "paths": [
+    "answer.loop.body.writer.examples",
+    "answer.loop.body.writer.rules",
+    "answer.loop.body.writer.task",
+    "screen.axes"
+   ],
+   "n": 60,
+   "mean": 0.6691,
+   "per_stratum": {
+    "basic": 0.8095,
+    "completeness": 0.3125,
+    "conflicting_info": 0.9048,
+    "constrained": 0.8722,
+    "high_level": 0.6667,
+    "info_not_found": 1.0,
+    "intra_document_reasoning": 0.8,
+    "miscellaneous": 0.75,
+    "project_related": 0.4597,
+    "semantic": 0.3902
+   },
+   "cost_microusd_mean": 816.3,
+   "latency_p50_ms": 1665,
+   "latency_p95_ms": 90475,
+   "grounding_vetoes": 0,
+   "errors": 0
+  },
+  {
+   "paths": [
+    "answer.loop.body.writer.examples",
+    "answer.loop.body.writer.rules",
+    "answer.loop.body.writer.task"
+   ],
+   "n": 60,
+   "mean": 0.6311,
+   "per_stratum": {
+    "basic": 0.7286,
+    "completeness": 0.3125,
+    "conflicting_info": 0.9048,
+    "constrained": 0.9056,
+    "high_level": 0.6667,
+    "info_not_found": 1.0,
+    "intra_document_reasoning": 0.7333,
+    "miscellaneous": 0.5,
+    "project_related": 0.261,
+    "semantic": 0.4646
+   },
+   "cost_microusd_mean": 803.8,
+   "latency_p50_ms": 1679,
+   "latency_p95_ms": 74482,
+   "grounding_vetoes": 0,
+   "errors": 0
+  },
+  {
+   "paths": [
+    "answer.loop.body.writer.examples",
+    "answer.loop.body.writer.rules",
+    "answer.loop.body.writer.task"
+   ],
+   "n": 60,
+   "mean": 0.6197,
+   "per_stratum": {
+    "basic": 0.7143,
+    "completeness": 0.2125,
+    "conflicting_info": 0.9048,
+    "constrained": 0.9021,
+    "high_level": 0.6667,
+    "info_not_found": 1.0,
+    "intra_document_reasoning": 0.7333,
+    "miscellaneous": 0.75,
+    "project_related": 0.221,
+    "semantic": 0.433
+   },
+   "cost_microusd_mean": 814.3,
+   "latency_p50_ms": 2035,
+   "latency_p95_ms": 73220,
+   "grounding_vetoes": 0,
+   "errors": 0
+  }
+ ],
+ "events": [
+  {
+   "type": "blame",
+   "node": "screen",
+   "failing": 5,
+   "blamed": 1,
+   "data_gaps": 0
+  },
+  {
+   "type": "proposal",
+   "path": "screen.axes"
+  },
+  {
+   "type": "candidate",
+   "stage": "canary",
+   "mean": 0.7330555555555556,
+   "delta": 0.0311111111111111
+  },
+  {
+   "type": "candidate",
+   "stage": "val",
+   "mean": 0.5857275132275132,
+   "verdict": "Green"
+  },
+  {
+   "type": "promoted",
+   "mean": 0.5857275132275132,
+   "verdict": "Green",
+   "paths": [
+    "screen.axes"
+   ]
+  },
+  {
+   "type": "blame",
+   "node": "answer.loop.body.writer",
+   "failing": 5,
+   "blamed": 4,
+   "data_gaps": 0
+  },
+  {
+   "type": "proposal",
+   "path": "answer.loop.body.writer.task"
+  },
+  {
+   "type": "proposal",
+   "path": "answer.loop.body.writer.rules"
+  },
+  {
+   "type": "proposal",
+   "path": "answer.loop.body.writer.examples"
+  },
+  {
+   "type": "candidate",
+   "stage": "canary",
+   "mean": 0.7241666666666666,
+   "delta": -0.008888888888888882
+  },
+  {
+   "type": "candidate",
+   "stage": "val",
+   "mean": 0.6196825396825397,
+   "verdict": "Yellow"
+  },
+  {
+   "type": "promoted",
+   "mean": 0.6196825396825397,
+   "verdict": "Yellow",
+   "paths": [
+    "answer.loop.body.writer.examples",
+    "answer.loop.body.writer.rules",
+    "answer.loop.body.writer.task"
+   ]
+  },
+  {
+   "type": "blame",
+   "node": "answer.loop.body.writer",
+   "failing": 2,
+   "blamed": 1,
+   "data_gaps": 0
+  },
+  {
+   "type": "proposal",
+   "path": "answer.loop.body.writer.task"
+  },
+  {
+   "type": "proposal",
+   "path": "answer.loop.body.writer.rules"
+  },
+  {
+   "type": "proposal",
+   "path": "answer.loop.body.writer.examples"
+  },
+  {
+   "type": "candidate",
+   "stage": "canary",
+   "mean": 0.6419444444444444,
+   "delta": -0.08222222222222222
+  },
+  {
+   "type": "candidate",
+   "stage": "val",
+   "mean": 0.6108002645502645,
+   "verdict": "Yellow"
+  },
+  {
+   "type": "candidate",
+   "stage": "canary",
+   "mean": 0.7930555555555555,
+   "delta": 0.06888888888888889
+  },
+  {
+   "type": "candidate",
+   "stage": "val",
+   "mean": 0.6690928978428978,
+   "verdict": "Green"
+  },
+  {
+   "type": "promoted",
+   "mean": 0.6690928978428978,
+   "verdict": "Green",
+   "paths": [
+    "answer.loop.body.writer.examples",
+    "answer.loop.body.writer.rules",
+    "answer.loop.body.writer.task",
+    "screen.axes"
+   ]
+  },
+  {
+   "type": "blame",
+   "node": "answer.loop.body.writer",
+   "failing": 2,
+   "blamed": 2,
+   "data_gaps": 0
+  },
+  {
+   "type": "proposal",
+   "path": "answer.loop.body.writer.task"
+  },
+  {
+   "type": "proposal",
+   "path": "answer.loop.body.writer.rules"
+  },
+  {
+   "type": "proposal",
+   "path": "answer.loop.body.writer.examples"
+  },
+  {
+   "type": "candidate",
+   "stage": "canary",
+   "mean": 0.7130555555555556,
+   "delta": -0.08
+  },
+  {
+   "type": "candidate",
+   "stage": "val",
+   "mean": 0.6311441798941799,
+   "verdict": "Red"
+  },
+  {
+   "type": "blame",
+   "node": "answer.loop.body.writer",
+   "failing": 2,
+   "blamed": 1,
+   "data_gaps": 0
+  },
+  {
+   "type": "proposal",
+   "path": "answer.loop.body.writer.task"
+  },
+  {
+   "type": "proposal",
+   "path": "answer.loop.body.writer.rules"
+  },
+  {
+   "type": "proposal",
+   "path": "answer.loop.body.writer.examples"
+  },
+  {
+   "type": "rejected",
+   "reason": "rewrite",
+   "path": "answer.loop.body.writer.rules",
+   "error": "answer.loop.body.writer.rules: text longer than 280"
+  },
+  {
+   "type": "candidate",
+   "stage": "canary",
+   "mean": 0.7424999999999999,
+   "delta": -0.050555555555555555
+  },
+  {
+   "type": "candidate",
+   "stage": "val",
+   "mean": 0.6115873015873016,
+   "verdict": "Red"
+  },
+  {
+   "type": "blame",
+   "node": "plan",
+   "failing": 2,
+   "blamed": 1,
+   "data_gaps": 0
+  },
+  {
+   "type": "proposal",
+   "path": "plan.task"
+  },
+  {
+   "type": "proposal",
+   "path": "plan.rules"
+  },
+  {
+   "type": "proposal",
+   "path": "plan.examples"
+  },
+  {
+   "type": "candidate",
+   "stage": "canary",
+   "mean": 0.7933333333333333,
+   "delta": 0.0002777777777777858
+  },
+  {
+   "type": "candidate",
+   "stage": "val",
+   "mean": 0.7031837606837607,
+   "verdict": "Yellow"
+  },
+  {
+   "type": "promoted",
+   "mean": 0.7031837606837607,
+   "verdict": "Yellow",
+   "paths": [
+    "answer.loop.body.writer.examples",
+    "answer.loop.body.writer.rules",
+    "answer.loop.body.writer.task",
+    "plan.examples",
+    "plan.rules",
+    "plan.task"
+   ]
+  },
+  {
+   "type": "blame",
+   "node": "plan",
+   "failing": 3,
+   "blamed": 1,
+   "data_gaps": 0
+  },
+  {
+   "type": "proposal",
+   "path": "plan.task"
+  },
+  {
+   "type": "proposal",
+   "path": "plan.rules"
+  },
+  {
+   "type": "proposal",
+   "path": "plan.examples"
+  },
+  {
+   "type": "candidate",
+   "stage": "canary",
+   "mean": 0.74,
+   "delta": -0.053333333333333344
+  },
+  {
+   "type": "candidate",
+   "stage": "val",
+   "mean": 0.7310729548229548,
+   "verdict": "Yellow"
+  },
+  {
+   "type": "promoted",
+   "mean": 0.7310729548229548,
+   "verdict": "Yellow",
+   "paths": [
+    "answer.loop.body.writer.examples",
+    "answer.loop.body.writer.rules",
+    "answer.loop.body.writer.task",
+    "plan.examples",
+    "plan.rules",
+    "plan.task"
+   ]
+  },
+  {
+   "type": "candidate",
+   "stage": "canary",
+   "mean": 0.7555555555555555,
+   "delta": 0.015555555555555567
+  },
+  {
+   "type": "candidate",
+   "stage": "val",
+   "mean": 0.6787250712250713,
+   "verdict": "Red"
+  },
+  {
+   "type": "blame",
+   "node": "plan",
+   "failing": 2,
+   "blamed": 1,
+   "data_gaps": 0
+  },
+  {
+   "type": "proposal",
+   "path": "plan.task"
+  },
+  {
+   "type": "proposal",
+   "path": "plan.rules"
+  },
+  {
+   "type": "proposal",
+   "path": "plan.examples"
+  },
+  {
+   "type": "candidate",
+   "stage": "canary",
+   "mean": 0.6419444444444444,
+   "delta": -0.09805555555555555
+  },
+  {
+   "type": "candidate",
+   "stage": "val",
+   "mean": 0.6983811558811559,
+   "verdict": "Yellow"
+  },
+  {
+   "type": "done",
+   "val_history": [
+    0.5566534391534392,
+    0.5857275132275132,
+    0.6196825396825397,
+    0.6108002645502645,
+    0.6690928978428978,
+    0.6311441798941799,
+    0.6115873015873016,
+    0.7031837606837607,
+    0.7310729548229548,
+    0.6787250712250713,
+    0.6983811558811559
+   ],
+   "spent_microusd": 576958,
+   "diffs": [
+    "answer.loop.body.writer.task",
+    "answer.loop.body.writer.rules",
+    "answer.loop.body.writer.examples",
+    "plan.task",
+    "plan.rules",
+    "plan.examples"
+   ]
+  }
+ ]
+}

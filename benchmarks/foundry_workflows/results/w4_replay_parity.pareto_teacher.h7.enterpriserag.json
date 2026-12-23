@@ -1,0 +1,37 @@
+{
+ "suite": "enterpriserag",
+ "name": "pareto_teacher",
+ "excluded_fields": [
+  "latency_p50_ms",
+  "latency_p95_ms",
+  "name",
+  "wall_s"
+ ],
+ "pythonhashseed": "7",
+ "recorded_pythonhashseed": "1",
+ "summary_identical": false,
+ "scorecard_identical": false,
+ "traces": 60,
+ "traces_replayed": 60,
+ "trace_digest_mismatches": [
+  "qst_0230",
+  "qst_0267",
+  "qst_0269",
+  "qst_0418"
+ ],
+ "summary_field_diffs": [
+  "cost_microusd_mean",
+  "cost_microusd_total",
+  "judge_cost_microusd",
+  "per_stratum",
+  "primary_mean",
+  "scores",
+  "secondary"
+ ],
+ "cassette_misses": {},
+ "replay_live_spend": {
+  "microusd": 0,
+  "new_effects": {},
+  "search_lexical_fallbacks": 0
+ }
+}

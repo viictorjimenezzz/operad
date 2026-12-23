@@ -1,4 +1,4 @@
-"""Leakage-free `"Benchmark"` splits (03-BENCHMARK-PROTOCOL §3, brief §3.5) for three flagship suites.
+"""Leakage-free `"Benchmark"` splits (03-BENCHMARK-PROTOCOL §3, brief §3.5) for the flagship suites + `frames`.
 
 Manifests under `splits/<suite>.json` hold question IDs only; gold rows are read at runtime from the
 read-only sources below. `python -m benchmarks.foundry_workflows.datasets` regenerates the manifests and
@@ -7,6 +7,7 @@ prints counts + pairwise disjointness.
 
 from __future__ import annotations
 
+import csv
 import hashlib
 import json
 import os
@@ -21,7 +22,7 @@ from operad.eval.seam import Sample
 
 U = Path(os.environ.get("UTHEREAL_ROOT", "/Users/viictorjimenezzz/Documents/uthereal"))
 HERE = Path(__file__).resolve().parent
-SUITES = ("legalbench-rag", "t2-ragbench", "enterpriserag")
+SUITES = ("legalbench-rag", "t2-ragbench", "enterpriserag", "frames")
 SPLITS = ("train", "val", "holdout")
 SEED = 42
 
@@ -33,6 +34,11 @@ T2_POOL = U / "bench-import/analysis/t2-ragbench/wave12-full23088q/questions_230
 T2_FULL300 = U / "bench-import/evals/t2-ragbench/full300/questions.jsonl"
 ENT_FULL = U / "bench-import/evals/enterpriserag/full/questions.jsonl"
 ENT_DEV100 = U / "bench-research/archive/eng232v2-terra-solo-8f4383f2a1/dev100/ENG232V2-STOCK-terra-solo/answers.jsonl"
+FRAMES_TSV = U / "bench-import/evals/frames/dataset/test.tsv"  # google/frames-benchmark test: Prompt, Answer, reasoning_types
+FRAMES_W11 = U / "bench-import/analysis/frames/wave11-full-100pct/evals/full_824q_v1/single-luna/answers.jsonl"  # gold_doc_ids
+FRAMES_EXPORT = U / "bench-hub/exports/frames/raw/frozen/questions.jsonl"  # export90 (dev24 + engine Waves 4-7 dev ids)
+FRAMES_FULL300 = U / "bench-import/evals/frames/full300/sample.json"  # = ab-arm-{a,b,b-fill,c,c2} panels
+FRAMES_HOPGATE = U / "bench-import/analysis/frames/wave11-full-100pct/gates/FramesHopGate-150.json"
 SOURCE_DESCRIPTIONS = U / "bench-import/prod/{suite}-single/source-descriptions.json"
 
 
@@ -184,7 +190,69 @@ def _ent_splits() -> tuple[dict[str, list[str]], dict[str, dict[str, Any]]]:
         (dev_by if qid in set(dev100) else rest_by)[r["question_type"]].append(qid)
     val = _stratified(dev_by, _proportional(dev_by, 30), "enterpriserag:val")
     holdout = _stratified(rest_by, _proportional(rest_by, 60), "enterpriserag:holdout")
-    return {"train": [q for q in dev100 if q not in set(val)], "val": val, "holdout": holdout}, full
+    pool_by = {k: [q for q in v if q not in set(holdout)] for k, v in rest_by.items()}  # untouched: full - dev100 - holdout
+    val60 = _stratified(pool_by, _proportional(pool_by, 60), "enterpriserag:val60")
+    return {"train": [q for q in dev100 if q not in set(val)], "val": val, "holdout": holdout, "val60": val60}, full
+
+
+# ---------------------------------------------------------------------------------------------- frames
+
+
+FRAMES_TYPES = (("Tabular reasoning", "tabular"), ("Post processing", "postprocessing"),
+                ("Temporal reasoning", "temporal"), ("Numerical reasoning", "numerical"))  # fmt: skip
+
+
+def _frames_stratum(reasoning_types: str) -> str:
+    """Primary reasoning type: the first of FRAMES_TYPES the row carries, else `multiple_constraints`."""
+    tags = {t.strip() for t in reasoning_types.split("|")}
+    return next((name for tag, name in FRAMES_TYPES if tag in tags), "multiple_constraints")
+
+
+def _frames_rows() -> dict[str, dict[str, Any]]:
+    """`frames_full_<original_id>` (W11 naming) -> gold row: test.tsv text/answer + W11 gold docs (06 §3 doc ids)."""
+    csv.field_size_limit(10**9)
+    with FRAMES_TSV.open(encoding="utf-8", newline="") as f:
+        tsv = {r[""]: r for r in csv.DictReader(f, delimiter="\t")}
+    rows = {}
+    for a in _jsonl(FRAMES_W11):
+        t = tsv[a["original_id"]]
+        rows[a["question_id"]] = {
+            "id": a["question_id"], "original_id": a["original_id"], "question": t["Prompt"].strip(),
+            "gold_answer": t["Answer"].strip(), "gold_doc_ids": a["gold_doc_ids"],
+            "stratum": _frames_stratum(t["reasoning_types"]), "reasoning_types": t["reasoning_types"],
+            "hardness_signals": {"num_gold_docs": len(a["gold_doc_ids"])}, "w11_stratum": a["stratum"],
+        }  # fmt: skip
+    return rows
+
+
+def frames_excluded() -> dict[str, set[str]]:
+    """`original_id`s of every earlier frames panel: export90 (holds dev24 and the engine dev ids), full300 (= the
+    A/B arms), FramesHopGate-150 and the W11 hard strata (180 rows labelled other than `full_824`)."""
+    export = _jsonl(FRAMES_EXPORT)
+    assert set(_dev24("frames")) <= {r["id"] for r in export}
+    rows = _frames_rows().values()
+    return {
+        "export90": {r["original_id"] for r in export},
+        "full300": {r["original_id"] for r in json.loads(FRAMES_FULL300.read_text())},
+        "hopgate150": {str(int(q.rsplit("_", 1)[1])) for q in json.loads(FRAMES_HOPGATE.read_text())["question_ids"]},
+        "w11_strata180": {r["original_id"] for r in rows if r["w11_stratum"] != "full_824"},
+    }
+
+
+def _frames_splits() -> tuple[dict[str, list[str]], dict[str, dict[str, Any]]]:
+    rows = _frames_rows()
+    taken = set().union(*frames_excluded().values())
+    taken_q = {_norm(r["question"]) for r in rows.values() if r["original_id"] in taken}
+    docs = set(source_doc_ids("frames").values())
+    by: dict[str, list[str]] = defaultdict(list)
+    for qid, r in rows.items():
+        if r["original_id"] not in taken and _norm(r["question"]) not in taken_q and r["gold_doc_ids"] and set(r["gold_doc_ids"]) <= docs:
+            by[r["stratum"]].append(qid)
+    ids: dict[str, list[str]] = {}
+    for split, n in (("holdout", 40), ("val", 20), ("train", 40)):  # locked holdout drawn first
+        ids[split] = _stratified(by, _proportional(by, n), f"frames:{split}")
+        by = {k: [q for q in v if q not in set(ids[split])] for k, v in by.items()}
+    return {s: ids[s] for s in SPLITS}, rows
 
 
 # ---------------------------------------------------------------------------------------------- public API
@@ -193,7 +261,7 @@ def _ent_splits() -> tuple[dict[str, list[str]], dict[str, dict[str, Any]]]:
 @cache
 def regenerate(suite: str) -> tuple[dict[str, list[str]], dict[str, dict[str, Any]]]:
     """Deterministic `{split: [ids]}` plus the export/full gold rows keyed by id."""
-    return {"legalbench-rag": _lbr_splits, "t2-ragbench": _t2_splits, "enterpriserag": _ent_splits}[suite]()
+    return {"legalbench-rag": _lbr_splits, "t2-ragbench": _t2_splits, "enterpriserag": _ent_splits, "frames": _frames_splits}[suite]()
 
 
 @cache
@@ -228,15 +296,15 @@ def load(suite: str, split: str) -> list[Sample]:
 
 
 def main() -> None:
+    from operad.eval.stats import assert_disjoint
+
     for suite in SUITES:
         ids, _ = regenerate(suite)
         manifest_path(suite).write_text(json.dumps(ids, indent=1) + "\n")
-        sets = {s: set(v) for s, v in ids.items()}
-        assert all(len(sets[s]) == len(ids[s]) for s in SPLITS), f"{suite}: duplicate ids"
-        overlaps = {f"{a}&{b}": len(sets[a] & sets[b]) for a, b in (("train", "val"), ("train", "holdout"), ("val", "holdout"))}
-        assert not any(overlaps.values()), (suite, overlaps)
-        strata = {s: dict(sorted(Counter(x.stratum for x in load(suite, s)).items())) for s in SPLITS}
-        print(suite, {s: len(v) for s, v in ids.items()}, overlaps, strata)
+        assert all(len(set(v)) == len(v) for v in ids.values()), f"{suite}: duplicate ids"
+        assert_disjoint(**ids)
+        strata = {s: dict(sorted(Counter(x.stratum for x in load(suite, s)).items())) for s in ids}
+        print(suite, {s: len(v) for s, v in ids.items()}, "disjoint", strata)
 
 
 if __name__ == "__main__":

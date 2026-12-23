@@ -54,14 +54,14 @@ class SuiteCriterion:
         key = "judge:" + hashlib.sha256(json.dumps([sample.id, answer]).encode()).hexdigest()
         if (hit := self.judge_cache.get(key)) is not None:
             return hit
-        verdict = await scorers.judge_enterprise(lambda b, op: self.bridge.respond(b, op, self.judge_usage), sample, answer)
+        verdict = await scorers.JUDGES[self.suite](lambda b, op: self.bridge.respond(b, op, self.judge_usage), sample, answer)
         self.judge_cache.put(key, "judge", verdict)
         return verdict
 
     async def __call__(self, ctx: EvalContext) -> EvalOutcome:
         sample = Sample(id=ctx.sample_id, input=ctx.input, expected=ctx.expected)
         record = self.to_record(ctx)
-        if self.suite == "enterpriserag" and record.get("answer", "").strip():
+        if self.suite in scorers.JUDGES and record.get("answer", "").strip():
             record["judge"] = await self._judge(sample, record["answer"])
         s = scorers.score(self.suite, sample, record)
         self.details[ctx.sample_id] = {"score": s, "cited_doc_ids": record.get("cited_doc_ids", [])}

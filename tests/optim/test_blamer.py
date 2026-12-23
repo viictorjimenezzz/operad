@@ -8,6 +8,7 @@ from operad.core.parameters import ChoiceConstraint, NumericConstraint
 from operad.eval.seam import EvalContext, EvalOutcome
 from operad.optim import Blamer, BlameVerdict, pullback
 from operad.optim.blamer import gold_answer_text
+from operad.optim.gradient import TextualGradient
 from tests.optim.fakes import Frame, Param, ScriptedLeaf, Trace
 
 FAIL = EvalOutcome(score=0.0, tags=["wrong_answer"])
@@ -44,6 +45,24 @@ async def test_external_service_screen() -> None:
 async def test_control_flow_screen() -> None:
     loop = Frame("refine", node_kind="composite", composite_kind="loop", output_dump={"converged": False})
     assert (await Blamer().blame(ctx(Trace(frames=[Frame("draft"), loop])), FAIL)).kind == "control_flow"
+
+
+async def test_capped_retrieval_loop_feeding_a_writer_is_blamed_not_control_flow() -> None:
+    loop = Frame("hop", node_kind="composite", composite_kind="loop", output_dump={"converged": False})
+    trace = Trace(frames=[loop, Frame("hop.body.search", node_kind="platform", output_dump={"hits": ["notice period is 30 days"]}),
+                          Frame("hop.body.auditor"), Frame("answer", output_dump={"text": "45 days"})],
+                  edges=[("hop.body.search", "hop.body.auditor"), ("hop.body.auditor", "answer")])  # fmt: skip
+    leaf = llm(node_path="answer")
+    v = await Blamer(leaf).blame(ctx(trace), FAIL)
+    assert (v.kind, v.target_paths) == ("node", ["answer"]) and "loop `hop` hit its iteration cap" in leaf.seen[0].critique
+
+
+async def test_terminal_capped_loop_is_control_flow() -> None:
+    loop = Frame("answer", node_kind="composite", composite_kind="loop", output_dump={"converged": False})
+    trace = Trace(frames=[Frame("search", node_kind="platform"), loop, Frame("answer.body.writer"), Frame("answer.body.check", node_kind="transform")],
+                  edges=[("search", "answer.body.writer"), ("answer.body.writer", "answer.body.check")])  # fmt: skip
+    v = await Blamer(llm(node_path="answer.body.writer")).blame(ctx(trace), FAIL)
+    assert (v.kind, v.target_paths) == ("control_flow", ["answer"])
 
 
 async def test_data_gap_abstains_and_pullback_empty() -> None:
@@ -184,6 +203,16 @@ async def test_wave3_external_first_novel_gap_screen_guardrail_and_screen_summar
     await Blamer(leaf).blame(ctx(trace), FAIL)
     (node,) = leaf.seen[0].nodes
     assert node.output == "relevance: relevant=[0, 2], irrelevant=[1]" and node.prompt == "relevance: " + "c" * 700
+    axes = {"relevance": {"instructions": "?", "criteria": {"relevant": "on topic", "irrelevant": "off"}}}
+    trace.frames[0].input_dump = {"axes": axes}
+    fail = EvalOutcome(score=0.0, gradient=TextualGradient(message="missed facts", by_field={"fact_2": "absent"}))
+    await Blamer(leaf).blame(ctx(trace), fail)
+    (node,) = leaf.seen[1].nodes
+    assert node.output == "relevance: relevant=[0, 2], irrelevant=[1] [criteria relevant: on topic | irrelevant: off]"
+    assert leaf.seen[1].critique == "missed facts\nPer field: fact_2: absent"  # per-fact verdicts reach the blamer
+    stamped = Frame("search", node_kind="platform", error="external_service: KnowledgeError: index warming")
+    v = await Blamer(leaf).blame(ctx(Trace(frames=[stamped, Frame("answer")])), FAIL)  # engine E6 fail-soft stamp
+    assert (v.kind, v.target_paths) == ("external_service", ["search"])
 
 
 def test_numeric_gap_needs_gold_derivable_from_evidence_not_any_quoted_operand() -> None:

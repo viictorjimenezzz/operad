@@ -1,0 +1,741 @@
+{
+ "name": "w4b_axes_holdout_fit_quality",
+ "pythonhashseed": "1",
+ "spec_digest": "df13ff1ea3ec2ca86cf47dfc1d9d83469334fe7511475be5010dc3105057f8b9",
+ "card": {
+  "n": 40,
+  "mean": 0.725,
+  "per_stratum": {
+   "multiple_constraints": 0.7647,
+   "numerical": 0.6667,
+   "postprocessing": 1.0,
+   "tabular": 0.625,
+   "temporal": 0.7143
+  },
+  "cost_microusd_mean": 1157.4,
+  "latency_p50_ms": 6554,
+  "latency_p95_ms": 115338,
+  "grounding_vetoes": 0,
+  "errors": 2
+ },
+ "live_spend": {
+  "microusd": 24947,
+  "new_effects": {
+   "decision": 109,
+   "llm": 75,
+   "knowledge_query": 98
+  },
+  "search_lexical_fallbacks": 30
+ },
+ "judge_cost_microusd": 0,
+ "model_latency_ms": {
+  "p50": 10233,
+  "p95": 22553
+ },
+ "traces": {
+  "frames_full_021": {
+   "spec_digest": "df13ff1ea3ec2ca86cf47dfc1d9d83469334fe7511475be5010dc3105057f8b9",
+   "model_latency_ms": 10302.9,
+   "hash_content": "4bd313fd1c0ac46f8eb3fc21c55288a14f64984e07b61237c145fd10a54dd4e5"
+  },
+  "frames_full_053": {
+   "spec_digest": "df13ff1ea3ec2ca86cf47dfc1d9d83469334fe7511475be5010dc3105057f8b9",
+   "model_latency_ms": 4723.8,
+   "hash_content": "5f7dbd44ac3be85f861b31c801f9638dc51de19444ac65930bb80fd3978359a6"
+  },
+  "frames_full_057": {
+   "spec_digest": "df13ff1ea3ec2ca86cf47dfc1d9d83469334fe7511475be5010dc3105057f8b9",
+   "model_latency_ms": 6795.3,
+   "hash_content": "f502565573e8016722379bffb82a8a23b13b223f2eb55a852a693654f0d1497b"
+  },
+  "frames_full_064": {
+   "spec_digest": "df13ff1ea3ec2ca86cf47dfc1d9d83469334fe7511475be5010dc3105057f8b9",
+   "model_latency_ms": 8520.5,
+   "hash_content": "fb465b86ace074283c1b6ba1fd11db32c6f3ccfd94825e7bf06b64d392d321ec"
+  },
+  "frames_full_098": {
+   "spec_digest": "df13ff1ea3ec2ca86cf47dfc1d9d83469334fe7511475be5010dc3105057f8b9",
+   "model_latency_ms": 7309.5,
+   "hash_content": "bc14a5dd4a4826c36545df02e05f5c9c9b14886f9eb65599eccccc43bfef41cc"
+  },
+  "frames_full_134": {
+   "spec_digest": "df13ff1ea3ec2ca86cf47dfc1d9d83469334fe7511475be5010dc3105057f8b9",
+   "model_latency_ms": 11185.9,
+   "hash_content": "9374a632c36b637bf214e65a0a58716e06baf4a3c2e66b529b958ecab12c4af4"
+  },
+  "frames_full_152": {
+   "spec_digest": "df13ff1ea3ec2ca86cf47dfc1d9d83469334fe7511475be5010dc3105057f8b9",
+   "model_latency_ms": 6085.9,
+   "hash_content": "f7845b0e062a8238918a390a32903d1b689771b07c1b160b819321905e318914"
+  },
+  "frames_full_159": {
+   "spec_digest": "df13ff1ea3ec2ca86cf47dfc1d9d83469334fe7511475be5010dc3105057f8b9",
+   "model_latency_ms": 22318.9,
+   "hash_content": "e06e26410f0ecc1a598826aee124aa517b080b86e20f4ab44e41d3bad37ff459"
+  },
+  "frames_full_216": {
+   "spec_digest": "df13ff1ea3ec2ca86cf47dfc1d9d83469334fe7511475be5010dc3105057f8b9",
+   "model_latency_ms": 22690.0,
+   "hash_content": "f1d0c4ba0f6f18de37c69340877f1b4c56dcf035bfda80f29bc5cbab18afdefe"
+  },
+  "frames_full_250": {
+   "spec_digest": "df13ff1ea3ec2ca86cf47dfc1d9d83469334fe7511475be5010dc3105057f8b9",
+   "model_latency_ms": 14343.7,
+   "hash_content": "7be38e173e2846f62d6748682a6af17799869c74ad2b40eaede0969e8443a7b6"
+  },
+  "frames_full_257": {
+   "spec_digest": "df13ff1ea3ec2ca86cf47dfc1d9d83469334fe7511475be5010dc3105057f8b9",
+   "model_latency_ms": 14912.8,
+   "hash_content": "3b0123c47b950647c00c2cdbe9868933afbddd13921164c3f9774b0405153892"
+  },
+  "frames_full_277": {
+   "spec_digest": "df13ff1ea3ec2ca86cf47dfc1d9d83469334fe7511475be5010dc3105057f8b9",
+   "model_latency_ms": 15552.6,
+   "hash_content": "b0142ac45de99e6418641269b7c65b8bb5985d844197ebe705d064e877be1d99"
+  },
+  "frames_full_367": {
+   "spec_digest": "df13ff1ea3ec2ca86cf47dfc1d9d83469334fe7511475be5010dc3105057f8b9",
+   "model_latency_ms": 9958.2,
+   "hash_content": "4498ae5c4f9f3e78dab8907063b585a402f5c14f70610b3187666f4ff344ea78"
+  },
+  "frames_full_382": {
+   "spec_digest": "df13ff1ea3ec2ca86cf47dfc1d9d83469334fe7511475be5010dc3105057f8b9",
+   "model_latency_ms": 9133.0,
+   "hash_content": "201f31124a7f06488078b404bbdd956ef173b6851b8462c86e606890014342a1"
+  },
+  "frames_full_392": {
+   "spec_digest": "df13ff1ea3ec2ca86cf47dfc1d9d83469334fe7511475be5010dc3105057f8b9",
+   "model_latency_ms": 7124.6,
+   "hash_content": "ab6cea95615c3264987a16fa226215280faf9393108745cdacabef4ccefe3ee2"
+  },
+  "frames_full_468": {
+   "spec_digest": "df13ff1ea3ec2ca86cf47dfc1d9d83469334fe7511475be5010dc3105057f8b9",
+   "model_latency_ms": 21697.1,
+   "hash_content": "8545cd0a905370dbd17169c40a8a204750796e2f7c263e0ea66ef14033c3209a"
+  },
+  "frames_full_470": {
+   "spec_digest": "df13ff1ea3ec2ca86cf47dfc1d9d83469334fe7511475be5010dc3105057f8b9",
+   "model_latency_ms": 12454.9,
+   "hash_content": "6e8eec55187f45211870f2c7183574968d1d0507bc240bd4285b4d6b6a8cca6b"
+  },
+  "frames_full_471": {
+   "spec_digest": "df13ff1ea3ec2ca86cf47dfc1d9d83469334fe7511475be5010dc3105057f8b9",
+   "model_latency_ms": 11658.8,
+   "hash_content": "845749555941c4dff00389e3d1a8874d05b52749aa737a6b86e41c9d75dfa7a8"
+  },
+  "frames_full_472": {
+   "spec_digest": "df13ff1ea3ec2ca86cf47dfc1d9d83469334fe7511475be5010dc3105057f8b9",
+   "model_latency_ms": 18471.9,
+   "hash_content": "10ea12c82aba20ce33c31afb551e705f936c602f62b00b677a755c7c75d3eb6a"
+  },
+  "frames_full_489": {
+   "spec_digest": "df13ff1ea3ec2ca86cf47dfc1d9d83469334fe7511475be5010dc3105057f8b9",
+   "model_latency_ms": 8020.3,
+   "hash_content": "9ef17dc79f6de74c9decdf24bc6252bc018b3e1e4b6e3c62b0848391c78aa654"
+  },
+  "frames_full_513": {
+   "spec_digest": "df13ff1ea3ec2ca86cf47dfc1d9d83469334fe7511475be5010dc3105057f8b9",
+   "model_latency_ms": 12804.4,
+   "hash_content": "4637fd9e9199afd9a9daf723d26ff4c620ef42007b709aa9950afca6905d2745"
+  },
+  "frames_full_523": {
+   "spec_digest": "df13ff1ea3ec2ca86cf47dfc1d9d83469334fe7511475be5010dc3105057f8b9",
+   "model_latency_ms": 6181.7,
+   "hash_content": "a4c68ea7b0e02d0995e09e481b1d07825b252a481b15c5a3a7b014300fd04bc5"
+  },
+  "frames_full_544": {
+   "spec_digest": "df13ff1ea3ec2ca86cf47dfc1d9d83469334fe7511475be5010dc3105057f8b9",
+   "model_latency_ms": 6334.2,
+   "hash_content": "bb23bc5c1446d6081f5461cd6b6fd883baccb3c23a581d0362099983eccc374f"
+  },
+  "frames_full_568": {
+   "spec_digest": "df13ff1ea3ec2ca86cf47dfc1d9d83469334fe7511475be5010dc3105057f8b9",
+   "model_latency_ms": 11438.3,
+   "hash_content": "3a969244f1eb5f39ec2aeec83a09b9d08085eea5ea915686087ace313ddd0e29"
+  },
+  "frames_full_605": {
+   "spec_digest": "df13ff1ea3ec2ca86cf47dfc1d9d83469334fe7511475be5010dc3105057f8b9",
+   "model_latency_ms": 5478.7,
+   "hash_content": "cd41601c1d8707d80c1b038f48f0e6e7cae39cb54d094ce760ddb89168578001"
+  },
+  "frames_full_646": {
+   "spec_digest": "df13ff1ea3ec2ca86cf47dfc1d9d83469334fe7511475be5010dc3105057f8b9",
+   "model_latency_ms": 22539.4,
+   "hash_content": "c9c29e701581c55f2e9211a791e32325f2d657c7135dd3431efed9ff729fd067"
+  },
+  "frames_full_664": {
+   "spec_digest": "df13ff1ea3ec2ca86cf47dfc1d9d83469334fe7511475be5010dc3105057f8b9",
+   "model_latency_ms": 20219.6,
+   "hash_content": "7765f355d9dc6f2587d0afbece2e40d4d5ad36e434ba094e11a783623679ea5e"
+  },
+  "frames_full_685": {
+   "spec_digest": "df13ff1ea3ec2ca86cf47dfc1d9d83469334fe7511475be5010dc3105057f8b9",
+   "model_latency_ms": 22630.0,
+   "hash_content": "263a84e2bdd666316ecdfb0b85cea131e373f7b63065af6e3468d643e611abb6"
+  },
+  "frames_full_692": {
+   "spec_digest": "df13ff1ea3ec2ca86cf47dfc1d9d83469334fe7511475be5010dc3105057f8b9",
+   "model_latency_ms": 8841.4,
+   "hash_content": "3a5b038a2950ff0e0f0b72e29e41835d00256613b17cd7fe6175d56d390f6a41"
+  },
+  "frames_full_697": {
+   "spec_digest": "df13ff1ea3ec2ca86cf47dfc1d9d83469334fe7511475be5010dc3105057f8b9",
+   "model_latency_ms": 4015.8,
+   "hash_content": "4fe0551ba6bf59f0f8d34af0b9200a3cf874cf7042a3162d203c27fad62eeb7b"
+  },
+  "frames_full_700": {
+   "spec_digest": "df13ff1ea3ec2ca86cf47dfc1d9d83469334fe7511475be5010dc3105057f8b9",
+   "model_latency_ms": 8193.5,
+   "hash_content": "23e3634e157e70f4c56239f5e493c4b3f9f4612e4bd124e50eae22b172235fcd"
+  },
+  "frames_full_701": {
+   "spec_digest": "df13ff1ea3ec2ca86cf47dfc1d9d83469334fe7511475be5010dc3105057f8b9",
+   "model_latency_ms": 13541.6,
+   "hash_content": "9b25c6ce8a4f211a841320cf0da9f6160845bef5f2e660b887130c0f589621cb"
+  },
+  "frames_full_710": {
+   "spec_digest": "df13ff1ea3ec2ca86cf47dfc1d9d83469334fe7511475be5010dc3105057f8b9",
+   "model_latency_ms": 10163.3,
+   "hash_content": "e67102af03a629d18d8aeda57799b859ec83a0e0616072f4fedc5cba98eb2df0"
+  },
+  "frames_full_717": {
+   "spec_digest": "df13ff1ea3ec2ca86cf47dfc1d9d83469334fe7511475be5010dc3105057f8b9",
+   "model_latency_ms": 3760.9,
+   "hash_content": "019f75b14bb92ccf897d94e85cbfa1ca44c32ad3dfe55ed1f377aa80a84b559b"
+  },
+  "frames_full_722": {
+   "spec_digest": "df13ff1ea3ec2ca86cf47dfc1d9d83469334fe7511475be5010dc3105057f8b9",
+   "model_latency_ms": 8168.4,
+   "hash_content": "6c931327daa58a65346cbfed20cd74909d84e61c48f1f914646914b6d82c211f"
+  },
+  "frames_full_759": {
+   "spec_digest": "df13ff1ea3ec2ca86cf47dfc1d9d83469334fe7511475be5010dc3105057f8b9",
+   "model_latency_ms": 12770.6,
+   "hash_content": "8149958f0afb63c54b7df39f13a2a29544f869047ab6cb83795db7a43f2672af"
+  },
+  "frames_full_813": {
+   "spec_digest": "df13ff1ea3ec2ca86cf47dfc1d9d83469334fe7511475be5010dc3105057f8b9",
+   "model_latency_ms": 9247.4,
+   "hash_content": "f4edb0f53b29922f9a59b9d7a16ea092007895c26b685d655e7fb56dd03456ed"
+  },
+  "frames_full_817": {
+   "spec_digest": "df13ff1ea3ec2ca86cf47dfc1d9d83469334fe7511475be5010dc3105057f8b9",
+   "model_latency_ms": 14117.9,
+   "hash_content": "c8b48806f6173eb2b64fdaa2589d208f8c351d7402713dde549d2b79afa35dd1"
+  }
+ },
+ "scorecard": {
+  "n": 40,
+  "mean": 0.725,
+  "scores": {
+   "frames_full_053": 1.0,
+   "frames_full_057": 1.0,
+   "frames_full_131": 0.0,
+   "frames_full_134": 1.0,
+   "frames_full_257": 1.0,
+   "frames_full_277": 0.0,
+   "frames_full_346": 0.0,
+   "frames_full_382": 1.0,
+   "frames_full_468": 1.0,
+   "frames_full_470": 1.0,
+   "frames_full_472": 0.0,
+   "frames_full_544": 1.0,
+   "frames_full_697": 1.0,
+   "frames_full_710": 1.0,
+   "frames_full_759": 1.0,
+   "frames_full_813": 1.0,
+   "frames_full_817": 1.0,
+   "frames_full_159": 1.0,
+   "frames_full_216": 0.0,
+   "frames_full_367": 1.0,
+   "frames_full_392": 1.0,
+   "frames_full_523": 1.0,
+   "frames_full_568": 0.0,
+   "frames_full_064": 1.0,
+   "frames_full_152": 1.0,
+   "frames_full_021": 1.0,
+   "frames_full_098": 1.0,
+   "frames_full_605": 1.0,
+   "frames_full_646": 0.0,
+   "frames_full_685": 0.0,
+   "frames_full_692": 1.0,
+   "frames_full_700": 1.0,
+   "frames_full_701": 0.0,
+   "frames_full_250": 0.0,
+   "frames_full_471": 1.0,
+   "frames_full_489": 1.0,
+   "frames_full_513": 1.0,
+   "frames_full_664": 0.0,
+   "frames_full_717": 1.0,
+   "frames_full_722": 1.0
+  },
+  "outcomes": {
+   "frames_full_053": {
+    "score": 1.0,
+    "gradient": {
+     "message": "",
+     "by_field": {},
+     "severity": 0.0,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "frames_full_057": {
+    "score": 1.0,
+    "gradient": {
+     "message": "",
+     "by_field": {},
+     "severity": 0.0,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "frames_full_131": {
+    "score": 0.0,
+    "gradient": {
+     "message": "ValidationError: 1 validation error for HopAudit\n  Invalid JSON: trailing characters at line 2 column 1 [type=json_invalid, input_value='{\"missing_bridge\":\"The e...ce map eastern border\"}', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.13/v/json_invalid",
+     "by_field": {},
+     "severity": 0.0,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": [
+     "error"
+    ]
+   },
+   "frames_full_134": {
+    "score": 1.0,
+    "gradient": {
+     "message": "",
+     "by_field": {},
+     "severity": 0.0,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "frames_full_257": {
+    "score": 1.0,
+    "gradient": {
+     "message": "",
+     "by_field": {},
+     "severity": 0.0,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "frames_full_277": {
+    "score": 0.0,
+    "gradient": {
+     "message": "judge_correct=0.000",
+     "by_field": {},
+     "severity": 1.0,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "frames_full_346": {
+    "score": 0.0,
+    "gradient": {
+     "message": "ValidationError: 1 validation error for HopAudit\n  Invalid JSON: trailing characters at line 2 column 2 [type=json_invalid, input_value='{\"missing_bridge\":\"Evide... (short story) author\"}', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.13/v/json_invalid",
+     "by_field": {},
+     "severity": 0.0,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": [
+     "error"
+    ]
+   },
+   "frames_full_382": {
+    "score": 1.0,
+    "gradient": {
+     "message": "",
+     "by_field": {},
+     "severity": 0.0,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "frames_full_468": {
+    "score": 1.0,
+    "gradient": {
+     "message": "",
+     "by_field": {},
+     "severity": 0.0,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "frames_full_470": {
+    "score": 1.0,
+    "gradient": {
+     "message": "",
+     "by_field": {},
+     "severity": 0.0,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "frames_full_472": {
+    "score": 0.0,
+    "gradient": {
+     "message": "judge_correct=0.000",
+     "by_field": {},
+     "severity": 1.0,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "frames_full_544": {
+    "score": 1.0,
+    "gradient": {
+     "message": "",
+     "by_field": {},
+     "severity": 0.0,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "frames_full_697": {
+    "score": 1.0,
+    "gradient": {
+     "message": "",
+     "by_field": {},
+     "severity": 0.0,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "frames_full_710": {
+    "score": 1.0,
+    "gradient": {
+     "message": "",
+     "by_field": {},
+     "severity": 0.0,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "frames_full_759": {
+    "score": 1.0,
+    "gradient": {
+     "message": "",
+     "by_field": {},
+     "severity": 0.0,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "frames_full_813": {
+    "score": 1.0,
+    "gradient": {
+     "message": "",
+     "by_field": {},
+     "severity": 0.0,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "frames_full_817": {
+    "score": 1.0,
+    "gradient": {
+     "message": "",
+     "by_field": {},
+     "severity": 0.0,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "frames_full_159": {
+    "score": 1.0,
+    "gradient": {
+     "message": "",
+     "by_field": {},
+     "severity": 0.0,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "frames_full_216": {
+    "score": 0.0,
+    "gradient": {
+     "message": "judge_correct=0.000",
+     "by_field": {},
+     "severity": 1.0,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "frames_full_367": {
+    "score": 1.0,
+    "gradient": {
+     "message": "",
+     "by_field": {},
+     "severity": 0.0,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "frames_full_392": {
+    "score": 1.0,
+    "gradient": {
+     "message": "",
+     "by_field": {},
+     "severity": 0.0,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "frames_full_523": {
+    "score": 1.0,
+    "gradient": {
+     "message": "",
+     "by_field": {},
+     "severity": 0.0,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "frames_full_568": {
+    "score": 0.0,
+    "gradient": {
+     "message": "judge_correct=0.000",
+     "by_field": {},
+     "severity": 1.0,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "frames_full_064": {
+    "score": 1.0,
+    "gradient": {
+     "message": "",
+     "by_field": {},
+     "severity": 0.0,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "frames_full_152": {
+    "score": 1.0,
+    "gradient": {
+     "message": "",
+     "by_field": {},
+     "severity": 0.0,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "frames_full_021": {
+    "score": 1.0,
+    "gradient": {
+     "message": "",
+     "by_field": {},
+     "severity": 0.0,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "frames_full_098": {
+    "score": 1.0,
+    "gradient": {
+     "message": "",
+     "by_field": {},
+     "severity": 0.0,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "frames_full_605": {
+    "score": 1.0,
+    "gradient": {
+     "message": "",
+     "by_field": {},
+     "severity": 0.0,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "frames_full_646": {
+    "score": 0.0,
+    "gradient": {
+     "message": "judge_correct=0.000",
+     "by_field": {},
+     "severity": 1.0,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "frames_full_685": {
+    "score": 0.0,
+    "gradient": {
+     "message": "judge_correct=0.000",
+     "by_field": {},
+     "severity": 1.0,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "frames_full_692": {
+    "score": 1.0,
+    "gradient": {
+     "message": "",
+     "by_field": {},
+     "severity": 0.0,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "frames_full_700": {
+    "score": 1.0,
+    "gradient": {
+     "message": "",
+     "by_field": {},
+     "severity": 0.0,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "frames_full_701": {
+    "score": 0.0,
+    "gradient": {
+     "message": "judge_correct=0.000",
+     "by_field": {},
+     "severity": 1.0,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "frames_full_250": {
+    "score": 0.0,
+    "gradient": {
+     "message": "judge_correct=0.000",
+     "by_field": {},
+     "severity": 1.0,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "frames_full_471": {
+    "score": 1.0,
+    "gradient": {
+     "message": "",
+     "by_field": {},
+     "severity": 0.0,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "frames_full_489": {
+    "score": 1.0,
+    "gradient": {
+     "message": "",
+     "by_field": {},
+     "severity": 0.0,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "frames_full_513": {
+    "score": 1.0,
+    "gradient": {
+     "message": "",
+     "by_field": {},
+     "severity": 0.0,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "frames_full_664": {
+    "score": 0.0,
+    "gradient": {
+     "message": "judge_correct=0.000",
+     "by_field": {},
+     "severity": 1.0,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "frames_full_717": {
+    "score": 1.0,
+    "gradient": {
+     "message": "",
+     "by_field": {},
+     "severity": 0.0,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "frames_full_722": {
+    "score": 1.0,
+    "gradient": {
+     "message": "",
+     "by_field": {},
+     "severity": 0.0,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   }
+  },
+  "per_stratum": {
+   "multiple_constraints": 0.7647058823529411,
+   "numerical": 0.6666666666666666,
+   "postprocessing": 1.0,
+   "tabular": 0.625,
+   "temporal": 0.7142857142857143
+  },
+  "veto_rate": 0.0,
+  "citation_grounding_rate": 1.0,
+  "cost_microusd_mean": 1157.3947368421052,
+  "cost_microusd_total": 44828,
+  "latency_p50_ms": 6554.294416477205,
+  "latency_p95_ms": 115337.73799996122,
+  "vs_baseline": {
+   "mean_delta": 0.0,
+   "ci_low": -0.125,
+   "ci_high": 0.125,
+   "p_ge_zero": 0.489,
+   "n": 40,
+   "verdict": "Yellow"
+  },
+  "verdict": "Yellow"
+ }
+}

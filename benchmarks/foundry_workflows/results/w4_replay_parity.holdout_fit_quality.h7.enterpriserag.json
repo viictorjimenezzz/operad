@@ -1,0 +1,26 @@
+{
+ "suite": "enterpriserag",
+ "name": "holdout_fit_quality",
+ "excluded_fields": [
+  "latency_p50_ms",
+  "latency_p95_ms",
+  "name",
+  "wall_s"
+ ],
+ "pythonhashseed": "7",
+ "recorded_pythonhashseed": "1",
+ "summary_identical": false,
+ "scorecard_identical": true,
+ "traces": 60,
+ "traces_replayed": 60,
+ "trace_digest_mismatches": [],
+ "summary_field_diffs": [
+  "judge_cost_microusd"
+ ],
+ "cassette_misses": {},
+ "replay_live_spend": {
+  "microusd": 0,
+  "new_effects": {},
+  "search_lexical_fallbacks": 0
+ }
+}

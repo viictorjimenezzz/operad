@@ -1,0 +1,88 @@
+{
+ "suite": "enterpriserag",
+ "n": 60,
+ "seed": {
+  "n": 60,
+  "mean": 0.715,
+  "per_stratum": {
+   "basic": 0.846,
+   "completeness": 0.5,
+   "conflicting_info": 0.4714,
+   "constrained": 0.6183,
+   "high_level": 0.0,
+   "info_not_found": 1.0,
+   "intra_document_reasoning": 0.7333,
+   "miscellaneous": 0.6667,
+   "project_related": 0.3833,
+   "semantic": 0.7533
+  },
+  "cost_microusd_mean": 811.6,
+  "latency_p50_ms": 24925,
+  "latency_p95_ms": 45844,
+  "grounding_vetoes": 0,
+  "errors": 1
+ },
+ "fit_quality": {
+  "n": 60,
+  "mean": 0.7377,
+  "per_stratum": {
+   "basic": 0.8444,
+   "completeness": 0.3611,
+   "conflicting_info": 0.7571,
+   "constrained": 0.7897,
+   "high_level": 0.25,
+   "info_not_found": 1.0,
+   "intra_document_reasoning": 0.5833,
+   "miscellaneous": 0.9167,
+   "project_related": 0.4539,
+   "semantic": 0.7667
+  },
+  "cost_microusd_mean": 716.2,
+  "latency_p50_ms": 63542,
+  "latency_p95_ms": 130306,
+  "grounding_vetoes": 0,
+  "errors": 0
+ },
+ "fit_vs_seed": {
+  "mean_delta": 0.022673992673992675,
+  "ci_low": -0.049175289987789986,
+  "ci_high": 0.09115842490842471,
+  "p_ge_zero": 0.742,
+  "n": 60,
+  "verdict": "Yellow"
+ },
+ "live_spend": {
+  "seed": {
+   "microusd": 48699,
+   "new_effects": {
+    "llm": 120,
+    "knowledge_query": 298,
+    "decision": 60
+   },
+   "search_lexical_fallbacks": 17
+  },
+  "fit": {
+   "microusd": 42973,
+   "new_effects": {
+    "llm": 120,
+    "knowledge_query": 276,
+    "decision": 60
+   },
+   "search_lexical_fallbacks": 103
+  }
+ },
+ "judge_cost_microusd": {
+  "seed": 9221,
+  "fit": 11582
+ },
+ "model_latency_ms": {
+  "seed": {
+   "p50": 5910,
+   "p95": 7661
+  },
+  "fit": {
+   "p50": 4659,
+   "p95": 7705
+  }
+ }
+}

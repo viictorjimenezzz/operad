@@ -129,7 +129,7 @@ class FormulaWriter(Agent):
         "ratios and rates keep their natural sign.",
         "result_kind: percent for percentages (expression already x100), ratio for proportions or ratios not asked as "
         "a percent, amount for money, number for counts and per-share values, year when the answer is a year (decide "
-        "it yourself; its expression is the year alone, e.g. 2019).",
+        "it yourself; its expression is that four-digit year alone).",
         "Always commit to one non-empty expression: when an exact figure is missing, use the closest figure the "
         "evidence gives for it and set `found_all` false.",
     )

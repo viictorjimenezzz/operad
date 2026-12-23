@@ -1,0 +1,63 @@
+# operad.eval
+
+`operad.eval` scores a workflow on a list of samples. It runs each sample, calls a criterion on the full run context, and returns one `Scorecard`. It also holds the statistics that decide whether a candidate beats a baseline. `operad.train` uses this package for every comparison. Contracts: [C4](../../.conductor/foundry-workflows/01-CONTRACTS.md).
+
+## Public names
+
+| Name | Kind | What it does | Key arguments |
+|---|---|---|---|
+| `evaluate` | async function | Runs a workflow on samples. Applies the criterion. Returns a `Scorecard`. | `wf`, `samples`, `criterion`, `baseline`, `concurrency=8`, `B=2000`, `seed=0` |
+| `Scorecard` | frozen model | Holds the aggregates of one run. | `n`, `mean`, `scores`, `outcomes`, `per_stratum`, `veto_rate`, `citation_grounding_rate`, `cost_microusd_mean`, `cost_microusd_total`, `latency_p50_ms`, `latency_p95_ms`, `vs_baseline`, `verdict` |
+| `Sample` | frozen model | One dataset row. `id` is the pairing key. | `id`, `input`, `expected`, `stratum="all"`, `tags` |
+| `EvalContext` | frozen model | Gives a criterion everything about one run. | `sample_id`, `input`, `predicted`, `expected`, `trace`, `citations`, `cost_microusd`, `latency_ms`, `error` |
+| `EvalOutcome` | model | The result of one criterion call. | `score`, `gradient`, `veto=False`, `tags` |
+| `paired_bootstrap` | function | Compares two score maps on shared ids. Returns a `Bootstrap`. | `a`, `b`, `B=2000`, `seed=0` |
+| `Bootstrap` | frozen model | Holds the paired difference `a - b`. | `mean_delta`, `ci_low`, `ci_high`, `p_ge_zero`, `n`, `verdict` |
+| `Verdict` | type alias | `"Green"`, `"Yellow"` or `"Red"`. | none |
+| `assert_disjoint` | function | Raises if two splits share an id. | one keyword per split, for example `train=ids, val=ids` |
+| `SplitIntegrityError` | exception | Names the first overlapping pair and the shared ids. | none |
+| `matches_quote` | function | Checks that a quote occurs verbatim in a source text. | `quote`, `source_text` |
+
+Helpers in `operad.eval.evaluate`: `run_samples` (per-sample `(ctx, outcome)` pairs) and `scorecard` (aggregates those pairs). Use them to evaluate a split in stages.
+
+A criterion is any `async (EvalContext) -> EvalOutcome`. Ready-made criteria live in [`operad.optim.losses`](../optim/README.md).
+
+## How to use
+
+1. Give each sample a unique `id`. Duplicate ids raise `ValueError`.
+2. Split your data. Call `assert_disjoint` on the id lists.
+3. Choose a criterion.
+4. Run `evaluate` on the baseline. Keep its `Scorecard`.
+5. Run `evaluate` on the candidate. Pass the baseline scorecard as `baseline`.
+6. Read `verdict` and `vs_baseline`.
+
+```python
+from operad.eval import Sample, assert_disjoint, evaluate
+from operad.optim.losses import CitationGroundingLoss
+
+assert_disjoint(train=[s.id for s in train], val=[s.id for s in val])
+criterion = CitationGroundingLoss()  # or any async (EvalContext) -> EvalOutcome
+base = await evaluate(wf, val, criterion)
+card = await evaluate(candidate_wf, val, criterion, baseline=base)
+print(card.verdict, card.vs_baseline.p_ge_zero, card.citation_grounding_rate)
+```
+
+## Guarantees
+
+| Rule | Behavior |
+|---|---|
+| Verdict | Green needs `mean_delta > 0` and `p_ge_zero >= 0.85`. Red needs `mean_delta < 0` and `p_ge_zero <= 0.15`. Else Yellow. |
+| Ties | A tie counts half in `p_ge_zero`. |
+| Pairing | `vs_baseline` pairs on the baseline's rated ids. An id the baseline rated, but this run left unrated, scores 0.0. |
+| Veto | A vetoed sample scores 0.0. |
+| Failure | A workflow that raises scores 0.0 with tag `error`. The run does not stop. The partial trace stays in `EvalContext.trace`. |
+| Unrated | A NaN score has tag `unrated`. It stays out of `scores` and every mean. |
+| Cost | `cost_microusd_total` counts every run, including errored runs. Cassette-replayed cost is included. |
+| Grounding | `citation_grounding_rate` is the share of non-errored samples without a grounding tag. |
+| Determinism | The bootstrap uses `seed`. The same inputs give the same verdict. |
+
+## See also
+
+- [`../optim/README.md`](../optim/README.md): criteria, blame, guarded rewrites.
+- [`../train/README.md`](../train/README.md): `repair` and `fit`.
+- [`01-CONTRACTS.md`](../../.conductor/foundry-workflows/01-CONTRACTS.md), section C4.

@@ -1,0 +1,66 @@
+{
+ "suite": "frames",
+ "mode": "quality",
+ "status": "blocked: 0 proposals in 8 steps",
+ "steps": 8,
+ "max_cost_microusd": 600000,
+ "val_split": "val",
+ "trainable": [
+  "retrieve.loop.body.auditor.task",
+  "retrieve.loop.body.auditor.rules",
+  "answer.loop.body.writer.task",
+  "answer.loop.body.writer.rules",
+  "answer.loop.body.writer.examples"
+ ],
+ "fit_done_event": {
+  "val_history": [
+   0.7
+  ],
+  "spent_microusd": 46013,
+  "diffs": []
+ },
+ "val": {
+  "seed_split_run": {
+   "n": 20,
+   "mean": 0.6,
+   "per_stratum": {
+    "multiple_constraints": 0.6667,
+    "numerical": 0.3333,
+    "postprocessing": 1.0,
+    "tabular": 0.5,
+    "temporal": 0.6667
+   },
+   "cost_microusd_mean": 1062.3,
+   "latency_p50_ms": 26,
+   "latency_p95_ms": 110013,
+   "grounding_vetoes": 0,
+   "errors": 4
+  },
+  "fit_internal_seed_mean": 0.7,
+  "best_replay": {
+   "n": 20,
+   "mean": 0.7,
+   "per_stratum": {
+    "multiple_constraints": 0.6667,
+    "numerical": 0.3333,
+    "postprocessing": 1.0,
+    "tabular": 1.0,
+    "temporal": 0.6667
+   },
+   "cost_microusd_mean": 1103.8,
+   "latency_p50_ms": 79,
+   "latency_p95_ms": 97,
+   "grounding_vetoes": 0,
+   "errors": 2
+  }
+ },
+ "cause": "Blamer.blame -> _stopped(f) (operad/optim/blamer.py:252-254, 313-320): IterativeRetrieve marks retrieve.loop converged=False when max_hops is exhausted; the verdict is control_flow (abstain, no node), so fit's `if not impact: continue` (operad/train/fit.py:266-267) skips every step.",
+ "diagnostic_train_replay": {
+  "passed": 23,
+  "control_flow": 6,
+  "data_gap": 1,
+  "not_blamed_in_fit (blamer cassette miss)": 10,
+  "seed_train_mean": 0.575
+ },
+ "runner_note": "fit_runs.quality crashed after fit returned (no Baseline A file for frames; fixed); fit itself completed. Holdout NOT run (best == seed; holdout kept locked)."
+}

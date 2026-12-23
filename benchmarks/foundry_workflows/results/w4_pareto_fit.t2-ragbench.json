@@ -1,0 +1,593 @@
+{
+ "suite": "t2-ragbench",
+ "mode": "pareto",
+ "val_split": "val",
+ "steps": 8,
+ "max_cost_microusd": 1200000,
+ "teacher_model": "gpt-6.1-terra",
+ "blamer": "llm",
+ "trainable": [
+  "retrieve.search.top_k",
+  "retrieve.table.selector.decide.confidence_threshold",
+  "retrieve.table.tabular.planner.examples",
+  "retrieve.table.tabular.planner.config",
+  "solve.loop.body.writer.examples",
+  "solve.loop.body.writer.config",
+  "deepen.otherwise.solve.loop.body.writer.examples",
+  "deepen.otherwise.solve.loop.body.writer.config"
+ ],
+ "teacher_val": {
+  "n": 24,
+  "mean": 1.0,
+  "per_stratum": {
+   "ConvFinQA": 1.0,
+   "FinQA": 1.0,
+   "TAT-DQA": 1.0
+  },
+  "cost_microusd_mean": 2497.0,
+  "latency_p50_ms": 1743,
+  "latency_p95_ms": 3379,
+  "grounding_vetoes": 0,
+  "errors": 0,
+  "model_latency_ms": {
+   "p50": 1989,
+   "p95": 3500
+  }
+ },
+ "val_history": [
+  1.0,
+  0.9583333333333334,
+  0.9166666666666666,
+  0.9583333333333334,
+  0.9583333333333334,
+  0.9583333333333334,
+  0.9583333333333334,
+  0.9583333333333334,
+  0.9583333333333334
+ ],
+ "event_counts": {
+  "candidate": 8,
+  "promoted": 1,
+  "rejected": 7,
+  "done": 1
+ },
+ "fit_final_values": {
+  "solve.loop.body.writer.config": {
+   "backend": "gateways_ai",
+   "model": "gpt-6-luna",
+   "host": null,
+   "api": "responses",
+   "reasoning_effort": "none",
+   "temperature": null,
+   "max_output_tokens": null,
+   "timeout_s": 120.0
+  },
+  "solve.loop.body.writer.examples": [
+   {
+    "sample_id": "t2test_1797",
+    "input": {
+     "draft": null,
+     "audit": null,
+     "question": "What was Spirent's free cash flow in 2019, as reported in their financial statements for that year?",
+     "evidence": "[C1] Spirent Communications Plc \u2014 2019 Financial Report | Finance income and costs continued (2018\u20132019)\nFree cash flow for 2019 almost doubled year-on-year coming in at $100.1 million, compared to $50.9 million in 2018, resulting in a free cash flow conversion which represented 123 per cent of adjusted earnings (2018 77 per cent)."
+    },
+    "output": {
+     "reasoning": "The 2019 report states free cash flow of $100.1 million.",
+     "operands": [
+      {
+       "name": "fcf_2019",
+       "label": "Free cash flow 2019",
+       "value": "100.1",
+       "scale": "millions",
+       "source": "[C1]"
+      }
+     ],
+     "expression": "fcf_2019",
+     "result_kind": "amount",
+     "found_all": true
+    },
+    "tags": [
+     "t2-ragbench",
+     "train"
+    ]
+   },
+   {
+    "sample_id": "t2td_02337",
+    "input": {
+     "draft": null,
+     "audit": null,
+     "question": "What was the net decrease in Marathon Oil's proved undeveloped reserves for the year 2018, as reflected in the changes in proved undeveloped reserves table?",
+     "evidence": "[C1] Marathon Oil \u2014 2018 Financial Report | supplementary information on oil and gas producing activ (2016\u20132022)\nAs of December 31, 2018, Marathon Oil reported 529 mmboe of proved undeveloped reserves, a decrease of 17 mmboe from December 31, 2017."
+    },
+    "output": {
+     "reasoning": "The report states the net decrease in proved undeveloped reserves from 2017 to 2018 directly.",
+     "operands": [
+      {
+       "name": "decrease",
+       "label": "2018 decrease in proved undeveloped reserves",
+       "value": "17",
+       "scale": "millions",
+       "source": "[C1]"
+      }
+     ],
+     "expression": "-decrease",
+     "result_kind": "amount",
+     "found_all": true
+    },
+    "tags": [
+     "t2-ragbench",
+     "train"
+    ]
+   },
+   {
+    "sample_id": "t2conv_2184",
+    "input": {
+     "draft": null,
+     "audit": null,
+     "question": "What was the total net sales for Lockheed Martin's Aeronautics segment in 2010?",
+     "evidence": "[C8] Lockheed Martin \u2014 2010 Financial Report | the aeronautics segment generally includes fewer program (2008\u20132019; in millions)\n| ( in millions ) | 2010 | 2009 | 2008 | \n| --- | --- | --- | --- | \n| net sales | $ 13235 | $ 12201 | $ 11473 | \n| operating profit | 1502 | 1577 | 1433 | \n| operating margin | 11.3% ( 11.3 % ) | 12.9% ( 12.9 % ) | 12.5% ( 12.5 % ) | \n| backlog at year-end | 27500 | 26700 | 27200 |"
+    },
+    "output": {
+     "reasoning": "The Aeronautics segment reported 2010 net sales of $13,235 million.",
+     "operands": [
+      {
+       "name": "net_sales_2010",
+       "label": "Aeronautics net sales 2010",
+       "value": "13235",
+       "scale": "millions",
+       "source": "[C8]"
+      }
+     ],
+     "expression": "net_sales_2010",
+     "result_kind": "amount",
+     "found_all": true
+    },
+    "tags": [
+     "t2-ragbench",
+     "train"
+    ]
+   }
+  ]
+ },
+ "front": [
+  {
+   "values": {},
+   "n": 24,
+   "mean": 1.0,
+   "per_stratum": {
+    "ConvFinQA": 1.0,
+    "FinQA": 1.0,
+    "TAT-DQA": 1.0
+   },
+   "cost_microusd_mean": 2497.0,
+   "latency_p50_ms": 25,
+   "latency_p95_ms": 29,
+   "grounding_vetoes": 0,
+   "errors": 0,
+   "model_latency_ms": {
+    "p50": 1989,
+    "p95": 3500
+   },
+   "replay_mean": 1.0,
+   "delta_vs_teacher": 0.0
+  },
+  {
+   "values": {
+    "solve.loop.body.writer.config": {
+     "backend": "gateways_ai",
+     "model": "gpt-6-luna",
+     "host": null,
+     "api": "responses",
+     "reasoning_effort": "none",
+     "temperature": null,
+     "max_output_tokens": null,
+     "timeout_s": 120.0
+    },
+    "solve.loop.body.writer.examples": [
+     {
+      "sample_id": "t2test_1797",
+      "input": {
+       "draft": null,
+       "audit": null,
+       "question": "What was Spirent's free cash flow in 2019, as reported in their financial statements for that year?",
+       "evidence": "[C1] Spirent Communications Plc \u2014 2019 Financial Report | Finance income and costs continued (2018\u20132019)\nFree cash flow for 2019 almost doubled year-on-year coming in at $100.1 million, compared to $50.9 million in 2018, resulting in a free cash flow conversion which represented 123 per cent of adjusted earnings (2018 77 per cent)."
+      },
+      "output": {
+       "reasoning": "The 2019 report states free cash flow of $100.1 million.",
+       "operands": [
+        {
+         "name": "fcf_2019",
+         "label": "Free cash flow 2019",
+         "value": "100.1",
+         "scale": "millions",
+         "source": "[C1]"
+        }
+       ],
+       "expression": "fcf_2019",
+       "result_kind": "amount",
+       "found_all": true
+      },
+      "tags": [
+       "t2-ragbench",
+       "train"
+      ]
+     },
+     {
+      "sample_id": "t2td_02337",
+      "input": {
+       "draft": null,
+       "audit": null,
+       "question": "What was the net decrease in Marathon Oil's proved undeveloped reserves for the year 2018, as reflected in the changes in proved undeveloped reserves table?",
+       "evidence": "[C1] Marathon Oil \u2014 2018 Financial Report | supplementary information on oil and gas producing activ (2016\u20132022)\nAs of December 31, 2018, Marathon Oil reported 529 mmboe of proved undeveloped reserves, a decrease of 17 mmboe from December 31, 2017."
+      },
+      "output": {
+       "reasoning": "The report states the net decrease in proved undeveloped reserves from 2017 to 2018 directly.",
+       "operands": [
+        {
+         "name": "decrease",
+         "label": "2018 decrease in proved undeveloped reserves",
+         "value": "17",
+         "scale": "millions",
+         "source": "[C1]"
+        }
+       ],
+       "expression": "-decrease",
+       "result_kind": "amount",
+       "found_all": true
+      },
+      "tags": [
+       "t2-ragbench",
+       "train"
+      ]
+     },
+     {
+      "sample_id": "t2conv_2184",
+      "input": {
+       "draft": null,
+       "audit": null,
+       "question": "What was the total net sales for Lockheed Martin's Aeronautics segment in 2010?",
+       "evidence": "[C8] Lockheed Martin \u2014 2010 Financial Report | the aeronautics segment generally includes fewer program (2008\u20132019; in millions)\n| ( in millions ) | 2010 | 2009 | 2008 | \n| --- | --- | --- | --- | \n| net sales | $ 13235 | $ 12201 | $ 11473 | \n| operating profit | 1502 | 1577 | 1433 | \n| operating margin | 11.3% ( 11.3 % ) | 12.9% ( 12.9 % ) | 12.5% ( 12.5 % ) | \n| backlog at year-end | 27500 | 26700 | 27200 |"
+      },
+      "output": {
+       "reasoning": "The Aeronautics segment reported 2010 net sales of $13,235 million.",
+       "operands": [
+        {
+         "name": "net_sales_2010",
+         "label": "Aeronautics net sales 2010",
+         "value": "13235",
+         "scale": "millions",
+         "source": "[C8]"
+        }
+       ],
+       "expression": "net_sales_2010",
+       "result_kind": "amount",
+       "found_all": true
+      },
+      "tags": [
+       "t2-ragbench",
+       "train"
+      ]
+     }
+    ]
+   },
+   "n": 24,
+   "mean": 0.9583,
+   "per_stratum": {
+    "ConvFinQA": 1.0,
+    "FinQA": 1.0,
+    "TAT-DQA": 0.875
+   },
+   "cost_microusd_mean": 284.0,
+   "latency_p50_ms": 1983,
+   "latency_p95_ms": 2434,
+   "grounding_vetoes": 0,
+   "errors": 0,
+   "model_latency_ms": {
+    "p50": 2179,
+    "p95": 2787
+   },
+   "replay_mean": 0.9583,
+   "delta_vs_teacher": -0.0417
+  }
+ ],
+ "chosen": {
+  "values": {
+   "solve.loop.body.writer.config": {
+    "backend": "gateways_ai",
+    "model": "gpt-6-luna",
+    "host": null,
+    "api": "responses",
+    "reasoning_effort": "none",
+    "temperature": null,
+    "max_output_tokens": null,
+    "timeout_s": 120.0
+   },
+   "solve.loop.body.writer.examples": [
+    {
+     "sample_id": "t2test_1797",
+     "input": {
+      "draft": null,
+      "audit": null,
+      "question": "What was Spirent's free cash flow in 2019, as reported in their financial statements for that year?",
+      "evidence": "[C1] Spirent Communications Plc \u2014 2019 Financial Report | Finance income and costs continued (2018\u20132019)\nFree cash flow for 2019 almost doubled year-on-year coming in at $100.1 million, compared to $50.9 million in 2018, resulting in a free cash flow conversion which represented 123 per cent of adjusted earnings (2018 77 per cent)."
+     },
+     "output": {
+      "reasoning": "The 2019 report states free cash flow of $100.1 million.",
+      "operands": [
+       {
+        "name": "fcf_2019",
+        "label": "Free cash flow 2019",
+        "value": "100.1",
+        "scale": "millions",
+        "source": "[C1]"
+       }
+      ],
+      "expression": "fcf_2019",
+      "result_kind": "amount",
+      "found_all": true
+     },
+     "tags": [
+      "t2-ragbench",
+      "train"
+     ]
+    },
+    {
+     "sample_id": "t2td_02337",
+     "input": {
+      "draft": null,
+      "audit": null,
+      "question": "What was the net decrease in Marathon Oil's proved undeveloped reserves for the year 2018, as reflected in the changes in proved undeveloped reserves table?",
+      "evidence": "[C1] Marathon Oil \u2014 2018 Financial Report | supplementary information on oil and gas producing activ (2016\u20132022)\nAs of December 31, 2018, Marathon Oil reported 529 mmboe of proved undeveloped reserves, a decrease of 17 mmboe from December 31, 2017."
+     },
+     "output": {
+      "reasoning": "The report states the net decrease in proved undeveloped reserves from 2017 to 2018 directly.",
+      "operands": [
+       {
+        "name": "decrease",
+        "label": "2018 decrease in proved undeveloped reserves",
+        "value": "17",
+        "scale": "millions",
+        "source": "[C1]"
+       }
+      ],
+      "expression": "-decrease",
+      "result_kind": "amount",
+      "found_all": true
+     },
+     "tags": [
+      "t2-ragbench",
+      "train"
+     ]
+    },
+    {
+     "sample_id": "t2conv_2184",
+     "input": {
+      "draft": null,
+      "audit": null,
+      "question": "What was the total net sales for Lockheed Martin's Aeronautics segment in 2010?",
+      "evidence": "[C8] Lockheed Martin \u2014 2010 Financial Report | the aeronautics segment generally includes fewer program (2008\u20132019; in millions)\n| ( in millions ) | 2010 | 2009 | 2008 | \n| --- | --- | --- | --- | \n| net sales | $ 13235 | $ 12201 | $ 11473 | \n| operating profit | 1502 | 1577 | 1433 | \n| operating margin | 11.3% ( 11.3 % ) | 12.9% ( 12.9 % ) | 12.5% ( 12.5 % ) | \n| backlog at year-end | 27500 | 26700 | 27200 |"
+     },
+     "output": {
+      "reasoning": "The Aeronautics segment reported 2010 net sales of $13,235 million.",
+      "operands": [
+       {
+        "name": "net_sales_2010",
+        "label": "Aeronautics net sales 2010",
+        "value": "13235",
+        "scale": "millions",
+        "source": "[C8]"
+       }
+      ],
+      "expression": "net_sales_2010",
+      "result_kind": "amount",
+      "found_all": true
+     },
+     "tags": [
+      "t2-ragbench",
+      "train"
+     ]
+    }
+   ]
+  },
+  "n": 24,
+  "mean": 0.9583,
+  "per_stratum": {
+   "ConvFinQA": 1.0,
+   "FinQA": 1.0,
+   "TAT-DQA": 0.875
+  },
+  "cost_microusd_mean": 284.0,
+  "latency_p50_ms": 14,
+  "latency_p95_ms": 15,
+  "grounding_vetoes": 0,
+  "errors": 0,
+  "model_latency_ms": {
+   "p50": 2179,
+   "p95": 2787
+  },
+  "delta_vs_teacher": -0.0417
+ },
+ "chosen_rule": "fit",
+ "chosen_vs_teacher_val": {
+  "mean_delta": -0.041666666666666664,
+  "ci_low": -0.125,
+  "ci_high": 0.0,
+  "p_ge_zero": 0.1825,
+  "n": 24,
+  "verdict": "Yellow"
+ },
+ "chosen_spec_digest": "f1671e3102f7f433db4aa50d727c9eb15571ef01f775f18b2054e27717bf4f0d",
+ "fit_spent_microusd_incl_replayed": 271734,
+ "live_spend": {
+  "microusd": 323854,
+  "new_effects": {
+   "llm": 139,
+   "tool": 67,
+   "knowledge_query": 1
+  },
+  "search_lexical_fallbacks": 0
+ },
+ "fit_judge_cost_microusd": 0,
+ "leak_check": {
+  "retrieve.table.selector.decide.task": [],
+  "retrieve.table.selector.decide.rules": [],
+  "retrieve.table.selector.decide.criteria": [],
+  "retrieve.table.tabular.planner.task": [],
+  "retrieve.table.tabular.planner.rules": [],
+  "retrieve.table.tabular.planner.examples": [],
+  "solve.loop.body.writer.task": [],
+  "solve.loop.body.writer.rules": [],
+  "solve.loop.body.writer.examples": [],
+  "deepen.otherwise.solve.loop.body.writer.task": [],
+  "deepen.otherwise.solve.loop.body.writer.rules": [],
+  "deepen.otherwise.solve.loop.body.writer.examples": []
+ },
+ "events": [
+  {
+   "type": "candidate",
+   "path": "solve.loop.body.writer.config",
+   "mean": 0.9583333333333334,
+   "delta": -0.041666666666666664,
+   "cost_cut": 0.886244931333122,
+   "latency_cut": 0.20367876449154476
+  },
+  {
+   "type": "promoted",
+   "path": "solve.loop.body.writer.config",
+   "mean": 0.9583333333333334,
+   "cost_cut": 0.886244931333122,
+   "latency_cut": 0.20367876449154476
+  },
+  {
+   "type": "candidate",
+   "path": "solve.loop.body.writer.config",
+   "mean": 0.9166666666666666,
+   "delta": -0.08333333333333333,
+   "cost_cut": -1.260378465600704,
+   "latency_cut": -0.06916161431637935
+  },
+  {
+   "type": "rejected",
+   "path": "solve.loop.body.writer.config",
+   "delta": -0.08333333333333333,
+   "cost_cut": -1.260378465600704,
+   "latency_cut": -0.06916161431637935,
+   "vetoed": false
+  },
+  {
+   "type": "candidate",
+   "path": "deepen.otherwise.solve.loop.body.writer.config",
+   "mean": 0.9583333333333334,
+   "delta": -0.041666666666666664,
+   "cost_cut": 0.0,
+   "latency_cut": 0.0
+  },
+  {
+   "type": "rejected",
+   "path": "deepen.otherwise.solve.loop.body.writer.config",
+   "delta": -0.041666666666666664,
+   "cost_cut": 0.0,
+   "latency_cut": 0.0,
+   "vetoed": false
+  },
+  {
+   "type": "candidate",
+   "path": "deepen.otherwise.solve.loop.body.writer.config",
+   "mean": 0.9583333333333334,
+   "delta": -0.041666666666666664,
+   "cost_cut": 0.0,
+   "latency_cut": 0.0
+  },
+  {
+   "type": "rejected",
+   "path": "deepen.otherwise.solve.loop.body.writer.config",
+   "delta": -0.041666666666666664,
+   "cost_cut": 0.0,
+   "latency_cut": 0.0,
+   "vetoed": false
+  },
+  {
+   "type": "candidate",
+   "path": "deepen.otherwise.solve.loop.body.writer.config",
+   "mean": 0.9583333333333334,
+   "delta": -0.041666666666666664,
+   "cost_cut": 0.0,
+   "latency_cut": 0.0
+  },
+  {
+   "type": "rejected",
+   "path": "deepen.otherwise.solve.loop.body.writer.config",
+   "delta": -0.041666666666666664,
+   "cost_cut": 0.0,
+   "latency_cut": 0.0,
+   "vetoed": false
+  },
+  {
+   "type": "candidate",
+   "path": "deepen.otherwise.solve.loop.body.writer.config",
+   "mean": 0.9583333333333334,
+   "delta": -0.041666666666666664,
+   "cost_cut": 0.0,
+   "latency_cut": 0.0
+  },
+  {
+   "type": "rejected",
+   "path": "deepen.otherwise.solve.loop.body.writer.config",
+   "delta": -0.041666666666666664,
+   "cost_cut": 0.0,
+   "latency_cut": 0.0,
+   "vetoed": false
+  },
+  {
+   "type": "candidate",
+   "path": "retrieve.table.tabular.planner.config",
+   "mean": 0.9583333333333334,
+   "delta": -0.041666666666666664,
+   "cost_cut": 0.0,
+   "latency_cut": 0.0
+  },
+  {
+   "type": "rejected",
+   "path": "retrieve.table.tabular.planner.config",
+   "delta": -0.041666666666666664,
+   "cost_cut": 0.0,
+   "latency_cut": 0.0,
+   "vetoed": false
+  },
+  {
+   "type": "candidate",
+   "path": "retrieve.table.tabular.planner.config",
+   "mean": 0.9583333333333334,
+   "delta": -0.041666666666666664,
+   "cost_cut": 0.0,
+   "latency_cut": 0.0
+  },
+  {
+   "type": "rejected",
+   "path": "retrieve.table.tabular.planner.config",
+   "delta": -0.041666666666666664,
+   "cost_cut": 0.0,
+   "latency_cut": 0.0,
+   "vetoed": false
+  },
+  {
+   "type": "done",
+   "val_history": [
+    1.0,
+    0.9583333333333334,
+    0.9166666666666666,
+    0.9583333333333334,
+    0.9583333333333334,
+    0.9583333333333334,
+    0.9583333333333334,
+    0.9583333333333334,
+    0.9583333333333334
+   ],
+   "spent_microusd": 271734,
+   "diffs": [
+    "solve.loop.body.writer.config",
+    "solve.loop.body.writer.examples"
+   ]
+  }
+ ]
+}

@@ -26,6 +26,7 @@ import inspect
 import os
 import time
 from collections import Counter
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
@@ -33,17 +34,18 @@ import httpx
 from pydantic import BaseModel
 
 from benchmarks.foundry_workflows import datasets, harness
-from benchmarks.foundry_workflows.bridge import HEADERS, KNOWLEDGE
+from benchmarks.foundry_workflows.bridge import HEADERS, KNOWLEDGE, Bridge
 from operad import Configuration
 from operad.core.config import resolve_model
 from operad.eval.evaluate import Scorecard, evaluate
 from operad.eval.stats import paired_bootstrap, quantile
 from operad.optim.blamer import Blamer, BlamerAgent
+from operad.optim.losses import CitationGroundingLoss, CompositeCriterion
 from operad.optim.rewrite import LeakageGuard, RewriteAgent, _violations
 from operad.runtime.slots import SLOTS
 from operad.train import fit
 from operad.train.repair import grounding_vetoes
-from operad.utils.cassette import cassette_context, current_cassette
+from operad.utils.cassette import CassetteSession, cassette_context, current_cassette
 from operad.utils.hashing import sha256_hex
 
 # module, workflow factory (class or async fn), optional async scorer prep, Knowledge database, cassette file
@@ -52,6 +54,8 @@ SUITES = {
                     "db": "t2-ragbench", "cassette": "t2-ragbench.jsonl"},
     "enterpriserag": {"module": "benchmarks.foundry_workflows.workflows.enterprise", "factory": "make",
                       "prep": "load_doc_ids", "db": "enterpriserag", "cassette": "fit.enterpriserag.jsonl"},
+    "frames": {"module": "benchmarks.foundry_workflows.workflows.frames", "factory": "FramesWorkflow",
+               "db": "frames", "cassette": "frames.jsonl"},
 }  # fmt: skip
 TRAINABLE = ("*.task", "*.rules", "*.examples", "*.axes", "*.criteria", "*.top_k")
 PARETO_TRAINABLE = ("*.config", "*.examples", "*.top_k", "*.confidence_threshold")  # pareto moves only trainable params
@@ -61,6 +65,7 @@ PRICED = ("llm", "decision")
 RESULTS = harness.RESULTS
 VOLATILE = {"name", "wall_s", "latency_p50_ms", "latency_p95_ms"}  # wall-time fields: differ under replay
 PREFIX, CASSETTE = "", None  # `--prefix` on every result name; `--cassette` overrides the suite's cassette file
+VAL, VARIANT, JUDGE = "val", None, "judge.jsonl"  # `--val` gate split, `--variant` seed variant, `--judge-cassette`
 HASHSEED = os.environ.get("PYTHONHASHSEED", "random")
 
 
@@ -79,7 +84,7 @@ async def prep(suite: str, mode: str = "record_missing") -> None:
 async def seed(suite: str) -> Any:
     """Fresh seed workflow, built inside the suite cassette (call with no cassette context open)."""
     with cassette_context(_cassette(suite), "record_missing"):
-        wf = getattr(_module(suite), SUITES[suite]["factory"])()
+        wf = getattr(_module(suite), SUITES[suite]["factory"])(**({"variant": VARIANT} if VARIANT else {}))
         return await wf if inspect.isawaitable(wf) else wf
 
 
@@ -115,6 +120,17 @@ def leak_check(wf: Any, train: list) -> dict[str, list[str]]:
     """`apply_rewrite`'s own check (LeakageGuard over string leaves, train-only example ids, constraints)."""
     guard = LeakageGuard.from_samples(train)
     return {p: _violations(q, q.read(), guard) for p, q in wf.named_parameters() if q.kind in ("text", "rules", "criteria", "examples")}
+
+
+@asynccontextmanager
+async def criterion(suite: str, to_record: Any) -> Any:
+    """`harness.criterion`, but judge verdicts are memoised in `cassettes/<JUDGE>` (`--judge-cassette`)."""
+    judge_cache = CassetteSession(harness.CASSETTES / JUDGE)
+    try:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(150.0)) as http:
+            yield CompositeCriterion([harness.SuiteCriterion(suite, to_record, Bridge(http), judge_cache), CitationGroundingLoss()])
+    finally:
+        judge_cache.close()
 
 
 # -- measurement --------------------------------------------------------------------------------
@@ -176,7 +192,7 @@ async def split_run(wf: Any, suite: str, split: str, name: str, *, baseline: Sco
     sink: dict[str, Any] = {}
     start, samples = _lines(_cassette(suite)), datasets.load(suite, split)
     await wf.abuild()
-    async with harness.criterion(suite, tap(_module(suite).to_record, sink)) as crit:
+    async with criterion(suite, tap(_module(suite).to_record, sink)) as crit:
         with cassette_context(_cassette(suite), mode):
             t0 = time.monotonic()
             sc = await evaluate(wf, samples, crit, concurrency=concurrency, baseline=baseline)
@@ -213,18 +229,25 @@ def _read(name: str) -> dict[str, Any]:
 
 
 # -- Knowledge search probe ---------------------------------------------------------------------
+PROBES = ("Which policy sets the approval owner and the review cadence for {n} vendor contracts?",
+          "How did the reported operating income change between fiscal {y} and the prior year?",
+          "Who was the head of state of the country that hosted the {y} international exhibition?")  # fmt: skip
+
+
 async def wait_for_search(suite: str, *, tries: int = 11, delay_s: float = 240.0) -> None:
-    """One cheap lexical search with a fresh query (no bridge cache hit); proceed only on 200, else retry
-    every `delay_s` (<= ~45 min)."""
+    """One hybrid search with a fresh question-shaped query (no bridge cache hit: short or repeated queries hide
+    outages); proceed only on 200, else retry every `delay_s` (<= ~45 min)."""
     for i in range(tries):
+        ns, t0 = time.time_ns(), time.monotonic()
+        q = PROBES[(ns // 1000) % len(PROBES)].format(n=ns % 997, y=1900 + ns % 120) + f" (ref {ns % 10**7})"
         try:
             async with httpx.AsyncClient(timeout=30.0) as http:
-                body = {"database_id": SUITES[suite]["db"], "query": f"approval policy owner {time.time_ns()}",
-                        "mode": "lexical", "limit": 1}  # fmt: skip
+                body = {"database_id": SUITES[suite]["db"], "query": q, "mode": "hybrid", "limit": 4}
                 status = (await http.post(f"{KNOWLEDGE}/knowledge/search", json=body, headers=HEADERS)).status_code
         except httpx.HTTPError as e:
             status = f"{type(e).__name__}"
-        print(json.dumps({"probe": i, "status": status, "t": round(time.time())}), flush=True)
+        print(json.dumps({"probe": i, "status": status, "latency_s": round(time.monotonic() - t0, 1), "query": q,
+                          "t": round(time.time())}), flush=True)  # fmt: skip
         if status == 200:
             return
         if i < tries - 1:
@@ -234,27 +257,30 @@ async def wait_for_search(suite: str, *, tries: int = 11, delay_s: float = 240.0
 
 # -- phases -------------------------------------------------------------------------------------
 async def quality(suite: str, a: argparse.Namespace) -> None:
-    train, val, start = datasets.load(suite, "train"), datasets.load(suite, "val"), _lines(_cassette(suite))
+    train, val, start = datasets.load(suite, "train"), datasets.load(suite, VAL), _lines(_cassette(suite))
     await prep(suite)
-    seed_sc, _ = await split_run(await seed(suite), suite, "val", "fit_seed", concurrency=2)  # fit replays it at $0
-    wf = (await seed(suite)).mark_trainable(*TRAINABLE)
+    seed_sc, _ = await split_run(await seed(suite), suite, VAL, "fit_seed", concurrency=2)  # fit replays it at $0
+    wf = (await seed(suite)).mark_trainable(*(a.trainable.split(",") if a.trainable else TRAINABLE))
     events: list[dict[str, Any]] = []
-    async with harness.criterion(suite, _module(suite).to_record) as crit:
+    async with criterion(suite, _module(suite).to_record) as crit:
         rep = await fit(wf, train, val, crit, mode="quality", steps=a.steps, blamer=Blamer(llm=BlamerAgent(config=HELPER)),
                         rewriter=RewriteAgent(config=HELPER), minibatch=8, seed=0, max_cost_microusd=a.budget,
                         cassette_path=_cassette(suite), on_event=_logger(events), concurrency=a.fit_concurrency)  # fmt: skip
         fit_judge = crit.criteria[0].judge_usage.cost_microusd
     best = {d.path: d.new for d in rep.diffs}
     best_sc = next(c.scorecard for c in rep.pareto_front if c.assignment == best)
-    check, _ = await split_run(wf, suite, "val", "fit_quality_best", baseline=seed_sc, concurrency=8)
-    a_scores = harness.baseline_a_scores(suite)
+    check, _ = await split_run(wf, suite, VAL, "fit_quality_best", baseline=seed_sc, concurrency=8)
+    has_a = VAL == "val" and (harness.HERE / f"baselines/day0_monolithic.{suite}.val.jsonl").exists()  # `val` only
+    a_scores = harness.baseline_a_scores(suite) if has_a else {}
     n_rest = len(val) - min(len(val), max(8, len({s.stratum for s in val})))  # fit's canary size
     _write(f"fit_quality.{suite}.json", {
         "suite": suite, "mode": "quality", "steps": a.steps, "minibatch": 8, "max_cost_microusd": a.budget,
         "helper_config": HELPER, "trainable": [p for p, q in wf.named_parameters() if q.requires_grad],
-        "val": {"baseline_a_mean": round(sum(a_scores.values()) / len(a_scores), 4), "seed": card(seed_sc), "fit": card(best_sc),
-                "fit_vs_seed": boot(best_sc.scores, seed_sc.scores), "fit_vs_a": boot(best_sc.scores, a_scores),
-                "seed_vs_a": boot(seed_sc.scores, a_scores), "replayed_best_mean": round(check.mean, 4)},
+        "val_split": VAL, "variant": VARIANT,
+        "val": {"seed": card(seed_sc), "fit": card(best_sc), "fit_vs_seed": boot(best_sc.scores, seed_sc.scores),
+                "replayed_best_mean": round(check.mean, 4),
+                **({"baseline_a_mean": round(sum(a_scores.values()) / len(a_scores), 4), "fit_vs_a": boot(best_sc.scores, a_scores),
+                    "seed_vs_a": boot(seed_sc.scores, a_scores)} if a_scores else {})},
         "val_history": rep.val_history, "event_counts": _counts(events),
         "canary_rejections": sum(e["type"] == "rejected" and e.get("stage") == "canary" for e in events),
         "canary_val_rest_samples_skipped": n_rest * sum(e["type"] == "rejected" and e.get("stage") == "canary" for e in events),
@@ -284,21 +310,21 @@ async def holdout_quality(suite: str, a: argparse.Namespace) -> None:
 
 async def pareto(suite: str, a: argparse.Namespace) -> None:
     await wait_for_search(suite)  # the `top_k` downshift searches anew
-    train, val, start = datasets.load(suite, "train"), datasets.load(suite, "val"), _lines(_cassette(suite))
+    train, val, start = datasets.load(suite, "train"), datasets.load(suite, VAL), _lines(_cassette(suite))
     await prep(suite)
-    t_sc, t_side = await split_run(await teacher(suite), suite, "val", "pareto_teacher", concurrency=8)
+    t_sc, t_side = await split_run(await teacher(suite), suite, VAL, "pareto_teacher", concurrency=8)
     wf, events = (await teacher(suite)).mark_trainable(*PARETO_TRAINABLE), []
     for _, q in wf.named_parameters():  # s1-decision configs have no lower tier; their effort knob is a no-op
         if q.kind == "config" and resolve_model(q.read().model) == "s1-decision":
             q.requires_grad = False
     blamer = Blamer(llm=BlamerAgent(config=HELPER)) if a.pareto_blamer == "llm" else Blamer()  # heuristic: $0 blame counts
-    async with harness.criterion(suite, _module(suite).to_record) as crit:
+    async with criterion(suite, _module(suite).to_record) as crit:
         rep = await fit(wf, train, val, crit, mode="pareto", steps=a.steps, blamer=blamer, seed=0, max_cost_microusd=a.budget,
                         cassette_path=_cassette(suite), on_event=_logger(events), concurrency=a.fit_concurrency)  # fmt: skip
         fit_judge = crit.criteria[0].judge_usage.cost_microusd
     front = []
     for i, c in enumerate(rep.pareto_front):  # $0 replay: replay-invariant model latency of each front member
-        _, side = await split_run(with_values(await teacher(suite), _json(c.assignment)), suite, "val", f"pareto_front{i}",
+        _, side = await split_run(with_values(await teacher(suite), _json(c.assignment)), suite, VAL, f"pareto_front{i}",
                                   concurrency=8, mode="replay")  # fmt: skip
         front.append({"values": c.assignment, **card(c.scorecard), "model_latency_ms": side["model_latency_ms"],
                       "replay_mean": side["card"]["mean"], "delta_vs_teacher": round(c.scorecard.mean - t_sc.mean, 4)})  # fmt: skip
@@ -308,12 +334,12 @@ async def pareto(suite: str, a: argparse.Namespace) -> None:
     else:  # cheapest front member within -1.0 pp of the teacher on val
         ok = [f for f in front if f["mean"] >= t_sc.mean - 0.010]
         chosen_values = min(ok, key=lambda f: f["cost_microusd_mean"])["values"] if ok else {}
-    c_sc, c_side = await split_run(with_values(await teacher(suite), _json(chosen_values)), suite, "val", "pareto_chosen",
+    c_sc, c_side = await split_run(with_values(await teacher(suite), _json(chosen_values)), suite, VAL, "pareto_chosen",
                                    baseline=t_sc, concurrency=8, mode="replay")  # fmt: skip
     chosen = {"values": chosen_values, **c_side["card"], "model_latency_ms": c_side["model_latency_ms"],
               "delta_vs_teacher": round(c_sc.mean - t_sc.mean, 4)}  # fmt: skip
     _write(f"pareto_fit.{suite}.json", {
-        "suite": suite, "mode": "pareto", "steps": a.steps, "max_cost_microusd": a.budget, "teacher_model": TEACHER,
+        "suite": suite, "mode": "pareto", "val_split": VAL, "steps": a.steps, "max_cost_microusd": a.budget, "teacher_model": TEACHER,
         "blamer": a.pareto_blamer, "trainable": [p for p, q in wf.named_parameters() if q.requires_grad],
         "teacher_val": {**t_side["card"], "model_latency_ms": t_side["model_latency_ms"]},
         "val_history": rep.val_history, "event_counts": _counts(events), "fit_final_values": fit_values,
@@ -347,19 +373,20 @@ async def holdout_pareto(suite: str, a: argparse.Namespace) -> None:
 
 
 async def replay(suite: str, a: argparse.Namespace) -> None:
-    """Re-run one finished holdout evaluation with `mode="replay"`; compare scorecard + per-trace digests."""
-    orig = _read(f"{a.name}.{suite}.holdout.traces.json")
+    """Re-run one finished `--replay-split` evaluation with `mode="replay"`; compare scorecard + per-trace digests."""
+    sp = a.replay_split
+    orig = _read(f"{a.name}.{suite}.{sp}.traces.json")
     await prep(suite, "replay")
     seeded = await (teacher if "pareto" in a.name else seed)(suite)
     values = {"holdout_fit_quality": lambda: _read(f"fit_quality.{suite}.json")["final_values"],
               "holdout_pareto_candidate": lambda: _read(f"pareto_fit.{suite}.json")["chosen"]["values"]}  # fmt: skip
     wf = with_values(seeded, values[a.name]()) if a.name in values else seeded
     base = {"holdout_fit_quality": "holdout_seed", "holdout_pareto_candidate": "holdout_pareto_teacher"}.get(a.name)
-    baseline = None if base is None else Scorecard.model_validate(_read(f"{base}.{suite}.holdout.traces.json")["scorecard"])
+    baseline = None if base is None else Scorecard.model_validate(_read(f"{base}.{suite}.{sp}.traces.json")["scorecard"])
     tag = f"replay_{a.name}.h{HASHSEED}"
-    sc, side = await split_run(wf, suite, "holdout", tag, baseline=baseline, concurrency=8, mode="replay")
+    sc, side = await split_run(wf, suite, sp, tag, baseline=baseline, concurrency=8, mode="replay")
     strip = lambda d: {k: v for k, v in d.items() if k not in VOLATILE}  # noqa: E731
-    o_sum, r_sum = _read(f"{a.name}.{suite}.holdout.json"), _read(f"{tag}.{suite}.holdout.json")
+    o_sum, r_sum = _read(f"{a.name}.{suite}.{sp}.json"), _read(f"{tag}.{suite}.{sp}.json")
     o_sc, r_sc = strip(orig["scorecard"]), strip(side["scorecard"])
     o_tr, r_tr = orig["traces"], side["traces"]
     _write(f"replay_parity.{a.name}.h{HASHSEED}.{suite}.json", {
@@ -392,11 +419,16 @@ if __name__ == "__main__":
     ap.add_argument("--search-concurrency", type=int, default=2)
     ap.add_argument("--fit-concurrency", type=int, default=8, help="fit(concurrency=...): every fit evaluation")
     ap.add_argument("--pareto-blamer", choices=("llm", "heuristic"), default="llm")
-    ap.add_argument("--name", default="holdout_fit_quality", help="replay: which holdout run to re-run")
+    ap.add_argument("--name", default="holdout_fit_quality", help="replay: which recorded run to re-run")
+    ap.add_argument("--replay-split", default="holdout", help="replay: the split that run evaluated")
     ap.add_argument("--choose", choices=("fit", "cheapest"), default="fit", help="pareto candidate sent to holdout")
     ap.add_argument("--prefix", default="", help="prefix of every result file name (e.g. w3_)")
     ap.add_argument("--cassette", help="cassette file under cassettes/ (default: the suite's)")
+    ap.add_argument("--judge-cassette", default="judge.jsonl", help="judge-verdict memo file under cassettes/")
+    ap.add_argument("--val", default="val", help="the gate split fit selects on (e.g. val60)")
+    ap.add_argument("--variant", help="seed variant passed to the suite factory (e.g. minimal)")
+    ap.add_argument("--trainable", help="quality: comma-separated param globs (default: TRAINABLE)")
     args = ap.parse_args()
-    PREFIX, CASSETTE = args.prefix, args.cassette
+    PREFIX, CASSETTE, VAL, VARIANT, JUDGE = args.prefix, args.cassette, args.val, args.variant, args.judge_cassette
     SLOTS.limits["knowledge"] = args.search_concurrency  # Knowledge search lane (gateway lanes keep their limits)
     asyncio.run(PHASES[args.phase](args.suite, args))

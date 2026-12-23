@@ -1,0 +1,173 @@
+{
+ "suite": "t2-ragbench",
+ "teacher": {
+  "n": 66,
+  "mean": 0.9697,
+  "per_stratum": {
+   "ConvFinQA": 0.9474,
+   "FinQA": 1.0,
+   "TAT-DQA": 0.9583
+  },
+  "cost_microusd_mean": 2843.3,
+  "latency_p50_ms": 1861,
+  "latency_p95_ms": 4091,
+  "grounding_vetoes": 0,
+  "errors": 0,
+  "model_latency_ms": {
+   "p50": 2074,
+   "p95": 5028
+  }
+ },
+ "candidate": {
+  "n": 66,
+  "mean": 0.9848,
+  "per_stratum": {
+   "ConvFinQA": 0.9474,
+   "FinQA": 1.0,
+   "TAT-DQA": 1.0
+  },
+  "cost_microusd_mean": 650.9,
+  "latency_p50_ms": 1867,
+  "latency_p95_ms": 3821,
+  "grounding_vetoes": 0,
+  "errors": 0,
+  "model_latency_ms": {
+   "p50": 2086,
+   "p95": 4221
+  }
+ },
+ "candidate_values": {
+  "solve.loop.body.writer.config": {
+   "backend": "gateways_ai",
+   "model": "gpt-6-luna",
+   "host": null,
+   "api": "responses",
+   "reasoning_effort": "none",
+   "temperature": null,
+   "max_output_tokens": null,
+   "timeout_s": 120.0
+  },
+  "solve.loop.body.writer.examples": [
+   {
+    "sample_id": "t2test_1797",
+    "input": {
+     "draft": null,
+     "audit": null,
+     "question": "What was Spirent's free cash flow in 2019, as reported in their financial statements for that year?",
+     "evidence": "[C1] Spirent Communications Plc \u2014 2019 Financial Report | Finance income and costs continued (2018\u20132019)\nFree cash flow for 2019 almost doubled year-on-year coming in at $100.1 million, compared to $50.9 million in 2018, resulting in a free cash flow conversion which represented 123 per cent of adjusted earnings (2018 77 per cent)."
+    },
+    "output": {
+     "reasoning": "The 2019 report states free cash flow of $100.1 million.",
+     "operands": [
+      {
+       "name": "fcf_2019",
+       "label": "Free cash flow 2019",
+       "value": "100.1",
+       "scale": "millions",
+       "source": "[C1]"
+      }
+     ],
+     "expression": "fcf_2019",
+     "result_kind": "amount",
+     "found_all": true
+    },
+    "tags": [
+     "t2-ragbench",
+     "train"
+    ]
+   },
+   {
+    "sample_id": "t2td_02337",
+    "input": {
+     "draft": null,
+     "audit": null,
+     "question": "What was the net decrease in Marathon Oil's proved undeveloped reserves for the year 2018, as reflected in the changes in proved undeveloped reserves table?",
+     "evidence": "[C1] Marathon Oil \u2014 2018 Financial Report | supplementary information on oil and gas producing activ (2016\u20132022)\nAs of December 31, 2018, Marathon Oil reported 529 mmboe of proved undeveloped reserves, a decrease of 17 mmboe from December 31, 2017."
+    },
+    "output": {
+     "reasoning": "The report states the net decrease in proved undeveloped reserves from 2017 to 2018 directly.",
+     "operands": [
+      {
+       "name": "decrease",
+       "label": "2018 decrease in proved undeveloped reserves",
+       "value": "17",
+       "scale": "millions",
+       "source": "[C1]"
+      }
+     ],
+     "expression": "-decrease",
+     "result_kind": "amount",
+     "found_all": true
+    },
+    "tags": [
+     "t2-ragbench",
+     "train"
+    ]
+   },
+   {
+    "sample_id": "t2conv_2184",
+    "input": {
+     "draft": null,
+     "audit": null,
+     "question": "What was the total net sales for Lockheed Martin's Aeronautics segment in 2010?",
+     "evidence": "[C8] Lockheed Martin \u2014 2010 Financial Report | the aeronautics segment generally includes fewer program (2008\u20132019; in millions)\n| ( in millions ) | 2010 | 2009 | 2008 | \n| --- | --- | --- | --- | \n| net sales | $ 13235 | $ 12201 | $ 11473 | \n| operating profit | 1502 | 1577 | 1433 | \n| operating margin | 11.3% ( 11.3 % ) | 12.9% ( 12.9 % ) | 12.5% ( 12.5 % ) | \n| backlog at year-end | 27500 | 26700 | 27200 |"
+    },
+    "output": {
+     "reasoning": "The Aeronautics segment reported 2010 net sales of $13,235 million.",
+     "operands": [
+      {
+       "name": "net_sales_2010",
+       "label": "Aeronautics net sales 2010",
+       "value": "13235",
+       "scale": "millions",
+       "source": "[C8]"
+      }
+     ],
+     "expression": "net_sales_2010",
+     "result_kind": "amount",
+     "found_all": true
+    },
+    "tags": [
+     "t2-ragbench",
+     "train"
+    ]
+   }
+  ]
+ },
+ "candidate_vs_teacher": {
+  "mean_delta": 0.015151515151515152,
+  "ci_low": 0.0,
+  "ci_high": 0.045454545454545456,
+  "p_ge_zero": 0.82025,
+  "n": 66,
+  "verdict": "Yellow"
+ },
+ "cost_cut": 0.7711,
+ "wall_p95_cut": 0.066,
+ "model_latency_p95_cut": 0.1605,
+ "model_latency_p50_cut": -0.0058,
+ "live_spend": {
+  "teacher": {
+   "microusd": 183586,
+   "new_effects": {
+    "llm": 71,
+    "tool": 65,
+    "knowledge_query": 1
+   },
+   "search_lexical_fallbacks": 0
+  },
+  "candidate": {
+   "microusd": 26856,
+   "new_effects": {
+    "llm": 69,
+    "tool": 18,
+    "knowledge_query": 3
+   },
+   "search_lexical_fallbacks": 0
+  }
+ },
+ "judge_cost_microusd": {
+  "teacher": 0,
+  "candidate": 0
+ }
+}
