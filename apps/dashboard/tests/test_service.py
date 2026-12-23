@@ -250,6 +250,7 @@ async def test_pause_resume_replays_prefix_at_zero_rejects_and_is_idempotent(app
         again = (await go()).json()
         r = await c.post(f"{V1}/runs/{again['run_id']}/resume", json={"approved": False, "comment": "no"}, headers=t)
         assert (r.json()["status"], r.json()["error"], len(WRITES)) == ("rejected", "ApprovalRejected: gate rejected: no", 1)
+        assert (r.json()["cost_microusd"], r.json()["replayed_cost_microusd"], r.headers["x-uth-cost-microusd"]) == (7, 7, "0")
 
 
 DRIFT = [0]

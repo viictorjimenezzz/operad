@@ -250,7 +250,8 @@ class Store:
             except BaseException as e:  # the run fails (or is cancelled), the server does not
                 summary["status"] = ("cancelled" if isinstance(e, asyncio.CancelledError) else
                                      "rejected" if isinstance(e, ApprovalRejected) else "error")  # fmt: skip
-                summary["error"], summary["cost_microusd"] = error_text(e), budget.spent_microusd  # spent before the failure
+                summary["error"] = error_text(e)  # cost: earlier segments (replayed as the prefix) + this segment's live spend
+                summary["cost_microusd"], summary["replayed_cost_microusd"] = spent + budget.spent_microusd, spent
                 if not isinstance(e, Exception):
                     raise
                 error = None if summary["status"] == "rejected" else e
