@@ -23,6 +23,7 @@ import importlib
 import json
 import math
 import inspect
+import os
 import time
 from collections import Counter
 from pathlib import Path
@@ -59,6 +60,8 @@ TEACHER = "gpt-6.1-terra"
 PRICED = ("llm", "decision")
 RESULTS = harness.RESULTS
 VOLATILE = {"name", "wall_s", "latency_p50_ms", "latency_p95_ms"}  # wall-time fields: differ under replay
+PREFIX, CASSETTE = "", None  # `--prefix` on every result name; `--cassette` overrides the suite's cassette file
+HASHSEED = os.environ.get("PYTHONHASHSEED", "random")
 
 
 # -- workflows ----------------------------------------------------------------------------------
@@ -116,7 +119,7 @@ def leak_check(wf: Any, train: list) -> dict[str, list[str]]:
 
 # -- measurement --------------------------------------------------------------------------------
 def _cassette(suite: str) -> Path:
-    return harness.CASSETTES / SUITES[suite]["cassette"]
+    return harness.CASSETTES / (CASSETTE or SUITES[suite]["cassette"])
 
 
 def _lines(path: Path) -> int:
@@ -167,6 +170,7 @@ async def split_run(wf: Any, suite: str, split: str, name: str, *, baseline: Sco
                     concurrency: int = 2, mode: str = "record_missing") -> tuple[Scorecard, dict[str, Any]]:  # fmt: skip
     """`harness.run`'s evaluation and `results/<name>.<suite>.<split>.json` summary, but in the suite's own cassette,
     plus a `.traces.json` sidecar (digests, model latency, live spend, scorecard)."""
+    name = PREFIX + name
     if split == "holdout" and mode != "replay" and (RESULTS / f"{name}.{suite}.holdout.json").exists():
         raise SystemExit(f"{name}: holdout already evaluated once; refusing to re-run")
     sink: dict[str, Any] = {}
@@ -178,7 +182,7 @@ async def split_run(wf: Any, suite: str, split: str, name: str, *, baseline: Sco
             sc = await evaluate(wf, samples, crit, concurrency=concurrency, baseline=baseline)
         out = harness.summary(sc, crit.criteria[0], suite=suite, split=split, name=name, wall_s=time.monotonic() - t0)
     (RESULTS / f"{name}.{suite}.{split}.json").write_text(json.dumps(out, indent=1))
-    side = {"name": name, "spec_digest": wf._digest(), "card": card(sc), "live_spend": live_spend(suite, start),
+    side = {"name": name, "pythonhashseed": HASHSEED, "spec_digest": wf._digest(), "card": card(sc), "live_spend": live_spend(suite, start),
             "judge_cost_microusd": out["judge_cost_microusd"],
             "model_latency_ms": _q([t["model_latency_ms"] for t in sink.values()]),
             "traces": dict(sorted(sink.items())), "scorecard": sc.model_dump(mode="json")}  # fmt: skip
@@ -201,11 +205,11 @@ def _counts(events: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 def _write(name: str, obj: dict[str, Any]) -> None:
-    (RESULTS / name).write_text(json.dumps(_json(obj), indent=1))
+    (RESULTS / (PREFIX + name)).write_text(json.dumps(_json(obj), indent=1))
 
 
 def _read(name: str) -> dict[str, Any]:
-    return json.loads((RESULTS / name).read_text())
+    return json.loads((RESULTS / (PREFIX + name)).read_text())
 
 
 # -- Knowledge search probe ---------------------------------------------------------------------
@@ -294,17 +298,23 @@ async def pareto(suite: str, a: argparse.Namespace) -> None:
                                   concurrency=8, mode="replay")  # fmt: skip
         front.append({"values": c.assignment, **card(c.scorecard), "model_latency_ms": side["model_latency_ms"],
                       "replay_mean": side["card"]["mean"], "delta_vs_teacher": round(c.scorecard.mean - t_sc.mean, 4)})  # fmt: skip
-    ok = [f for f in front if f["mean"] >= t_sc.mean - 0.010]
-    chosen = min(ok, key=lambda f: f["cost_microusd_mean"]) if ok else None
+    fit_values = {d.path: d.new for d in rep.diffs}
+    if a.choose == "fit":  # fit's own gate: the candidate `fit` ends on
+        chosen_values = fit_values
+    else:  # cheapest front member within -1.0 pp of the teacher on val
+        ok = [f for f in front if f["mean"] >= t_sc.mean - 0.010]
+        chosen_values = min(ok, key=lambda f: f["cost_microusd_mean"])["values"] if ok else {}
+    c_sc, c_side = await split_run(with_values(await teacher(suite), _json(chosen_values)), suite, "val", "pareto_chosen",
+                                   baseline=t_sc, concurrency=8, mode="replay")  # fmt: skip
+    chosen = {"values": chosen_values, **c_side["card"], "model_latency_ms": c_side["model_latency_ms"],
+              "delta_vs_teacher": round(c_sc.mean - t_sc.mean, 4)}  # fmt: skip
     _write(f"pareto_fit.{suite}.json", {
         "suite": suite, "mode": "pareto", "steps": a.steps, "max_cost_microusd": a.budget, "teacher_model": TEACHER,
         "blamer": a.pareto_blamer, "trainable": [p for p, q in wf.named_parameters() if q.requires_grad],
         "teacher_val": {**t_side["card"], "model_latency_ms": t_side["model_latency_ms"]},
-        "val_history": rep.val_history, "event_counts": _counts(events), "fit_final_values": {d.path: d.new for d in rep.diffs},
-        "front": front, "chosen": chosen, "chosen_rule": "cheapest front member with val mean >= teacher - 0.010",
-        "chosen_vs_teacher_val": None if chosen is None else boot(
-            next(c.scorecard for c in rep.pareto_front if _json(c.assignment) == _json(chosen["values"])).scores, t_sc.scores),
-        "chosen_spec_digest": None if chosen is None else with_values(await teacher(suite), _json(chosen["values"]))._digest(),
+        "val_history": rep.val_history, "event_counts": _counts(events), "fit_final_values": fit_values,
+        "front": front, "chosen": chosen, "chosen_rule": a.choose, "chosen_vs_teacher_val": boot(c_sc.scores, t_sc.scores),
+        "chosen_spec_digest": with_values(await teacher(suite), _json(chosen_values))._digest(),
         "fit_spent_microusd_incl_replayed": rep.spent_microusd, "live_spend": live_spend(suite, start), "fit_judge_cost_microusd": fit_judge,
         "leak_check": leak_check(wf, train), "events": events,
     })  # fmt: skip
@@ -342,13 +352,15 @@ async def replay(suite: str, a: argparse.Namespace) -> None:
     wf = with_values(seeded, values[a.name]()) if a.name in values else seeded
     base = {"holdout_fit_quality": "holdout_seed", "holdout_pareto_candidate": "holdout_pareto_teacher"}.get(a.name)
     baseline = None if base is None else Scorecard.model_validate(_read(f"{base}.{suite}.holdout.traces.json")["scorecard"])
-    sc, side = await split_run(wf, suite, "holdout", f"replay_{a.name}", baseline=baseline, concurrency=8, mode="replay")
+    tag = f"replay_{a.name}.h{HASHSEED}"
+    sc, side = await split_run(wf, suite, "holdout", tag, baseline=baseline, concurrency=8, mode="replay")
     strip = lambda d: {k: v for k, v in d.items() if k not in VOLATILE}  # noqa: E731
-    o_sum, r_sum = _read(f"{a.name}.{suite}.holdout.json"), _read(f"replay_{a.name}.{suite}.holdout.json")
+    o_sum, r_sum = _read(f"{a.name}.{suite}.holdout.json"), _read(f"{tag}.{suite}.holdout.json")
     o_sc, r_sc = strip(orig["scorecard"]), strip(side["scorecard"])
     o_tr, r_tr = orig["traces"], side["traces"]
-    _write(f"replay_parity.{suite}.json", {
-        "suite": suite, "name": a.name, "excluded_fields": sorted(VOLATILE),
+    _write(f"replay_parity.h{HASHSEED}.{suite}.json", {
+        "suite": suite, "name": a.name, "excluded_fields": sorted(VOLATILE), "pythonhashseed": HASHSEED,
+        "recorded_pythonhashseed": orig.get("pythonhashseed"),
         "summary_identical": json.dumps(strip(o_sum), sort_keys=True) == json.dumps(strip(r_sum), sort_keys=True),
         "scorecard_identical": json.dumps(o_sc, sort_keys=True) == json.dumps(r_sc, sort_keys=True),
         "traces": len(o_tr), "traces_replayed": len(r_tr),
@@ -360,7 +372,7 @@ async def replay(suite: str, a: argparse.Namespace) -> None:
                             if "CassetteMiss" in o["gradient"]["message"]},
         "replay_live_spend": side["live_spend"],
     })  # fmt: skip
-    print((RESULTS / f"replay_parity.{suite}.json").read_text())
+    print((RESULTS / f"{PREFIX}replay_parity.h{HASHSEED}.{suite}.json").read_text())
 
 
 PHASES = {"quality": quality, "holdout-quality": holdout_quality, "pareto": pareto, "holdout-pareto": holdout_pareto,
@@ -377,6 +389,10 @@ if __name__ == "__main__":
     ap.add_argument("--fit-concurrency", type=int, default=8, help="fit(concurrency=...): every fit evaluation")
     ap.add_argument("--pareto-blamer", choices=("llm", "heuristic"), default="llm")
     ap.add_argument("--name", default="holdout_fit_quality", help="replay: which holdout run to re-run")
+    ap.add_argument("--choose", choices=("fit", "cheapest"), default="fit", help="pareto candidate sent to holdout")
+    ap.add_argument("--prefix", default="", help="prefix of every result file name (e.g. w3_)")
+    ap.add_argument("--cassette", help="cassette file under cassettes/ (default: the suite's)")
     args = ap.parse_args()
+    PREFIX, CASSETTE = args.prefix, args.cassette
     SLOTS.limits["knowledge"] = args.search_concurrency  # Knowledge search lane (gateway lanes keep their limits)
     asyncio.run(PHASES[args.phase](args.suite, args))
