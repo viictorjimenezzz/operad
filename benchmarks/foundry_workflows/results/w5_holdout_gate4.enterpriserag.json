@@ -1,0 +1,87 @@
+{
+ "suite": "enterpriserag",
+ "n": 60,
+ "seed": {
+  "n": 60,
+  "mean": 0.7254,
+  "per_stratum": {
+   "basic": 0.8444,
+   "completeness": 0.5278,
+   "conflicting_info": 0.4714,
+   "constrained": 0.8481,
+   "high_level": 0.0,
+   "info_not_found": 1.0,
+   "intra_document_reasoning": 0.6667,
+   "miscellaneous": 0.9167,
+   "project_related": 0.3474,
+   "semantic": 0.7311
+  },
+  "cost_microusd_mean": 796.2,
+  "latency_p50_ms": 62086,
+  "latency_p95_ms": 145319,
+  "grounding_vetoes": 0,
+  "errors": 0
+ },
+ "fit_quality": {
+  "n": 60,
+  "mean": 0.7225,
+  "per_stratum": {
+   "basic": 0.8476,
+   "completeness": 0.5556,
+   "conflicting_info": 0.5714,
+   "constrained": 0.808,
+   "high_level": 0.0,
+   "info_not_found": 1.0,
+   "intra_document_reasoning": 0.5333,
+   "miscellaneous": 0.9167,
+   "project_related": 0.4221,
+   "semantic": 0.7267
+  },
+  "cost_microusd_mean": 825.3,
+  "latency_p50_ms": 1875,
+  "latency_p95_ms": 4691,
+  "grounding_vetoes": 0,
+  "errors": 0
+ },
+ "fit_vs_seed": {
+  "mean_delta": -0.002832722832722834,
+  "ci_low": -0.05660292022792023,
+  "ci_high": 0.0419308099308099,
+  "p_ge_zero": 0.486,
+  "n": 60,
+  "verdict": "Yellow"
+ },
+ "live_spend": {
+  "seed": {
+   "microusd": 47774,
+   "new_effects": {
+    "llm": 120,
+    "knowledge_query": 510,
+    "decision": 60
+   },
+   "search_lexical_fallbacks": 167
+  },
+  "fit": {
+   "microusd": 28272,
+   "new_effects": {
+    "llm": 60
+   },
+   "search_lexical_fallbacks": 0
+  }
+ },
+ "judge_cost_microusd": {
+  "seed": 9725,
+  "fit": 11531
+ },
+ "model_latency_ms": {
+  "seed": {
+   "p50": 6358,
+   "p95": 9610
+  },
+  "fit": {
+   "p50": 6623,
+   "p95": 10097
+  }
+ },
+ "notes": "Library dffe516. This holdout60 was already evaluated in Waves 3 and 4 (adaptive-reuse caveat). Evaluated once in W5 for the final fit(quality) candidate; per-sample holdout results not used for any edit."
+}

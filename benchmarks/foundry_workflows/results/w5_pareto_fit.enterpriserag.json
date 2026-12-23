@@ -568,5 +568,6 @@
     "screen.confidence_threshold"
    ]
   }
- ]
+ ],
+ "notes": "Library dffe516 (a first start on 2f84005 was stopped during the teacher val60 run: $0.156 live, recorded and replayed here). No downshift passed the noisy parity gate on val60; chosen = calibration only (identical val scores to the teacher), so holdout-pareto was not run, leaving holdout60 (already seen in W3/W4) untouched for Gate 5."
 }
