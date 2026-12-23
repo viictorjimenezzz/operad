@@ -11,7 +11,7 @@ import time
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any, Literal, TypeVar
 
-from operad.core.config import supports_reasoning
+from operad.core.config import resolve_model, supports_reasoning
 from operad.core.llm import DecisionResponse, LLMRequest, LLMResponse, ToolCall
 from operad.platform._http import credentials, headers, send
 from operad.runtime.effects import effect
@@ -43,12 +43,6 @@ def _memo(cache: dict[Any, tuple[Any, Any]], key: Any, anchor: Any, compute: Cal
             cache.clear()
         hit = cache[key] = (anchor, compute())
     return hit[1]
-
-
-def _resolve(model: str) -> str:
-    from operad.core.config import resolve_model
-
-    return resolve_model(model)
 
 
 def strict_schema(schema: dict[str, Any]) -> dict[str, Any]:
@@ -221,16 +215,14 @@ def _with_cost(out: LLMResponse | DecisionResponse, resp: httpx.Response, data: 
 
 
 def _prompt_hash(req: LLMRequest) -> str:
-    """Static-prompt hash; memoized per (system texts, schema name, schema object) for tool-free requests."""
+    """Static-prompt hash; memoized per (system texts, schema name, schema object, tool schema objects)."""
     system = [m for m in req.messages if m["role"] == "system"]
 
     def digest() -> str:
         return sha256_hex({"system": system, "schema_name": req.schema_name, "schema": req.json_schema, "tools": req.tools})
 
-    if req.tools:
-        return digest()
-    key = (tuple(m["content"] for m in system), req.schema_name, id(req.json_schema))
-    return _memo(_PROMPT_HASH, key, req.json_schema, digest)
+    key = (tuple(m["content"] for m in system), req.schema_name, id(req.json_schema), tuple(map(id, req.tools)))
+    return _memo(_PROMPT_HASH, key, (req.json_schema, *req.tools), digest)
 
 
 class GatewaysAI:
@@ -249,7 +241,7 @@ class GatewaysAI:
         return f"GatewaysAI({self.base_url!r}, api={self.api!r})"
 
     async def generate(self, req: LLMRequest) -> LLMResponse:
-        model = _resolve(req.model)
+        model = resolve_model(req.model)
         if req.reasoning_effort is not None and not supports_reasoning(model):  # others reject the parameter
             req = req.model_copy(update={"reasoning_effort": None})
         temp = req.temperature if (req.temperature is not None and not model.startswith("gpt-6-luna")) else None
@@ -282,7 +274,7 @@ class GatewaysAI:
     ) -> DecisionResponse:
         if len(questions) > MAX_QUESTIONS:
             raise ValueError(f"/v1/decisions accepts at most {MAX_QUESTIONS} questions, got {len(questions)}")
-        model = _resolve(model)
+        model = resolve_model(model)
         body = {"model": model, "state": state, "questions": questions}
         key = {"model": model, "prompt_hash": sha256_hex(questions), "input_hash": sha256_hex(state)}
 

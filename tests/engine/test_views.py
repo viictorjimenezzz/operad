@@ -101,9 +101,7 @@ async def test_merge_edges_fire_only_from_routes_that_ran():
     r = Router(PickA(), {"a": Echo(), "b": Echo()}, merge=Fn(first, input=Joined, output=Q))
     g = to_io_graph(r.to_spec(), (await r(Q(text="hi"))).trace)
     merged = {e["source"]: e["fired"] for e in g["edges"] if e["target"] == "merge" and e["edge_kind"] == "data"}
-    assert merged == {"a": True, "b": False}
-    single = Router(Pick(), {"a": Echo(), "b": Echo()}, merge=Echo())
-    assert not any(e["target"] == "merge" for e in to_io_graph(single.to_spec())["edges"] if e["edge_kind"] == "data")
+    assert merged == {"a": True, "b": False}  # a single-label Router takes no merge (rejected at build)
 
 
 def _out(choice: str, p: float, entropy: float, escalate: bool = False) -> dict:

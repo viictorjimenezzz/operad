@@ -8,8 +8,9 @@ import pytest
 
 from operad.runtime import SLOTS, SlotRegistry, WorkflowTrace, current_context, current_slots, effect, node_frame, run_context
 from operad.runtime.fanout import gather
-from operad.utils.cassette import cassette_context
-from operad.utils.errors import BudgetExceeded, CassetteMiss, GatewayError, KnowledgeError
+from operad.runtime.context import outbound_headers
+from operad.utils.cassette import CassetteSession, cassette_context
+from operad.utils.errors import BudgetExceeded, CassetteMiss, GatewayError, KnowledgeError, OutputTruncated
 from operad.utils.hashing import canonical_json
 
 
@@ -237,3 +238,63 @@ def test_new_frame_keeps_caller_values_field_order_and_fresh_defaults():
     frame = new_frame(**kw)
     assert frame.tool_calls == [{"name": "t"}] and frame.model_dump_json() == TraceFrame(**kw).model_dump_json()
     assert new_frame(**kw).effect_keys is not frame.effect_keys
+
+
+async def test_cassette_isolates_dicts_and_replays_truncation_and_unknown_errors(tmp_path):
+    path = tmp_path / "c.jsonl"
+
+    async def truncated() -> dict:
+        raise OutputTruncated("Out", 100, 100)
+
+    async def fails() -> dict:
+        raise GatewayError(7, "boom")
+
+    with cassette_context(path, "record"):
+        async with run_context():
+            for call in (truncated, fails):
+                with pytest.raises(GatewayError):
+                    await effect("tool", {"q": call.__name__}, call)
+    path.write_text(path.read_text().replace('"__error__":"GatewayError"', '"__error__":"Weird"'))
+    with cassette_context(path, "replay"):
+        async with run_context():
+            with pytest.raises(OutputTruncated, match="truncated at max_output_tokens=100"):
+                await effect("tool", {"q": "truncated"}, truncated)
+            with pytest.raises(GatewayError, match="^Weird: gateways_ai 7: boom$") as err:
+                await effect("tool", {"q": "fails"}, fails)
+    assert type(err.value) is GatewayError and err.value.status == 7
+    s = CassetteSession(path, "record_missing")
+    resp = {"text": "r", "items": [1]}
+    s.put("k", "llm", resp)
+    resp["items"].append(2)  # neither the stored nor a returned dict aliases a caller's
+    s.get("k")["items"].append(3)
+    assert s.get("k") == {"text": "r", "items": [1]}
+    s.close()
+    path.write_bytes(path.read_bytes() + b'{"key":"torn"')
+    s = CassetteSession(path, "record")  # append-only: nothing is loaded, a torn tail still gets its own line
+    s.put("k2", "llm", {"text": "x"})
+    s.close()
+    assert not s._entries.keys() - {"k2"} and path.read_text().endswith('{"key":"torn"\n{"key":"k2","kind":"llm","response":{"text":"x"}}\n')
+
+
+async def test_caller_identity_is_inherited_sent_as_headers_and_validated():
+    assert outbound_headers() == {}
+    tp = "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01"
+    async with run_context(caller_scope="svc:predict", caller="u-1", traceparent=tp, tenant="t"):
+        async with run_context(tracestate="k=v,a=b") as inner:
+            assert outbound_headers() == {"X-Uthereal-Caller-Scope": "svc:predict", "x-uthereal-caller": "u-1",
+                                          "traceparent": tp, "tracestate": "k=v,a=b"}  # fmt: skip
+            assert inner.tenant == inner.trace.tenant == "t"
+    for bad in ("u\r\nX-Evil: 1", "u\n", "\x00"):
+        with pytest.raises(ValueError, match="invalid caller"):
+            async with run_context(caller=bad):
+                pass
+
+
+def test_extract_strings_and_dump_json():
+    from operad.core.llm import ImagePart
+    from operad.utils import dump_json, extract_strings
+
+    x = {"a": ["s", 1, True, (2.5, {"b": "t"})], "img": ImagePart(url="data:image/png;base64,AAAA")}
+    assert list(extract_strings(x)) == ["s", "t", "data:image/png;base64,AAAA", "image/png", "auto"]
+    assert list(extract_strings(x["a"], include_numbers=True)) == ["s", "1", "2.5", "t"]
+    assert dump_json({"é": 1, "a": None}) == '{"a":null,"é":1}' and "AAAA" not in dump_json(x["img"], redact=True)

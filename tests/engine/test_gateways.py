@@ -282,7 +282,10 @@ async def test_image_inputs_wire_forms_hashed_keys_and_cassette_parity(respx_moc
 async def test_image_shapes_are_checked_by_type_and_redacted_dumps_fail_loudly():
     from pydantic import ValidationError, create_model
 
+    from collections.abc import Sequence
+
     from operad.core import Agent, Module
+    from operad.core.render import user_parts
     from operad.utils.errors import BuildError
     from operad.utils.hashing import REDACT, blob_ref
 
@@ -295,8 +298,17 @@ async def test_image_shapes_are_checked_by_type_and_redacted_dumps_fail_loudly()
     for t in (dict[str, ImagePart], tuple[ImagePart, ...], list[ImagePart | str], ImagePart | str, Holder, list[list[Pic]]):
         with pytest.raises(BuildError, match="top-level"):
             Agent(input=create_model("In", f=(t, ...)), output=Inner).build()
-    for t in (Pic, ImagePart | None, list[Pic]):
+    for t in (Pic, ImagePart | None, list[Pic], list[ImagePart] | None, Sequence[ImagePart], Sequence[Pic] | None):
         Agent(input=create_model("In", f=(t, ...)), output=Inner).build()
+    In = create_model("In", a=(Sequence[ImagePart], ...), b=(list[ImagePart] | None, None))
+    text, images = user_parts(Agent(input=In, output=Inner), In(a=(ImagePart(data_base64=B64),)))
+    assert text == '<input>\n{"a":["<image 1>"],"b":null}\n</input>' and images == [ImagePart(data_base64=B64)]
+    wrapped = "\n".join(B64[i : i + 76] for i in range(0, len(B64), 76))  # MIME-style line-wrapped base64
+    assert ImagePart(data_base64=f" {wrapped}\n").data_base64 == B64
+    assert ImagePart(url=f"data:image/png;base64,{wrapped}").url == f"data:image/png;base64,{B64}"
+    for bad in ("data:image/png;base64,%%%", "data:image/png,iVBORw0KGgo=", f"data:;base64,{B64}", "data:"):
+        with pytest.raises(ValidationError, match="malformed data: URL"):
+            ImagePart(url=bad)
     with pytest.raises(BuildError, match="input-only"):  # by type: a subclass named anything, nested in a model
         Agent(input=Ask, output=create_model("O", h=(Holder, ...))).build()
 
@@ -333,3 +345,39 @@ async def test_tenant_headers_follow_the_active_run(respx_mock):
         with pytest.raises(ValueError, match="invalid tenant"):
             async with run_context(tenant=forged):
                 pass
+
+
+def test_prompt_hash_is_memoized_per_tool_schema_objects(monkeypatch):
+    calls = []
+    monkeypatch.setattr(gateways, "sha256_hex", lambda x: calls.append(x) or str(len(calls)))
+    monkeypatch.setattr(gateways, "_PROMPT_HASH", {})
+    tool = {"name": "t", "parameters": {"type": "object", "properties": {}}}
+    msgs = [{"role": "system", "content": "s"}, {"role": "user", "content": "u"}]
+    req = LLMRequest(model="m", messages=msgs).model_copy(update={"tools": [tool]})  # as `Agent` attaches them
+    again = req.model_copy(update={"tools": [tool], "messages": [*msgs, {"role": "user", "content": "next round"}]})
+    assert gateways._prompt_hash(req) == gateways._prompt_hash(again) == "1" and len(calls) == 1
+    other = req.model_copy(update={"tools": [{**tool, "description": "changed"}]})
+    assert gateways._prompt_hash(other) == "2"
+
+
+TRACE = {"caller_scope": "scope-1", "caller": "cortex", "traceparent": "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01",
+         "tracestate": "uth=1"}
+OUTBOUND = ("x-uthereal-caller-scope", "x-uthereal-caller", "traceparent", "tracestate")
+
+
+@respx.mock(base_url=URL)
+async def test_outbound_headers_follow_the_run_but_never_the_cassette_key(respx_mock, tmp_path):
+    route = respx_mock.post("/v1/responses").respond(200, json=responses_payload([message("ok")]))
+    client, path = GatewaysAI(URL), tmp_path / "c.jsonl"
+    req = LLMRequest(model="gpt-6-luna", messages=[{"role": "user", "content": "u"}])
+    with cassette_context(path, "record"):
+        async with run_context(**TRACE):
+            await client.generate(req)
+    async with run_context():
+        await client.generate(req)
+    sent = [[c.request.headers.get(h) for h in OUTBOUND] for c in route.calls]
+    assert sent == [list(TRACE.values()), [None] * 4]
+    with cassette_context(path, "replay"):
+        async with run_context():  # recorded with trace headers, replayed without: same key
+            assert (await client.generate(req)).text == "ok"
+    assert "traceparent" not in path.read_text() and route.call_count == 2

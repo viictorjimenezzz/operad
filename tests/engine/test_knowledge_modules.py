@@ -253,6 +253,9 @@ def test_registry_publish_promote_load(tmp_path):
     assert not list(tmp_path.rglob("*.tmp")) and not list(tmp_path.rglob("*.pkl"))
     with pytest.raises(KeyError):
         reg.resolve("qa", "nope")
+    for bad in ("..", "../qa", "qa/..", "/etc"):
+        with pytest.raises(ValueError, match="invalid name"):
+            reg.versions(bad)
 
 
 async def test_search_source_kinds_filters_and_metadata_title(kn):

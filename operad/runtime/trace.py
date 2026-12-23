@@ -1,4 +1,4 @@
-"""Canonical `WorkflowTrace` contract (C4.2): produced by the engine, consumed by `orch-optim`."""
+"""Canonical `WorkflowTrace` contract: produced by the engine, consumed by the optimizer and Studio."""
 
 from __future__ import annotations
 
@@ -77,6 +77,7 @@ def new_frame(**fields: Any) -> TraceFrame:
 class WorkflowTrace(BaseModel):
     run_id: str
     spec_digest: str | None = None
+    tenant: str | None = None  # the run's per-request Uthereal tenant (`uthereal.account` on spans)
     frames: list[TraceFrame] = Field(default_factory=list)
     edges: list[tuple[str, str]] = Field(default_factory=list)
     prompt_registry: dict[str, str] = Field(default_factory=dict)  # prompt_cache_key -> static prefix
@@ -114,16 +115,16 @@ class WorkflowTrace(BaseModel):
         """Zero-dependency OTLP/JSON spans, one per frame (`to_otlp` wraps them for export).
 
         `traceId` is `run_id` (sha256-derived unless 32 hex); `spanId` is sha256(run_id, seq or frame index)[:16];
-        `parentSpanId` follows `parent_seq` (a frame without one is a root).
+        `parentSpanId` follows `parent_seq` (a frame without one is a root), wherever the parent sits in `frames`.
+        `operad.*` attributes plus the Uthereal Foundry `uthereal.*` set (service, operation, model, outcome,
+        duration_ms, error.code, account).
         """
         tid = self.run_id if re.fullmatch(r"[0-9a-f]{32}", self.run_id) else sha256_hex(self.run_id)[:32]
-        by_seq: dict[int, str] = {}
+        sids = [sha256_hex([self.run_id, f.seq if f.seq is not None else f"#{i}"])[:16] for i, f in enumerate(self.frames)]
+        by_seq = {f.seq: sid for f, sid in zip(self.frames, sids) if f.seq is not None}
         spans = []
-        for i, f in enumerate(self.frames):
-            sid = sha256_hex([self.run_id, f.seq if f.seq is not None else f"#{i}"])[:16]
-            parent = by_seq.get(f.parent_seq)  # type: ignore[arg-type]
-            if f.seq is not None:
-                by_seq[f.seq] = sid
+        for f, sid in zip(self.frames, sids):
+            error = f.status == "error"
             attrs = {
                 "operad.node_kind": f.node_kind, "operad.composite_kind": f.composite_kind, "operad.node_class": f.node_class,
                 "operad.model": f.model, "operad.cost_microusd": f.cost_microusd,
@@ -131,15 +132,19 @@ class WorkflowTrace(BaseModel):
                 "operad.cached_input_tokens": f.cached_input_tokens, "operad.output_tokens": f.output_tokens,
                 "operad.spec_digest": self.spec_digest or None, "operad.minted_citations_count": len(f.minted_citations),
                 "operad.iteration_or_item_index": f.iteration_or_item_index,
+                "uthereal.service": "workflows", "uthereal.operation": f.node_path or f.node_class,
+                "uthereal.model": f.model, "uthereal.outcome": f.status, "uthereal.duration_ms": round(f.latency_ms),
+                "uthereal.error.code": (f.error or "error").partition(":")[0] if error else None,
+                "uthereal.account": self.tenant,
             }  # fmt: skip
             start = int(f.started_at * 1e9)
             span = {"traceId": tid, "spanId": sid, "name": f.node_path or f.node_class, "kind": 1}  # SPAN_KIND_INTERNAL
-            if parent is not None:
+            if (parent := by_seq.get(f.parent_seq)) is not None:  # type: ignore[arg-type]
                 span["parentSpanId"] = parent
             spans.append(span | {
                 "startTimeUnixNano": str(start),
                 "endTimeUnixNano": str(start + int(f.latency_ms * 1e6)),
-                "status": {"code": 2, "message": f.error or ""} if f.status == "error" else {"code": 1},
+                "status": {"code": 2, "message": f.error or ""} if error else {"code": 1},
                 "attributes": [_attr(k, v) for k, v in attrs.items() if v is not None],
             })  # fmt: skip
         return spans
@@ -150,6 +155,8 @@ class WorkflowTrace(BaseModel):
         return {"resourceSpans": [{"resource": resource, "scopeSpans": [{"scope": {"name": "operad"}, "spans": self.to_otel_spans()}]}]}
 
 
-def _attr(key: str, value: str | int) -> dict[str, Any]:
-    """OTLP/JSON `KeyValue` (int64 values are JSON strings, per the proto3 JSON mapping)."""
+def _attr(key: str, value: str | int | bool) -> dict[str, Any]:
+    """OTLP/JSON `KeyValue` (int64 values are JSON strings, per the proto3 JSON mapping; a bool is no int)."""
+    if isinstance(value, bool):
+        return {"key": key, "value": {"boolValue": value}}
     return {"key": key, "value": {"intValue": str(value)} if isinstance(value, int) else {"stringValue": value}}

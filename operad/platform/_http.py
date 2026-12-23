@@ -12,7 +12,7 @@ from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 from weakref import WeakKeyDictionary
 
-from operad.runtime.context import current_slots, current_tenant
+from operad.runtime.context import current_slots, current_tenant, outbound_headers
 from operad.utils.errors import error_text
 
 if TYPE_CHECKING:
@@ -51,9 +51,10 @@ def credentials(token: str | None, token_env: str, tenant: str | None = None) ->
 
 
 def headers(token: Secret, default_tenant: str, operation: str) -> dict[str, str]:
-    """Bearer + tenant headers: the active run's `tenant`, else the client's `default_tenant`."""
+    """Bearer + tenant headers (the active run's `tenant`, else the client's `default_tenant`) plus the run's caller /
+    trace-context `outbound_headers()`; per request only: never part of effect, cassette or cache keys."""
     tenant = current_tenant(default_tenant)
-    return {"Authorization": f"Bearer {token.get()}", "X-Uthereal-Tenant": tenant,
+    return {**outbound_headers(), "Authorization": f"Bearer {token.get()}", "X-Uthereal-Tenant": tenant,
             "x-uth-attribution": f"tenant={tenant};operation={operation}"}  # fmt: skip
 
 

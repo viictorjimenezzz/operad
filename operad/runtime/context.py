@@ -1,4 +1,4 @@
-"""Task-scoped `ExecutionContext` (C3): run identity, trace, budget, observers, cassette, slots.
+"""Task-scoped `ExecutionContext`: run identity, trace, budget, observers, cassette, slots, caller identity.
 
 ContextVars isolate concurrent runs; child tasks inherit the context and append to the same trace, while
 `trace_sink()` gives each concurrent `invoke` in one run its own frames.
@@ -21,7 +21,7 @@ from pydantic import BaseModel
 from operad.runtime.slots import SLOTS, SlotRegistry
 from operad.runtime.trace import TraceFrame, WorkflowTrace, new_frame, trace_dump
 from operad.utils.cassette import CassetteSession, current_cassette
-from operad.utils.errors import BudgetExceeded
+from operad.utils.errors import BudgetExceeded, error_text
 
 if TYPE_CHECKING:
     from operad.platform.sidecar import ArtifactSidecar
@@ -97,12 +97,16 @@ class ExecutionContext:
     slots: SlotRegistry = SLOTS
     cassette: CassetteSession | None = None
     tenant: str | None = None  # per-request Uthereal tenant; None: each client's env/default tenant
+    caller_scope: str | None = None  # per-request caller identity / W3C trace context: `outbound_headers()`
+    caller: str | None = None
+    traceparent: str | None = None
+    tracestate: str | None = None
     trace: WorkflowTrace = field(init=False)
     _occurrences: dict[str, int] = field(default_factory=dict, init=False, repr=False)
     _sidecar: ArtifactSidecar | None = field(default=None, init=False, repr=False)
 
     def __post_init__(self) -> None:
-        self.trace = WorkflowTrace(run_id=self.run_id)
+        self.trace = WorkflowTrace(run_id=self.run_id, tenant=self.tenant)
 
     @property
     def sidecar(self) -> ArtifactSidecar:
@@ -144,6 +148,27 @@ def check_tenant(tenant: str | None) -> str | None:
     return tenant or None
 
 
+_BAD_HEADER = re.compile(r"[\x00-\x1f\x7f]")
+# `ExecutionContext` field -> outbound HTTP header (sent only when set; never part of effect / cassette keys).
+_CALLER_HEADERS = {"caller_scope": "X-Uthereal-Caller-Scope", "caller": "x-uthereal-caller",
+                  "traceparent": "traceparent", "tracestate": "tracestate"}  # fmt: skip
+
+
+def _check_header(name: str, value: str | None) -> str | None:
+    """A per-request header value: "" is None; control characters (CR/LF could inject headers) are a ValueError."""
+    if value and _BAD_HEADER.search(value):
+        raise ValueError(f"invalid {name} {value!r}: no control characters")
+    return value or None
+
+
+def outbound_headers() -> dict[str, str]:
+    """The active run's caller-identity / trace-context headers (only those set)."""
+    ctx = _CONTEXT.get()
+    if ctx is None:
+        return {}
+    return {h: v for k, h in _CALLER_HEADERS.items() if (v := getattr(ctx, k)) is not None}
+
+
 def current_slots() -> SlotRegistry:
     """Lane semaphores of the active run (`run_context(slots=...)`), else the process-wide `SLOTS`."""
     ctx = _CONTEXT.get()
@@ -160,17 +185,24 @@ async def run_context(
     cassette: CassetteSession | None = None,
     slots: SlotRegistry | None = None,
     tenant: str | None = None,
+    caller_scope: str | None = None,
+    caller: str | None = None,
+    traceparent: str | None = None,
+    tracestate: str | None = None,
 ) -> AsyncIterator[ExecutionContext]:
-    """Open a fresh run (defaults: the active cassette, `SLOTS`, the enclosing run's tenant); enclosing
-    `trace_sink()`s are hidden, so a nested run's frames never feed an outer invoke's trace."""
-    tenant = check_tenant(tenant)
+    """Open a fresh run (defaults: the active cassette, `SLOTS`, the enclosing run's tenant and caller
+    identity); enclosing `trace_sink()`s are hidden, so a nested run's frames never feed an outer invoke's trace."""
+    identity = {"tenant": check_tenant(tenant)} | {k: _check_header(k, v) for k, v in (
+        ("caller_scope", caller_scope), ("caller", caller), ("traceparent", traceparent), ("tracestate", tracestate))}
+    if (outer := _CONTEXT.get()) is not None:  # a nested run keeps the enclosing request's identity
+        identity = {k: getattr(outer, k) if v is None else v for k, v in identity.items()}
     ctx = ExecutionContext(
+        **identity,
         run_id=run_id or uuid.uuid4().hex,
         budget=budget if budget is not None else BudgetMeter(max_cost_microusd),
         bus=ObserverBus(list(observers)),
         slots=slots if slots is not None else SLOTS,
         cassette=cassette if cassette is not None else current_cassette(),
-        tenant=tenant if tenant is not None or (outer := _CONTEXT.get()) is None else outer.tenant,
     )
     ctx_token, frame_token, sinks_token = _CONTEXT.set(ctx), _FRAME.set(None), _SINKS.set(())
     try:
@@ -209,7 +241,6 @@ class node_frame:  # noqa: N801  # a context manager, used as `with node_frame(.
             iteration_or_item_index=index if index is not None or parent is None else parent.iteration_or_item_index,
             input_dump=None if x is None else trace_dump(x),
             started_at=time.time(),
-            seq=None if ctx is None else len(ctx.trace.frames),  # appended there by `__enter__`, right after
             parent_seq=None if parent is None else parent.seq,
         )
         self._ctx = ctx
@@ -217,8 +248,10 @@ class node_frame:  # noqa: N801  # a context manager, used as `with node_frame(.
 
     def __enter__(self) -> TraceFrame:
         frame = self.frame
-        if self._ctx is not None:
-            self._ctx.trace.frames.append(frame)
+        if self._ctx is not None:  # `seq` is the frame's index in the run trace, taken as it is appended
+            frames = self._ctx.trace.frames
+            frame.__dict__["seq"] = len(frames)
+            frames.append(frame)
         for sink in _SINKS.get():
             sink.append(frame)
         self._token = _FRAME.set(frame)
@@ -230,7 +263,7 @@ class node_frame:  # noqa: N801  # a context manager, used as `with node_frame(.
     def __exit__(self, exc_type: Any, exc: BaseException | None, tb: Any) -> None:
         frame = self.frame
         if exc is not None:
-            frame.status, frame.error = "error", f"{type(exc).__name__}: {exc}"
+            frame.status, frame.error = "error", error_text(exc)
         frame.latency_ms = (time.perf_counter() - self._t0) * 1000
         _FRAME.reset(self._token)
         if self._bus is not None:

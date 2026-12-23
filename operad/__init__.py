@@ -2,8 +2,8 @@
 
 from operad.agents import DecisionAgent, DecisionBatchScorer
 from operad.core import (
-    Agent, Configuration, Example, Fn, Guard, ImagePart, Loop, Map, Module, OperadOutput, Parallel, Router, Select,
-    Sequential, Workflow, WorkflowOutput,
+    Agent, Configuration, Example, Fn, Guard, ImagePart, Loop, Map, Module, Parallel, Router, Select, Sequential,
+    Workflow, WorkflowOutput,
 )  # fmt: skip
 from operad.ir import WorkflowBundle, WorkflowSpec, from_spec, to_spec
 from operad.platform import (
@@ -20,7 +20,7 @@ load = Module.load  # `operad.load(path)`: a `Module.save`d bundle, digest-verif
 __all__ = [
     "Agent", "ArtifactSidecar", "BudgetExceeded", "BuildError", "CassetteMiss", "Configuration", "DecisionAgent",
     "DecisionBatchScorer", "Example", "Fn", "Guard", "ImagePart", "KnowledgeAsk", "KnowledgeRead",
-    "KnowledgeRetrieve", "KnowledgeSearch", "KnowledgeTabular", "Loop", "Map", "Module", "OperadOutput", "Parallel",
+    "KnowledgeRetrieve", "KnowledgeSearch", "KnowledgeTabular", "Loop", "Map", "Module", "Parallel",
     "Router", "Select", "Sequential", "Tool", "ToolNode", "VerifiedCitationBinding", "Workflow", "WorkflowBundle",
     "WorkflowOutput", "WorkflowRegistry", "WorkflowSpec", "WorkflowTrace", "cassette_context", "from_spec", "load",
     "matches_quote", "run_context", "to_spec", "tool",

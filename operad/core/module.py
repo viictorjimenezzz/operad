@@ -26,7 +26,7 @@ from operad.utils.hashing import sha256_hex
 if TYPE_CHECKING:
     from operad.ir.spec import EdgeSpec, NodeSpec, WorkflowSpec
 
-__all__ = ["CompositeKind", "Module", "NodeKind", "OperadOutput", "WorkflowOutput"]
+__all__ = ["CompositeKind", "Module", "NodeKind", "WorkflowOutput"]
 
 In = TypeVar("In", bound=BaseModel)
 Out = TypeVar("Out")
@@ -54,9 +54,6 @@ class WorkflowOutput(BaseModel, Generic[Out]):
     @property
     def output(self) -> Out:
         return self.response
-
-
-OperadOutput = WorkflowOutput
 
 
 def _stream_event(ev: dict[str, Any]) -> dict[str, Any]:
@@ -136,11 +133,12 @@ class Module(Generic[In, Out]):
             self._touch()
 
     def __deepcopy__(self, memo: dict[int, Any]) -> Self:
-        """Copies link only to copied parents (a copied subtree root starts parentless)."""
+        """Copies link only to copied parents (a copied subtree root starts parentless); a bound model client is
+        never copied (the copy binds its own lazily)."""
         new = object.__new__(type(self))
         memo[id(self)] = new
         d = new.__dict__
-        d.update({k: copy.deepcopy(v, memo) for k, v in self.__dict__.items() if k != "_parents"})
+        d.update({k: None if k == "_client" else copy.deepcopy(v, memo) for k, v in self.__dict__.items() if k != "_parents"})
         d["_parents"] = WeakSet()
         for c in d["_children"].values():
             c._parents.add(new)
@@ -170,6 +168,10 @@ class Module(Generic[In, Out]):
 
     def all_pinned_rules(self) -> dict[str, tuple[str, ...]]:
         return {p: tuple(m.pinned_rules) for p, m in self.named_modules() if getattr(m, "pinned_rules", ())}
+
+    def pinned_rules_digest(self) -> str:
+        """SHA-256 of `all_pinned_rules()` (canonical JSON): one fingerprint proving no pinned rule moved."""
+        return sha256_hex(self.all_pinned_rules())
 
     def mark_trainable(self, *patterns: str) -> Self:
         return self._set_grad(True, patterns)
@@ -233,8 +235,11 @@ class Module(Generic[In, Out]):
         run_id = ctx_kw.pop("run_id", None) or uuid.uuid4().hex
         observers = [*ctx_kw.pop("observers", ()), lambda ev: queue.put_nowait(_stream_event(ev))]
         outer = current_context()
-        if outer is not None and not {"budget", "max_cost_microusd"} & ctx_kw.keys():
-            ctx_kw["budget"] = outer.budget
+        if outer is not None:  # tenant / caller fields are inherited by `run_context` itself
+            if not {"budget", "max_cost_microusd"} & ctx_kw.keys():
+                ctx_kw["budget"] = outer.budget
+            ctx_kw.setdefault("slots", outer.slots)
+            ctx_kw.setdefault("cassette", outer.cassette)
         cm = run_context(run_id=run_id, observers=observers, **ctx_kw)  # binds the arguments now
 
         async def run() -> WorkflowOutput:
@@ -254,9 +259,16 @@ class Module(Generic[In, Out]):
                 raise error
         finally:
             task.cancel()  # no-op once done
-            await asyncio.wait([task])
+            cancelled = False
+            while not task.done():  # the run unwinds fully before the caller moves on, even if cancelled again
+                try:
+                    await asyncio.wait([task])
+                except asyncio.CancelledError:
+                    cancelled = True
             if not task.cancelled():
                 task.exception()  # mark retrieved: no "exception was never retrieved" warning
+            if cancelled:
+                raise asyncio.CancelledError
 
     async def _invoke(self, ctx: Any, x: BaseModel) -> WorkflowOutput:
         t0 = time.perf_counter()
@@ -267,7 +279,8 @@ class Module(Generic[In, Out]):
         edges = self._edges()
         reg = ctx.trace.prompt_registry
         prompts = {k: reg[k] for k in {f.prompt_cache_key for f in frames} if k in reg} if reg else {}
-        trace = WorkflowTrace(run_id=ctx.run_id, spec_digest=digest, frames=frames, edges=edges, prompt_registry=prompts)
+        trace = WorkflowTrace(run_id=ctx.run_id, spec_digest=digest, tenant=ctx.tenant, frames=frames, edges=edges,
+                              prompt_registry=prompts)  # fmt: skip
         sidecar = getattr(ctx, "_sidecar", None)
         artifacts = {"tables": list(sidecar.tables())} if sidecar is not None and sidecar.tables() else {}
         return WorkflowOutput(
@@ -396,7 +409,7 @@ class Module(Generic[In, Out]):
 
         return Sequential(self, other)
 
-    # -- optimizer seam (C1): resolved lazily, never imported at module import time ---------
+    # -- optimizer seam: resolved lazily, never imported at module import time ---------
     async def evaluate(self, *a: Any, **kw: Any) -> Any:
         from operad.eval import evaluate
 

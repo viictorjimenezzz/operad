@@ -8,7 +8,7 @@ input subclasses `PatchIn[Out]`.
 from __future__ import annotations
 
 import re
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from operator import attrgetter
 from typing import Any, ClassVar, Generic, Self, TypeVar
 
@@ -23,6 +23,7 @@ from operad.ir.spec import NodeSpec, import_path
 from operad.platform.sidecar import ArtifactSidecar, matches_quote
 from operad.runtime.context import current_context
 from operad.tools import Tool, ToolNode
+from operad.utils.text import extract_strings
 
 __all__ = [
     "Audit", "BestOfN", "Debate", "DraftAuditor", "PatchIn", "ReAct", "SelfRefine", "Step", "VerifiedSynthesizer",
@@ -340,14 +341,6 @@ _ELLIPSIS = re.compile(r"\s*(?:\.\.\.|…)\s*")
 _MARKER = re.compile(r"\s*\[[CT]\d+(?:\s*,\s*[CT]\d+)*\]")
 
 
-def _strings(v: Any) -> Iterator[str]:
-    if isinstance(v, str):
-        yield v
-    elif isinstance(v, dict | list):
-        for x in v.values() if isinstance(v, dict) else v:
-            yield from _strings(x)
-
-
 class DraftAuditor(Module):
     """$0 grounding audit of a draft against `ctx.sidecar`: errors for fabricated markers, no citation while evidence
     exists, or quotes (>= 20 chars, `...` splits) verbatim in no cited source; warnings for typed conflicts."""
@@ -356,8 +349,7 @@ class DraftAuditor(Module):
 
     async def forward(self, x: DraftIn) -> Audit:
         sc: ArtifactSidecar = current_context().sidecar  # type: ignore[union-attr]  # always inside invoke()
-        draft = x.draft.model_dump(mode="json") if isinstance(x.draft, BaseModel) else x.draft
-        text = "\n".join(_strings(draft))
+        text = "\n".join(extract_strings(x.draft))
         unknown, bound = sc.unknown_markers(text), sc.resolve_markers(text)
         cited = [m for m in sc.markers(text) if m not in unknown]
         errors = [f"unknown citation {m}: cite only aliases present in the evidence" for m in unknown]

@@ -9,6 +9,7 @@ Every call is one `effect` (keys carry the pinned publication, never the token).
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import itertools
 import json
 import math
@@ -36,7 +37,8 @@ from operad.platform.sidecar import (
 from operad.runtime.context import current_context, current_frame, current_tenant
 from operad.runtime.effects import effect
 from operad.runtime.fanout import gather
-from operad.utils.errors import BuildError, KnowledgeError
+from operad.utils.errors import BuildError, KnowledgeError, error_text
+from operad.utils.files import atomic_write
 from operad.utils.hashing import canonical_json, sha256_hex
 
 SearchMode = Literal["hybrid", "lexical", "dense"]
@@ -320,11 +322,13 @@ class KnowledgeClient:
     ) -> dict:
         request = {"method": method, "path": path, "params": params, "json": json}
         key = self._key(path, database, publication_id, {"params": params, "json": json})
-        tenant = current_tenant(self._tenant)  # tenants never share coalesced, LRU or disk answers
+        tenant = current_tenant(self._tenant)  # tenants (and caller scopes) never share coalesced, LRU or disk answers
+        ctx = current_context()
+        scope = {"caller_scope": ctx.caller_scope} if ctx is not None and ctx.caller_scope else {}
 
         def slot(req: dict[str, Any]) -> tuple[str, Path | None]:  # (coalescing/LRU key, disk cache path)
-            share = sha256_hex({"url": self.base_url, "tenant": tenant, "token": self._token.fingerprint(), **req})
-            return share, self._disk_path(path, publication_id, req, tenant)
+            share = sha256_hex({"url": self.base_url, "tenant": tenant, "token": self._token.fingerprint(), **scope, **req})
+            return share, self._disk_path(path, publication_id, {**req, **scope}, tenant)
 
         async def fetch() -> dict[str, Any]:
             if path == "/knowledge/search":
@@ -357,13 +361,18 @@ class KnowledgeClient:
         """One wire call per identical in-flight request (a shielded task: a cancelled caller never cancels the others);
         pinned answers kept in the LRU (+ disk), a `fallback_mode` one under its `lexical` (key, disk path) instead.
         Answers travel as JSON text: each caller parses a private copy."""
-        if lexical and (hit := self._lru.get(lexical[0]) or (lexical[1] and _disk_read(lexical[1]))):
+        if lexical and (hit := self._lru.get(lexical[0])) is not None:
             return _fallback(json.loads(hit))
+        if lexical and (cached := _disk_read(lexical[1])):
+            return _fallback(cached[1])
         if (hit := self._lru.get(key)) is not None:
             self._lru.move_to_end(key)
             return json.loads(hit)
         task = self._inflight.get(key)
         if task is None or task.get_loop() is not asyncio.get_running_loop():
+            if cached := _disk_read(disk):
+                self._keep(key, cached[0])
+                return cached[1]
             task = self._inflight[key] = asyncio.create_task(self._fetch_text(key, pinned, fetch, disk, lexical))
             task.add_done_callback(lambda t: self._settle(key, t))
         return json.loads(await asyncio.shield(task))
@@ -372,22 +381,20 @@ class KnowledgeClient:
         self, key: str, pinned: str | None, fetch: Callable[[], Awaitable[dict]], disk: Path | None,
         lexical: tuple[str, Path | None] | None = None,
     ) -> str:  # fmt: skip
-        text = _disk_read(disk) if disk is not None else None
-        if text is None:
-            data = await fetch()
-            text = json.dumps(data)
-            if pinned and lexical and "fallback_mode" in data:  # the lexical answer it is, never this request's
-                self._keep(lexical[0], json.dumps({k: v for k, v in data.items() if k != "fallback_mode"}), lexical[1])
-            if not pinned or "fallback_mode" in data:  # degraded answers are never cached under their own key
-                return text
-            if disk is not None:
-                _disk_write(disk, text)
-        self._keep(key, text)
+        data = await fetch()
+        text = json.dumps(data)
+        if pinned and lexical and "fallback_mode" in data:  # the lexical answer it is, never this request's
+            self._keep(lexical[0], json.dumps({k: v for k, v in data.items() if k != "fallback_mode"}), lexical[1])
+        if not pinned or "fallback_mode" in data:  # degraded answers are never cached under their own key
+            return text
+        self._keep(key, text, disk)
         return text
 
     def _keep(self, key: str, text: str, disk: Path | None = None) -> None:
         if disk is not None:
-            _disk_write(disk, text)
+            with contextlib.suppress(OSError):  # best effort; atomic: concurrent processes never see a partial file
+                disk.parent.mkdir(parents=True, exist_ok=True)
+                atomic_write(disk, text)
         self._lru[key] = text
         if len(self._lru) > LRU_MAX:
             self._lru.popitem(last=False)
@@ -437,24 +444,16 @@ def _client_error(exc: BaseException | None) -> bool:
     return isinstance(exc, KnowledgeError) and 400 <= exc.status < 500 and exc.status not in (408, 429)
 
 
-def _disk_read(path: Path) -> str | None:
-    """Cached response text; a missing, unreadable or corrupt file is a miss."""
+def _disk_read(path: Path | None) -> tuple[str, dict[str, Any]] | None:
+    """Cached (text, parsed answer), parsed once; no path, or a missing, unreadable or corrupt file is a miss."""
+    if path is None:
+        return None
     try:
         text = path.read_text(encoding="utf-8")
-        return text if isinstance(json.loads(text), dict) else None
+        data = json.loads(text)
     except (OSError, ValueError):
         return None
-
-
-def _disk_write(path: Path, text: str) -> None:
-    """Atomic (temp file + `os.replace`): concurrent processes never see a partial file. Best effort."""
-    tmp = path.with_name(f"{path.name}.{uuid.uuid4().hex}.tmp")
-    try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        tmp.write_text(text, encoding="utf-8")
-        os.replace(tmp, path)
-    except OSError:
-        tmp.unlink(missing_ok=True)
+    return (text, data) if isinstance(data, dict) else None
 
 
 def _route(path: str) -> tuple[str, float]:
@@ -575,7 +574,7 @@ class _KnowledgeNode(Module):
         except KnowledgeError as exc:
             if not self.fail_soft or _client_error(exc):
                 raise
-            msg = f"external_service: {type(exc).__name__}: {exc}"
+            msg = f"external_service: {error_text(exc)}"
             if (frame := current_frame()) is not None:  # `node_frame` exit keeps it: no exception escapes
                 frame.status, frame.error = "error", msg
             return self.output.model_validate({**_EMPTY, "error": msg})  # only TableOut keeps `error`

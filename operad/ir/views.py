@@ -161,15 +161,8 @@ def _kids(spec: WorkflowSpec) -> dict[str, list[str]]:
     return kids
 
 
-def _multi_label(spec: WorkflowSpec, n: NodeSpec) -> bool:
-    """Router selector `n` emits `labels: list[...]` (merge runs) rather than one `label` (merge never runs)."""
-    props = spec.types[n.output_type].json_schema.get("properties", {})
-    return "labels" in props and "label" not in props
-
-
 def _typed_edges(spec: WorkflowSpec, kids: dict[str, list[str]]) -> Iterator[tuple[str, str, str, list[dict[str, str]]]]:
     """(source, target, edge_kind, field_mappings) for the structural and dataflow edges of the spec."""
-    by_path = {n.path: n for n in spec.nodes}
     for n in spec.nodes:
         if n.parent is not None:
             yield n.parent, n.path, "contains", []
@@ -181,7 +174,7 @@ def _typed_edges(spec: WorkflowSpec, kids: dict[str, list[str]]) -> Iterator[tup
         elif n.composite_kind == "router":
             routes = [k for k in names if k not in ("selector", "merge")]
             yield from ((at("selector"), at(k), "router_branch", []) for k in routes)
-            if "merge" in names and _multi_label(spec, by_path[at("selector")]):
+            if "merge" in names:  # build() allows merge only on multi-label routers
                 yield from ((at(k), at("merge"), "data", []) for k in routes)
         elif n.composite_kind == "parallel" and "merge" in names:
             yield from ((at(k), at("merge"), "data", []) for k in names if k != "merge")
@@ -205,7 +198,7 @@ def _typed_edges(spec: WorkflowSpec, kids: dict[str, list[str]]) -> Iterator[tup
 
 
 def to_io_graph(spec: WorkflowSpec, trace: WorkflowTrace | None = None) -> dict[str, Any]:
-    """Canonical Studio graph (`studio-api-wave2.md`); `trace` adds `trace_stats` and edge `fired` flags."""
+    """Canonical Studio graph; `trace` adds `trace_stats` and edge `fired` flags."""
     kids = _kids(spec)
     parent = {n.path: n.parent for n in spec.nodes}
     ran: dict[str, list[TraceFrame]] = {}

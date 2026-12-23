@@ -10,7 +10,7 @@ from pydantic import BaseModel, ConfigDict
 
 from operad.utils.errors import BuildError
 
-Source = Literal["input", "step", "item", "state"]
+Source = Literal["input", "step", "state"]
 PredOp = Literal["eq", "ne", "lt", "le", "gt", "ge", "and", "or", "not", "truthy"]
 _CMP = {"eq": operator.eq, "ne": operator.ne, "lt": operator.lt, "le": operator.le, "gt": operator.gt, "ge": operator.ge}
 

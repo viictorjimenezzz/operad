@@ -65,5 +65,5 @@ class WorkflowRegistry:
 
     def versions(self, name: str) -> list[str]:
         """Published digests, oldest first."""
-        bundles = sorted((self.root / name).glob("*.json"), key=lambda p: p.stat().st_mtime_ns)
+        bundles = sorted((self.root / _check("name", name)).glob("*.json"), key=lambda p: p.stat().st_mtime_ns)
         return [p.stem for p in bundles]

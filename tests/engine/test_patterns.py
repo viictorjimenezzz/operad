@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 import time
@@ -312,7 +313,10 @@ async def test_search_screen_read_expand_searches_planned_queries_concurrently(m
     monkeypatch.setenv("KNOWLEDGE_QUERY_URL", URL)
     monkeypatch.setattr(knowledge, "_CLIENTS", {})
 
-    async def plan(self, req):  # the question is always searched; case/whitespace duplicates drop
+    searched, base = [], asyncio.Event()
+
+    async def plan(self, req):  # the question is searched beside the planner, once; case/whitespace duplicates drop
+        await asyncio.wait_for(base.wait(), 1)  # a sequential baseline would time out here
         queries = {"lexical": " Q ", "conceptual": "Notice  period"}
         return LLMResponse(text=json.dumps(queries), model="f")
 
@@ -326,11 +330,15 @@ async def test_search_screen_read_expand_searches_planned_queries_concurrently(m
     m = SearchScreenRead(DB, expand=True)
     with respx.mock(base_url=URL) as kn:
         kn.get(f"/knowledge/databases/{DB}/head").respond(200, json=HEAD)
-        search = kn.post("/knowledge/search").mock(
-            side_effect=lambda r: respx.MockResponse(200, json=by_query[json.loads(r.content)["query"]])
-        )
+
+        def search(r):
+            searched.append(q := json.loads(r.content)["query"])
+            base.set()
+            return respx.MockResponse(200, json=by_query[q])
+
+        kn.post("/knowledge/search").mock(side_effect=search)
         out = await m.invoke(KnowledgeQuery(query="q"))
-    assert search.call_count == 2 and [w.alias for w in out.response.windows] == ["C2", "C1", "C3", "C4"]  # RRF-fused, deduped
+    assert searched == ["q", "Notice  period"] and [w.alias for w in out.response.windows] == ["C2", "C1", "C3", "C4"]  # RRF-fused, deduped
     back = Workflow.from_spec(m.to_spec())
     assert back.expand and back.spec_digest == m.spec_digest and back.search.body.top_k == 16
     assert not SearchScreenRead(DB).expand
@@ -338,6 +346,8 @@ async def test_search_screen_read_expand_searches_planned_queries_concurrently(m
     assert deep.deep and isinstance(deep.read, KnowledgeExpand) and isinstance(SearchScreenRead(DB).read, KnowledgeRead)
     assert (deep.approve.min_docs, deep.read.max_docs, deep.read.window_chars) == (1, 6, 2400)
     assert not any(p.endswith("min_docs") for p, _ in SearchScreenRead(DB).named_parameters())  # deep-only knob
+    bare = await retrieval._ApproveDocuments().forward(Screened(query="q", evidence=[], scores=[]))  # no run context
+    assert bare.aliases == []
 
 
 
@@ -417,12 +427,13 @@ async def test_iterative_retrieve_stops_when_sufficient_dedups_round_trips(kn, m
     # hop 0 cuts C2 (over its share): a stopping hop keeps it, else hop 1 re-screens and re-reads it (C3 likewise)
     assert [w.alias for w in out.response.evidence.windows] == ["C1", "C2", "C3"][: hops + 1 if hops == 1 else hops]
     assert out.response.table.rows == []  # text-only database: the $0 empty table
-    assert sizes == [2, 2, 2][:hops] and audits[-1].searched == ["q", "q1", "q2"][:hops]  # kept handles never re-screened
+    assert sizes == [2, 2, 2][:hops]  # kept handles never re-screened
+    assert [a.searched for a in audits] == [["q"], ["q", "q1"]][: min(hops, 2)]  # the final hop is never audited
     assert "[C1] " in audits[0].evidence and ": Clause 0: notice" in audits[0].evidence  # unfocused: head digest
     assert len(out.trace.by_path("loop.body")) == hops
     assert out.trace.by_path("loop")[0].converged is (None if hops == 1 else False)  # exhausted: converged=False
     knobs = {"max_hops", "loop.body.search.top_k", "loop.body.approve.keep_k", "loop.body.read.max_docs",
-             "loop.body.auditor.rules"}  # fmt: skip
+             "loop.body.audit.otherwise.auditor.rules"}  # fmt: skip
     assert knobs <= dict(m.named_parameters()).keys()
     m.max_hops, m.loop.body.approve.keep_k = 2, 8
     back = Workflow.load(m.save(tmp_path / "it.json"))
@@ -434,6 +445,7 @@ async def test_iterative_retrieve_stops_when_sufficient_dedups_round_trips(kn, m
     assert m.max_hops == 4 and Workflow.from_spec(m.to_spec()).loop.max_iter == 4
     one = await IterativeRetrieve(DB, max_hops=1).invoke(KnowledgeQuery(query="q"))  # one hop: the whole budget,
     assert [w.alias for w in one.response.evidence.windows] == ["C1", "C2"]  # even when exhausted (hops == 3)
+    assert len(audits) == min(hops, 2) and one.trace.by_path("loop.body.audit")[0].fired_branches == ["then"]
 
 
 async def test_iterative_retrieve_reads_no_rejected_hit_screens_once_stops_on_repeat(kn, monkeypatch):
@@ -611,7 +623,7 @@ async def test_iterative_retrieve_runs_sql_only_when_hop_1_finds_no_relevant_tex
     assert out.trace.by_path("table")[0].fired_branches == [["then", "otherwise"][sql]]
     back = Workflow.load(m.save(tmp_path / "it.json"))
     assert back.spec_digest == m.spec_digest and back.tabular_mode == "fallback" and isinstance(back.table, Guard)
-    assert back.loop.body.auditor.config.reasoning_effort == "none"
+    assert back.loop.body.audit.otherwise.auditor.config.reasoning_effort == "none"
     routed = IterativeRetrieve(DB, tabular="  table t (1 rows): a", tabular_mode="routed")
     assert isinstance(Workflow.from_spec(routed.to_spec()).table, Router)
     assert IterativeRetrieve(DB).table.input.__name__ == "_Gate"  # text-only: the $0 empty table behind the gate

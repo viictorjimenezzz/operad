@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import binascii
+import re
 from base64 import b64decode
 from typing import Any, Literal, Protocol, Self
 
@@ -18,6 +19,9 @@ def _is_base64(v: str) -> bool:
         return False
 
 
+_DATA_URL = re.compile(r"data:[\w.+-]+/[\w.+-]+(?:;[\w.+-]+=[\w.+-]+)*;base64,(.*)", re.S)
+
+
 class ImagePart(BaseModel):
     """An image in an `Agent` input (a top-level field, or a list of them): sent as an image content block, its
     place in the text JSON taking a `"<image n>"` placeholder. Exactly one of `url` / `data_base64` is set."""
@@ -30,8 +34,18 @@ class ImagePart(BaseModel):
     @field_validator("url", "data_base64")
     @classmethod
     def _not_redacted(cls, v: str | None, info: ValidationInfo) -> str | None:
-        """A redacted trace dump (`sha256:<hex>`) fed back is an error, never an image the model cannot see."""
-        if v is not None and (v.startswith("sha256:") or (info.field_name == "data_base64" and not _is_base64(v))):
+        """A redacted trace dump (`sha256:<hex>`) fed back is an error, never an image the model cannot see. Base64
+        (`data_base64`, a `data:` URL payload) may be whitespace-wrapped: it is stored unwrapped."""
+        if v is None:
+            return v
+        if info.field_name == "data_base64":
+            v = "".join(v.split())
+        elif v.startswith("data:"):
+            m = _DATA_URL.fullmatch(v)
+            if m is None or not _is_base64(payload := "".join(m.group(1).split())):
+                raise ValueError("ImagePart.url is a malformed data: URL (want data:<type>/<subtype>;base64,<data>)")
+            v = v[: m.start(1)] + payload
+        if v.startswith("sha256:") or (info.field_name == "data_base64" and not _is_base64(v)):
             raise ValueError(f"ImagePart.{info.field_name} is not image data (a redacted trace `input_dump`? "
                              "re-run from the raw input)")  # fmt: skip
         return v

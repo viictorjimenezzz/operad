@@ -7,16 +7,29 @@ from typing import Any, Literal
 
 from operad.runtime.context import current_context, current_frame
 from operad.utils.cassette import current_cassette
-from operad.utils.errors import BudgetExceeded, CassetteMiss, GatewayError, KnowledgeError
+from operad.utils.errors import BudgetExceeded, CassetteMiss, GatewayError, KnowledgeError, OutputTruncated
 from operad.utils.hashing import sha256_hex
 
 EffectKind = Literal["llm", "decision", "knowledge_query", "knowledge_ask", "tool"]
 # Priced kinds report `cost_microusd` (+ token usage); the rest are unmetered (a tool's nested calls meter themselves).
 PRICED: frozenset[str] = frozenset({"llm", "decision"})
 USAGE = ("cost_microusd", "input_tokens", "cached_input_tokens", "output_tokens")
-# Service errors a cassette records as `{"__error__": base type, "message", "status"}` (tool bodies record their own);
-# a subclass records its base name here, so replay never depends on the subclass being importable.
-RECORDED_ERRORS: dict[str, type[GatewayError | KnowledgeError]] = {"GatewayError": GatewayError, "KnowledgeError": KnowledgeError}
+# Service errors a cassette records as `{"__error__": type name, "message", "status"}` (tool bodies record their own),
+# most specific first: another subclass records its base name here, so replay never needs it importable.
+RECORDED_ERRORS: dict[str, type[GatewayError | KnowledgeError]] = {
+    "OutputTruncated": OutputTruncated, "GatewayError": GatewayError, "KnowledgeError": KnowledgeError,
+}  # fmt: skip
+
+
+def _replayed(err: dict[str, Any]) -> GatewayError | KnowledgeError:
+    """The recorded error with its recorded `str(exc)` verbatim; an unknown name replays as a `GatewayError`."""
+    name, msg = err["__error__"], err.get("message", "")
+    cls = RECORDED_ERRORS.get(name)
+    if cls is None:
+        cls, msg = GatewayError, f"{name}: {msg}"
+    exc = cls.__new__(cls)
+    exc.args, exc.status = (msg,), err.get("status", 0)
+    return exc
 
 
 async def effect(
@@ -43,9 +56,7 @@ async def effect(
     response = cassette.get(digest) if cassette is not None and cassette.mode != "record" else None
     if response is not None and "__error__" in response:
         if cassette.mode == "replay":  # type: ignore[union-attr]
-            exc = RECORDED_ERRORS[response["__error__"]](response.get("status", 0), "")
-            exc.args = (response["message"],)  # the recorded `str(exc)`, verbatim
-            raise exc
+            raise _replayed(response)
         response = None  # record_missing: retry live
     from_cassette = response is not None
     if response is None:

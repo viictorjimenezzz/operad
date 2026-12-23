@@ -241,6 +241,8 @@ class Router(Module):
         labels = set(get_args(ann)) if get_origin(ann) is Literal else None
         if labels != set(self._routes):
             raise BuildError("router_miss", f"selector labels {sorted(labels or ())} != routes {sorted(self._routes)}")
+        if not self._multi and self.merge is not None:
+            raise BuildError("invalid_spec", "a single-label Router runs one route: it takes no merge", path="merge")
         first = self._children[self._routes[0]]
         for k in self._routes:
             route = self._children[k]

@@ -27,7 +27,7 @@ from operad.runtime.context import current_context
 from operad.runtime.fanout import gather
 from operad.utils.cassette import CassetteSession
 from operad.utils.errors import BuildError
-from operad.utils.hashing import canonical_json
+from operad.utils.hashing import canonical_json, sha256_hex
 from tests.engine.conftest import FakeLeaf
 
 
@@ -127,6 +127,10 @@ def test_pinned_rules_immutable_and_not_a_parameter():
         a.pinned_rules = ()
     assert {n for n, _ in a.named_parameters()} == {"task", "rules", "examples", "config"}
     assert "never fabricate" in static_prefix(a)[0]
+    wf = Sequential(a, Upper())
+    assert wf.pinned_rules_digest() == sha256_hex({"0": ["never fabricate"]}) != Sequential(Upper(), a).pinned_rules_digest()
+    a._client = object()
+    assert copy.deepcopy(wf)._children["0"]._client is None and a._client is not None  # a live client is never copied
 
 
 async def test_parameter_identity_persists_across_calls_and_writes():
@@ -315,6 +319,9 @@ async def test_router_exhaustive_and_records_branches():
     with pytest.raises(BuildError) as e:
         Router(Pick(), {"a": Upper()}).build()
     assert e.value.reason == "router_miss"
+    with pytest.raises(BuildError, match="takes no merge") as e:  # one route fires: a merge would be ignored
+        Router(Pick(), {"a": Upper(), "b": Lower()}, merge=Upper()).build()
+    assert e.value.reason == "invalid_spec"
 
 
 async def test_concurrent_invokes_in_one_run_get_their_own_traces():
@@ -588,3 +595,54 @@ async def test_otel_spans_are_deterministic_and_link_concurrent_map_items_and_lo
     assert attrs["operad.node_class"] == {"stringValue": "Bump"} and attrs["operad.iteration_or_item_index"] == {"intValue": "1"}
     assert attrs["operad.spec_digest"] == {"stringValue": out.spec_digest} and attrs["operad.minted_citations_count"] == {"intValue": "0"}
     assert {"operad.cost_microusd", "operad.replayed_cost_microusd", "operad.cached_input_tokens", "operad.output_tokens"} <= attrs.keys()
+
+
+
+async def test_stream_inherits_run_slots_cassette_identity_and_unwinds_under_repeated_cancel(tmp_path):
+    from operad.runtime.slots import SlotRegistry
+
+    seen, unwound = [], asyncio.Event()
+    probe = Upper(fn=lambda x: seen.append(current_context()) or {"text": x.text})
+    slots, sess = SlotRegistry(), CassetteSession(tmp_path / "c.jsonl")
+    async with run_context(slots=slots, cassette=sess, caller="u-1"):
+        [e async for e in probe.stream(Q(text="x"))]
+    assert (seen[0].slots, seen[0].cassette, seen[0].caller) == (slots, sess, "u-1")
+
+    class Stubborn(FakeLeaf):  # takes a moment to unwind once cancelled
+        input, output = Q, A
+
+        async def forward(self, x):
+            try:
+                await asyncio.sleep(10)
+            finally:
+                await asyncio.shield(asyncio.sleep(0.01))
+                unwound.set()
+
+    async def consume():
+        async for _ in Stubborn().stream(Q(text="x")):
+            pass
+
+    task = asyncio.create_task(consume())
+    await asyncio.sleep(0.001)
+    for _ in range(2):  # cancelled again while `stream` waits for the run in its `finally`
+        task.cancel()
+        await asyncio.sleep(0)
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert unwound.is_set()
+
+
+def test_otel_attrs_bools_late_parents_and_uthereal_fields():
+    from operad.runtime.trace import _attr, new_frame
+
+    assert _attr("b", True) == {"key": "b", "value": {"boolValue": True}} and _attr("i", 2)["value"] == {"intValue": "2"}
+    root = new_frame(node_path="", node_kind="composite", node_class="Wf", seq=0, latency_ms=12.4)
+    leaf = new_frame(node_path="a", node_kind="cognitive", node_class="L", seq=1, parent_seq=0, model="m",
+                     status="error", error="GatewayError: gateways_ai 503: x")  # fmt: skip
+    spans = WorkflowTrace(run_id="r", tenant="acme", frames=[leaf, root]).to_otel_spans()  # child listed first
+    assert spans[0]["parentSpanId"] == spans[1]["spanId"]
+    attrs = [{a["key"]: next(iter(a["value"].values())) for a in s["attributes"]} for s in spans]
+    assert {k: v for k, v in attrs[0].items() if k.startswith("uthereal.")} == {
+        "uthereal.service": "workflows", "uthereal.operation": "a", "uthereal.model": "m", "uthereal.outcome": "error",
+        "uthereal.duration_ms": "0", "uthereal.error.code": "GatewayError", "uthereal.account": "acme"}  # fmt: skip
+    assert attrs[1]["uthereal.operation"] == "Wf" and attrs[1]["uthereal.duration_ms"] == "12" and "uthereal.error.code" not in attrs[1]

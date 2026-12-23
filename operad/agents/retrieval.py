@@ -167,7 +167,8 @@ class _ApproveDocuments(_Approve):
     min_docs = hyper(1, (1, 2, 3))
 
     async def forward(self, x: Screened) -> ReadRequest:
-        sc = current_context().sidecar
+        ctx = current_context()
+        sc = None if ctx is None else ctx.sidecar  # no run sidecar: plain per-hit `approve`
         docs = None if sc is None else {e.alias: source_of(sc.get(e.alias)) for e in x.evidence}
         return approve(x, self.keep_k, docs, self.min_docs, axis=self.primary_axis)
 
@@ -223,6 +224,7 @@ class Expansion(BaseModel):
     lexical: str
     conceptual: str = ""
     mechanisms: list[str] = []
+    searched: str = ""  # already searched (beside the planner): never re-issued
 
 
 MECHANISMS = 3  # mechanism queries searched per question (reasoning goals)
@@ -234,11 +236,12 @@ def _norm(q: str) -> str:
 
 def fan_out(x: Expansion) -> dict[str, Any]:
     """$0: the question + the planner's lexical and conceptual queries, or (reasoning goals) <= MECHANISMS mechanism
-    queries + the lexical one; deduped case/whitespace-insensitively."""
+    queries + the lexical one; deduped case/whitespace-insensitively, minus `searched`."""
     qs: dict[str, str] = {}
     for q in (*x.mechanisms[:MECHANISMS], x.lexical) if x.mechanisms else (x.query, x.lexical, x.conceptual):
         if q.strip():
             qs.setdefault(_norm(q), q.strip())
+    qs.pop(_norm(x.searched), None)
     return {"items": [{"query": q} for q in qs.values()]}
 
 
@@ -260,22 +263,32 @@ def rrf_fuse(ranked_lists: Sequence[Sequence[T]], *, k: int = 60, key: Callable[
 _GAP = object()  # `rrf_fuse` padding past a list's end
 
 
-class _Fuse(Module):
-    """$0: the per-query hit lists `rrf_fuse`d by handle, capped to the top `screen_k` (the screen's input size)."""
+def as_items(x: KnowledgeQuery) -> dict[str, Any]:
+    """$0: the question as a one-item `Map` input (searched beside the planner)."""
+    return {"items": [x]}
 
-    input, output = MapOut[EvidenceSet], EvidenceSet
+
+class _Hits(MapOut[EvidenceSet]):
+    base: list[EvidenceSet] = []  # the question's own hits (searched beside the planner): fused first
+
+
+class _Fuse(Module):
+    """$0: the per-query hit lists (`base` first) `rrf_fuse`d by handle, capped to the top `screen_k` (the screen's
+    input size)."""
+
+    input, output = _Hits, EvidenceSet
     screen_k = hyper(16, (8, 12, 16, 24, 32))
 
-    async def forward(self, m: MapOut) -> EvidenceSet:
-        items = rrf_fuse([s.items for s in m.items], key=attrgetter("handle"))[: self.screen_k]
+    async def forward(self, m: _Hits) -> EvidenceSet:
+        items = rrf_fuse([s.items for s in (*m.base, *m.items)], key=attrgetter("handle"))[: self.screen_k]
         return EvidenceSet(items=items, receipts=[e.receipt for e in items])
 
 
 class SearchScreenRead(_Pattern):
     """top_k Tier-1 receipts -> one s1-decision screen (relevance [+ authority_or_exception]) -> keep_k focused windows.
 
-    `exceptions`: + the authority axis. `expand`: searches the question + 2 `QueryPlanner` queries and screens the top
-    `merge.screen_k` RRF-fused hits. `reasoning` (implies `expand`): mechanism queries, screened on
+    `exceptions`: + the authority axis. `expand`: searches the question (beside the planner) + 2 `QueryPlanner` queries
+    and screens the top `merge.screen_k` RRF-fused hits. `reasoning` (implies `expand`): mechanism queries, screened on
     `transferable_mechanism` instead of `relevance`. `deep`: reads around approved hits (`KnowledgeExpand`, documents
     clamped to [`approve.min_docs`, `read.max_docs`]) instead of windowing them (`KnowledgeRead`). Knobs live on the
     children (`search[.body].top_k`, `approve.keep_k`, `merge.screen_k`); `source` / `kinds` are `KnowledgeSearch`
@@ -305,6 +318,8 @@ class SearchScreenRead(_Pattern):
         search = KnowledgeSearch(database, top_k=top_k, source=source, kinds=kinds)
         if expand:
             self.planner = QueryPlanner(reasoning=reasoning)
+            if not reasoning:
+                self.solo = Fn(as_items, input=KnowledgeQuery, output=MapIn[KnowledgeQuery])
             self.fanout = Fn(fan_out, input=Expansion, output=MapIn[KnowledgeQuery])
             self.merge = _Fuse()
         self.search = Map(search) if expand else search
@@ -325,9 +340,10 @@ class SearchScreenRead(_Pattern):
 
     def forward(self, x):
         if self.expand:  # static (constructor) choice: the traced graph has one shape
+            base = {} if self.reasoning else {"base": self.search(self.solo(x)).items}  # concurrent with the planner
             q = self.planner(x)
-            plan = {"mechanisms": q.mechanisms} if self.reasoning else {"conceptual": q.conceptual}
-            hits = self.merge(self.search(self.fanout(query=x.query, lexical=q.lexical, **plan)))
+            plan = {"mechanisms": q.mechanisms} if self.reasoning else {"conceptual": q.conceptual, "searched": x.query}
+            hits = self.merge(items=self.search(self.fanout(query=x.query, lexical=q.lexical, **plan)).items, **base)
         else:
             hits = self.search(x)
         scores = self.screen(items=hits.receipts, context=x.query)
@@ -517,14 +533,18 @@ class _Merged(BaseModel):
     windows: list[FocusedVerbatimWindow]
     hops: list[str]
     screened: list[str]
-    evidence: str  # the HopAuditor's compact view of `windows`
+    evidence: str  # the HopAuditor's compact view of `windows` ("" on the final hop: never audited)
     spare: list[FocusedVerbatimWindow] = []  # read but over the hop's share: kept only if the loop stops here
     relevant: bool = False  # `HopState.relevant`
+    final: bool = False  # the loop's last hop (`max_hops`): it exits regardless, so the auditor is skipped
 
 
-class _Audited(BaseModel):
+class _Hopped(BaseModel):
     question: str
     merged: _Merged
+
+
+class _Audited(_Hopped):
     audit: HopAudit
 
 
@@ -607,7 +627,8 @@ def _fill(held: list[FocusedVerbatimWindow], new: list[FocusedVerbatimWindow], b
 
 def merge_read(x: _Read) -> _Merged:
     """$0: append the hop's new windows (by handle) within hop i's cumulative share (i + 1) / max_hops of `TOTAL_CHARS`;
-    windows over it stay unscreened in `spare` (kept only if the loop stops here). Hop 1 sets `relevant`."""
+    windows over it stay unscreened in `spare` (kept only if the loop stops here). Hop 1 sets `relevant`; the final
+    hop skips the digest (`final`: never audited)."""
     held = {w.handle for w in x.state.windows}
     new = [w for w in x.read.windows if w.handle not in held]
     windows = _fill(x.state.windows, new, (len(x.state.hops) + 1) * TOTAL_CHARS // _MAX_HOPS.get())
@@ -617,9 +638,12 @@ def merge_read(x: _Read) -> _Merged:
     screened = list(dict.fromkeys([*x.state.screened, *(e.handle for e in x.new.items if e.handle not in cut),
                                    *(w.handle for w in new if w.handle in kept)]))  # fmt: skip
     hops = [*x.state.hops, x.state.next_query]
-    digest = hop_digest(current_context().sidecar, windows, " ".join([x.state.question, *hops]))  # type: ignore[arg-type]
+    final = len(hops) >= _MAX_HOPS.get()
+    focus = " ".join([x.state.question, *hops])
+    digest = "" if final else hop_digest(current_context().sidecar, windows, focus)  # type: ignore[arg-type]
     relevant = x.state.relevant if x.state.hops else confident(x.scores)
-    return _Merged(windows=windows, hops=hops, screened=screened, evidence=digest, spare=spare, relevant=relevant)
+    return _Merged(windows=windows, hops=hops, screened=screened, evidence=digest, spare=spare, relevant=relevant,
+                   final=final)
 
 
 def next_hop(x: _Audited) -> HopState:
@@ -632,14 +656,25 @@ def next_hop(x: _Audited) -> HopState:
                     screened=m.screened, sufficient=stop, relevant=m.relevant)  # fmt: skip
 
 
+def last_hop(x: _Hopped) -> HopState:
+    """$0: the final hop's state, unaudited (the loop exits regardless): never `sufficient`, keeps its `spare`."""
+    m = x.merged
+    return HopState(question=x.question, next_query="", windows=_fill(m.windows, m.spare, TOTAL_CHARS), hops=m.hops,
+                    screened=m.screened, relevant=m.relevant)  # fmt: skip
+
+
+class _Audit(_Graph):
+    def forward(self, h):
+        audit = self.auditor(question=h.question, evidence=h.merged.evidence, searched=h.merged.hops)
+        return self.advance(question=h.question, merged=h.merged, audit=audit)
+
+
 class _Hop(_Graph):
     def forward(self, s):
         new = self.fresh(state=s, hits=self.search(query=s.next_query))
         scores = self.screen(items=new.receipts, context=s.next_query)
         read = self.read(self.approve(query=s.next_query, evidence=new.items, scores=scores.items))
-        m = self.merge(state=s, new=new, read=read, scores=scores.items)
-        audit = self.auditor(question=s.question, evidence=m.evidence, searched=m.hops)
-        return self.advance(question=s.question, merged=m, audit=audit)
+        return self.audit(question=s.question, merged=self.merge(state=s, new=new, read=read, scores=scores.items))
 
 
 class _HopLoop(Loop):
@@ -668,10 +703,11 @@ class IterativeRetrieve(_Pattern):
 
     Each hop searches `next_query` (hop 0: the question), drops hits seen on earlier hops, screens the rest, reads
     around <= `per_hop_keep` approved ones (`KnowledgeExpand`) and merges them within its budget share (`merge_read`);
-    `HopAuditor` then judges `hop_digest` and writes the next bridge query, until sufficient or a repeated query.
+    `HopAuditor` then judges `hop_digest` and writes the next bridge query, until sufficient or a repeated query (the
+    final hop, after which the loop exits regardless, skips both: `last_hop`).
     `table` (with `tabular`, the catalog; else the $0 empty table) is gated by `tabular_mode` (`table_gate`):
     `fallback` runs SQL after the loop only when hop 1 had no `confident` hit; `routed` / `always` run beside it.
-    Knobs: `max_hops` (= `loop.max_iter`), `loop.body.{search.top_k,approve.keep_k,read.*,auditor}`.
+    Knobs: `max_hops` (= `loop.max_iter`), `loop.body.{search.top_k,approve.keep_k,read.*,audit.otherwise.auditor}`.
     """
 
     input, output = KnowledgeQuery, HybridEvidence
@@ -697,8 +733,9 @@ class IterativeRetrieve(_Pattern):
             approve=_ApproveRelevant(keep_k=per_hop_keep),
             read=KnowledgeExpand(database, per_doc=6, max_docs=3, window_chars=2400),
             merge=Fn(merge_read, input=_Read, output=_Merged),
-            auditor=HopAuditor(),
-            advance=Fn(next_hop, input=_Audited, output=HopState),
+            audit=Guard(lambda h: h.merged.final, then=Fn(last_hop, input=_Hopped, output=HopState),
+                        otherwise=_Audit(_Hopped, HopState, auditor=HopAuditor(),
+                                         advance=Fn(next_hop, input=_Audited, output=HopState))),
         )  # fmt: skip
         self.loop = _HopLoop(hop, until=lambda s: s.sufficient, max_iter=max_hops)
         self.evidence = Select(HopState, VerbatimSet, windows="windows")

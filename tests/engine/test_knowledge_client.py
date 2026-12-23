@@ -439,3 +439,29 @@ async def test_tenants_never_share_headers_caches_or_effect_keys(respx_mock, cli
         await search("t-a")
         with pytest.raises(CassetteMiss):  # per-request tenants key their knowledge effects
             await search("t-b")
+
+
+TRACE = {"caller_scope": "scope-1", "caller": "cortex", "traceparent": "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01",
+         "tracestate": "uth=1"}
+OUTBOUND = ("x-uthereal-caller-scope", "x-uthereal-caller", "traceparent", "tracestate")
+
+
+@respx.mock(base_url=URL)
+async def test_outbound_headers_are_sent_but_never_key_caches(respx_mock, client, tmp_path):
+    route = respx_mock.post("/knowledge/search").respond(200, json=HITS)
+
+    async def search(**trace: str) -> None:
+        async with run_context(**trace):
+            await client.search("legalbench-rag", "termination", mode="lexical", publication_id="pub-1")
+
+    await search(**TRACE)
+    await search(**{**TRACE, "traceparent": "00-" + "1" * 32 + "-" + "2" * 16 + "-01"})  # LRU hit: trace context never keys
+    assert [route.calls[0].request.headers.get(h) for h in OUTBOUND] == list(TRACE.values())
+    await search(**{**TRACE, "caller_scope": "scope-2"})  # caller scopes never share in-process answers
+    assert route.call_count == 2
+    client._lru.clear()
+    with cassette_context(tmp_path / "k.jsonl", "record"):
+        await search()
+    with cassette_context(tmp_path / "k.jsonl", "replay"):
+        await search(**TRACE)  # same effect key: the cassette never keys on caller context
+    assert route.call_count == 3 and all(h not in route.calls[2].request.headers for h in OUTBOUND)

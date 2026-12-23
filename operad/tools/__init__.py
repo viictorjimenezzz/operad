@@ -13,7 +13,7 @@ from operad.core.build import coerce
 from operad.core.module import Module
 from operad.ir.spec import import_path
 from operad.runtime.effects import effect
-from operad.utils.errors import BudgetExceeded, CassetteMiss
+from operad.utils.errors import BudgetExceeded, CassetteMiss, error_text
 from operad.utils.hashing import sha256_hex
 
 __all__ = ["Tool", "ToolNode", "tool"]
@@ -70,7 +70,7 @@ class Tool(Generic[Args, Out]):
         try:
             a = coerce(self.args, arguments)
         except ValidationError as exc:
-            return {"error": _describe(exc)}
+            return {"error": error_text(exc)}
         response = await self._call(a)
         return {"error": response[_ERROR]} if _ERROR in response else response
 
@@ -87,17 +87,13 @@ class Tool(Generic[Args, Out]):
             except (BudgetExceeded, CassetteMiss):
                 raise
             except Exception as exc:
-                return {_ERROR: _describe(exc)}
+                return {_ERROR: error_text(exc)}
 
         key = {"tool": self.name, "schema_hash": self._schema_hash, "input_hash": sha256_hex(payload)}
         return await effect("tool", {"name": self.name, "arguments": payload}, call, key=key)
 
 
 _ERROR = "__tool_error__"
-
-
-def _describe(exc: Exception) -> str:
-    return f"{type(exc).__name__}: {exc}"
 
 
 def tool(fn: Callable[..., Any] | None = None, /, *, name: str | None = None, description: str | None = None) -> Any:
