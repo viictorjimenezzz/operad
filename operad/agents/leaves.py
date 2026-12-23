@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Sequence
+from itertools import batched
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field, ValidationError
@@ -209,13 +210,8 @@ def _decision(answer: dict[str, Any], threshold: float) -> DecisionOut:
     probs = {k: float(v) for k, v in (answer.get("probabilities") or {}).items()}
     choice = answer["choice"]
     conf = float(answer.get("confidence", probs.get(choice, 0.0)))
-    return DecisionOut(
-        choice=choice,
-        confidence=conf,
-        probabilities=probs,
-        entropy=-sum(p * math.log(p) for p in probs.values() if p > 0),
-        needs_escalation=conf < threshold,
-    )
+    entropy = -sum(p * math.log(p) for p in probs.values() if p > 0)
+    return DecisionOut(choice=choice, confidence=conf, probabilities=probs, entropy=entropy, needs_escalation=conf < threshold)
 
 
 class _DecisionLeaf(Leaf[In, Out]):
@@ -231,8 +227,7 @@ class _DecisionLeaf(Leaf[In, Out]):
         return resp
 
     @staticmethod
-    def _show(prompt: str, key: str, value: dict[str, Any]) -> None:
-        """Record the decision prompt and the trained `criteria` / `axes` (`key`) on the running frame."""
+    def _show(prompt: str, key: str, value: dict[str, Any]) -> None:  # the prompt + trained `criteria` / `axes` (`key`)
         if (frame := current_frame()) is not None:
             frame.rendered_prompt = prompt
             if isinstance(frame.input_dump, dict):
@@ -286,16 +281,13 @@ class DecisionBatchScorer(_DecisionLeaf[BatchIn, ScoredBatchOut]):
                          "criteria": ax["criteria"]}
             for i in range(len(x.items)) for a, ax in self.axes.items()
         }  # fmt: skip
-        ids = list(questions)
 
-        async def score(chunk: list[str]) -> dict[str, Any]:
+        async def score(chunk: tuple[str, ...]) -> dict[str, Any]:
             idx = sorted({int(q.rsplit(":", 1)[1]) for q in chunk})
             state = {"context": x.context, "items": {f"i{i}": x.items[i] for i in idx}}
             return (await self._decide(state, {q: questions[q] for q in chunk})).answers
 
-        chunks = [ids[j : j + MAX_QUESTIONS] for j in range(0, len(ids), MAX_QUESTIONS)]
-        answers = {k: v for part in await gather(map(score, chunks)) for k, v in part.items()}
+        answers = {k: v for part in await gather(map(score, batched(questions, MAX_QUESTIONS))) for k, v in part.items()}
         t = self.confidence_threshold
-        return ScoredBatchOut(
-            items=[ScoredItem(index=i, scores={a: _decision(answers[f"{a}:{i}"], t) for a in self.axes}) for i in range(len(x.items))]
-        )
+        return ScoredBatchOut(items=[ScoredItem(index=i, scores={a: _decision(answers[f"{a}:{i}"], t) for a in self.axes})
+                                     for i in range(len(x.items))])
