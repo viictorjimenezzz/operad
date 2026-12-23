@@ -14,7 +14,8 @@ Conventions (shared with `pullback`, `rewrite`, `bootstrap`):
 - Control flow: a frame with `composite_kind == "loop"` whose `output_dump` has
   `converged: False`, or any frame whose `output_dump["stopped_by"]` is `"guard"`
   or `"budget"` (proposed fields), or a `BudgetExceeded` frame (or run) error. External:
-  `frame.error` (or, for a frame-less run, `ctx.error`) matching 503/429/timeout/connection;
+  `frame.error` (or, for a frame-less run, `ctx.error`) starting with the engine's fail-soft
+  `external_service:` stamp or matching 500/502/503/504/429/timeout/connection;
   the verdict targets the first failing leaf (frames are parents-first, so the root
   composite that re-raised it comes earlier).
 - Gold key content comes from `gold_answer_text(expected)` only (answer-bearing fields,
@@ -29,11 +30,14 @@ Conventions (shared with `pullback`, `rewrite`, `bootstrap`):
 - Node summaries show `trace.full_prompt(frame)` (registry prefix + suffix) and clip every
   text to head(220) + " ... " + tail(220) so tail exception clauses stay visible. A screen frame
   (`DecisionBatchScorer`-shaped output: `items[].scores[axis].choice`) keeps head/tail(400) of its
-  prompt and input (criteria/axes) and shows its output as `axis: relevant=[...], irrelevant=[...]`,
-  so an inverted criterion is visible.
+  prompt and input (criteria/axes) and shows its output as
+  `axis: relevant=[...], irrelevant=[...] [criteria label: description | ...]` (criteria head/tail(400)),
+  so an inverted criterion is visible next to the split it produced.
+- The LLM blamer's `critique` is the outcome's message plus its `gradient.by_field` (per-field /
+  per-fact verdicts) as `Per field: k: v; ...` (head/tail(400)).
 
 Decision (deterministic first, LLM second):
-1. passing outcome -> `no_fault`; `error` frame (or run error) matching 503/429/timeout ->
+1. passing outcome -> `no_fault`; `error` frame (or run error) matching `_EXTERNAL` ->
    `external_service`, even when the node then returned an empty result; loop, guard or budget
    stop -> `control_flow`; answer-novel gold key content < 50% covered by all platform outputs
    (`_evidence_lacks`) -> `data_gap` unless the LLM blames a node other than a wide search
@@ -78,10 +82,10 @@ STOPWORDS = frozenset(
     "from have has there their they these those will would should shall into than then "
     "about also only such each any all".split()
 )
-_EXTERNAL = re.compile(r"\b(?:503|429)\b|time[d ]?\s?out|connection", re.I)
+_EXTERNAL = re.compile(r"^external_service:|\b(?:500|502|503|504|429)\b|time[d ]?\s?out|connection", re.I)
 _NUMBER = re.compile(r"\d[\d,]*(?:\.\d+)?")
 _WORD = re.compile(r"[a-z][a-z0-9-]*")
-_HEAD, _SCREEN_HEAD = 220, 400
+_HEAD, _SCREEN_HEAD = 220, 400  # node text; screen prompt/input/criteria and per-field critique
 _WIDE = 8  # hits minted by a search node that already cast a wide net (frames record hits, not top_k)
 # Answer-bearing keys of a gold record, in priority order (`gold_answer_text`).
 ANSWER_KEYS = ("answer", "gold_answer", "answers", "answer_facts", "expected_answer", "final_answer")
@@ -256,11 +260,12 @@ class Blamer:
         gap = _evidence_lacks(ctx.expected, platform, question=ctx.input, written=written)
         decision = None
         if self.llm is not None:
+            fields = "; ".join(f"{k}: {v}" for k, v in outcome.gradient.by_field.items())
             x = BlameInput(
                 input=as_text(ctx.input),
                 predicted=as_text(ctx.predicted),
                 expected=as_text(ctx.expected),
-                critique=critique,
+                critique=f"{critique}\nPer field: {_clip(fields, _SCREEN_HEAD)}" if fields else critique,
                 evidence_lacks_gold=gap,
                 nodes=_cone(trace),
             )
@@ -406,8 +411,9 @@ def _named_or_last(frames: list[TraceFrame], text: str) -> str | None:
     return cognitive[-1] if cognitive else None
 
 
-def _screen(out: Any) -> str | None:
-    """A `DecisionBatchScorer` output (`items[].scores[axis].choice`) as `axis: choice=[indices]; ...`, else None."""
+def _screen(out: Any, inp: Any) -> str | None:
+    """A `DecisionBatchScorer` output (`items[].scores[axis].choice`) as `axis: choice=[indices] [criteria label:
+    description | ...]; ...` (criteria from the input's stamped `axes`, when present), else None."""
     items = out.get("items") if isinstance(out, Mapping) else None
     if not items or not all(isinstance(i, Mapping) and isinstance(i.get("scores"), Mapping) for i in items):
         return None
@@ -415,7 +421,13 @@ def _screen(out: Any) -> str | None:
     for i in items:
         for axis, d in i["scores"].items():
             by.setdefault(axis, {}).setdefault(str(d.get("choice")), []).append(i.get("index"))
-    return "; ".join(f"{a}: " + ", ".join(f"{c}={ix}" for c, ix in cs.items()) for a, cs in by.items())
+    axes = inp.get("axes") if isinstance(inp, Mapping) and isinstance(inp.get("axes"), Mapping) else {}
+
+    def criteria(a: str) -> str:
+        cs = (axes.get(a) or {}).get("criteria") or {}
+        return f" [criteria {_clip(' | '.join(f'{k}: {v}' for k, v in cs.items()), _SCREEN_HEAD)}]" if cs else ""
+
+    return "; ".join(f"{a}: " + ", ".join(f"{c}={ix}" for c, ix in cs.items()) + criteria(a) for a, cs in by.items())
 
 
 def _cone(trace: WorkflowTrace) -> list[NodeView]:
@@ -425,7 +437,7 @@ def _cone(trace: WorkflowTrace) -> list[NodeView]:
     views: list[NodeView] = []
     for f in _first_frames(trace).values():
         kind = f"{f.node_kind}/{f.composite_kind}" if f.composite_kind else f.node_kind
-        screen = _screen(f.output_dump)
+        screen = _screen(f.output_dump, f.input_dump)
         head = _HEAD if screen is None else _SCREEN_HEAD
         views.append(
             NodeView(

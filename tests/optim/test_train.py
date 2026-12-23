@@ -214,13 +214,13 @@ class Cfg(BaseModel):
 PRICE = {"gpt-6.1-sol": 100, "gpt-6.1-terra": 60, "gpt-6-luna": 10}
 
 
-def tier_wf(bad) -> FakeWorkflow:
-    """`bad(x, values)`: the run answers wrongly. Cost/latency follow each node's model tier."""
+def tier_wf(bad, lat: dict[str, int] = PRICE) -> FakeWorkflow:
+    """`bad(x, values)`: the run answers wrongly. Cost follows each node's model tier, latency `lat` (default: cost)."""
 
     def fn(x, v):
         frames = [
-            Frame(n, input_dump=x, cost_microusd=c, latency_ms=c)
-            for n, c in ((n, PRICE[v[f"{n}.config"].model]) for n in ("plan", "answer"))
+            Frame(n, input_dump=x, cost_microusd=PRICE[m], latency_ms=lat[m])
+            for n, m in ((n, v[f"{n}.config"].model) for n in ("plan", "answer"))
         ]
         cost = sum(f.cost_microusd for f in frames)
         a = "?" if bad(x, v) else x["q"].upper()
@@ -272,6 +272,26 @@ async def test_pareto_only_moves_and_distills_trainable_params() -> None:
     wf.params["plan.config"].requires_grad = False
     await fit(wf, TRAIN, VAL, Exact(), mode="pareto", steps=3)
     assert wf.params["plan.config"].value.model == "gpt-6.1-sol"
+
+
+async def test_pareto_needs_model_latency_cut_and_ranks_train_only_leaves() -> None:
+    wf = tier_wf(lambda x, v: False, lat={"gpt-6.1-sol": 100, "gpt-6.1-terra": 50, "gpt-6-luna": 200})
+    rep = await fit(wf, TRAIN, VAL, Exact(), mode="pareto", steps=3)
+    assert wf.params["plan.config"].value.model == "gpt-6.1-terra"  # sol -> terra: cheaper and faster; luna: slower
+    assert len(rep.val_history) == 3  # terra -> luna was evaluated and rejected on latency alone
+    wf, events, train_qs = tier_wf(lambda x, v: False), [], {s.input["q"] for s in TRAIN}
+    wf.params["plan.config"].requires_grad = False
+    wf.params["routed.config"] = Param("routed.config", "config", Cfg(model="gpt-6.1-sol"))
+    fn = wf.fn
+
+    def routed(x, v):  # `routed` fires on train only: ranked from the teacher's train traces (L2)
+        out = fn(x, v)
+        out.trace.frames += [Frame("routed", cost_microusd=9)] if x["q"] in train_qs else []
+        return out
+
+    wf.fn = routed
+    await fit(wf, TRAIN, VAL, Exact(), mode="pareto", steps=1, on_event=events.append)
+    assert [e["path"] for e in events if e["type"] == "candidate"] == ["routed.config"]
 
 
 def test_front_is_non_dominated() -> None:
@@ -364,12 +384,15 @@ async def test_pareto_calibrates_threshold_through_val_gate_and_ranks_by_blame()
     assert _ranked(ctxs, Counter(), 0) == ["big", "small"] and _ranked(ctxs, Counter(big=3), 3) == ["small", "big"]
     ctxs["b"] = SimpleNamespace(trace=Trace(frames=[Frame("big", cost_microusd=100)]))
     assert _ranked(ctxs, Counter(big=37), 37) == ["big", "small"]  # blame at most halves a node's cost
-    cfg = Configuration(model="gpt-6-luna", reasoning_effort="medium")
-    assert default_downshift("n.config", cfg) == [cfg.model_copy(update={"reasoning_effort": "low"})]
-    efforts = [(c.model, c.reasoning_effort) for c in default_downshift("w.config", Configuration(model="gpt-6.1-terra"))]
-    assert efforts == [("gpt-6-luna", "medium"), ("gpt-6.1-terra", "low")]  # luna(medium) before luna(low)
-    low = Configuration(model="gpt-6-luna", reasoning_effort="low")
-    assert default_downshift("w.config", low) == [low.model_copy(update={"reasoning_effort": "none"})]
+    def moves(model: str, effort: str | None = None) -> list[tuple[str, str | None]]:
+        return [(c.model, c.reasoning_effort) for c in default_downshift("w.config", Configuration(model=model, reasoning_effort=effort))]
+
+    luna0, nano0 = ("gpt-6-luna", "none"), ("gpt-5.4-nano", "none")  # zero-reasoning tiers first, then tier, then effort
+    assert moves("gpt-6.1-terra") == [luna0, nano0, ("gpt-6-luna", "medium"), ("gpt-6.1-terra", "low")]
+    assert moves("gpt-6-luna", "medium") == [luna0, nano0, ("gpt-6-luna", "low")]
+    assert moves("gpt-6-luna", "low") == [luna0, nano0] and moves("gpt-6-luna", "none") == [nano0]
+    assert moves("gpt-5.4-nano", "none") == [] and moves("gpt-6.1-sol", "low") == [luna0, nano0, ("gpt-6.1-terra", "low")]
+    assert moves("decision") == []  # L1: decision leaves (s1-decision) take no effort move
     assert default_downshift("search.top_k", 16) == []  # never bust the search cache
 
 
