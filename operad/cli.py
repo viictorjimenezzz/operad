@@ -1,8 +1,9 @@
-"""`operad inspect | replay | studio | openapi`: stdlib-only CLI over saved workflow bundles (imports are lazy)."""
+"""`operad inspect | check | replay | studio | openapi`: stdlib-only CLI over saved workflow bundles (imports are lazy)."""
 
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import sys
 
@@ -26,9 +27,16 @@ def _inspect(a: argparse.Namespace) -> int:
     return 0
 
 
+def _check(a: argparse.Namespace) -> int:
+    wf = _load(a.bundle, a.trust).build()  # no provider is touched: `build()` is offline
+    spec, env = wf.to_spec(), wf.envelope().model_dump(mode="json")
+    print(json.dumps({"ok": True, "name": type(wf).__name__, "digest": spec.spec_digest, "nodes": len(spec.nodes),
+                      "pinned_rules_digest": wf.pinned_rules_digest(), "envelope": env}))
+    return 0
+
+
 def _replay(a: argparse.Namespace) -> int:
     import asyncio
-    import json
 
     from operad.utils.cassette import cassette_context
     from operad.utils.errors import CassetteMiss
@@ -67,7 +75,6 @@ def _studio(a: argparse.Namespace) -> int:
 
 def _openapi(a: argparse.Namespace) -> int:
     import contextlib
-    import json
 
     try:
         from operad.platform.service import openapi
@@ -86,14 +93,15 @@ def _openapi(a: argparse.Namespace) -> int:
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="operad", description=__doc__)
     sub = p.add_subparsers(dest="cmd", required=True)
-    for name, fn, help_ in (("inspect", _inspect, "summary, digests, envelope and graph of a bundle"), ("replay", _replay, "$0 replay of a bundle on a cassette")):
+    for name, fn, help_ in (("inspect", _inspect, "summary, digests, envelope and graph of a bundle"), ("replay", _replay, "$0 replay of a bundle on a cassette"),
+                            ("check", _check, "CI pre-flight: load and build a bundle offline, print one JSON line")):
         s = sub.add_parser(name, help=help_)
         s.set_defaults(fn=fn)
         s.add_argument("bundle")
         s.add_argument("--trust", action="append", default=[], metavar="PREFIX", help="trust imports under PREFIX (or set OPERAD_TRUSTED_IMPORTS)")
         if name == "inspect":
             s.add_argument("--mermaid", action="store_true")
-        else:
+        elif name == "replay":
             s.add_argument("cassette")
             s.add_argument("--input", required=True, help="JSON input payload")
             s.add_argument("--json", action="store_true", help="compact single-line JSON")

@@ -1,4 +1,4 @@
-"""`WorkflowClient` against the service-only app (offline, ASGI) and `WorkflowTrace.export_otlp`."""
+"""`WorkflowClient` against the service-only app (offline, ASGI) and `WorkflowTrace` / `WorkflowClient.export_otlp`."""
 
 from __future__ import annotations
 
@@ -172,6 +172,21 @@ async def test_export_otlp_posts_to_the_configured_collector_and_never_raises(mo
         assert json.loads(req.content) == trace.to_otlp() and req.headers["x-key"] == "v" and "authorization" not in req.headers
         assert req.headers["x-tok"] == "a=b"  # the env headers, URL-decoded, under explicit `headers`
         assert [await trace.export_otlp(f"http://{h}/v1/traces") for h in ("bad", "down")] == [False, False]
+
+
+
+async def test_client_export_otlp_forwards_a_run_s_otel_and_never_raises(tmp_path, monkeypatch):
+    for k in ("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", "OTEL_EXPORTER_OTLP_ENDPOINT"):
+        monkeypatch.delenv(k, raising=False)
+    c, who = WorkflowClient("http://t", transport=httpx.ASGITransport(create_app(tmp_path / "data", studio=False))), {"tenant": "t-a"}
+    run = await c.invoke((await c.import_bundle(WorkflowBundle(spec=Gated().to_spec()))).digest, {"text": "go"}, **who)
+    url = "http://otel:4318/v1/traces"
+    with respx.mock:
+        col = respx.post(url).respond(200)
+        assert await c.export_otlp(run.run_id, url, **who) is True
+        assert json.loads(col.calls[0].request.content) == await c.get_otel(run.run_id, **who)
+        assert [await c.export_otlp(r, e, **who) for r, e in ((run.run_id, None), ("nope", url))] == [False, False]  # no endpoint; 404
+        assert col.call_count == 1
 
 
 async def test_an_evicted_pooled_client_is_closed_later(monkeypatch):

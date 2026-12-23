@@ -11,6 +11,7 @@ import httpx
 from operad.platform import _http
 from operad.platform.service import _CODES, KEEPALIVE_S, Accepted, Imported, RunResult, Status, WorkflowBundle, WorkflowInfo
 from operad.runtime.context import _CALLER_HEADERS, _check_header, check_tenant
+from operad.runtime.trace import post_otlp
 
 V1 = "/workflows/v1"
 _HEADERS = {"tenant": "X-Uthereal-Tenant", **_CALLER_HEADERS, "idempotency_key": "Idempotency-Key"}
@@ -89,6 +90,14 @@ class WorkflowClient(contextlib.AbstractAsyncContextManager):
 
     async def get_otel(self, run_id: str, **who: str | None) -> dict[str, Any]:
         return (await self._call("GET", f"{V1}/runs/{run_id}/otel", who)).json()
+
+    async def export_otlp(self, run_id: str, endpoint: str | None = None, *, headers: dict[str, str] | None = None, timeout_s: float = 5.0, **who: str | None) -> bool:
+        """POST `get_otel(run_id)` by `WorkflowTrace.export_otlp` rules -> a 2xx; False on any failure (a 404 run too), never raises."""
+        try:
+            body = await self.get_otel(run_id, **who)
+        except Exception:  # noqa: BLE001 - telemetry never fails the caller
+            return False
+        return await post_otlp(body, endpoint, headers=headers, timeout_s=timeout_s)
 
     async def stream_events(self, run_id: str, *, after: int = 0, reconnect: bool = True, **who: str | None) -> AsyncIterator[tuple[int, str, Any]]:
         """`(seq, event, data)` after `after` until `run_end`, `run_paused` or a 204; re-opens: README section 16."""
