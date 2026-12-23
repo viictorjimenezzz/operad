@@ -160,6 +160,22 @@ async def test_invoke_is_synchronous_persisted_and_tenant_scoped(client):
     assert r.status_code == 422 and "invalid_spec" in r.json()["detail"]  # an unloadable stored spec, never a 500
 
 
+async def test_runs_list_filters_by_stored_or_request_tenant(client):
+    digest = (await client.post("/api/workflows", json={"name": "who", "spec": Tenant().to_spec().model_dump(mode="json")})).json()["digest"]
+    ids = {}
+    for t in ("t-a", "t-b", None):
+        r = await client.post(f"/api/workflows/{digest}/invoke", json={"input": {"text": "hi"}}, headers={"X-Uthereal-Tenant": t} if t else {})
+        ids[t] = r.headers["x-operad-run-id"]
+
+    async def listed(query: str = "", **headers: str) -> set[str]:
+        return {r["run_id"] for r in (await client.get(f"/api/runs{query}", headers=headers)).json()}
+
+    assert await listed() == set(ids.values()) == await listed("?scoped=false")  # default: every run
+    assert await listed("?tenant=t-a") == {ids["t-a"]} and await listed("?tenant=nobody") == set()
+    assert await listed("?scoped=true", **{"X-Uthereal-Tenant": "t-b"}) == {ids["t-b"]} and await listed("?scoped=true") == {ids[None]}
+    assert (await client.get("/api/runs?tenant=a;b")).status_code == 422
+
+
 async def test_reruns_use_the_raw_input_under_the_runs_tenant(client, monkeypatch):
     from operad_dashboard import optimize
 
@@ -221,7 +237,7 @@ async def test_libraries_benchmarks_and_knowledge_databases(client, tmp_path, mo
     base, fitted = suite["arms"]
     assert base == {"arm": "baseline_a", "n": 2, "primary_mean": 0.7, "by_stratum": {"basic": 0.5}, "citation_grounding_rate": 1.0,
                     "mean_cost_microusd": 650.0, "p50_latency_ms": 30, "p95_latency_ms": 40, "source": "baselines/day0_monolithic.json",
-                    "secondary": {}, "errors": None}  # fmt: skip
+                    "secondary": {}, "errors": None, "metric": "fact_score"}  # fmt: skip
     assert (fitted["arm"], fitted["primary_mean"], fitted["p95_latency_ms"]) == ("fit_quality", 0.9, 11.0)
     assert [e["file"] for e in b["errors"]] == ["results/junk.json"]
 
@@ -241,39 +257,59 @@ async def test_libraries_benchmarks_and_knowledge_databases(client, tmp_path, mo
     assert (await client.get("/api/health")).json()["knowledge_url"] == "http://127.0.0.1:9"
 
 
-async def test_benchmarks_harness_summaries_fit_runs_and_vision_gates(client, tmp_path, monkeypatch):
+async def test_benchmarks_wave3_results_vision_gates_1_to_5(client, tmp_path, monkeypatch):
+    """Trimmed real-shaped Wave 3 files (benchmarks/foundry_workflows/results/w3_*): the latest wave's evidence wins."""
     root = tmp_path / "b"
     (root / "baselines").mkdir(parents=True)
     (root / "results").mkdir()
     put = lambda name, doc: (root / name).write_text(json.dumps(doc))  # noqa: E731
-    a = {"split": "val", "n": 3, "primary_metric": "numerical_accuracy_tol", "primary_mean": 0.7, "secondary": {"verified_acc": 0.9},
-         "by_stratum": {}, "mean_cost_microusd": 650.0, "p50_latency_ms": 30, "p95_latency_ms": 40, "errors": 0}  # fmt: skip
+    card = lambda mean, cost, **kw: {"n": 66, "mean": mean, "cost_microusd_mean": cost, "grounding_vetoes": 0, "errors": 0, **kw}  # noqa: E731
+    boot = lambda d, lo, hi, v: {"mean_delta": d, "ci_low": lo, "ci_high": hi, "p_ge_zero": 0.8, "n": 66, "verdict": v}  # noqa: E731
+    a = {"split": "val", "n": 24, "primary_metric": "numerical_accuracy_tol", "primary_mean": 0.7083, "secondary": {"verified_acc": 0.9565},
+         "by_stratum": {}, "citation_grounding_rate": 1.0, "mean_cost_microusd": 652.7, "p50_latency_ms": 30269, "errors": 0}  # fmt: skip
     put("baselines/day0_monolithic.json", {"t2-ragbench": a})
-    summary = lambda name, **kw: {"name": name, "suite": "t2-ragbench", "split": "val", "n": 3, "primary_metric": "numerical_accuracy_tol",  # noqa: E731
-                                  "per_stratum": {}, "errors": 0, "latency_p50_ms": 20, "latency_p95_ms": 30, **kw}  # fmt: skip
-    put("results/b_seed.t2-ragbench.val.json", summary("b_seed", primary_mean=0.6, secondary={"verified_acc": 0.95}, cost_microusd_mean=500.0))
-    put("results/b_seed_infra.t2-ragbench.val.json", summary("b_seed", primary_mean=0.1, secondary={"verified_acc": 1.0}, errors=2))
-    put("results/pareto_front0.t2-ragbench.val.json", summary("pareto_front0", primary_mean=0.8, secondary={"verified_acc": 0.99}, cost_microusd_mean=4e3))
-    boot = {"mean_delta": 0.0, "ci_low": 0.0, "ci_high": 0.0, "p_ge_zero": 0.5, "n": 3, "verdict": "Yellow"}
-    put("results/pareto_fit.t2-ragbench.json", {"suite": "t2-ragbench", "mode": "pareto", "steps": 1, "front": [{"mean": 0.8}],
-                                                "chosen": {"mean": 0.8}, "chosen_vs_teacher_val": boot, "leak_check": {"x.task": []}})  # fmt: skip
-    put("results/gate3_report.json", {"all": {"n": 41, "top1_pct": 87.5, "gate_kinds_dg_cf_nf": {"precision_pct": 80.0}},
-                                      "repair": {"n": 0, "collateral_edits": 0, "pinned_intact": "0/0"}})  # fmt: skip
-    for skipped in ("b_seed.t2-ragbench.val.traces.json", "gate3_cases.json", "holdout_gate4.t2-ragbench.json"):
-        put(f"results/{skipped}", {"x": 1})
-    put("results/fit_quality.t2-ragbench.json", {"suite": "t2-ragbench", "mode": "quality"})  # truncated -> error
+    summary = lambda name, mean, cost, p50, **kw: {"name": name, "suite": "t2-ragbench", "split": "val", "n": 24, "primary_metric": "verified_acc",  # noqa: E731
+                                                   "primary_mean": mean, "per_stratum": {}, "citation_grounding_rate": 1.0, "errors": 0,
+                                                   "cost_microusd_mean": cost, "latency_p50_ms": p50, **kw}  # fmt: skip
+    put("results/b2_seed.t2-ragbench.val.json", summary("b2_seed", 1.0, 291.5, 2372, secondary={"numerical_accuracy_tol": 0.75, "verified_acc": 0.99}))
+    put("results/w3_pareto_front1.t2-ragbench.val.json", summary("w3_pareto_front1", 1.0, 290.0, 15))  # replay latency: not a Gate 1 arm
+    luna = {"solve.writer.config": {"model": "gpt-6-luna"}}
+    put("results/w3_pareto_fit.t2-ragbench.json", {"suite": "t2-ragbench", "mode": "pareto", "steps": 6, "front": [{"values": {}}, {"values": luna}],
+                                                   "chosen": {"values": luna, "mean": 0.9583}, "chosen_vs_teacher_val": boot(-0.04, -0.12, 0, "Yellow"),
+                                                   "leak_check": {"solve.writer.rules": ["gold number '2019'"]}})  # fmt: skip
+    put("results/w3_fit_quality.enterpriserag.json", {"suite": "enterpriserag", "mode": "quality", "val": {"fit_vs_seed": boot(0.064, 0.003, 0.144, "Green")},
+                                                      "diffs": [{"path": "w.task"}], "leak_check": {"plan.rules": ["gold number '25'"]}, "leak_check_edited": {"w.task": []}})  # fmt: skip
+    put("results/gate3_report.json", {"all": {"n": 41, "top1_pct": 87.5, "gate_kinds_dg_cf_nf": {"precision_pct": 80.0}}})  # Wave 2: superseded
+    kinds = {k: {"tp": tp, "predicted": p} for k, tp, p in (("data_gap", 5, 5), ("control_flow", 6, 6), ("no_fault", 8, 9))}
+    put("results/w3_gate3_report.after_fix.json", {"all": {"n": 59, "top1_pct": 86.7, "abstention_per_kind": kinds,
+                                                           "abstention_pooled_4_kinds": {"precision_pct": 96.3, "recall_pct": 89.7}},
+                                                   "repair": {"n": 16, "collateral_edits": 0, "pinned_intact": "16/16"}})  # fmt: skip
+    put("results/w3_holdout_gate4.enterpriserag.json", {"suite": "enterpriserag", "seed": card(0.7435, 699.2), "fit_quality": card(0.7532, 709.8),
+                                                        "fit_vs_seed": boot(0.0098, -0.042, 0.058, "Yellow")})  # fmt: skip
+    put("results/w3_holdout_gate5.t2-ragbench.json", {"suite": "t2-ragbench", "teacher": card(0.9697, 2781.9), "candidate": card(0.9848, 564.2),
+                                                      "candidate_vs_teacher": boot(0.0152, 0, 0.045, "Yellow"), "cost_cut": 0.7972,
+                                                      "wall_p95_cut": 0.2199, "model_latency_p95_cut": -0.3294})  # fmt: skip
+    put("results/w3_replay_parity.h7.t2-ragbench.json", {"suite": "t2-ragbench", "traces": 66, "traces_replayed": 66,
+                                                         "trace_digest_mismatches": [], "scorecard_identical": True})  # fmt: skip
+    for sidecar in ("w3_gate3_cases.json", "w3_replay_holdout_pareto_candidate.h7.t2-ragbench.holdout.json", "b2_seed.t2-ragbench.val.traces.json"):
+        put(f"results/{sidecar}", {"x": 1})
+    put("results/w3_holdout_gate5.enterpriserag.json", {"suite": "enterpriserag"})  # truncated -> error
     monkeypatch.setenv("OPERAD_BENCHMARKS_DIR", str(root))
     b = (await client.get("/api/benchmarks")).json()
+    assert [e["file"] for e in b["errors"]] == ["results/w3_holdout_gate5.enterpriserag.json"]
     (suite,) = b["suites"]
-    assert suite["gate_metric"] == "verified_acc" and [x["arm"] for x in suite["arms"]] == ["baseline_a", "b_seed", "b_seed_infra", "pareto_front0"]
-    assert suite["arms"][1]["secondary"] == {"verified_acc": 0.95} and suite["arms"][2]["errors"] == 2
+    assert suite["gate_metric"] == "verified_acc" and [x["arm"] for x in suite["arms"]] == ["baseline_a", "b2_seed", "w3_pareto_front1"]
+    seed = suite["arms"][1]  # Wave 3 primary metric verified_acc re-keyed under the suite's raw primary
+    assert (seed["metric"], seed["primary_mean"], seed["secondary"]["verified_acc"]) == ("verified_acc", 0.75, 1.0)
     (fit,) = suite["fits"]
-    assert (fit["mode"], fit["chosen"], fit["leaks"], fit["vs"]["teacher"]["verdict"]) == ("pareto", "pareto_front0", 0, "Yellow")
-    assert [e["file"] for e in b["errors"]] == ["results/fit_quality.t2-ragbench.json"]
+    assert (fit["chosen"], fit["leaks"]) == ("w3_pareto_front1", 1)
     g1, g2, g3, g4, g5 = b["gates"]
-    assert [g["status"] for g in b["gates"]] == ["pass", "pending", "fail", "pending", "pending"] and not g2["checks"]
-    assert g1["checks"][0] == {"label": "t2-ragbench verified_acc (b_seed)", "value": "0.950 vs A 0.900", "ok": True}  # wins all 3; errored arm ignored
-    assert [c["ok"] for c in g3["checks"]] == [True, True, False, None, None]
+    assert [g["status"] for g in b["gates"]] == ["pass", "pass", "pass", "fail", "fail"]
+    assert g1["checks"][0] == {"label": "t2-ragbench verified_acc (b2_seed)", "value": "1.000 vs A 0.957", "ok": True}
+    assert [c["value"] for c in g2["checks"]] == [1.0, 0] and [c["value"] for c in g3["checks"]] == [59, 86.7, 95.0, "96.3 / 89.7", 0, "16/16"]
+    assert [c["ok"] for c in g4["checks"]] == [True, False, True, True]  # val Green, holdout Yellow, 0 vetoes, 0 edited leaks
+    assert [(c["value"], c["ok"]) for c in g5["checks"]] == [("-79.7% (2,782 → 564 µUSD)", True), ("0.970 → 0.985 (+1.5 pp)", True),
+                                                             ("+32.9% / -22.0%", False), ("66/66 traces × 1 replays", True)]  # fmt: skip
 
 
 FIX = "Cite only provided markers."

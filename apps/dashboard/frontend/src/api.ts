@@ -233,6 +233,8 @@ export interface BenchArm {
   p95_latency_ms: number | null;
   secondary: Record<string, number>;
   errors: number | null;
+  /** The arm's own primary metric: `by_stratum` is in it (`primary_mean` is re-keyed to the suite's). */
+  metric: string | null;
   source: string;
 }
 

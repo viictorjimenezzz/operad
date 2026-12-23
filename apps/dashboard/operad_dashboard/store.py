@@ -45,6 +45,7 @@ class Store:
         self.registry.root.mkdir(parents=True, exist_ok=True)
         self.jobs: dict[str, dict[str, Any]] = {}
         self.live: dict[str, dict[str, Any]] = {}  # in-flight run summaries
+        self._index: dict[str, dict[str, Any]] = {}  # persisted run summaries by file stem (`runs()`)
         self._events: dict[str, list[dict[str, Any]]] = {}
         self._signal: dict[str, asyncio.Event] = {}
         self._tasks: set[asyncio.Task[Any]] = set()
@@ -82,9 +83,15 @@ class Store:
         return self.runs_dir / f"{Path(run_id).name}.json"
 
     def runs(self) -> list[dict[str, Any]]:
-        done = [json.loads(p.read_text(encoding="utf-8"))["summary"] for p in self.runs_dir.glob("*.json")]
-        live = [dict(s) for s in list(self.live.values())]  # handlers run in a worker thread: snapshot
-        return sorted([*live, *done], key=lambda s: s["started_at"], reverse=True)
+        """Live + persisted summaries, newest first. A run file is parsed once (then `save` keeps its summary)."""
+        names = {p.stem for p in self.runs_dir.glob("*.json")}
+        for gone in self._index.keys() - names:
+            self._index.pop(gone, None)
+        for new in names - self._index.keys():
+            self._index[new] = json.loads(self._run_path(new).read_text(encoding="utf-8"))["summary"]
+        live = {k: dict(s) for k, s in list(self.live.items())}  # handlers run in a worker thread: snapshot
+        done = [s for k, s in list(self._index.items()) if k not in live]  # saved, not yet retired from `live`
+        return sorted([*live.values(), *done], key=lambda s: s["started_at"], reverse=True)
 
     def run(self, run_id: str) -> dict[str, Any]:
         """Persisted `{summary, spec_digest, output, input}` (`input`: the raw request input of a Studio run, None
@@ -106,6 +113,7 @@ class Store:
             }
         doc = {"summary": summary, "spec_digest": summary["digest"], "output": out and out.model_dump(mode="json"), "input": x}
         atomic_write(self._run_path(summary["run_id"]), json.dumps(doc))
+        self._index[self._run_path(summary["run_id"]).stem] = dict(summary)
 
     def publish(self, name: str, spec: WorkflowSpec, alias: str = "draft") -> str:
         """Registry publish; an empty `spec_digest` is computed, a forged one is a ValueError."""

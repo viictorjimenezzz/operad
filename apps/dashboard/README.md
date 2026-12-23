@@ -22,7 +22,7 @@ Runs execute in the server process: `asyncio.create_task` inside `run_context(ob
 | --- | --- |
 | `<data-dir>/registry/` | `WorkflowRegistry`: `<name>/<digest>.json` bundles and `@<alias>` files |
 | `<data-dir>/runs/<run_id>.json` | `{summary, spec_digest, output}` (`output` is the `WorkflowOutput` JSON) |
-| memory | Live runs, jobs and SSE event logs (the last 256 finished are kept) |
+| memory | Live runs, jobs and SSE event logs (the last 256 finished are kept); one summary per run file (for `GET /api/runs`) |
 
 ## Environment variables
 
@@ -44,7 +44,7 @@ The engine variables (tokens, tenant, timeouts, caches) are in the [root README]
 | Workflows | `/workflows`, `/workflows/:digest` | Registry list, build from intent (Knowledge database chips), bundle import/export, graph, run form, fit start. |
 | Runs | `/runs`, `/runs/:runId` | Run list; compound graph with fired/unfired edges; frame timeline grouped by Map/Loop item; lazy full prompt; `[C#]` evidence drawer; Blame -> Fix -> Verify. |
 | Optimize | `/fit`, `/fit/:jobId` | Fit job progress (SSE) and Pareto scatter (cost vs quality). |
-| Benchmarks | `/benchmarks` | Suite x arm scorecards, optimizer runs, Vision gates. |
+| Benchmarks | `/benchmarks` | Suite x arm scorecards (`verified_acc` gate column for t2), optimizer runs, Pareto scatter per suite, Vision Gates 1–5 from the latest wave's evidence files. |
 | Cassettes | `/cassettes` | Cassette list and entries. |
 
 ## API
@@ -61,7 +61,7 @@ The engine variables (tokens, tenant, timeouts, caches) are in the [root README]
 | POST | `/api/workflows/{digest}/runs` | `{input, max_cost_microusd?, cassette?: {path, mode}}` -> `202 {run_id}`. `mode`: `replay` (default) or `record_missing`. |
 | POST | `/api/workflows/{digest}/invoke` | Body as `/runs`. Synchronous: runs, persists like `/runs`, returns `200` `WorkflowOutput` JSON. Failure: `{detail, run_id}`. Response headers (errors too): `X-Operad-Run-Id`, `X-Uth-Cost-Microusd`. |
 | POST | `/api/runs` | Ingest an external run `{spec, output, name?}` -> `{run_id}`. |
-| GET | `/api/runs` | Run summaries, newest first. |
+| GET | `/api/runs[?tenant=T][&scoped=true]` | Run summaries, newest first. `tenant`: only runs stored under `T`. `scoped=true`: only runs of the request `X-Uthereal-Tenant` (no header: runs started without one). |
 | GET | `/api/runs/{run_id}` | Summary + `output` (the response). |
 | GET | `/api/runs/{run_id}/trace` | `{run_id, digest, status, totals, frames, graph, citations, grounding_audit, pinned_snapshots}`. |
 | GET | `/api/runs/{run_id}/otel` | OTLP/JSON `ExportTraceServiceRequest` of the run trace (`WorkflowTrace.to_otlp`). `404` unknown run; `409` run has no output yet (running, or failed without output). |

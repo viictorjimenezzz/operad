@@ -197,9 +197,9 @@ function SuiteCard({ s }: { s: BenchSuite }) {
       key: `s:${k}`,
       label: k,
       render: (a: BenchArm) => (
-        <span className="whitespace-nowrap font-mono">
+        <span className="whitespace-nowrap font-mono" title={a.metric ? `${a.metric} by stratum` : undefined}>
           {f3(a.by_stratum[k])}
-          {a !== base && delta(a.by_stratum[k], base?.by_stratum[k])}
+          {a !== base && a.metric === base?.metric && delta(a.by_stratum[k], base?.by_stratum[k])}
         </span>
       ),
     })),

@@ -154,7 +154,9 @@ export function ParetoScatter({ points, yLabel = "quality" }: { points: Point[];
   const xs = points.map((p) => p.cost);
   const ys = points.flatMap((p) => [p.quality, p.lo ?? p.quality, p.hi ?? p.quality]);
   const [x0, x1] = [0, Math.max(...xs) * 1.08 || 1];
-  const [y0, y1] = [Math.min(...ys, 0), Math.max(...ys, 1)];
+  const [lo, hi] = [Math.min(...ys), Math.max(...ys)];
+  const pad = Math.max((hi - lo) * 0.15, 0.02); // zoom to the scores (a 0–1 axis squeezes close arms together)
+  const [y0, y1] = [Math.max(Math.min(lo, 0), lo - pad), hi <= 1 ? Math.min(1, hi + pad) : hi + pad];
   const sx = (v: number) => m.l + ((v - x0) / (x1 - x0)) * (W - m.l - m.r);
   const sy = (v: number) => H - m.b - ((v - y0) / (y1 - y0 || 1)) * (H - m.t - m.b);
   const p95max = Math.max(...points.map((p) => p.p95 ?? 0), 1);
@@ -211,7 +213,12 @@ export function ParetoScatter({ points, yLabel = "quality" }: { points: Point[];
           </text>
           <path d={step} fill="none" stroke="var(--color-accent)" strokeWidth={2} opacity={0.6} />
           {points.map((p) => (
-            <g key={p.id} onMouseEnter={() => setHover(p)} onMouseLeave={() => setHover(null)}>
+            <g
+              key={p.id}
+              data-point={p.id}
+              onMouseEnter={() => setHover(p)}
+              onMouseLeave={() => setHover(null)}
+            >
               {p.lo != null && p.hi != null && (
                 <line
                   x1={sx(p.cost)}
@@ -239,7 +246,7 @@ export function ParetoScatter({ points, yLabel = "quality" }: { points: Point[];
                 fontSize="10"
                 fill="var(--color-muted)"
               >
-                {short(p.id, 14)}
+                {short(p.id, 24)}
               </text>
             </g>
           ))}

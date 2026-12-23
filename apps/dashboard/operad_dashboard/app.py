@@ -256,8 +256,14 @@ def create_app(data_dir: str | Path | None = None) -> FastAPI:
         return {"run_id": store.ingest(body.spec, body.output, body.name)}
 
     @app.get("/api/runs")
-    def runs() -> list[dict[str, Any]]:
-        return store.runs()
+    def runs(request: Request, tenant: str | None = None, scoped: bool = False) -> JSONResponse:
+        """All runs; `?tenant=t` only those stored under tenant `t`; `?scoped=true` only those of the request's
+        `TENANT_HEADER` tenant (no header: the runs started without one). Plain JSON summaries: no response model."""
+        rows = store.runs()
+        if scoped or tenant is not None:
+            want = _tenant(request) if scoped else check_tenant(tenant)
+            rows = [s for s in rows if s.get("tenant") == want]
+        return JSONResponse(rows)
 
     @app.get("/api/runs/{run_id}")
     def run(run_id: str) -> dict[str, Any]:
