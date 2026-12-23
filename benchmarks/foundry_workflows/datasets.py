@@ -1,4 +1,5 @@
-"""Leakage-free `"Benchmark"` splits (03-BENCHMARK-PROTOCOL §3, brief §3.5) for the flagship suites + `frames`.
+"""Leakage-free `"Benchmark"` splits (03-BENCHMARK-PROTOCOL §3, brief §3.5) for the flagship suites + `frames` +
+`graphrag-medical`.
 
 Manifests under `splits/<suite>.json` hold question IDs only; gold rows are read at runtime from the
 read-only sources below. `python -m benchmarks.foundry_workflows.datasets` regenerates the manifests and
@@ -22,7 +23,7 @@ from operad.eval.seam import Sample
 
 U = Path(os.environ.get("UTHEREAL_ROOT", "/Users/viictorjimenezzz/Documents/uthereal"))
 HERE = Path(__file__).resolve().parent
-SUITES = ("legalbench-rag", "t2-ragbench", "enterpriserag", "frames")
+SUITES = ("legalbench-rag", "t2-ragbench", "enterpriserag", "frames", "graphrag-medical")
 SPLITS = ("train", "val", "holdout")
 SEED = 42
 
@@ -39,6 +40,10 @@ FRAMES_W11 = U / "bench-import/analysis/frames/wave11-full-100pct/evals/full_824
 FRAMES_EXPORT = U / "bench-hub/exports/frames/raw/frozen/questions.jsonl"  # export90 (dev24 + engine Waves 4-7 dev ids)
 FRAMES_FULL300 = U / "bench-import/evals/frames/full300/sample.json"  # = ab-arm-{a,b,b-fill,c,c2} panels
 FRAMES_HOPGATE = U / "bench-import/analysis/frames/wave11-full-100pct/gates/FramesHopGate-150.json"
+GRB_QUESTIONS = U / "bench-import/evals/medical/dataset/medical_questions.json"  # official GraphRAG-Bench Medical (2,062 Q)
+GRB_EXPORT = U / "bench-hub/exports/graphrag-bench-med/raw/questions.jsonl"  # hard90 (holds dev24)
+GRB_FULL300 = U / "bench-import/evals/medical/full300/sample.txt"  # `med_all_*` ids
+GRB_PANELS = (U / "bench-import/evals/medical/questions.jsonl", U / "bench-import/evals/medical/luna/questions.jsonl")
 SOURCE_DESCRIPTIONS = U / "bench-import/prod/{suite}-single/source-descriptions.json"
 
 
@@ -255,13 +260,49 @@ def _frames_splits() -> tuple[dict[str, list[str]], dict[str, dict[str, Any]]]:
     return {s: ids[s] for s in SPLITS}, rows
 
 
+# ---------------------------------------------------------------------------------------------- graphrag-medical
+
+
+GRB_TYPES = {"Fact Retrieval": "fact_retrieval", "Complex Reasoning": "complex_reasoning",
+             "Contextual Summarize": "contextual_summarization", "Creative Generation": "creative_generation"}  # fmt: skip
+
+
+def _grb_rows() -> dict[str, dict[str, Any]]:
+    """`med_all_<index>` (W12 naming: position in the official file) -> official question, gold answer and type."""
+    return {
+        f"med_all_{i:04d}": {"id": f"med_all_{i:04d}", "original_id": q["id"], "question": q["question"].strip(),
+                             "gold_answer": q["answer"].strip(), "stratum": GRB_TYPES[q["question_type"]]}
+        for i, q in enumerate(json.loads(GRB_QUESTIONS.read_text()))
+    }  # fmt: skip
+
+
+def _grb_splits() -> tuple[dict[str, list[str]], dict[str, dict[str, Any]]]:
+    """Equal quotas per official question type, drawn from the 2,062 minus every earlier panel (hard90 = dev24 +
+    export, full300, the 14 + 15 hand-checked questions) and minus any question whose text occurs twice."""
+    rows, export = _grb_rows(), _jsonl(GRB_EXPORT)
+    assert set(_dev24("graphrag-bench-med")) <= {r["id"] for r in export}
+    taken = {r["original_id"] for r in [*export, *(r for p in GRB_PANELS for r in _jsonl(p))]}
+    taken |= {rows[q]["original_id"] for q in GRB_FULL300.read_text().split()}
+    n_text = Counter(_norm(r["question"]) for r in rows.values())
+    by: dict[str, list[str]] = defaultdict(list)
+    for qid, r in rows.items():
+        if r["original_id"] not in taken and n_text[_norm(r["question"])] == 1:
+            by[r["stratum"]].append(qid)
+    ids: dict[str, list[str]] = {}
+    for split, n in (("holdout", 15), ("val", 10), ("train", 10)):  # per type; locked holdout drawn first
+        ids[split] = _stratified(by, dict.fromkeys(by, n), f"graphrag-medical:{split}")
+        by = {k: [q for q in v if q not in set(ids[split])] for k, v in by.items()}
+    return {s: ids[s] for s in SPLITS}, rows
+
+
 # ---------------------------------------------------------------------------------------------- public API
 
 
 @cache
 def regenerate(suite: str) -> tuple[dict[str, list[str]], dict[str, dict[str, Any]]]:
     """Deterministic `{split: [ids]}` plus the export/full gold rows keyed by id."""
-    return {"legalbench-rag": _lbr_splits, "t2-ragbench": _t2_splits, "enterpriserag": _ent_splits, "frames": _frames_splits}[suite]()
+    return {"legalbench-rag": _lbr_splits, "t2-ragbench": _t2_splits, "enterpriserag": _ent_splits, "frames": _frames_splits,
+            "graphrag-medical": _grb_splits}[suite]()
 
 
 @cache

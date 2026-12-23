@@ -137,3 +137,18 @@ async def test_propose_structured_criteria_and_bounded_hyper() -> None:
         await propose(ScriptedLeaf(lambda _: {"text": "12"}), top_k, TextualGradient(message="m"), failures=[], anchors=[])
     with pytest.raises(RewriteRejected, match="no rewrite"):
         await propose(ScriptedLeaf(lambda _: {}), Param("s.k", "hyper", 3), TextualGradient(message="m"), failures=[], anchors=[])
+
+
+def test_value_the_parameter_rejects_is_a_rewrite_rejection_and_restored() -> None:
+    w = wf()
+
+    class Typed(Param):
+        def write(self, new):
+            if not isinstance(new, str):
+                raise ValueError("task must be a str")  # as a pydantic `ValidationError` (a ValueError)
+            super().write(new)
+
+    w.params["planner.task"] = Typed("planner.task", "task", "Plan.")
+    with pytest.raises(RewriteRejected, match="planner.task: task must be a str"):
+        apply_rewrite(w, "planner.task", 42, guard=GUARD, lock=PinnedLock.capture(w))
+    assert w.params["planner.task"].value == "Plan."

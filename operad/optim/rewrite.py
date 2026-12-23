@@ -1,8 +1,9 @@
 """Guarded parameter rewrites (04-SOTA-DESIGN §2.2.1, §2.4.1-2).
 
 `apply_rewrite` is the only write path an optimizer uses: it rejects leaking or
-over-long values *before* writing, writes via `Param.write`, re-verifies the
-`pinned_rules` SHA-256 lock, and rolls back on any failure. `propose` asks a
+over-long values *before* writing, writes via `Param.write` (a value the parameter itself
+rejects, `ValueError` / pydantic `ValidationError`, is a `RewriteRejected`), re-verifies the
+`Module.pinned_rules_digest()` lock, and rolls back on any failure. `propose` asks a
 `RewriteAgent` for a contrastive edit (fix the failure cluster, keep the hardest passing
 anchors from `bootstrap.hard_anchors` unchanged) of a `text`/`rules` value, or a JSON value
 for `criteria` (DecisionAgent criteria, DecisionBatchScorer axes: keys and nesting must
@@ -14,7 +15,7 @@ documented in `operad.optim.blamer`.
 (leading/trailing function words stripped), hex/UUID-like IDs anywhere plus any other ID-like token seen in train,
 gold numbers (from `blamer.gold_answer_text` only: never ids/metadata; integers 0-12 and
 powers of ten such as 10, 100 (percent scale) and 1000 are too generic to signal leakage), and
-any 5-word n-gram of a train input; it runs on every string leaf of every kind but
+any 5-word n-gram of a train input (inputs read via `as_text`: `ImagePart` data redacted); it runs on every string leaf of every kind but
 `config` (model names are not leakage). `examples` values skip text checks but every
 item must carry a `sample_id` from the train split (see `bootstrap.Demo`).
 """
@@ -22,7 +23,6 @@ item must carry a `sample_id` from the train split (see `bootstrap.Demo`).
 from __future__ import annotations
 
 import copy
-import hashlib
 import json
 import re
 from collections.abc import Iterable, Sequence
@@ -33,13 +33,13 @@ from pydantic import BaseModel, Field
 
 from operad.core.agent import Agent
 from operad.core.parameters import ListConstraint, TextConstraint
-from operad.eval.seam import Leaf, Param, Sample, Workflow
-from operad.optim.blamer import STOPWORDS, as_text, gold_answer_text, numbers
+from operad.eval.seam import Leaf, Param, Sample, Workflow, as_text
+from operad.optim.blamer import STOPWORDS, gold_answer_text, numbers
 from operad.optim.gradient import TextualGradient
-from operad.optim.losses.grounding import _strings
+from operad.utils.text import extract_strings
 
 RULES_CONSTRAINT = ListConstraint(max_count=8, item=TextConstraint(max_length=280))
-_RULES_HINT = "At most 8 rules, each at most 280 characters; general instructions only."
+_RULES_HINT = "At most 8 rules, each at most 280 characters; general procedural rules only, no facts from the cases."
 _CAP = r"[A-Z][\w&'-]*"
 _ENTITY = re.compile(rf"{_CAP}(?:\s+(?:(?:of|de|&)\s+)?{_CAP})+")  # connectors: of, de, &
 _ID = re.compile(
@@ -107,21 +107,16 @@ class LeakageGuard:
         )
 
 
-def _digest(wf: Workflow) -> str:
-    pinned = {k: list(v) for k, v in sorted(wf.all_pinned_rules().items())}
-    return hashlib.sha256(json.dumps(pinned, ensure_ascii=False).encode()).hexdigest()
-
-
 @dataclass(frozen=True)
 class PinnedLock:
     digest: str
 
     @classmethod
     def capture(cls, wf: Workflow) -> PinnedLock:
-        return cls(_digest(wf))
+        return cls(wf.pinned_rules_digest())
 
     def verify(self, wf: Workflow) -> None:
-        if _digest(wf) != self.digest:
+        if wf.pinned_rules_digest() != self.digest:
             raise RewriteRejected("pinned_rules changed")
 
 
@@ -155,7 +150,7 @@ def _violations(param: Param, value: Any, guard: LeakageGuard) -> list[str]:
             for d in value
             if getattr(d, "sample_id", None) not in guard.train_ids
         ]
-    leaks = [v for t in _strings(value) for v in guard.check(t)] if param.kind != "config" else []
+    leaks = [v for t in extract_strings(value) for v in guard.check(t)] if param.kind != "config" else []
     return leaks + _checks(param, value)
 
 
@@ -171,6 +166,8 @@ def apply_rewrite(wf: Workflow, path: str, new_value: Any, *, guard: LeakageGuar
         param.write(new_value)
         lock.verify(wf)
         ok = True
+    except ValueError as e:  # pydantic `ValidationError` too: the parameter's own type/constraint rejected it
+        raise RewriteRejected(f"{path}: {e}") from e
     finally:
         if not ok:
             param.write(old)
@@ -200,7 +197,8 @@ class RewriteAgent(Agent[RewriteInput, RewriteOutput]):
     role = "You revise one prompt parameter of a multi-node workflow."
     task = "Fix the failure cluster without altering behavior on the passing anchors."
     rules = (
-        "Write general instructions; never copy names, IDs, numbers or question text from the cases.",
+        "Write general procedural or structural rules (how to search, read, compute, cite, format) that hold for any "
+        "question; never state topic- or entity-specific facts, names, IDs, numbers or case details from the cases.",
         "Make the smallest edit that resolves the critique.",
         "Prefer refining or merging an existing rule over appending one; remove rules the edit makes redundant.",
         "For kind `rules` return the complete new list in `rules`; otherwise return the new value in `text`.",
@@ -223,7 +221,7 @@ async def propose(
     path: str | None = None,
 ) -> Any:
     kind, c = param.kind, param.constraint
-    param_path = path or getattr(param, "path", getattr(param, "name", ""))
+    param_path = path or param.name
     if not proposable(param):
         raise RewriteRejected(f"{param_path}: no rewrite for kind {kind!r}")
     hint = {

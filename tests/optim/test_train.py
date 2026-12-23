@@ -17,7 +17,7 @@ from operad.optim import Blamer, LeakageGuard
 from operad.optim.gradient import TextualGradient
 from operad.train import blame, calibrate, default_downshift, fit, repair
 from operad.train.fit import Budget, _stratified, _top, canary_floor, crossover, non_dominated
-from operad.train.pareto import _objectives, _ranked
+from operad.train.pareto import FAST_TIERS, _objectives, _ranked, at_parity
 from operad.runtime.context import current_context
 from operad.runtime.trace import TraceFrame
 from operad.utils.cassette import current_cassette
@@ -321,11 +321,11 @@ async def test_canary_fast_reject_saves_val_rest_and_survivor_gates_on_full_val(
     assert wf.calls == 16 + 4 + 8  # seed val + minibatch + canary8; B1 saves the 8 val_rest calls
     wf, events, modes = qa_wf(), [], []
     fn = wf.fn
-    wf.fn = lambda x, v: modes.append(current_cassette().mode) or fn(x, v)
+    wf.fn = lambda x, v: modes.append((current_cassette().mode, current_cassette().replay_errors)) or fn(x, v)
     costly = _async(lambda x: SimpleNamespace(response={"rules": [UPPER]}, cost_microusd=7))
     rep = await fit(wf, TRAIN, val, Exact(), steps=1, rewriter=costly, on_event=events.append,
                     cassette_path=tmp_path / "c.jsonl")  # fmt: skip
-    assert wf.calls == 16 + 4 + 8 + 8 and set(modes) == {"record_missing"}
+    assert wf.calls == 16 + 4 + 8 + 8 and set(modes) == {("record_missing", True)}  # recorded errors replay
     assert rep.pareto_front[0].scorecard.vs_baseline.n == 16 and rep.val_history == [0.5, 1.0]
     assert rep.spent_microusd == 7  # rewriter spend metered into the Budget
     assert [e["type"] for e in events] == ["blame", "proposal", "proposal", "candidate", "candidate", "promoted", "done"]
@@ -380,6 +380,8 @@ async def test_pareto_calibrates_threshold_through_val_gate_and_ranks_by_blame()
     assert calibrate("s", runs[:1], floor=0.7) == 0.7  # never below the threshold the pass labels were made at
     leaf = {"choice": "a", "confidence": 0.6, "probabilities": {"a": 0.99}}  # the leaf escalates on `confidence`
     assert calibrate("s", [(Trace(frames=[Frame("s", output_dump=leaf)]), False)]) == 0.65
+    skipped = {"choice": "a", "confidence": 1.0, "probabilities": {}}  # a skipped decision: never scored
+    assert calibrate("s", [(Trace(frames=[Frame("s", output_dump=skipped)]), False)]) is None
     ctxs = {"a": SimpleNamespace(trace=Trace(frames=[Frame("big", cost_microusd=100), Frame("small", cost_microusd=60)]))}
     assert _ranked(ctxs, Counter(), 0) == ["big", "small"] and _ranked(ctxs, Counter(big=3), 3) == ["small", "big"]
     ctxs["b"] = SimpleNamespace(trace=Trace(frames=[Frame("big", cost_microusd=100)]))
@@ -388,10 +390,12 @@ async def test_pareto_calibrates_threshold_through_val_gate_and_ranks_by_blame()
         return [(c.model, c.reasoning_effort) for c in default_downshift("w.config", Configuration(model=model, reasoning_effort=effort))]
 
     luna0, nano0 = ("gpt-6-luna", "none"), ("gpt-5.4-nano", "none")  # zero-reasoning tiers first, then tier, then effort
+    assert FAST_TIERS == ("gpt-6-luna", "gpt-5.4-nano")  # derived from LIVE_PRICE: cheapest first (F2)
     assert moves("gpt-6.1-terra") == [luna0, nano0, ("gpt-6-luna", "medium"), ("gpt-6.1-terra", "low")]
-    assert moves("gpt-6-luna", "medium") == [luna0, nano0, ("gpt-6-luna", "low")]
-    assert moves("gpt-6-luna", "low") == [luna0, nano0] and moves("gpt-6-luna", "none") == [nano0]
-    assert moves("gpt-5.4-nano", "none") == [] and moves("gpt-6.1-sol", "low") == [luna0, nano0, ("gpt-6.1-terra", "low")]
+    assert moves("gpt-6-luna", "medium") == [luna0, ("gpt-6-luna", "low")]  # nano is priced above luna: never a fast move
+    assert moves("gpt-6-luna", "low") == [luna0] and moves("gpt-6-luna", "none") == []
+    assert moves("gpt-5.4-nano") == [luna0, nano0, ("gpt-5.4-nano", "low")] and moves("gpt-5.4-nano", "none") == [luna0]
+    assert moves("gpt-6.1-sol", "low") == [luna0, nano0, ("gpt-6.1-terra", "low")]
     assert moves("decision") == []  # L1: decision leaves (s1-decision) take no effort move
     assert default_downshift("search.top_k", 16) == []  # never bust the search cache
 
@@ -406,3 +410,100 @@ async def test_pareto_small_val_distilled_high_savings_and_front_excludes_low_cu
     same = lambda p, v: [Cfg(model=v.model)] if p == "plan.config" else []  # noqa: E731  # 0% cost cut
     rep = await fit(tier_wf(lambda x, v: False), TRAIN, VAL, Exact(), mode="pareto", steps=1, downshift=same)
     assert len(rep.pareto_front) == 1 and rep.diffs == [] and rep.val_history == [1.0, 1.0]
+
+
+# --- Wave 5: lazy canary, raw inputs, concurrency, metering, F1/F3 ----------
+
+
+def _gauged(responder):
+    """Async helper leaf that records the peak number of overlapping calls."""
+    live, peak = [0], [0]
+
+    async def call(x):
+        live[0] += 1
+        peak[0] = max(peak[0], live[0])
+        await asyncio.sleep(0)
+        live[0] -= 1
+        return SimpleNamespace(response=responder(x))
+
+    return call, peak
+
+
+async def test_repair_reinvokes_raw_input_proposes_concurrently_and_runs_canary_lazily() -> None:
+    def fn(x, v):  # only the raw `Sample.input` carries the image bytes; the trace keeps a redacted blob_ref
+        q = x["image"].decode()
+        a = q.upper() if UPPER in v["answer.rules"] else q
+        return Out(response=a, trace=Trace(frames=[Frame("answer", input_dump={"image": {"blob_ref": "sha256:0"}})]))
+
+    def img(i: str, w: str) -> Sample:
+        return Sample(id=i, input={"image": w.encode()}, expected=w.upper())
+
+    canary = [img("c0", "kappa"), img("c1", "OMEGA")]
+    for rules, promoted, calls in (([UPPER], True, 2 + 2 * len(canary)), (["Be brief."], False, 2)):
+        wf = FakeWorkflow({"answer.rules": ("rules", []), "answer.task": ("text", "Answer.")}, fn)
+        leaf, peak = _gauged(lambda x, r=rules: {"rules": r} if x.kind == "rules" else {"text": "Answer briefly."})
+        rep = await repair(wf, img("s", "alpha"), criterion=Exact(), blamer=Blamer(), rewriter=leaf, guard=GUARD, canary=canary)
+        assert peak[0] == 2 and bool(rep.diff) is promoted  # both params proposed at once
+        assert wf.calls == calls  # no improvement: the canary (baseline and patched) never runs
+        assert (rep.canary_scorecard is not None) is promoted and wf.params["answer.rules"].value == (rules if promoted else [])
+
+
+async def test_fit_meters_live_judge_and_helper_spend_and_reseeds_minibatch_per_step() -> None:
+    class Judged(Exact):  # a `RubricJudgeLoss`-shaped criterion: its `judge` leaf costs 5, 3 of it replayed
+        def __init__(self) -> None:
+            self.judge = _async(lambda x: SimpleNamespace(response=None, cost_microusd=5,
+                                                          trace=SimpleNamespace(replayed_cost_microusd=3)))  # fmt: skip
+
+        async def __call__(self, ctx: EvalContext) -> EvalOutcome:
+            await self.judge(ctx)
+            return await super().__call__(ctx)
+
+    from operad.optim.losses import CompositeCriterion
+
+    crit = CompositeCriterion([Judged()])
+    judge = crit.criteria[0].judge
+    rep = await fit(qa_wf(), TRAIN, VAL, crit, steps=1, rewriter=rewriter(YES))
+    assert rep.spent_microusd == 2 * (4 + 4 + 4)  # seed val + minibatch + canary judged runs, 2 live µ$ each
+    assert crit.criteria[0].judge is judge  # the caller's criterion is not mutated
+    budget = Budget(None)
+    out = await budget.meter(judge)(None)
+    assert out.cost_microusd == 5 and budget.spent == 2  # replayed helper spend is $0 live
+    strata = [Sample(id=f"m{i}", input={"q": "x"}, stratum=f"s{i}") for i in range(6)]
+    batches = [{s.stratum for s in _stratified(strata, 2, random.Random(f"0:{step}"))} for step in range(10)]
+    assert len(set().union(*batches)) == 6 and len({frozenset(b) for b in batches}) > 1  # fresh strata per step
+    assert batches == [{s.stratum for s in _stratified(strata, 2, random.Random(f"0:{step}"))} for step in range(10)]
+
+
+async def test_pareto_measures_cost_cut_on_train_union_val() -> None:
+    wf, train_qs = tier_wf(lambda x, v: False), {s.input["q"] for s in TRAIN}
+    wf.params["plan.config"].requires_grad = False
+    wf.params["routed.config"] = Param("routed.config", "config", Cfg(model="gpt-6.1-sol"))
+    fn = wf.fn
+
+    def routed(x, v):  # `routed` fires on train only: a val-only measurement sees a 0% cut (F1)
+        out, m = fn(x, v), v["routed.config"].model
+        out.trace.frames += [Frame("routed", cost_microusd=3 * PRICE[m], latency_ms=3 * PRICE[m])] if x["q"] in train_qs else []
+        out.cost_microusd = sum(f.cost_microusd for f in out.trace.frames)
+        return out
+
+    wf.fn = routed
+    rep = await fit(wf, TRAIN, VAL, Exact(), mode="pareto", steps=1)
+    assert wf.params["routed.config"].value.model == "gpt-6.1-terra" and [d.path for d in rep.diffs] == ["routed.config"]
+    assert wf.calls == 2 * (len(VAL) + len(TRAIN))  # teacher val + train, candidate val + train
+
+
+def test_parity_gate_is_ci_aware_at_n_ge_50_and_strict_for_deterministic_metrics() -> None:
+    from operad.eval.evaluate import scorecard
+
+    def card(scores: list[float], base=None):
+        samples = [Sample(id=f"p{i:02}", input={}) for i in range(len(scores))]
+        return scorecard(samples, [(None, EvalOutcome(score=s)) for s in scores], baseline=base)
+
+    teacher = card([1.0] * 60)
+    one_miss = card([0.0] + [1.0] * 59, teacher)  # -1.7 pp, ci_low -5 pp: a single judged answer
+    small = card([0.965] * 60, teacher)  # -3.5 pp on every sample: below the noisy CI floor
+    for sc, strict, noisy in ((one_miss, False, False), (small, False, False), (card([0.995] * 60, teacher), True, True),
+                              (card([0.96] * 12 + [1.0] * 48, teacher), False, True)):  # -0.8 pp, ci_low -1.2 pp; fmt: skip
+        assert at_parity(sc, teacher, 60, distilled=False, parity="strict", seed=0) is strict
+        assert at_parity(sc, teacher, 60, distilled=False, parity="noisy", seed=0) is noisy
+    assert at_parity(card([0.0] + [1.0] * 23, card([1.0] * 24)), card([1.0] * 24), 24, distilled=True, parity="strict", seed=0)

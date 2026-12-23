@@ -409,7 +409,6 @@ async def _one(case: dict, wf: Any, base: dict, s: Sample, crit: Any, blamer: Bl
     assert snapshot(wf) == base, "restore failed"
     frames = ctx.trace.frames
     platform = [f for f in frames if f.node_kind == "platform"]
-    written = [f for f in frames if f.node_kind == "cognitive"]
     complaint = NO_ANSWER if ctx.predicted is None else COMPLAINT[suite]
     critique = f"{outcome.gradient.message}\n{complaint}".strip()
     if kind == "no_fault":
@@ -422,7 +421,7 @@ async def _one(case: dict, wf: Any, base: dict, s: Sample, crit: Any, blamer: Bl
                error_frames=[[f.node_path, f.error[:120]] for f in frames if f.error][:4],
                run_error=(ctx.error or "")[:200] or None,
                loop_unconverged=[f.node_path for f in frames if f.converged is False],
-               evidence_lacks_gold=_evidence_lacks(s.expected, platform, question=s.input, written=written),
+               evidence_lacks_gold=_evidence_lacks(s.expected, platform, question=s.input),
                critique=critique)  # fmt: skip
     if not rec["failing"]:
         return rec

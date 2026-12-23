@@ -15,8 +15,8 @@ _EXPORTS = {
     "FAILURE_TAGS": "blamer",
     "FailureTag": "blamer",
     "PASS_THRESHOLD": "blamer",
-    "PROMPT_KINDS": "pullback",
-    "TAG_KINDS": "pullback",
+    "PROMPT_KINDS": "backward",
+    "TAG_KINDS": "backward",
     "Demo": "bootstrap",
     "LeakageGuard": "rewrite",
     "PinnedLock": "rewrite",
@@ -30,7 +30,7 @@ _EXPORTS = {
     "hard_anchors": "bootstrap",
     "apply_rewrite": "rewrite",
     "propose": "rewrite",
-    "pullback": "pullback",
+    "pullback": "backward",
 }
 
 
@@ -38,8 +38,8 @@ def __getattr__(name: str) -> Any:
     if name not in _EXPORTS:
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
     mod = import_module(f"{__name__}.{_EXPORTS[name]}")
-    # Bind every export of `mod`; this also re-binds `pullback` (the function)
-    # over the same-named submodule the import system just attached.
+    # Bind every export of `mod`. No submodule shares an export's name, so a later
+    # submodule import never shadows an export.
     globals().update({n: getattr(mod, n) for n, m in _EXPORTS.items() if m == _EXPORTS[name]})
     return globals()[name]
 

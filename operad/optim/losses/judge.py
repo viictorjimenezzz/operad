@@ -2,15 +2,13 @@
 
 from __future__ import annotations
 
-import json
 from collections.abc import Iterable
 from typing import Any
 
 from pydantic import BaseModel, Field
-from pydantic_core import to_jsonable_python
 
 from operad.core.agent import Agent
-from operad.eval.seam import EvalContext, EvalOutcome, Leaf, Sample, TextualGradient
+from operad.eval.seam import EvalContext, EvalOutcome, Leaf, Sample, TextualGradient, as_text
 
 _TRACE_CHARS = 240  # per-frame output budget in the trace summary
 
@@ -65,15 +63,11 @@ class RubricDrafter(Agent[RubricDraftInput, RubricDraft]):
     )
 
 
-def _dump(x: Any) -> str:
-    return x if isinstance(x, str) else json.dumps(to_jsonable_python(x, fallback=str), ensure_ascii=False)
-
-
 def _trace_summary(trace: Any) -> str:
     if trace is None:
         return ""
     return "\n".join(
-        f"{f.node_path}: " + (f"ERROR {f.error}" if getattr(f, "error", None) else _dump(f.output_dump)[:_TRACE_CHARS])
+        f"{f.node_path}: " + (f"ERROR {f.error}" if getattr(f, "error", None) else as_text(f.output_dump)[:_TRACE_CHARS])
         for f in trace.frames
     )
 
@@ -92,9 +86,9 @@ class RubricJudgeLoss:
     async def __call__(self, ctx: EvalContext) -> EvalOutcome:
         x = JudgeInput(
             rubric=self.rubric,
-            input=_dump(ctx.input),
-            predicted=_dump(ctx.predicted),
-            expected="" if ctx.expected is None else _dump(ctx.expected),
+            input=as_text(ctx.input),
+            predicted=as_text(ctx.predicted),
+            expected="" if ctx.expected is None else as_text(ctx.expected),
             evidence=[f"[{c.alias}] {c.text}" for c in ctx.citations],
             trace=_trace_summary(ctx.trace),
         )
@@ -112,7 +106,7 @@ async def draft_rubric_loss(
     task: str, examples: Iterable[Any], drafter: Leaf, *, judge: Leaf, pass_threshold: float = 0.8
 ) -> RubricJudgeLoss:
     """One `drafter` call (e.g. a built `RubricDrafter`) writes the rubric that `judge` applies."""
-    rows = [_dump({"input": e.input, "expected": e.expected} if isinstance(e, Sample) else e) for e in examples]
+    rows = [as_text({"input": e.input, "expected": e.expected} if isinstance(e, Sample) else e) for e in examples]
     out = await drafter(RubricDraftInput(task=task, examples=rows))
     return RubricJudgeLoss(judge, out.response.rubric, pass_threshold=pass_threshold)
 

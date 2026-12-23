@@ -16,7 +16,8 @@ SOURCES = (ds.LBR_EXPORT, ds.LBR_MINI, ds.LBR_DATASET, ds.T2_EXPORT, ds.T2_POOL,
 pytestmark = pytest.mark.skipif(not all(p.exists() for p in SOURCES), reason="read-only benchmark sources absent")
 
 COUNTS = {"legalbench-rag": {"train": 64, "val": 24, "holdout": 72}, "t2-ragbench": {"train": 51, "val": 24, "holdout": 66},
-          "enterpriserag": {"train": 70, "val": 30, "holdout": 60, "val60": 60}, "frames": {"train": 40, "val": 20, "holdout": 40}}
+          "enterpriserag": {"train": 70, "val": 30, "holdout": 60, "val60": 60}, "frames": {"train": 40, "val": 20, "holdout": 40},
+          "graphrag-medical": {"train": 40, "val": 40, "holdout": 60}}
 
 
 @pytest.mark.parametrize("suite", ds.SUITES)

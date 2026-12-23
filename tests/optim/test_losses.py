@@ -4,8 +4,13 @@ from __future__ import annotations
 
 import json
 import math
+from types import SimpleNamespace
 
-from operad.eval import EvalContext, EvalOutcome, matches_quote
+from pydantic import BaseModel
+
+from operad.core.llm import ImagePart
+from operad.eval import EvalContext, EvalOutcome, Sample, matches_quote
+from operad.optim import Blamer, BootstrapExampleMiner, LeakageGuard
 from operad.optim.losses import CitationGroundingLoss, CompositeCriterion, HumanFeedbackLoss, RubricJudgeLoss
 from operad.optim.losses.judge import JudgeInput, JudgeOutput
 
@@ -95,3 +100,30 @@ async def test_composite_unrated_non_veto_falls_back_to_veto_scores() -> None:
     out = await CompositeCriterion([Fixed(1.0, True), Fixed(math.nan, False)])(ctx("x"))
     assert out.score == 1.0
     assert math.isnan((await CompositeCriterion([Fixed(math.nan, True)])(ctx("x"))).score)
+
+
+async def test_table_markers_are_checked_only_against_recorded_tables() -> None:
+    text = 'Revenue "Revenue | 2021 | 500" [T1], margin [T2], see [C1].'
+    tables = (SimpleNamespace(alias="T1", rows=[["Revenue", 2021, 500]]),)
+    out = await CitationGroundingLoss()(ctx(text).model_copy(update={"tables": tables}))
+    assert out.tags == ["fabricated_citation"] and "[T2]" in out.gradient.message and "[T1]" not in out.gradient.message
+    assert not (await CitationGroundingLoss()(ctx(text))).veto  # tables not recorded: [T#] unchecked
+
+
+class Shot(BaseModel):
+    question: str
+    image: ImagePart
+
+
+async def test_image_data_never_reaches_helper_prompts_ngrams_or_demos() -> None:
+    b64 = "YWJj" * 1000
+    x = Shot(question="What is shown?", image=ImagePart(data_base64=b64))
+    frame = Frame("look", input_dump=x.model_dump(mode="json", context={"redact_blobs": True}), output_dump={"t": "ok"})
+    c = EvalContext(sample_id="s", input=x, predicted="p", expected="e", trace=Trace([frame]))
+    judge, blamer = ScriptedLeaf(lambda _: JudgeOutput(score=0.0)), ScriptedLeaf(lambda _: {"kind": "no_fault"})
+    await RubricJudgeLoss(judge, "r")(c)
+    await Blamer(blamer).blame(c, EvalOutcome(score=0.0))
+    grams = " ".join(LeakageGuard.from_samples([Sample(id="s", input={"shot": x})]).ngrams)
+    assert all(b64[:16] not in t.lower() for t in (judge.seen[0].input, blamer.seen[0].input, grams))
+    run = (Sample(id="s", input=x), Trace([frame]), EvalOutcome(score=1.0))
+    assert BootstrapExampleMiner().mine("look", [run], train_ids={"s"}) == []  # a redacted image is no demo

@@ -6,24 +6,27 @@ Conventions (shared with `pullback`, `rewrite`, `bootstrap`):
   `planner.config`, `search.top_k`); a node owns the params under `node_path + "."`.
 - `node_kind`: `cognitive` (prompt params), `platform` (Knowledge*/ToolNode: only
   declared hyperparams), `transform` (Select/Fn/auditors: 0 params), `composite`
-  (Sequential/Parallel/Router/Map/Loop: 0 params). A Router's selector is the
-  cognitive child frame `f"{router_path}.selector"`.
+  (Sequential/Parallel/Router/Guard/Map/Loop: 0 params). A Router's selector is the
+  cognitive child frame `f"{router_path}.selector"`. A Guard (a router with no selector
+  frame) decides on its input: its latest executed cognitive/platform producer owns the choice
+  (`ConfidenceCascade.escalate` -> `verify`, else `fast`).
+- Retrieval evidence is the output of `platform` frames other than Foundry `PredictNode` /
+  `SolveNode` (their outputs are model results, not source text).
 - Map/Loop items are several frames sharing `node_path` with distinct
   `iteration_or_item_index`.
 - Frames are in execution order, which is a topological order of the DAG.
 - Control flow: a frame with `composite_kind == "loop"` whose `output_dump` has
   `converged: False` (or `frame.converged is False`) and no executed cognitive node downstream of it
-  via `edges` (a terminal loop: its last draft is the answer), or any frame whose
-  `output_dump["stopped_by"]` is `"guard"` or `"budget"` (proposed fields), or a `BudgetExceeded`
-  frame (or run) error. A capped loop with a downstream cognitive consumer (e.g. a bounded retrieval
+  via `edges` (a terminal loop: its last draft is the answer), or a `BudgetExceeded` frame (or run)
+  error. A capped loop with a downstream cognitive consumer (e.g. a bounded retrieval
   loop feeding a writer) is no stop: blame goes on, and the LLM critique notes the cap. External:
   `frame.error` (or, for a frame-less run, `ctx.error`) starting with the engine's fail-soft
-  `external_service:` stamp or matching 500/502/503/504/429/timeout/connection;
+  `external_service:` stamp or matching 500/502/503/504/429/ReadError/timeout/connection;
   the verdict targets the first failing leaf (frames are parents-first, so the root
   composite that re-raised it comes earlier).
 - Gold key content comes from `gold_answer_text(expected)` only (answer-bearing fields,
   never ids/metadata).
-- Node verdicts carry a closed `FailureTag`; `pullback.TAG_KINDS` maps it to the param
+- Node verdicts carry a closed `FailureTag`; `backward.TAG_KINDS` maps it to the param
   kinds it may edit (`retrieval_miss` keeps blame on a platform node's knobs,
   `decision_boundary` -> criteria/axes/threshold, `capacity` -> `.config`, else prompt);
   only kinds `rewrite.proposable` accepts count, so `capacity` falls back to prompt.
@@ -42,12 +45,12 @@ Conventions (shared with `pullback`, `rewrite`, `bootstrap`):
 Decision (deterministic first, LLM second):
 1. passing outcome -> `no_fault`; `error` frame (or run error) matching `_EXTERNAL` ->
    `external_service`, even when the node then returned an empty result; terminal loop cap, guard or
-   budget stop -> `control_flow`; answer-novel gold key content < 50% covered by all platform outputs
+   budget stop -> `control_flow`; answer-novel gold key content < 50% covered by all retrieval outputs
    (`_evidence_lacks`) -> `data_gap` unless the LLM blames a node other than a wide search
    (>= 8 hits on a query holding >= half the question's content words) or returns `no_fault`.
 2. LLM names the earliest defective node (or `no_fault` for purely stylistic
    critiques); the answer is validated against the trace, routers/unfired branches
-   credit the selector, transforms credit their upstream producer, and platform
+   credit the selector (a Guard: its deciding producer), transforms credit their upstream producer, and platform
    nodes credit the upstream cognitive producer of their query (except under
    `retrieval_miss`). Without an LLM (or on an invalid answer) the earliest leaf the
    critique names wins, else the last cognitive frame; its tag is the first closed
@@ -56,7 +59,6 @@ Decision (deterministic first, LLM second):
 
 from __future__ import annotations
 
-import json
 import math
 import re
 from bisect import bisect_left
@@ -69,8 +71,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field
 
 from operad.core.agent import Agent
-from operad.eval.seam import EvalContext, EvalOutcome, Leaf, TraceFrame, WorkflowTrace
-from operad.optim.losses.grounding import all_text
+from operad.eval.seam import EvalContext, EvalOutcome, Leaf, TraceFrame, WorkflowTrace, all_text, as_text
 
 VerdictKind = Literal["node", "data_gap", "control_flow", "external_service", "no_fault"]
 FailureTag = Literal[
@@ -85,7 +86,7 @@ STOPWORDS = frozenset(
     "from have has there their they these those will would should shall into than then "
     "about also only such each any all".split()
 )
-_EXTERNAL = re.compile(r"^external_service:|\b(?:500|502|503|504|429)\b|time[d ]?\s?out|connection", re.I)
+_EXTERNAL = re.compile(r"^external_service:|\b(?:500|502|503|504|429|ReadError)\b|time[d ]?\s?out|connection", re.I)
 _NUMBER = re.compile(r"\d[\d,]*(?:\.\d+)?")
 _WORD = re.compile(r"[a-z][a-z0-9-]*")
 _HEAD, _SCREEN_HEAD = 220, 400  # node text; screen prompt/input/criteria and per-field critique
@@ -93,6 +94,7 @@ _WIDE = 8  # hits minted by a search node that already cast a wide net (frames r
 # Answer-bearing keys of a gold record, in priority order (`gold_answer_text`).
 ANSWER_KEYS = ("answer", "gold_answer", "answers", "answer_facts", "expected_answer", "final_answer")
 _ID_KEY = re.compile(r"(?:^|_)ids?(?:_|$)|^(?:doc|source)", re.I)  # id, *_id(s), id_*, doc*, source*
+_SERVICES = frozenset({"PredictNode", "SolveNode"})  # platform nodes whose output is a model result, not evidence
 
 
 class BlameVerdict(BaseModel):
@@ -111,7 +113,6 @@ class NodeView(BaseModel):
     input: str = ""
     output: str = ""
     prompt: str = Field(default="", description="Full prompt sent (head ... tail).")
-    contract: str = ""
 
 
 class BlameInput(BaseModel):
@@ -164,14 +165,6 @@ def passed(outcome: EvalOutcome, threshold: float) -> bool:
     return not outcome.veto and outcome.score >= threshold
 
 
-def as_text(x: Any) -> str:
-    if isinstance(x, str):
-        return x
-    if isinstance(x, BaseModel):
-        x = x.model_dump(mode="json")
-    return json.dumps(x, default=str, sort_keys=True, ensure_ascii=False)
-
-
 def gold_answer_text(expected: Any) -> str:
     """Answer-bearing text of a gold record (shared by the data-gap screen and `LeakageGuard` gold numbers).
 
@@ -219,7 +212,10 @@ def credit_path(path: str, trace: WorkflowTrace) -> str | None:
     if router is None and path in first and first[path].composite_kind == "router":
         router = path
     if router is not None:
-        path = f"{router}.selector" if router else "selector"
+        selector = f"{router}.selector" if router else "selector"
+        path = selector if selector in first else _decider(router, trace)
+        if path is None:
+            return None
     frame = first.get(path)
     if frame is None or frame.node_kind == "composite":
         return None
@@ -259,9 +255,8 @@ class Blamer:
         if ctx.error and "BudgetExceeded" in ctx.error:
             return abstain("control_flow", why=ctx.error)
 
-        platform = [f for f in frames if f.node_kind == "platform"]
-        written = [f for f in frames if f.node_kind == "cognitive"]
-        gap = _evidence_lacks(ctx.expected, platform, question=ctx.input, written=written)
+        platform = [f for f in frames if f.node_kind == "platform" and f.node_class not in _SERVICES]
+        gap = _evidence_lacks(ctx.expected, platform, question=ctx.input)
         decision = None
         if self.llm is not None:
             fields = "; ".join(f"{k}: {v}" for k, v in outcome.gradient.by_field.items())
@@ -300,6 +295,17 @@ class Blamer:
         )
 
 
+def _decider(guard: str, trace: WorkflowTrace) -> str | None:
+    """A Guard's choice owner: the latest executed cognitive/platform producer feeding its branches via `edges`, else
+    the producer of its latest transform feeder (a $0 check reads what an LLM wrote)."""
+    inside = lambda p: p.startswith(f"{guard}.") if guard else True  # noqa: E731  (root: everything is inside)
+    feeders = {u for u, d in trace.edges if inside(d) and not inside(u)}
+    fed = [f for f in trace.frames if f.node_path in feeders]
+    if node := next((f.node_path for f in reversed(fed) if f.node_kind in ("cognitive", "platform")), None):
+        return node
+    return upstream(fed[-1].node_path, trace, ("cognitive", "platform")) if fed else None
+
+
 def _first_frames(trace: WorkflowTrace) -> dict[str, TraceFrame]:
     first: dict[str, TraceFrame] = {}
     for f in trace.frames:
@@ -322,8 +328,7 @@ def _capped(f: TraceFrame) -> bool:
 
 
 def _halted(f: TraceFrame) -> bool:
-    out = f.output_dump if isinstance(f.output_dump, dict) else {}
-    return out.get("stopped_by") in ("guard", "budget") or bool(f.error and "BudgetExceeded" in f.error)
+    return bool(f.error and "BudgetExceeded" in f.error)
 
 
 def _feeds_cognitive(path: str, trace: WorkflowTrace) -> bool:
@@ -358,14 +363,12 @@ def _leaves(x: Any) -> str:
     return x if isinstance(x, str) else str(x) if isinstance(x, (int, float)) and not isinstance(x, bool) else ""
 
 
-def _evidence_lacks(
-    expected: Any, platform: list[TraceFrame], *, question: Any = None, written: Iterable[TraceFrame] = ()
-) -> bool:
+def _evidence_lacks(expected: Any, platform: list[TraceFrame], *, question: Any = None) -> bool:
     """Answer-novel gold key content (content words and numbers not in `question`; numbers alone only
-    when the gold has no novel words) < 50% covered by the leaves of all platform outputs. A numeric-only
-    miss is no gap when every novel gold number is `_derivable` from the evidence's numbers (a derived
-    figure never appears verbatim). What `written` (cognitive) outputs quote is never evidence: a writer
-    always quotes some present number, right or wrong; the parameter is kept for call-site stability."""
+    when the gold has no novel words) < 50% covered by the leaves of all retrieval (`platform`) outputs. A
+    numeric-only miss is no gap when every novel gold number is `_derivable` from the evidence's numbers (a
+    derived figure never appears verbatim). Cognitive outputs are never evidence: a writer always quotes some
+    present number, right or wrong."""
     if expected is None or not platform:
         return False
     gold, asked = gold_answer_text(expected), all_text(question)
@@ -455,7 +458,6 @@ def _screen(out: Any, inp: Any) -> str | None:
 
 def _cone(trace: WorkflowTrace) -> list[NodeView]:
     counts = Counter(f.node_path for f in trace.frames)
-    contracts = getattr(trace, "contracts", {})  # proposed seam field: node_path -> contract summary
     full_prompt = getattr(trace, "full_prompt", lambda f: f.rendered_prompt)
     views: list[NodeView] = []
     for f in _first_frames(trace).values():
@@ -472,10 +474,7 @@ def _cone(trace: WorkflowTrace) -> list[NodeView]:
                 prompt=_clip(full_prompt(f) or "", head),
             )
         )
-        views += [
-            NodeView(path=b, kind="unfired", frames=0, contract=contracts.get(b, ""))
-            for b in trace.unfired.get(f.node_path, ())
-        ]
+        views += [NodeView(path=b, kind="unfired", frames=0) for b in trace.unfired.get(f.node_path, ())]
     return views
 
 

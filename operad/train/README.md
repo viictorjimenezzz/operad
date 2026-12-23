@@ -6,7 +6,7 @@
 
 | Name | Kind | What it does | Key arguments |
 |---|---|---|---|
-| `fit` | async function | Optimizes a workflow on `train`. Selects on `val`. Returns a `FitReport`. | `wf`, `train`, `val`, `criterion`, `mode="quality"`, `steps`, `blamer`, `rewriter`, `minibatch=8`, `seed=0`, `max_cost_microusd`, `downshift`, `pass_threshold`, `cassette_path`, `on_event`, `concurrency=8` |
+| `fit` | async function | Optimizes a workflow on `train`. Selects on `val`. Returns a `FitReport`. | `wf`, `train`, `val`, `criterion`, `mode="quality"`, `steps`, `blamer`, `rewriter`, `minibatch=8`, `seed=0`, `max_cost_microusd`, `downshift`, `parity="strict"`, `pass_threshold`, `cassette_path`, `on_event`, `concurrency=8` |
 | `FitReport` | dataclass | Result of `fit`. | `best_workflow`, `pareto_front`, `val_history`, `diffs`, `bootstrapped_examples_count`, `data_gaps`, `spent_microusd`, `val_verdict` |
 | `ParetoCandidate` | dataclass | One candidate: its parameter values and its `val` scorecard. | `assignment`, `scorecard` |
 | `repair` | async function | Fixes one failing sample. Returns a `RepairReport`. | `wf`, `sample`, `criterion`, `blamer`, `rewriter`, `guard`, `canary`, `critique`, `pass_threshold`, `cassette_path`, `on_event` |
@@ -20,10 +20,14 @@
 
 | Mode | Search | Changes |
 |---|---|---|
-| `quality` | Blames failing train runs. Proposes one edit at the worst node. Mines demos from passing train runs. | `task`, `rules`, `criteria`, bounded knobs, `examples` |
+| `quality` | Blames failing train runs. Proposes edits at the worst node, all parameters at the same time. Mines demos from passing train runs. | `task`, `rules`, `criteria`, bounded knobs, `examples` |
 | `pareto` | Calibrates thresholds. Moves expensive nodes to cheaper model tiers. Adds mined demos. | `config`, `confidence_threshold`, `examples` |
 
 Without a `rewriter`, quality mode only mines examples.
+
+Each quality step draws a new train minibatch. Its random seed is `(seed, step)`, and it visits the strata in a random order. Thus each step can find new failing strata. The same `seed` gives the same minibatches.
+
+Pareto mode tries the zero-reasoning tiers first, cheapest first. `LIVE_PRICE` in `pareto.py` holds the measured live price per call: `gpt-6-luna(none)` 20 µ$, `gpt-5.4-nano(none)` 66 µ$, `gpt-6.1-terra(low)` 189 µ$, `gpt-6.1-sol(low)` 398 µ$. A fast move never goes to a model with a higher price than the current model.
 
 ## How to use
 
@@ -60,12 +64,14 @@ For `repair`, build a `LeakageGuard` with `LeakageGuard.from_samples(train)`. Pa
 | In-place edit | `fit` and `repair` change the workflow you pass. `repair` restores the old values on rejection or error. |
 | Guarded writes | Every edit goes through `apply_rewrite`. Pinned rules never change. `LeakageGuard` rejects train-derived content. |
 | Train-only demos | Demos come from passing train runs only. `fit` raises if `train` and `val` share an id. |
-| Canary | `repair` promotes a patch only if the sample improves, the canary mean does not drop, and no grounding veto appears. `fit` runs a canary slice of `val` first. It rejects a candidate that adds a grounding veto or drops below the noise floor. |
+| Canary | `repair` promotes a patch only if the sample improves, the canary mean does not drop, and no grounding veto appears. `repair` runs the canary only after the sample improves. `fit` runs a canary slice of `val` first. It rejects a candidate that adds a grounding veto or drops below the noise floor. |
 | Strict report | The loop promotes leniently. `FitReport.val_verdict` is a strict paired bootstrap (B=2000) of best against seed on `val`. |
 | Abstention | A `data_gap`, `control_flow`, `external_service` or `no_fault` verdict leads to no edit. `fit` lists `data_gap` ids in `data_gaps`. |
-| Budget | `max_cost_microusd` counts live cost only. Cassette-replayed cost is $0. Helper-agent cost counts. The cap is fail-closed; one evaluation can overshoot it. `cap <= 0` runs nothing. |
-| Pareto gate | A move needs a quality drop of at most 0.010, a cost cut of at least 0.15, and a lower p95 model latency. The search never retries a rejected move. |
-| Replay | Pass `cassette_path` to run in `record_missing` mode. Recorded effects replay at $0. In `replay` mode, the same workflow and inputs give the same traces and scorecard, also across processes. A missing recording raises `CassetteMiss` with the effect kind and key digest. |
+| Budget | `max_cost_microusd` counts live cost only. Cassette-replayed cost is $0. Helper-agent cost counts. The cost of a criterion's `judge` leaf (`RubricJudgeLoss`, also inside `CompositeCriterion`) counts. `FitReport.spent_microusd` is this live spend. The cap is fail-closed; one evaluation can overshoot it. `cap <= 0` runs nothing. |
+| Pareto gate | A move needs quality parity with the teacher on `val`, a cost cut of at least 0.15, and a lower p95 model latency. Cost and latency cuts use train and val runs. The search never retries a rejected move. |
+| Parity | `val` with fewer than 50 samples: the mean drop is at most 0.010. A distilled move that saves 40% or more can drop more. 50 samples or more, `parity="strict"` (deterministic metric): the lower CI bound is -0.010 or more. 50 samples or more, `parity="noisy"` (LLM-judged metric): the lower CI bound is -0.030 or more, and P(delta >= -0.010) is 0.50 or more, or the mean drop is at most 0.025 with an upper CI bound of 0 or more. |
+| Images | `repair` and `fit` run the workflow on `Sample.input`. They never run it on a trace's redacted `input_dump`. |
+| Replay | Pass `cassette_path` to run in `record_missing` mode with `replay_errors=True`. Recorded effects replay at $0. A recorded error also replays. It is not tried again, and it is not overwritten. In `replay` mode, the same workflow and inputs give the same traces and scorecard, also across processes. A missing recording raises `CassetteMiss` with the effect kind and key digest. |
 | Events | `on_event` receives JSON-safe dicts with `type` one of `blame`, `proposal`, `candidate`, `promoted`, `rejected`, `done`. |
 
 ## See also

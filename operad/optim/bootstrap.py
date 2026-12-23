@@ -9,7 +9,9 @@ inputs are de-duplicated, and `k` demos are picked greedily by
 `new stratum/tag coverage + 0.5 * hardness`, ties broken by fewer tokens then
 `(sample_id, input)`. `hardness = min(1, (1 - score) + max decision entropy)` rewards
 near-boundary passes, so coverage always dominates. Offering a sample id outside
-`train_ids` raises: holdout/val data never becomes an example.
+`train_ids` raises: holdout/val data never becomes an example. A frame whose input holds an
+`ImagePart` (a top-level field or list of them, as `render.image_fields` allows) is never mined: its
+dump carries a redacted `sha256:` ref, which is no image a demo could show.
 
 `hard_anchors` pairs each failing stratum at a node with its `k` hardest passing runs:
 lowest score, then highest decision entropy (`DecisionOut.entropy`, nested allowed), then
@@ -29,13 +31,14 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict
 
-from operad.eval.seam import EvalOutcome, Sample, WorkflowTrace
-from operad.optim.blamer import PASS_THRESHOLD, as_text, passed
-from operad.optim.losses.grounding import all_text
+from operad.core.llm import ImagePart
+from operad.eval.seam import EvalOutcome, Sample, WorkflowTrace, all_text, as_text
+from operad.optim.blamer import PASS_THRESHOLD, passed
 
 Run = tuple[Sample, WorkflowTrace, EvalOutcome]
 _ALIAS = re.compile(r"(?<![A-Za-z0-9])[CT]\d+(?![A-Za-z0-9])")
 _BLOCK = re.compile(r"\n\n(?=\[[CT]\d+\])")  # rendered evidence text: "[C3] title\n..." blocks
+_IMAGE_KEYS = ImagePart.model_fields.keys()  # an `ImagePart` dump has exactly these keys
 
 
 class Demo(BaseModel):
@@ -90,6 +93,11 @@ def cited_projection(x: Any, cited: set[str]) -> Any:
     return out
 
 
+def _has_image(dump: Mapping[str, Any]) -> bool:
+    image = lambda v: isinstance(v, Mapping) and v.keys() == _IMAGE_KEYS  # noqa: E731
+    return any(image(v) or (isinstance(v, list) and any(map(image, v))) for v in dump.values())
+
+
 def _tokens(x: Any) -> set[str]:
     return set(re.findall(r"[a-z0-9]+", as_text(x).lower()))
 
@@ -137,7 +145,7 @@ class BootstrapExampleMiner:
             for f in trace.frames:
                 if f.node_path != node_path or f.error:
                     continue
-                if not isinstance(f.input_dump, Mapping) or not isinstance(f.output_dump, Mapping):
+                if not isinstance(f.input_dump, Mapping) or not isinstance(f.output_dump, Mapping) or _has_image(f.input_dump):
                     continue
                 demo = Demo(sample_id=sample.id, input=dict(f.input_dump), output=dict(f.output_dump), tags=sample.tags)
                 budget = self.max_tokens
