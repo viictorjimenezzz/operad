@@ -731,6 +731,23 @@ async def test_iterative_retrieve_reads_no_rejected_hit_screens_once_stops_on_re
     assert len(out.trace.by_path("loop.body")) == 2  # " B " repeats the searched "b": the loop stops
 
 
+async def test_iterative_retrieve_failed_hop_search_keeps_the_evidence_read(kn, monkeypatch):
+    _screen(monkeypatch)
+    monkeypatch.setattr(knowledge, "COLD_START_BUDGET_S", 0.0)  # a 503 is terminal at once
+
+    async def audit(self, x):  # hop 2 fails: the auditor re-proposes "q1", already searched, so the loop stops
+        return HopAudit(missing_bridge="bridge", sufficient=False, next_query="q1")
+
+    def search(r):  # hop 1 ("q") finds C1; hop 2's primary and lexical retry both 503
+        return respx.MockResponse(200, json=hits(0)) if json.loads(r.content)["query"] == "q" else respx.MockResponse(503)
+
+    monkeypatch.setattr(HopAuditor, "forward", audit)
+    kn.post("/knowledge/search").mock(side_effect=search)
+    out = await IterativeRetrieve(DB).invoke(KnowledgeQuery(query="q"))
+    assert [w.alias for w in out.response.evidence.windows] == ["C1"] and len(out.trace.by_path("loop.body")) == 2
+    assert out.trace.by_path("loop.body.search")[1].error.startswith("external_service: KnowledgeError: knowledge 503")
+
+
 async def test_hop_digest_is_a_short_excerpt_plus_bridge_facts(kn, monkeypatch):
     _screen(monkeypatch)
     audits = []
@@ -857,7 +874,7 @@ def test_search_screen_read_primary_axis_filters_and_planner_config_round_trip(m
 
     monkeypatch.setattr(retrieval, "KnowledgeSearch", search)
     SearchScreenRead("db", source="src", kinds=("Element",), per_source=2)
-    assert seen == {"top_k": 16, "source": "src", "kinds": ("Element",), "per_source": 2}
+    assert seen == {"top_k": 16, "source": "src", "kinds": ("Element",), "per_source": 2, "fail_soft": True}
 
 
 @pytest.mark.parametrize(("per_hop", "sql"), [

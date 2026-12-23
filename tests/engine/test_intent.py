@@ -18,8 +18,10 @@ from operad.ir.intent import (
 from operad.ir.spec import from_spec
 from operad.platform import knowledge
 from operad.tools.calc import NumericCalcTool
-from operad.utils.errors import BuildError
+from operad.runtime.context import run_context
+from operad.utils.errors import BuildError, KnowledgeError
 from tests.engine.test_knowledge_modules import DB, HEAD, URL, hits
+from tests.engine.test_patterns import _screen
 
 FIN = "t2-ragbench"
 COLS = [("company", "VARCHAR"), ("statement_type", "VARCHAR"), ("unit_scale", "VARCHAR"), ("fiscal_year", "INTEGER")]
@@ -158,7 +160,8 @@ def test_multi_hop_goal_selects_iterative_retrieve_never_a_fixed_chain():
     assert isinstance(wf.hop, IterativeRetrieve) and isinstance(wf.answer, VerifiedSynthesizer) and wf.hop.loop.max_iter == 3
     writer = wf.answer.loop.body.writer  # direct multi-hop synthesis: bridge facts + exact date/count arithmetic
     assert {HOP_RULE, CALC_RULE} <= set(writer.pinned_rules) and writer.tools == [NumericCalcTool]
-    assert from_spec(wf.to_spec()).spec_digest == wf.spec_digest
+    back = from_spec(wf.to_spec())
+    assert back.spec_digest == wf.spec_digest and back.hop.loop.body.search.fail_soft and back.hop.loop.body.read.fail_soft
     assert compile_plan(plan, {DB: ""}, goal=goal, straggler_grace_s=0.5).hop.loop.body.read.grace_s == 0.5
     tab = _plan(_step("hop", "IterativeRetrieve", q, database=FIN), ans)
     tables, goal = {FIN: "  table t2_ragbench_financials (9 rows): company"}, "How many years apart? " + goal
@@ -235,3 +238,41 @@ async def test_from_intent_lint_errors_get_exactly_one_repair(kn, monkeypatch, f
     assert len(requests) == 2 and "replace the single KnowledgeRetrieve" in requests[1].messages[1]["content"]
     assert isinstance(wf.answer, VerifiedSynthesizer)  # no 2nd repair; a repair that lints worse keeps the original
     assert wf.answer.loop.body.writer.task == kept[:TASK_MAX]
+
+
+@pytest.mark.parametrize("down", [{"C"}, {"q", "L", "C"}])  # 1 of 3 fan-out searches fails (primary + retry), or all
+async def test_compiled_fan_out_degrades_on_failed_searches_and_abstains_when_all_fail(kn, monkeypatch, down):
+    monkeypatch.setattr(knowledge, "COLD_START_BUDGET_S", 0.0)  # a 503 is terminal at once
+    _screen(monkeypatch)
+
+    def search(r):
+        q = json.loads(r.content)["query"]  # every mode: the primary and its lexical retry
+        ok = {"q": (0, 1), "L": (1, 2)}
+        return respx.MockResponse(503, text="throttled") if q in down else respx.MockResponse(200, json=hits(*ok[q]))
+
+    async def fake_generate(self, req):
+        if req.schema_name == "Queries":
+            return req, LLMResponse(text=json.dumps({"lexical": "L", "conceptual": "C"}), model="fake")
+        prompt = " ".join(str(m["content"]) for m in req.messages)
+        text = "60 days [C1]; 90 days [C3]." if "Clause" in prompt else "60 days [C1]."  # no evidence: a fabricated [C1]
+        if "unknown citation" in prompt:  # the $0 audit flagged it: the patch abstains
+            text = "Not in the evidence."
+        return req, LLMResponse(text=json.dumps({"answer": text}), model="fake")
+
+    kn.post("/knowledge/search").mock(side_effect=search)
+    monkeypatch.setattr(Agent, "_generate", fake_generate)
+    plan = _plan(_step("screen", "SearchScreenRead", [("query", "input.question")], database=DB),
+                 _step("answer", "Agent", [("w", "screen.windows")], task="Answer [C#].", outputs=["answer"]))
+    wf = compile_plan(plan, {DB: ""}, goal="Compare the notice periods across both contracts")
+    back = from_spec(wf.to_spec())
+    assert wf.screen.expand and back.screen.search.body.fail_soft and back.spec_digest == wf.spec_digest
+    async with run_context() as ctx:
+        out = await back.invoke({"question": "q"})
+    failed = [f for f in out.trace.frames if (f.error or "").startswith("external_service: KnowledgeError: knowledge 503")]
+    assert [f.node_path for f in failed] == ["screen.search.body"] * len(down)
+    answer, bound = out.response.answer, [b.alias for b in ctx.sidecar.citations()]
+    assert bound == (["C1", "C2", "C3"] if len(down) == 1 else []) and ctx.sidecar.unknown_markers(answer) == []
+    assert answer == ("60 days [C1]; 90 days [C3]." if len(down) == 1 else "Not in the evidence.")
+    kn.post("/knowledge/search").respond(400, text="bad filter")
+    with pytest.raises(KnowledgeError, match="knowledge 400"):  # a client error is a defect, never soft
+        await back.invoke({"question": "q"})

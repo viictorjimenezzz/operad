@@ -260,7 +260,8 @@ class SearchScreenRead(_Pattern):
         expand = expand or reasoning
         self.database, self.exceptions, self.expand, self.deep = database, exceptions, expand, deep
         self.reasoning, self.straggler_grace_s = reasoning, straggler_grace_s
-        search = KnowledgeSearch(database, top_k=top_k, source=source, kinds=kinds, per_source=per_source)
+        search = KnowledgeSearch(database, top_k=top_k, source=source, kinds=kinds, per_source=per_source,
+                                 fail_soft=True)  # a failed search degrades the evidence, never aborts the run
         if expand:
             self.planner = QueryPlanner(reasoning=reasoning)
             if not reasoning:
@@ -271,7 +272,7 @@ class SearchScreenRead(_Pattern):
         axes = ("transferable_mechanism" if reasoning else "relevance", *("authority_or_exception",) * exceptions)
         self.screen = DecisionBatchScorer(axes={a: SCREEN_AXES[a] for a in axes})
         self.approve = (_ApproveDocuments if deep else _Approve)(keep_k=keep_k, primary_axis=primary_axis, min_keep=min_keep)
-        self.read = KnowledgeExpand(database, grace_s=straggler_grace_s) if deep else KnowledgeRead(database)
+        self.read = KnowledgeExpand(database, grace_s=straggler_grace_s, fail_soft=True) if deep else KnowledgeRead(database)
 
     def build(self) -> Self:  # every build (a loaded spec skips `_build`): a trained-away axis fails before any call
         a, axes = self.approve, self.screen.axes
@@ -648,11 +649,12 @@ class IterativeRetrieve(_Pattern):
         self.database, self.tabular_mode = database, tabular_mode
         hop = _Hop(
             HopState, HopState,
-            search=KnowledgeSearch(database, top_k=top_k, dual_search=dual_search, per_source=per_source),
+            search=KnowledgeSearch(database, top_k=top_k, dual_search=dual_search, per_source=per_source, fail_soft=True),
             fresh=Fn(fresh_hits, input=_Found, output=EvidenceSet),
             screen=DecisionBatchScorer(),
             approve=_Approve(keep_k=per_hop_keep, fallback=False),
-            read=KnowledgeExpand(database, per_doc=6, max_docs=3, window_chars=2400, grace_s=straggler_grace_s),
+            read=KnowledgeExpand(database, per_doc=6, max_docs=3, window_chars=2400, grace_s=straggler_grace_s,
+                                 fail_soft=True),  # a failed hop keeps the evidence already read
             merge=Fn(merge_read, input=_Read, output=_Merged),
             audit=Guard(lambda h: h.merged.final, then=Fn(last_hop, input=_Hopped, output=HopState),
                         otherwise=_Audit(_Hopped, HopState, auditor=HopAuditor(),
