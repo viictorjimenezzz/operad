@@ -1,0 +1,214 @@
+{
+ "rounds": 13,
+ "healthy": false,
+ "probes": [
+  {
+   "time": "2026-12-23T03:31:29",
+   "mode": "client",
+   "query": "Is there a clause restricting the assignment of the agreement without consent in the consulting deal? (ref 3017293)",
+   "status": 503,
+   "n_hits": null,
+   "latency_s": 72.2
+  },
+  {
+   "time": "2026-12-23T03:30:47",
+   "mode": "raw_bridge",
+   "query": "Does the agreement include a non-solicitation of employees provision binding the Delaware party? (ref 3017293)",
+   "status": 503,
+   "n_hits": null,
+   "latency_s": 30.2
+  },
+  {
+   "time": "2026-12-23T03:37:47",
+   "mode": "client",
+   "query": "Does the agreement include a non-solicitation of employees provision binding the supplier party? (ref 3389487)",
+   "status": 503,
+   "n_hits": null,
+   "latency_s": 77.7
+  },
+  {
+   "time": "2026-12-23T03:36:59",
+   "mode": "raw_bridge",
+   "query": "Does the non-disclosure agreement between the parties permit disclosure of confidential information to employees of a consulting affiliate? (ref 3389487)",
+   "status": 503,
+   "n_hits": null,
+   "latency_s": 30.1
+  },
+  {
+   "time": "2026-12-23T03:44:05",
+   "mode": "client",
+   "query": "Under the contract, what notice period is required before a party may terminate for convenience in the licensing arrangement? (ref 3767196)",
+   "status": 503,
+   "n_hits": null,
+   "latency_s": 78.8
+  },
+  {
+   "time": "2026-12-23T03:43:17",
+   "mode": "raw_bridge",
+   "query": "Under the contract, what notice period is required before a party may terminate for convenience in the distribution arrangement? (ref 3767196)",
+   "status": 503,
+   "n_hits": null,
+   "latency_s": 30.0
+  },
+  {
+   "time": "2026-12-23T03:50:22",
+   "mode": "client",
+   "query": "Is there a clause restricting the assignment of the agreement without consent in the licensing deal? (ref 4146006)",
+   "status": 503,
+   "n_hits": null,
+   "latency_s": 76.8
+  },
+  {
+   "time": "2026-12-23T03:49:36",
+   "mode": "raw_bridge",
+   "query": "Under the contract, what notice period is required before a party may terminate for convenience in the supplier arrangement? (ref 4146007)",
+   "status": 503,
+   "n_hits": null,
+   "latency_s": 30.1
+  },
+  {
+   "time": "2026-12-23T03:56:35",
+   "mode": "client",
+   "query": "Does the non-disclosure agreement between the parties permit disclosure of confidential information to employees of a joint venture affiliate? (ref 4522770)",
+   "status": 503,
+   "n_hits": null,
+   "latency_s": 72.4
+  },
+  {
+   "time": "2026-12-23T03:55:52",
+   "mode": "raw_bridge",
+   "query": "Under the contract, what notice period is required before a party may terminate for convenience in the supplier arrangement? (ref 4522770)",
+   "status": 503,
+   "n_hits": null,
+   "latency_s": 30.1
+  },
+  {
+   "time": "2026-12-23T04:02:47",
+   "mode": "client",
+   "query": "Is there a clause restricting the assignment of the agreement without consent in the distribution deal? (ref 4895170)",
+   "status": 503,
+   "n_hits": null,
+   "latency_s": 72.2
+  },
+  {
+   "time": "2026-12-23T04:02:05",
+   "mode": "raw_bridge",
+   "query": "Under the contract, what notice period is required before a party may terminate for convenience in the vendor arrangement? (ref 4895170)",
+   "status": 503,
+   "n_hits": null,
+   "latency_s": 30.1
+  },
+  {
+   "time": "2026-12-23T04:08:59",
+   "mode": "client",
+   "query": "Under the contract, what notice period is required before a party may terminate for convenience in the consulting arrangement? (ref 5267372)",
+   "status": 503,
+   "n_hits": null,
+   "latency_s": 72.1
+  },
+  {
+   "time": "2026-12-23T04:08:17",
+   "mode": "raw_bridge",
+   "query": "Does the agreement include a non-solicitation of employees provision binding the licensing party? (ref 5267372)",
+   "status": 503,
+   "n_hits": null,
+   "latency_s": 30.1
+  },
+  {
+   "time": "2026-12-23T04:15:11",
+   "mode": "client",
+   "query": "Under the contract, what notice period is required before a party may terminate for convenience in the Delaware arrangement? (ref 5639514)",
+   "status": 503,
+   "n_hits": null,
+   "latency_s": 72.1
+  },
+  {
+   "time": "2026-12-23T04:14:29",
+   "mode": "raw_bridge",
+   "query": "Is there a clause restricting the assignment of the agreement without consent in the licensing deal? (ref 5639514)",
+   "status": 503,
+   "n_hits": null,
+   "latency_s": 30.0
+  },
+  {
+   "time": "2026-12-23T04:21:23",
+   "mode": "client",
+   "query": "Does the agreement include a non-solicitation of employees provision binding the consulting party? (ref 6011628)",
+   "status": 503,
+   "n_hits": null,
+   "latency_s": 72.2
+  },
+  {
+   "time": "2026-12-23T04:20:41",
+   "mode": "raw_bridge",
+   "query": "Under the contract, what notice period is required before a party may terminate for convenience in the vendor arrangement? (ref 6011628)",
+   "status": 503,
+   "n_hits": null,
+   "latency_s": 30.1
+  },
+  {
+   "time": "2026-12-23T04:27:36",
+   "mode": "client",
+   "query": "Does the agreement include a non-solicitation of employees provision binding the licensing party? (ref 6383847)",
+   "status": 503,
+   "n_hits": null,
+   "latency_s": 72.2
+  },
+  {
+   "time": "2026-12-23T04:26:53",
+   "mode": "raw_bridge",
+   "query": "Does the agreement include a non-solicitation of employees provision binding the Delaware party? (ref 6383847)",
+   "status": 503,
+   "n_hits": null,
+   "latency_s": 30.1
+  },
+  {
+   "time": "2026-12-23T04:33:48",
+   "mode": "client",
+   "query": "Does the non-disclosure agreement between the parties permit disclosure of confidential information to employees of a vendor affiliate? (ref 6756030)",
+   "status": 503,
+   "n_hits": null,
+   "latency_s": 72.1
+  },
+  {
+   "time": "2026-12-23T04:33:06",
+   "mode": "raw_bridge",
+   "query": "Is there a clause restricting the assignment of the agreement without consent in the joint venture deal? (ref 6756030)",
+   "status": 503,
+   "n_hits": null,
+   "latency_s": 30.1
+  },
+  {
+   "time": "2026-12-23T04:40:00",
+   "mode": "client",
+   "query": "Is there a clause restricting the assignment of the agreement without consent in the consulting deal? (ref 7128162)",
+   "status": 503,
+   "n_hits": null,
+   "latency_s": 72.2
+  },
+  {
+   "time": "2026-12-23T04:39:18",
+   "mode": "raw_bridge",
+   "query": "Under the contract, what notice period is required before a party may terminate for convenience in the Delaware arrangement? (ref 7128162)",
+   "status": 503,
+   "n_hits": null,
+   "latency_s": 30.0
+  },
+  {
+   "time": "2026-12-23T04:46:12",
+   "mode": "client",
+   "query": "Does the agreement include a non-solicitation of employees provision binding the distribution party? (ref 7500374)",
+   "status": 503,
+   "n_hits": null,
+   "latency_s": 72.0
+  },
+  {
+   "time": "2026-12-23T04:45:30",
+   "mode": "raw_bridge",
+   "query": "Does the non-disclosure agreement between the parties permit disclosure of confidential information to employees of a distribution affiliate? (ref 7500374)",
+   "status": 503,
+   "n_hits": null,
+   "latency_s": 30.0
+  }
+ ]
+}
