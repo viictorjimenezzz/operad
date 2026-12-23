@@ -30,11 +30,15 @@ class CassetteSession:
 
     Later lines win on reload; a torn line (crash mid-write) falls back to that key's previous line, else a
     miss. Lines split on b"\\n" only: raw U+2028/U+0085 inside JSON strings are data.
+
+    `replay_errors`: `record_missing` replays a recorded error envelope like `replay` does instead of retrying it
+    live (deterministic reruns over transient failures); `replay` always does, `record` never reads.
     """
 
-    def __init__(self, path: str | Path, mode: CassetteMode = "record_missing") -> None:
+    def __init__(self, path: str | Path, mode: CassetteMode = "record_missing", *, replay_errors: bool = False) -> None:
         self.path = Path(path)
         self.mode: CassetteMode = mode
+        self.replay_errors = replay_errors or mode == "replay"
         self._lock = threading.Lock()
         self._entries: dict[str, list[bytes | str]] = {}  # a key's lines, latest last
         self._fh: Any = None
@@ -92,9 +96,10 @@ def current_cassette() -> CassetteSession | None:
 
 
 @contextmanager
-def cassette_context(path: str | Path, mode: CassetteMode = "record_missing") -> Iterator[CassetteSession]:
+def cassette_context(path: str | Path, mode: CassetteMode = "record_missing", *,
+                     replay_errors: bool = False) -> Iterator[CassetteSession]:
     """Activate a cassette for every `run_context` (and bare effect) opened inside this block."""
-    session = CassetteSession(path, mode)
+    session = CassetteSession(path, mode, replay_errors=replay_errors)
     token = _CASSETTE.set(session)
     try:
         yield session

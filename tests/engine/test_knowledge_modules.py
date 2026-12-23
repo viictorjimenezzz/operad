@@ -26,6 +26,7 @@ from operad.platform.knowledge import (
 from operad.platform.registry import WorkflowRegistry
 from operad.platform.sidecar import citation_handle
 from operad.runtime.context import run_context
+from operad.utils.cassette import cassette_context
 from operad.utils.errors import BuildError, KnowledgeError
 
 URL, DB = "http://kn.test", "legalbench-rag"
@@ -230,6 +231,27 @@ async def test_fail_soft_returns_empty_output_and_marks_frame(kn, monkeypatch):
     kn.post("/knowledge/search").respond(400, text="bad filter")
     with pytest.raises(KnowledgeError, match="knowledge 400"):  # a client error is a defect, never soft
         await search.invoke(KnowledgeQuery(query="q"))
+
+
+async def test_record_missing_retries_a_recorded_error_unless_replay_errors(kn, monkeypatch, tmp_path):
+    monkeypatch.setattr(knowledge, "COLD_START_BUDGET_S", 0.0)
+    path, search = tmp_path / "c.jsonl", KnowledgeSearch(DB, mode="lexical", fail_soft=True)
+    route = kn.post("/knowledge/search").mock(side_effect=[respx.MockResponse(503, text="hydrating"),
+                                                           respx.MockResponse(200, json=hits(0))])  # fmt: skip
+    with cassette_context(path, "record"):
+        failed = await search.invoke(KnowledgeQuery(query="q"))
+    recorded, calls = path.read_bytes(), route.call_count
+    for _ in range(2):  # replay_errors: the recorded 503 replays deterministically, at $0, never written
+        with cassette_context(path, "record_missing", replay_errors=True):
+            again = await search.invoke(KnowledgeQuery(query="q"))
+        assert again.response == failed.response and again.trace.frames[0].error == failed.trace.frames[0].error
+    assert failed.trace.frames[0].error.startswith("external_service: KnowledgeError: knowledge 503")
+    assert route.call_count == calls and path.read_bytes() == recorded
+    with cassette_context(path, "record_missing"):  # default: retried live, the success becomes the key's line
+        ok = await search.invoke(KnowledgeQuery(query="q"))
+    assert ok.response.items and route.call_count == calls + 1 and path.read_bytes().startswith(recorded)
+    with cassette_context(path, "record_missing", replay_errors=True):
+        assert (await search.invoke(KnowledgeQuery(query="q"))).response == ok.response
 
 
 def test_zero_prompt_params_and_spec_round_trip():

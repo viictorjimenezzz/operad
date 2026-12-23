@@ -52,9 +52,9 @@ async def effect(
     Cassette key: `sha256(base:n)`, `base = sha256({"kind", **key})`, `n` = earlier identical effects in the run.
     Only live calls are budgeted (a priced one reporting no cost under a budget is charged its reservation, then fails
     closed); replays stamp the recorded usage at $0. `RECORDED_ERRORS` are recorded: `replay` re-raises them,
-    `record_missing` retries live; so are the tombstones `{"__trimmed__": true}` of calls a `fanout.bounded` trim
-    cancelled (in a `grace` scope both modes raise `Trimmed`: a resumed run trims exactly what its paused run trimmed;
-    outside one a tombstone is a miss).
+    `record_missing` retries live (re-raises them under `replay_errors`); so are the tombstones `{"__trimmed__": true}`
+    of calls a `fanout.bounded` trim cancelled (in a `grace` scope both modes raise `Trimmed`: a resumed run trims
+    exactly what its paused run trimmed; outside one a tombstone is a miss).
     """
     ctx = current_context()
     cassette = ctx.cassette if ctx is not None else current_cassette()
@@ -70,7 +70,7 @@ async def effect(
             raise Trimmed(f"{kind} effect {digest}")
         response = None
     if response is not None and "__error__" in response:
-        if cassette.mode == "replay":  # type: ignore[union-attr]
+        if cassette.replay_errors:  # type: ignore[union-attr]
             raise _replayed(response)
         response = None  # record_missing: retry live
     from_cassette = response is not None
