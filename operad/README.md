@@ -152,8 +152,8 @@ An effort that the model does not accept raises `ValueError` at construction and
 | `Parallel` | `Parallel(merge=None, **branches)` | Same input to all branches, concurrent. Output `{branch: out}` or `merge` of it. |
 | `Router` | `Router(selector, routes, merge=None)` | Selector output `label: Literal[...]` runs one route; `labels: list[Literal[...]]` runs several (then `merge`). Labels must equal route names (`router_miss`). |
 | `Guard` | `Guard(when, then, otherwise)` | `when` is a lambda traced to a `PredicateExpr`. Both branches share ports. |
-| `Map` | `Map(body, *, concurrency=None)` | `MapIn{items}` to `MapOut{items}`. Same body, no clones. Item 0 warms the prompt cache (`OPERAD_PRIMER_MS`). |
-| `Loop` | `Loop(body, *, until, max_iter)` | Do-while over `body: S -> S` until `until(state)`. A loop that hits `max_iter` sets `converged=False` on its frame. |
+| `Map` | `Map(body, *, concurrency=None)` | `MapIn{items}` to `MapOut{items}`. Same body, no clones. Item 0 warms the prompt cache (`OPERAD_PRIMER_MS`) when a `(model, prompt_cache_key)` is cold (`prime_once`, section 12). |
+| `Loop` | `Loop(body, *, until, max_iter)` | Do-while over `body: S -> S` until `until(state)`. A loop that hits `max_iter` sets `converged=False` on its frame. `max_iter < 1`: `BuildError("invalid_spec")`. |
 | `ApprovalGate` | `ApprovalGate(input, *, prompt="Approve to continue.")` | `In -> In` human checkpoint. See below. |
 
 A failing branch cancels its siblings; the first error propagates unwrapped.
@@ -346,8 +346,8 @@ Use `named_parameters()` for the full list.
 
 ## 9. Platform nodes (`operad.platform`)
 
-All take `database` (slug or UUID) and `fail_soft=False`. With `fail_soft`, a terminal service error (status 0,
-408, 429 or 5xx) sets the frame `status="error"` and `error="external_service: ..."` and returns the empty output
+All take `database` (slug or UUID) and `fail_soft=False`. With `fail_soft`, a terminal service error (`operad.utils.is_external_error`:
+status 0, 408, 429 or 5xx, a timeout or an httpx transport error; not a client 4xx, `OutputTruncated` or `CassetteMiss`) sets the frame `status="error"` and `error="external_service: ..."` and returns the empty output
 (`TableOut.error` carries the same text). Client errors (other 4xx) always raise. A run fetches each database head
 pin once.
 
@@ -357,7 +357,7 @@ pin once.
 | `KnowledgeRetrieve` | `KnowledgeQuery` -> `VerbatimSet{windows}` | `top_k` (4), `mode` | Tier 2 windows of the top hits in one call. |
 | `KnowledgeRead` | `ReadRequest{aliases, focus}` -> `VerbatimSet` | - | No network. Drops unknown aliases. |
 | `KnowledgeExpand` | `ReadRequest` -> `VerbatimSet` | `per_doc` (12), `max_docs` (6), `window_chars` (2400) | Import from `operad.platform.knowledge`. One source-scoped search per document: the first `max_docs` documents (`source_of`) each get a focus-ranked `DocumentElement` search (a record-type source, `FEW_ELEMENTS`, also an unfiltered one). Hits bind as new `[C#]`s; each document returns <= `DOC_CHARS` (all <= `TOTAL_CHARS`) of `window_chars` windows, approved first, then by rank, in reading order. Other approved aliases, and those of reads `grace_s` trimmed (`fanout.grace`), get their plain focused window (as `KnowledgeRead`). |
-| `KnowledgeTabular` | `TabularQuery{sql}` -> `TableOut{alias, columns, rows, truncated, error}` | `max_rows` (200; 50/200/1000) | Rejected SQL (4xx) returns `error`, not an exception. |
+| `KnowledgeTabular` | `TabularQuery{sql}` -> `TableOut{alias, columns, rows, truncated, error}` | `max_rows` (200; 50/200/1000) | Rejected SQL (a client 4xx) returns `error`, not an exception; 408 / 429 raise (external). |
 | `KnowledgeAsk` | `AskQuery{question}` -> `AskOut{text, aliases}` | `depth` (`quick`; `standard`) | Harness answer; markers remap to `[C#]`. |
 
 `KnowledgeSearch` / `KnowledgeRetrieve` read a `per_source` answer too: `objects`, then each `groups[].hits` entry not already in `objects` (same `reference`) whose `excerpt_complete` is true and `excerpt` is set. Its `excerpt` is the verbatim `content`. A partial or missing excerpt never binds.
@@ -441,6 +441,7 @@ slots=None, approvals=None, tenant=None, caller_scope=None, caller=None, tracepa
 | Stream | `Module.stream`. See the next table. |
 | OTLP export | `WorkflowTrace.to_otel_spans()`, `WorkflowTrace.to_otlp()`. See the tables below. |
 | Approvals | `approvals`: `ApprovalGate` `node_path` -> decision (section 5). A nested `run_context` does not inherit it. |
+| Priming | `prime_once(key) -> bool`: `True` the first time `key` is seen in this process (the caller primes it), then `False`. |
 | Observers | Callables that receive `{"type": "node_start" \| "node_end", "run_id", "frame"}`. |
 | Slots | One semaphore per (backend, host, lane) per event loop. `DEFAULT_LIMITS`: `s1-decision` 32; `gpt-6-luna`, `gpt-5.4-mini`, `gpt-5.4-nano` 16; `gpt-6.1-terra`, `gpt-6.1-sol` 8; `knowledge` 4; `knowledge-hedge` 4; other lanes 16. |
 
@@ -565,6 +566,7 @@ with cassette_context("calc.jsonl", mode="replay"):
 | Command | Behavior | Exit codes |
 | --- | --- | --- |
 | `operad inspect BUNDLE [--mermaid] [--trust PREFIX]` | Summary, `spec_digest`, pinned-rules SHA-256, `envelope` (JSON), optional Mermaid graph. | 0; 1 `BuildError`; 2 file or JSON error |
+| `operad check BUNDLE [--trust PREFIX]` | CI pre-flight: loads and builds the bundle (no network, no provider). Prints one JSON line `{ok, name, digest, nodes, pinned_rules_digest, envelope}`. | 0; 1 `BuildError` (`schema_drift`, cyclic graph or other `invalid_spec`, untrusted import); 2 file or JSON error |
 | `operad replay BUNDLE CASSETTE --input JSON [--json] [--trust PREFIX]` | $0 replay in `replay` mode. Prints response, digest, recorded cost, `replayed_cost_microusd` (the share served at $0), latency, tokens. | 0; 1 cassette miss or `BuildError`; 2 file or input error |
 | `operad studio [--host] [--port] [--data-dir] [--service-only]` | Starts the Studio. `--service-only` serves only `/workflows/v1`, `/healthz`, `/readyz` (`create_app(studio=False)`): the mode Foundry deploys. Studio's `/api/*` is a local developer view without ownership checks. Needs `operad[dashboard]`. | 2 when Studio is not installed |
 | `operad openapi [--out FILE]` | Prints the OpenAPI 3.1 JSON of the `/workflows/v1` router (sorted keys; no network, no provider). Needs `operad[dashboard]`. | 0; 2 FastAPI missing |
@@ -706,6 +708,7 @@ A failed run answers `ErrorResponse` with `details.run_id`.
 | `resume(run_id, *, approved, comment=None, override=None, async_=False, **who)` | `POST /workflows/v1/runs/{run_id}/resume` | `RunResult`; `Accepted` with `async_` |
 | `get_run(run_id, **who)` | `GET /workflows/v1/runs/{run_id}` | `RunResult` |
 | `get_otel(run_id, **who)` | `GET /workflows/v1/runs/{run_id}/otel` | OTLP/JSON `dict` |
+| `export_otlp(run_id, endpoint=None, *, headers=None, timeout_s=5.0, **who)` | `get_otel`, then `POST` to the collector by the `WorkflowTrace.export_otlp` rules (section 12) | `True` on a 2xx. `False` with no endpoint or on a failure, also an unknown or other-tenant run (404). It never raises. |
 | `stream_events(run_id, *, after=0, reconnect=True, **who)` | `GET /workflows/v1/runs/{run_id}/events/stream` | async iterator of `(seq, event, data)` |
 
 | `**who` keyword | Header |

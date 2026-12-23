@@ -76,7 +76,7 @@ print(wf.summary())  # Markdown table: path, class, kind, model, trainable, pinn
 | Platform nodes | `KnowledgeSearch`, `KnowledgeRetrieve`, `KnowledgeRead`, `KnowledgeTabular`, `KnowledgeAsk`, `ToolNode`, `PredictNode`, `SolveNode`, `OfficeNode` | Knowledge, tool and Foundry mesh calls as typed nodes; citations bind in `ArtifactSidecar` (`[C#]`, `[T#]`); tables travel to Predict, Solve and Office by `KnowledgeTableRef`. |
 | Patterns | `SelfRefine`, `BestOfN`, `VerifiedSynthesizer`, `Debate`, `ReAct`, `SearchScreenRead`, `HybridTabularRetrieve`, `IterativeRetrieve`, `ConfidenceCascade`, `rrf_fuse` | Higher-order graphs made of operators and leaves; `ConfidenceCascade` runs a cheap model first, optionally scores it with one s1-decision `verify` call, and escalates on weak grounding or low confidence; `rrf_fuse` is the $0 rank-fusion function. |
 | Spec | `WorkflowSpec`, `WorkflowBundle`, `WorkflowRegistry`, `from_spec`, `load` | JSON IR, SHA-256 `spec_digest`, bundles, `@alias` registry. |
-| Client | `WorkflowClient`, `FoundryServiceError` | Typed async client of `/workflows/v1`: one method per route, resumable event stream. |
+| Client | `WorkflowClient`, `FoundryServiceError` | Typed async client of `/workflows/v1`: one method per route, resumable event stream. `await client.export_otlp(run_id)` sends the spans of a run to an OTLP collector (False on failure, never raises). |
 | Intent | `Workflow.from_intent(goal, knowledge=..., straggler_grace_s=None)` | Goal -> 1 architect call -> $0 lint + compile -> built workflow. `straggler_grace_s` is a caller latency policy. |
 | Runtime | `run_context` (`approvals=`), `cassette_context`, `WorkflowTrace`, `BudgetExceeded`, `CassetteMiss`, `WorkflowPaused`, `ApprovalRejected` | Run scope, spend cap, record/replay, per-node trace frames. `Module.stream` yields live node events; `WorkflowTrace.to_otlp` builds OTLP/JSON spans; `await trace.export_otlp()` posts them (False on failure, never raises). |
 
@@ -85,6 +85,7 @@ print(wf.summary())  # Markdown table: path, class, kind, model, trainable, pinn
 | Command | Purpose |
 | --- | --- |
 | `operad inspect BUNDLE [--mermaid]` | Print summary, `spec_digest`, pinned-rules hash, static execution `envelope` (call bounds, `per_item` kind -> paths, models, databases; `Module.envelope()` offline), Mermaid graph. |
+| `operad check BUNDLE [--trust PREFIX]` | CI pre-flight: load and build the bundle offline, then print one JSON line `{ok, name, digest, nodes, pinned_rules_digest, envelope}`. Exit 0 when valid, 1 on a `BuildError` (drift, cycle, untrusted import), 2 on a file or JSON error. |
 | `operad replay BUNDLE CASSETTE --input '{...}' [--json]` | $0 deterministic replay from a cassette. |
 | `operad studio [--host] [--port] [--data-dir] [--service-only]` | Start the Studio (needs `operad[dashboard]`). `--service-only` serves only `/workflows/v1`, `/healthz`, `/readyz`: Foundry deploys this mode. |
 | `operad openapi [--out FILE]` | Print the OpenAPI 3.1 JSON of the `/workflows/v1` service (needs `operad[dashboard]`; no network). Example: `operad openapi --out workflows-v1.json`. |
