@@ -21,7 +21,7 @@ from operad.train.pareto import FAST_TIERS, _objectives, _ranked, at_parity
 from operad.runtime.context import current_context
 from operad.runtime.trace import TraceFrame
 from operad.utils.cassette import current_cassette
-from operad.utils.errors import BudgetExceeded
+from operad.utils.errors import BudgetExceeded, GatewayError
 from tests.optim.fakes import FakeWorkflow, Frame, Out, Param, ScriptedLeaf, Trace
 
 UPPER, YES = "Answer in uppercase.", "Always answer YES."
@@ -365,7 +365,7 @@ async def test_pareto_calibrates_threshold_through_val_gate_and_ranks_by_blame()
     wf = screen_wf(conf, 0.55)
     rep = await fit(wf, TRAIN, VAL, Exact(), mode="pareto", steps=3)
     assert wf.params["screen.confidence_threshold"].value == 0.65  # lowest t escalating the 0.6 failure
-    assert wf.calls == 2 * len(VAL) + len(TRAIN) and [d.path for d in rep.diffs] == ["screen.confidence_threshold"]
+    assert wf.calls == 2 * (len(VAL) + len(TRAIN)) and [d.path for d in rep.diffs] == ["screen.confidence_threshold"]
     wf = screen_wf(conf, 0.55)  # calibrated threshold breaks val: the gate keeps the teacher
     fn = wf.fn
     wf.fn = lambda x, v: replace(fn(x, v), response="?") if v["screen.confidence_threshold"] > 0.6 else fn(x, v)
@@ -507,3 +507,44 @@ def test_parity_gate_is_ci_aware_at_n_ge_50_and_strict_for_deterministic_metrics
         assert at_parity(sc, teacher, 60, distilled=False, parity="strict", seed=0) is strict
         assert at_parity(sc, teacher, 60, distilled=False, parity="noisy", seed=0) is noisy
     assert at_parity(card([0.0] + [1.0] * 23, card([1.0] * 24)), card([1.0] * 24), 24, distilled=True, parity="strict", seed=0)
+    on_bar = card([0.07] * 60)  # 0.06 - 0.07 is -1 pp up to float rounding: on the noisy bar, never below it
+    assert at_parity(card([0.06] * 60, on_bar), on_bar, 60, distilled=False, parity="noisy", seed=0)
+
+
+async def test_pareto_promoted_calibration_is_the_train_cost_baseline() -> None:
+    conf = dict(zip((s.input["q"] for s in [*TRAIN, *VAL]), (0.95, 0.9, 0.6, 0.93, 0.97, 0.91, 0.99, 0.88)))
+    fn = screen_wf(conf, 0.55).fn
+
+    def escalating(x, v):  # below the threshold, `screen` escalates to a costly `verify` (train only here)
+        out, m = fn(x, v), v["verify.config"].model
+        if conf[x["q"]] < v["screen.confidence_threshold"]:
+            out = replace(out, response=x["q"].upper())
+            out.trace.frames.append(Frame("verify", cost_microusd=PRICE[m], latency_ms=PRICE[m]))
+        out.trace.frames[0].cost_microusd, out.trace.frames[0].latency_ms = 1, 1
+        out.cost_microusd = sum(f.cost_microusd for f in out.trace.frames)
+        return out
+
+    wf = screen_wf(conf, 0.55)
+    wf.fn, wf.params["verify.config"] = escalating, Param("verify.config", "config", Cfg(model="gpt-6.1-sol"))
+    rep = await fit(wf, TRAIN, VAL, Exact(), mode="pareto", steps=1)
+    # vs. the teacher's escalation-free train runs, sol -> terra would look like a cost increase
+    assert [d.path for d in rep.diffs] == ["screen.confidence_threshold", "verify.config"]
+    assert wf.params["verify.config"].value.model == "gpt-6.1-terra" and wf.calls == 3 * (len(VAL) + len(TRAIN))
+
+
+async def test_blamer_errors_abstain_per_sample_at_bounded_concurrency() -> None:
+    def decide(x):  # the helper is down for one failing sample (a `GatewayError` after retries)
+        if "alpha" in x.input:
+            raise GatewayError(503, "down")
+        return {"kind": "node", "node_path": "answer", "critique": "answer in uppercase"}
+
+    for mode in ("quality", "pareto"):
+        leaf, peak = _gauged(decide)
+        wf, events = (qa_wf() if mode == "quality" else tier_wf(lambda x, v: x["q"].islower())), []
+        rep = await fit(wf, TRAIN, VAL, Exact(), mode=mode, steps=1, blamer=Blamer(llm=leaf), rewriter=rewriter(UPPER),
+                        concurrency=1, on_event=events.append)  # fmt: skip
+        assert peak[0] == 1 and [e["sample"] for e in events if e.get("reason") == "blame"] == ["tr0"]
+        assert mode == "pareto" or "answer.rules" in {d.path for d in rep.diffs}  # the other failure still blames
+    rep = await repair(qa_wf(), TRAIN[0], criterion=Exact(), blamer=Blamer(llm=leaf), rewriter=rewriter(UPPER), guard=GUARD,
+                       canary=VAL)  # fmt: skip
+    assert rep.abstained and rep.blame.kind == "external_service" and rep.diff == []

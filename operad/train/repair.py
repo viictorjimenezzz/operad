@@ -8,7 +8,9 @@ recorded error envelope replays too (never retried, never overwritten), so rerun
 `on_event` (Studio hooks) receives small JSON-safe dicts `{"type": "blame" | "proposal" |
 "candidate" | "promoted" | "rejected" | "done", ...}`; `blame()` is the one-shot verdict hook. Every
 edit dropped by the guards (`load`, `apply_rewrite`, `propose`) emits
-`{"type": "rejected", "reason": "rewrite", "path": ..., "error": ...}`: no silent drops.
+`{"type": "rejected", "reason": "rewrite", "path": ..., "error": ...}`: no silent drops. A blamer error
+(e.g. a `GatewayError` after retries) abstains for that sample only (`external_service`) and emits
+`{"type": "rejected", "reason": "blame", "sample": ..., "error": ...}`.
 
 Also home of the candidate helpers shared with `fit`: a candidate is an *assignment*
 `{param_path: value}` over a base snapshot of the single live workflow; `load` resets to
@@ -35,6 +37,7 @@ from operad.optim.gradient import TextualGradient
 from operad.optim.backward import pullback
 from operad.optim.rewrite import LeakageGuard, PinnedLock, Rewrite, RewriteRejected, apply_rewrite, proposable, propose
 from operad.utils.cassette import cassette_context
+from operad.utils.errors import error_text
 
 Assignment = dict[str, Any]
 CriterionFn = Callable[[EvalContext], Awaitable[EvalOutcome]]
@@ -86,6 +89,24 @@ async def proposals(
         else:
             out[path] = new
     return out
+
+
+async def blames(
+    blamer: Blamer, runs: Sequence[tuple[EvalContext, EvalOutcome]], *, concurrency: int = 8, on_event: OnEvent,
+    critique: str | None = None,
+) -> list[BlameVerdict]:  # fmt: skip
+    """`blamer.blame` every `(ctx, outcome)`, at most `concurrency` at once; a blamer error abstains (module doc)."""
+    gate = asyncio.Semaphore(concurrency)
+
+    async def one(ctx: EvalContext, outcome: EvalOutcome) -> BlameVerdict:
+        async with gate:
+            try:
+                return await blamer.blame(ctx, outcome, critique=critique)
+            except Exception as e:  # one helper failure must not crash the run (or replay forever from a cassette)
+                on_event({"type": "rejected", "reason": "blame", "sample": ctx.sample_id, "error": error_text(e)})
+                return BlameVerdict(kind="external_service", failure_tag="external_service", rationale=f"blamer: {error_text(e)}")
+
+    return list(await asyncio.gather(*(one(c, o) for c, o in runs)))
 
 
 def load(
@@ -211,7 +232,7 @@ async def _repair(wf, sample, criterion, blamer, rewriter, guard, canary, critiq
     lock, snap = PinnedLock.capture(wf), snapshot(wf)
     sc, ctxs = await scored(wf, [sample], criterion)
     before, outcome = ctxs[sample.id], sc.outcomes[sample.id]
-    verdict = await blamer.blame(before, outcome, critique=critique)  # a raised run blames from its partial trace
+    (verdict,) = await blames(blamer, [(before, outcome)], on_event=emit, critique=critique)  # raised run: partial trace
     emit({"type": "blame", "verdict": verdict.model_dump(mode="json")})
     if verdict.kind != "node":
         return RepairReport(wf, verdict, [], before, None, None, abstained=True)

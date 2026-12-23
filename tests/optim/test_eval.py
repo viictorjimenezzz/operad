@@ -10,7 +10,7 @@ import time
 from pydantic import BaseModel
 
 from operad.eval import EvalContext, EvalOutcome, Sample, SplitIntegrityError, assert_disjoint, evaluate, paired_bootstrap
-from operad.eval.evaluate import scorecard
+from operad.eval.evaluate import run_samples, scorecard
 from operad.optim.losses import CitationGroundingLoss, CompositeCriterion
 from operad.utils.errors import WorkflowPaused
 from tests.engine.conftest import FakeLeaf
@@ -128,3 +128,14 @@ async def test_first_sample_primes_cold_prompts_alone_once(monkeypatch) -> None:
 
 async def _score(s: float) -> EvalOutcome:
     return EvalOutcome(score=s)
+
+
+async def test_tables_are_none_unless_the_output_carries_artifacts() -> None:
+    def fn(x: str, _: dict) -> Out:
+        out = Out(x, Trace([]))
+        if x != "bare":  # an engine `WorkflowOutput` always carries `artifacts` (no tables bound: {})
+            out.artifacts = {"tables": ["T1"]} if x == "tab" else {}
+        return out
+
+    runs = await run_samples(FakeWorkflow({}, fn), [Sample(id=i, input=i) for i in ("bare", "none", "tab")], Exact())
+    assert [c.tables for c, _ in runs] == [None, (), ("T1",)]  # None: not recorded, `[T#]` unchecked

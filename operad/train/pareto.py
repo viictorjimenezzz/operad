@@ -12,10 +12,12 @@
    its escalations at that threshold, so they cannot vouch for a lower one. The calibrated
    assignment is then evaluated once on `val` and promoted only if it passes the quality half of
    the step-4 gate (`at_parity`, no grounding-veto increase); escalation is a
-   coverage move, not a cost move, so no cost cut is required.
+   coverage move, not a cost move, so no cost cut is required. A promoted assignment also runs on
+   `train` (when the teacher did and the budget affords it; else later moves measure on val only), so
+   step 4's cost/latency baseline is always the current candidate's own train ∪ val runs.
 3. Greedy downshift: nodes rank by `cost / (1 + min(1, blamed / failing))` (cost summed over the
    current candidate's val and train traces, so routed/fallback leaves that rarely fire on val still
-   rank; `blamed` counted over the teacher's `failing` train runs, blamed concurrently; ties by
+   rank; `blamed` counted over the teacher's `failing` train runs, blamed `concurrency` at a time; ties by
    latency): expensive, rarely-blamed nodes compress first, and blame at most halves a node's cost
    (a node holding most of the cost is never buried by its blame count). Each node offers
    `downshift(path, value)` moves for its trainable (`requires_grad`) params, in this order (default):
@@ -49,7 +51,6 @@
 
 from __future__ import annotations
 
-import asyncio
 from collections import Counter
 from collections.abc import Callable, Iterable, Sequence
 from math import inf, isnan
@@ -58,14 +59,14 @@ from typing import Any
 from operad.core.config import reasoning_efforts, resolve_model
 from operad.eval import EvalContext, Sample, Scorecard
 from operad.eval.seam import Workflow, WorkflowTrace
-from operad.eval.stats import paired_bootstrap, quantile
+from operad.eval.stats import bootstrap_means, quantile
 from operad.optim.blamer import Blamer, passed
 from operad.optim.bootstrap import BootstrapExampleMiner, decisions
 from operad.optim.rewrite import LeakageGuard, PinnedLock
 from operad.utils.cassette import current_cassette
 
 from .fit import Budget, FitReport, Parity, ParetoCandidate, _report, _top, non_dominated
-from .repair import CriterionFn, OnEvent, grounding_vetoes, load, scored, snapshot
+from .repair import CriterionFn, OnEvent, blames, grounding_vetoes, load, scored, snapshot
 
 TIER_LATTICE = ("gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-luna", "s1-decision")
 # Measured live µ$ per call on the `:18443` gateway (engine Wave 15), keyed by (model, reasoning_effort).
@@ -81,6 +82,7 @@ MIN_RECALL, MAX_QUALITY_DROP, MIN_COST_CUT = 0.98, 0.010, 0.15
 MIN_LATENCY_CUT = 0.0  # a move must cut val `model_latency_ms` p95 by more than this fraction
 HIGH_SAVINGS, SMALL_VAL = 0.40, 50
 NOISY_CI_LOW, NOISY_MEAN_DROP, NOISY_P = 0.030, 0.025, 0.50  # `parity="noisy"` at n >= SMALL_VAL (module doc)
+_EPS = 1e-9  # float slack: a delta of exactly -1 pp (e.g. 0.06 - 0.07) is at the bar
 
 
 def distill_floor(n: int) -> float:
@@ -92,13 +94,13 @@ def at_parity(sc: Scorecard, teacher: Scorecard, n: int, *, distilled: bool, par
     """Quality half of the step-4 gate: `sc` (evaluated with `baseline=teacher`) keeps parity (module doc)."""
     b = sc.vs_baseline
     if n < SMALL_VAL:
-        return b.mean_delta >= -(distill_floor(n) if distilled else MAX_QUALITY_DROP)
+        return b.mean_delta >= -(distill_floor(n) if distilled else MAX_QUALITY_DROP) - _EPS
     if parity == "strict":
-        return b.ci_low >= -MAX_QUALITY_DROP
+        return b.ci_low >= -MAX_QUALITY_DROP - _EPS
     paired = {**dict.fromkeys(teacher.scores, 0.0), **sc.scores}  # `scorecard`'s pairing: unrated scores 0.0
-    # P(delta >= -1 pp) on the same resamples: the p_ge_zero of the scores shifted up by 1 pp
-    p = paired_bootstrap({i: v + MAX_QUALITY_DROP for i, v in paired.items()}, teacher.scores, seed=seed).p_ge_zero
-    return b.ci_low >= -NOISY_CI_LOW and (p >= NOISY_P or (b.mean_delta >= -NOISY_MEAN_DROP and b.ci_high >= 0))
+    means = bootstrap_means(paired, teacher.scores, seed=seed)  # the resamples behind `sc.vs_baseline`
+    p = sum(m >= -MAX_QUALITY_DROP - _EPS for m in means) / max(1, len(means))  # P(delta >= -1 pp), ties included
+    return b.ci_low >= -NOISY_CI_LOW - _EPS and (p >= NOISY_P or (b.mean_delta >= -NOISY_MEAN_DROP - _EPS and b.ci_high >= 0))
 
 
 def _owner(path: str) -> str:
@@ -221,7 +223,7 @@ async def compress(
         teacher_runs = [(s, tr_ctx[s.id].trace, tr_sc.outcomes[s.id]) for s in train if s.id in tr_ctx]
         fails = [(s, o) for s, _, o in teacher_runs if not passed(o, bar)]
         failing = len(fails)
-        for v in await asyncio.gather(*(blamer.blame(tr_ctx[s.id], o) for s, o in fails)):
+        for v in await blames(blamer, [(tr_ctx[s.id], o) for s, o in fails], concurrency=concurrency, on_event=emit):
             blamed.update(v.target_paths if v.kind == "node" else ())
     runs = [(t, passed(o, bar)) for _, t, o in teacher_runs]
     calib = {
@@ -241,6 +243,8 @@ async def compress(
             emit({"type": "candidate", "stage": "calibration", "values": applied, "mean": sc.mean, "delta": delta})
             if not vetoed and gate(sc, False):
                 current, ctxs = ParetoCandidate(applied, sc), cal_ctxs
+                # F1 compares against the champion's own train runs, never the teacher's
+                cur_tr = (await run(train))[1] if cur_tr and budget.affords(len(train)) else {}
                 emit({"type": "promoted", "stage": "calibration", "values": applied})
             else:
                 emit({"type": "rejected", "stage": "calibration", "delta": delta, "vetoed": vetoed})

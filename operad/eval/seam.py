@@ -23,6 +23,7 @@ CompositeKind = Literal["sequential", "parallel", "router", "map", "loop", "patt
 
 In_co = TypeVar("In_co", contravariant=True)
 Out_co = TypeVar("Out_co", covariant=True)
+PAUSED = "workflow paused at "  # `EvalContext.error` prefix of a run paused at an `ApprovalGate` (`run_samples`)
 
 
 @runtime_checkable
@@ -163,6 +164,7 @@ __all__ = [
     "EvalOutcome",
     "Leaf",
     "NodeKind",
+    "PAUSED",
     "Param",
     "Sample",
     "TextualGradient",

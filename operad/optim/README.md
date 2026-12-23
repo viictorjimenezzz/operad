@@ -76,7 +76,7 @@ Most callers use [`operad.train`](../train/README.md) instead. It does these ste
 | Examples | An `examples` value is accepted only if each item carries a train `sample_id`. `propose` never rewrites `examples` or `config`. |
 | Rule cap | A `rules` value has at most 8 rules of at most 280 characters. |
 | Demos | The miner uses passing train runs only. It raises on a sample id outside `train_ids`. |
-| Abstention | Only a `node` verdict yields gradients. Other kinds give `{}`. |
+| Abstention | Only a `node` verdict yields gradients. Other kinds give `{}`. A run paused at an `ApprovalGate` is `control_flow`, never a node fault. |
 | Sparse blame | A parameter gets a gradient only if its node is blamed and `requires_grad` is true. |
 | Guard blame | Blame on a `Guard` or its unfired branch goes to the node that made the choice: the latest cognitive or platform node that feeds the guard (`ConfidenceCascade`: `verify`, else `fast`). |
 | Evidence | The data-gap screen reads retrieval outputs only. `PredictNode` and `SolveNode` outputs are not evidence. |

@@ -17,8 +17,9 @@ Conventions (shared with `pullback`, `rewrite`, `bootstrap`):
 - Frames are in execution order, which is a topological order of the DAG.
 - Control flow: a frame with `composite_kind == "loop"` whose `output_dump` has
   `converged: False` (or `frame.converged is False`) and no executed cognitive node downstream of it
-  via `edges` (a terminal loop: its last draft is the answer), or a `BudgetExceeded` frame (or run)
-  error. A capped loop with a downstream cognitive consumer (e.g. a bounded retrieval
+  via `edges` (a terminal loop: its last draft is the answer), a `BudgetExceeded` frame (or run)
+  error, or a run paused at an `ApprovalGate` (`ctx.error` starts with `seam.PAUSED`; checked first:
+  never a node's fault). A capped loop with a downstream cognitive consumer (e.g. a bounded retrieval
   loop feeding a writer) is no stop: blame goes on, and the LLM critique notes the cap. External:
   `frame.error` (or, for a frame-less run, `ctx.error`) starting with the engine's fail-soft
   `external_service:` stamp or matching 500/502/503/504/429/ReadError/timeout/connection;
@@ -44,8 +45,8 @@ Conventions (shared with `pullback`, `rewrite`, `bootstrap`):
 
 Decision (deterministic first, LLM second):
 1. passing outcome -> `no_fault`; `error` frame (or run error) matching `_EXTERNAL` ->
-   `external_service`, even when the node then returned an empty result; terminal loop cap, guard or
-   budget stop -> `control_flow`; answer-novel gold key content < 50% covered by all retrieval outputs
+   `external_service`, even when the node then returned an empty result; terminal loop cap, guard,
+   budget stop or approval pause -> `control_flow`; answer-novel gold key content < 50% covered by all retrieval outputs
    (`_evidence_lacks`) -> `data_gap` unless the LLM blames a node other than a wide search
    (>= 8 hits on a query holding >= half the question's content words) or returns `no_fault`.
 2. LLM names the earliest defective node (or `no_fault` for purely stylistic
@@ -71,7 +72,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field
 
 from operad.core.agent import Agent
-from operad.eval.seam import EvalContext, EvalOutcome, Leaf, TraceFrame, WorkflowTrace, all_text, as_text
+from operad.eval.seam import PAUSED, EvalContext, EvalOutcome, Leaf, TraceFrame, WorkflowTrace, all_text, as_text
 
 VerdictKind = Literal["node", "data_gap", "control_flow", "external_service", "no_fault"]
 FailureTag = Literal[
@@ -242,6 +243,8 @@ class Blamer:
             return abstain("no_fault", why="outcome passed")
         if math.isnan(outcome.score) and not outcome.veto:
             return abstain("no_fault", why="unrated outcome: no rating, no blame")
+        if ctx.error and ctx.error.startswith(PAUSED):  # awaiting a human decision: no node failed
+            return abstain("control_flow", why=ctx.error)
         hits = [f for f in frames if f.error and _EXTERNAL.search(f.error)]
         if hits:
             f = next((h for h in hits if h.node_kind != "composite"), hits[-1])

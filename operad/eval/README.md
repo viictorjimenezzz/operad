@@ -12,6 +12,7 @@
 | `EvalContext` | frozen model | Gives a criterion everything about one run. | `sample_id`, `input`, `predicted`, `expected`, `trace`, `citations`, `tables` (`[T#]` tables; None if not recorded), `cost_microusd`, `latency_ms`, `error` |
 | `EvalOutcome` | model | The result of one criterion call. | `score`, `gradient`, `veto=False`, `tags` |
 | `paired_bootstrap` | function | Compares two score maps on shared ids. Returns a `Bootstrap`. | `a`, `b`, `B=2000`, `seed=0` |
+| `stats.bootstrap_means` | function | Returns the resampled mean deltas that `paired_bootstrap` reads. | `a`, `b`, `B=2000`, `seed=0` |
 | `Bootstrap` | frozen model | Holds the paired difference `a - b`. | `mean_delta`, `ci_low`, `ci_high`, `p_ge_zero`, `n`, `verdict` |
 | `Verdict` | type alias | `"Green"`, `"Yellow"` or `"Red"`. | none |
 | `assert_disjoint` | function | Raises if two splits share an id. | one keyword per split, for example `train=ids, val=ids` |

@@ -22,7 +22,7 @@ from operad.utils.cassette import current_cassette
 from operad.utils.errors import WorkflowPaused, error_text
 
 from .grounding import GROUNDING_TAGS
-from .seam import EvalContext, EvalOutcome, Sample, TextualGradient, Workflow
+from .seam import PAUSED, EvalContext, EvalOutcome, Sample, TextualGradient, Workflow
 from .stats import Bootstrap, Verdict, paired_bootstrap, quantile
 
 
@@ -111,7 +111,7 @@ async def run_samples(
 
     def failed(e: BaseException) -> EvalOutcome:
         # severity 0.0: the error text is diagnostic, not a parameter critique.
-        msg = f"workflow paused at {e.node_path or '(root)'}" if isinstance(e, WorkflowPaused) else error_text(e)
+        msg = f"{PAUSED}{e.node_path or '(root)'}" if isinstance(e, WorkflowPaused) else error_text(e)
         return EvalOutcome(score=0.0, tags=["error"], gradient=TextualGradient(message=msg, severity=0.0))
 
     async def run(i: int, s: Sample) -> tuple[EvalContext, EvalOutcome]:
@@ -138,7 +138,8 @@ async def run_samples(
                                   cost_microusd=trace.cost_microusd, latency_ms=(time.perf_counter() - t0) * 1000,
                                   error=outcome.gradient.message)  # fmt: skip
                 return ctx, outcome
-            tables = tuple(getattr(out, "artifacts", {}).get("tables", ()))
+            arts = getattr(out, "artifacts", None)  # no `artifacts`: tables not recorded, `[T#]` unchecked
+            tables = None if arts is None else tuple(arts.get("tables", ()))
             ctx = EvalContext(sample_id=s.id, input=s.input, predicted=out.response, expected=s.expected,
                               trace=out.trace, citations=tuple(out.citations), tables=tables,
                               cost_microusd=out.cost_microusd, latency_ms=out.latency_ms)  # fmt: skip

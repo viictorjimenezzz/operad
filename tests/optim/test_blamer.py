@@ -7,11 +7,15 @@ import math
 import pytest
 
 from operad.core.parameters import ChoiceConstraint, NumericConstraint
-from operad.eval.seam import EvalContext, EvalOutcome
+from operad.eval.evaluate import run_samples
+from operad.eval.seam import PAUSED, EvalContext, EvalOutcome, Sample
 from operad.optim import Blamer, BlameVerdict, pullback
 from operad.optim.blamer import gold_answer_text
 from operad.optim.gradient import TextualGradient
-from tests.optim.fakes import Frame, Param, ScriptedLeaf, Trace
+from operad.runtime.context import current_context
+from operad.runtime.trace import TraceFrame
+from operad.utils.errors import WorkflowPaused
+from tests.optim.fakes import FakeWorkflow, Frame, Param, ScriptedLeaf, Trace
 
 FAIL = EvalOutcome(score=0.0, tags=["wrong_answer"])
 
@@ -250,3 +254,13 @@ async def test_readerror_is_external_and_service_outputs_are_no_evidence() -> No
     solve = Frame("solve", node_kind="platform", node_class="SolveNode", output_dump={"objective": 1.0})
     trace = Trace(frames=[Frame("planner"), solve, Frame("answer")], edges=[("planner", "solve"), ("solve", "answer")])
     assert (await Blamer().blame(ctx(trace), FAIL)).kind == "node"  # no retrieval ran: no data gap
+
+
+async def test_paused_run_abstains_as_control_flow() -> None:
+    def fn(x, _):  # the run reached `answer`, then paused at the `review` ApprovalGate
+        current_context().trace.frames.append(TraceFrame(node_path="answer", node_kind="cognitive", node_class="Writer"))
+        raise WorkflowPaused("cid", "review", {}, "Approve?")
+
+    [(c, o)] = await run_samples(FakeWorkflow({}, fn), [Sample(id="s", input={"q": "notice?"}, expected="30 days")], None)
+    v = await Blamer(llm(node_path="answer")).blame(c, o)
+    assert c.error.startswith(PAUSED) and (v.kind, v.target_paths) == ("control_flow", [])

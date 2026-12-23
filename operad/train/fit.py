@@ -31,7 +31,6 @@ caller judges the final val and the locked holdout. The per-stratum non-dominate
 
 from __future__ import annotations
 
-import asyncio
 import copy
 import random
 from collections import Counter, defaultdict
@@ -53,8 +52,8 @@ from operad.optim.gradient import TextualGradient
 from operad.optim.backward import pullback
 from operad.optim.rewrite import LeakageGuard, PinnedLock, Rewrite
 
-from .repair import (Assignment, CriterionFn, OnEvent, calibrated, cassette, grounding_vetoes, load, node_views, proposals,
-                     scored, snapshot)  # fmt: skip
+from .repair import (Assignment, CriterionFn, OnEvent, blames, calibrated, cassette, grounding_vetoes, load, node_views,
+                     proposals, scored, snapshot)  # fmt: skip
 
 Parity = Literal["strict", "noisy"]  # pareto quality gate: deterministic vs. LLM-judged metric
 ARCHIVE, CANARY = 6, 8
@@ -218,7 +217,7 @@ async def fit(
     are pareto-only (default `operad.train.pareto.default_downshift`; `parity="noisy"` for LLM-judged
     metrics, `"strict"` for deterministic ones: see `operad.train.pareto.at_parity`). `pass_threshold` resolves
     as in `repair.calibrated`; `cassette_path` / `on_event` as documented in `operad.train.repair`;
-    `concurrency` bounds every workflow evaluation (`evaluate`'s semaphore)."""
+    `concurrency` bounds every workflow evaluation (`evaluate`'s semaphore) and blame batch (`repair.blames`)."""
     emit = on_event or (lambda _: None)
     with cassette(cassette_path):
         rep = await _fit(wf, list(train), list(val), criterion, mode, steps, calibrated(blamer or Blamer(), criterion, pass_threshold),
@@ -281,7 +280,7 @@ async def _fit(wf, train, val, criterion, mode, steps, blamer, rewriter, minibat
             runs = [(s, ctxs[s.id].trace, sc.outcomes[s.id]) for s in batch if s.id in ctxs]
             wins.update({r[0].id: r for r in runs if passed(r[2], bar)})
             failing = [r for r in runs if not passed(r[2], bar)]
-            verdicts = await asyncio.gather(*(blamer.blame(ctxs[s.id], o) for s, _, o in failing))
+            verdicts = await blames(blamer, [(ctxs[s.id], o) for s, _, o in failing], concurrency=concurrency, on_event=emit)
             gaps += [s.id for (s, _, _), v in zip(failing, verdicts) if v.kind == "data_gap" and s.id not in gaps]
             impact: Counter[str] = Counter()
             for v in verdicts:
