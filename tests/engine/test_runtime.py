@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import asyncio
+import gc
 
 import pytest
 
 from operad.runtime import SLOTS, SlotRegistry, WorkflowTrace, current_context, current_slots, effect, node_frame, run_context
 from operad.runtime.fanout import gather
 from operad.runtime.context import FIRST_RESERVE_MICROUSD, outbound_headers
+from operad.utils import cassette
 from operad.utils.cassette import CassetteSession, cassette_context
 from operad.utils.errors import BudgetExceeded, CassetteMiss, GatewayError, KnowledgeError, OutputTruncated
 from operad.utils.hashing import canonical_json
@@ -291,6 +293,14 @@ async def test_cassette_isolates_dicts_and_replays_truncation_and_unknown_errors
     s.put("k2", "llm", {"text": "x"})
     s.close()
     assert not s._entries.keys() - {"k2"} and path.read_text().endswith('{"key":"torn"\n{"key":"k2","kind":"llm","response":{"text":"x"}}\n')
+
+
+def test_cassette_file_lock_lives_while_a_session_holds_it(tmp_path):
+    a, b = CassetteSession(tmp_path / "c.jsonl"), CassetteSession(tmp_path / "x" / ".." / "c.jsonl")
+    assert a._lock is b._lock and cassette._LOCKS[(tmp_path / "c.jsonl").resolve()] is a._lock
+    del a, b
+    gc.collect()  # weak values: no session, no entry
+    assert (tmp_path / "c.jsonl").resolve() not in cassette._LOCKS
 
 
 async def test_caller_identity_is_inherited_sent_as_headers_and_validated():

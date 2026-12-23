@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import os
 import re
@@ -25,7 +26,7 @@ from operad.ir.spec import WorkflowBundle
 from operad.ir.views import execution_envelope
 from operad.utils.errors import BuildError
 from operad.ir import intent, to_io_graph, to_mermaid
-from operad.platform import gateways, knowledge
+from operad.platform import _http, gateways, knowledge
 from operad.platform.service import _error, add_error_handler, jsonable, read_capped, run_status, workflows_router
 from operad.runtime import run_context
 from operad.runtime.context import check_tenant
@@ -33,7 +34,7 @@ from operad_dashboard import optimize
 from operad_dashboard.evidence import evidence
 from operad_dashboard.optimize import FitBody, RepairBody
 from operad_dashboard.scorecards import benchmarks as scorecards
-from operad_dashboard.store import Store
+from operad_dashboard.store import Store, default_name
 
 DIST = Path(__file__).resolve().parents[1] / "frontend" / "dist"
 TENANT_HEADER = "X-Uthereal-Tenant"  # per-request tenant (run_context(tenant=...)); absent: the env/default tenant
@@ -174,9 +175,19 @@ def create_app(data_dir: str | Path | None = None, *, studio: bool = True, hosts
     developer tool: `/api/*` lists every tenant's runs and serves any trace; it answers only `LOCAL_HOSTS`, `hosts`
     (the bound host) and `OPERAD_STUDIO_HOSTS`, and only JSON POSTs (`_LocalOnly`). Foundry deploys `studio=False`
     (`operad-dashboard --service-only`): the service routes alone, where runs are tenant + caller-scope owned, with
-    no Host / Content-Type rule (Foundry fronts it)."""
+    no Host / Content-Type rule (Foundry fronts it). Studio's `/api/*` is a developer view of every registry namespace
+    (it imports and publishes to the shared one); `/workflows/v1` sees only the request tenant's and the shared one.
+    Shutdown (lifespan) drains: in-flight run / job tasks are cancelled and awaited (`Store.drain`, <= `DRAIN_S`), a
+    run still live is persisted `cancelled`, and the pooled HTTP clients close."""
     store = Store(data_dir or os.environ.get("OPERAD_DATA_DIR", ".operad-studio"))
-    app = FastAPI(title="operad studio" if studio else "operad workflows")
+
+    @contextlib.asynccontextmanager
+    async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+        yield
+        await store.drain()
+        await _http.aclose_all()
+
+    app = FastAPI(title="operad studio" if studio else "operad workflows", lifespan=lifespan)
     app.state.store = store
     app.include_router(workflows_router(store))  # Foundry `/workflows/v1` + `/healthz` `/readyz`, before the SPA catch-all
     add_error_handler(app)  # their unmatched 404 / 405: ErrorResponse too
@@ -195,7 +206,7 @@ def create_app(data_dir: str | Path | None = None, *, studio: bool = True, hosts
         return _under("OPERAD_CASSETTE_DIR", str(store.root / "cassettes"), name)
 
     def spec_of(digest: str) -> WorkflowSpec:
-        return _get(lambda: store.find(digest), "workflow")[1]
+        return _get(lambda: store.find(digest), "workflow")[2]
 
     def output_of(run_id: str) -> tuple[dict[str, Any], WorkflowOutput]:
         doc = _get(lambda: store.run(run_id), "run")
@@ -215,7 +226,7 @@ def create_app(data_dir: str | Path | None = None, *, studio: bool = True, hosts
 
     @app.get("/api/workflows/{digest}/bundle")
     def export_bundle(digest: str) -> Response:
-        name, spec = _get(lambda: store.find(digest), "workflow")
+        _, name, spec = _get(lambda: store.find(digest), "workflow")
         body = WorkflowBundle.stamped(spec, name=name).model_dump_json(indent=2)
         file = f"{name}-{spec.spec_digest[:12]}.json"  # RFC 6266/5987: ASCII fallback + UTF-8 `filename*`
         ascii_file = re.sub(r"[^\w.-]", "_", file, flags=re.ASCII)
@@ -224,8 +235,8 @@ def create_app(data_dir: str | Path | None = None, *, studio: bool = True, hosts
 
     @app.post("/api/workflows/import")
     async def import_bundle(request: Request, name: str | None = None) -> dict[str, Any]:
-        """A `WorkflowBundle` body (<= `IMPORT_MAX_BYTES`). Without `?name=`, its metadata name (when registry-safe)
-        or root class names it, and a name that already holds other workflows is a 409."""
+        """A `WorkflowBundle` body (<= `IMPORT_MAX_BYTES`), into the shared namespace. Without `?name=`, its metadata
+        name (when registry-safe) or `default_name` names it, and a name that already holds other workflows is a 409."""
         bundle = WorkflowBundle.model_validate_json(await request.body())  # ValidationError is a ValueError: 422
         try:  # ValueError (422): schema_drift, untrusted/unloadable imports, an unsafe name
             name, digest = await run_in_threadpool(store.import_bundle, bundle, name)
@@ -238,7 +249,7 @@ def create_app(data_dir: str | Path | None = None, *, studio: bool = True, hosts
         async with run_context(tenant=_tenant(request)):
             module = await intent.from_intent(body.goal, knowledge=body.knowledge)
         spec = module.to_spec()
-        name = body.name or f"intent-{spec.spec_digest[:8]}"
+        name = body.name or default_name(spec)
         return {"name": name, "digest": store.publish(name, spec), "graph": to_io_graph(spec)}
 
     @app.post("/api/workflows")
@@ -337,15 +348,13 @@ def create_app(data_dir: str | Path | None = None, *, studio: bool = True, hosts
             raise HTTPException(400, f"runs span tenants {sorted(map(str, tenants))}: one job runs as one tenant")
         return next(iter(tenants), None)
 
-    def ungated(digest: str) -> tuple[str, WorkflowSpec]:
-        """(name, spec) of a workflow a repair / fit job may re-execute: a gated one (its runs pause) is a 400."""
-        name, spec = _get(lambda: store.find(digest), "workflow")
+    def ungated(digest: str, alias: str) -> tuple[optimize.Publish, WorkflowSpec]:
+        """(publisher to `alias` under its name and namespace, spec) of a workflow a repair / fit job may re-execute: a
+        gated one (its runs pause) is a 400."""
+        registry, name, spec = _get(lambda: store.find(digest), "workflow")
         if execution_envelope(spec).has_checkpoints:
             raise HTTPException(400, "gated workflows cannot be fit/repaired: an ApprovalGate pauses their runs")
-        return name, spec
-
-    def publisher(name: str, alias: str) -> optimize.Publish:
-        return lambda wf: store.publish(name, wf.to_spec(), alias=alias)
+        return lambda wf: registry.publish(name, wf.to_spec(), alias=alias), spec
 
     def start_job(kind: str, work: Callable[[optimize.Emit], Any]) -> dict[str, str]:
         """At most one running job per kind: a second one is a 409 (poll the running job, then retry)."""
@@ -363,16 +372,16 @@ def create_app(data_dir: str | Path | None = None, *, studio: bool = True, hosts
     async def repair(run_id: str, body: RepairBody | None = None) -> dict[str, str]:
         body = body or RepairBody()
         doc, out = output_of(run_id)
-        name, spec = ungated(doc["spec_digest"])
+        publish, spec = ungated(doc["spec_digest"], "repair")
         runs = {r: output_of(r) for r in body.canary_run_ids}
         s, canary = optimize.sample(run_id, doc, out, body.expected), optimize.samples(body.canary_run_ids, runs.__getitem__, {})
         tenant = tenant_of([doc, *(d for d, _ in runs.values())])
         return start_job("repair", lambda emit: _as_tenant(tenant, optimize.repair_job(
-            from_spec(spec), s, canary, body, emit, publisher(name, "repair"))))
+            from_spec(spec), s, canary, body, emit, publish)))
 
     @app.post("/api/workflows/{digest}/fit", status_code=202)
     async def fit(digest: str, body: FitBody) -> dict[str, str]:
-        name, spec = ungated(digest)
+        publish, spec = ungated(digest, "fit")
         if not body.train_run_ids or not body.val_run_ids:
             raise HTTPException(400, "fit needs train_run_ids and val_run_ids: stored runs whose inputs become Samples")
         if both := sorted(set(body.train_run_ids) & set(body.val_run_ids)):
@@ -381,7 +390,7 @@ def create_app(data_dir: str | Path | None = None, *, studio: bool = True, hosts
         train, val = (optimize.samples(ids, runs.__getitem__, body.expected) for ids in (body.train_run_ids, body.val_run_ids))
         tenant = tenant_of(d for d, _ in runs.values())
         return start_job("fit", lambda emit: _as_tenant(tenant, optimize.fit_job(
-            from_spec(spec), train, val, body, emit, publisher(name, "fit"))))
+            from_spec(spec), train, val, body, emit, publish)))
 
     @app.get("/api/jobs/{job_id}")
     def job(job_id: str) -> dict[str, Any]:

@@ -3,6 +3,7 @@ FastAPI imports lazily. Contract: `.conductor/foundry-workflows/design/studio-ap
 
 # No `from __future__ import annotations`: FastAPI resolves the route signatures' local (lazily imported) names.
 import asyncio
+import contextlib
 import json
 from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine
 from typing import Any, Literal, Protocol
@@ -90,18 +91,19 @@ class RunResult(BaseModel):
 
 
 class WorkflowStore(Protocol):
-    """What the router needs from a backing store (`operad_dashboard.store.Store` implements it). `workflows()` rows
-    are `WorkflowInfo` fields. `run(id)` holds `input` and `summary`: `status`, `digest`, `tenant`, `caller_scope`,
-    `budget_cap_microusd`, `cassette`, `approvals`, `checkpoint` (while paused) and, once finished or paused, `last_seq`
-    (its `run_end` / `run_paused` seq; absent: 1). `new_run(..., run_id=)` resumes that paused run (its cap less its
-    live spend so far; one no longer paused: ApiError 409); an override its gate rejects (`ApprovalGate.check_override`)
-    is a ValueError, before any run. `new_run` loads (registry scan, spec build) off the event loop."""
+    """What the router needs from a backing store (`operad_dashboard.store.Store` implements it). A tenant sees its own
+    + the shared (None) registry namespace: `workflows(tenant)` rows, `new_run(..., namespace=tenant)`. `run(id)`
+    holds `input` and `summary`: `status`, `digest`, `tenant`, `caller_scope`, `budget_cap_microusd`, `cassette`,
+    `approvals`, `checkpoint` (while paused) and, once finished or paused, `last_seq` (its `run_end` / `run_paused`
+    seq; absent: 1). `new_run(..., run_id=)` resumes that paused run (its cap less its live spend so far; one no
+    longer paused: ApiError 409); an override its gate rejects (`ApprovalGate.check_override`) is a ValueError,
+    before any run. `new_run` loads (registry scan, spec build) off the event loop."""
 
     def ready(self) -> bool: ...
-    def workflows(self) -> list[dict[str, Any]]: ...
-    def import_bundle(self, bundle: WorkflowBundle, name: str | None = None) -> tuple[str, str]: ...
-    async def new_run(self, digest: str, x: dict[str, Any], cap: int | None, cassette: dict[str, Any] | None,
-                      tenant: str | None, run_id: str | None = None, **context: Any) -> tuple[str, Coroutine[Any, Any, Any]]: ...  # fmt: skip
+    def workflows(self, tenant: str | None) -> list[dict[str, Any]]: ...
+    def import_bundle(self, bundle: WorkflowBundle, name: str | None, tenant: str | None) -> tuple[str, str]: ...
+    async def new_run(self, digest: str, x: dict[str, Any], cap: int | None, cassette: dict[str, Any] | None, tenant: str | None,
+                      run_id: str | None = None, *, namespace: Any = ..., **context: Any) -> tuple[str, Coroutine[Any, Any, Any]]: ...  # fmt: skip
     def spawn(self, coro: Coroutine[Any, Any, Any]) -> asyncio.Task[Any]: ...
     def run(self, run_id: str) -> dict[str, Any]: ...
     def events(self, run_id: str, after: int = 0) -> AsyncIterator[dict[str, Any]]: ...
@@ -247,19 +249,12 @@ def workflows_router(store: WorkflowStore) -> Any:
         except ValueError as e:
             raise ApiError(422, str(e)) from None
 
-    def found(call: Callable[[], Any], what: str) -> Any:
-        """`call()`, its KeyError (an unknown id) a 404."""
-        try:
-            return call()
-        except KeyError:
-            raise ApiError(404, f"unknown {what}") from None
-
     def owned(run_id: str, who: Who) -> dict[str, Any]:
-        """`store.run(run_id)` of `who`'s run; unknown, or another tenant's / caller scope's: 404."""
-        doc = found(lambda: store.run(run_id), f"run {run_id}")
-        if (doc["summary"].get("tenant"), doc["summary"].get("caller_scope")) != who:
-            raise ApiError(404, f"unknown run {run_id}")
-        return doc
+        """`store.run(run_id)` of `who`'s run; unknown (KeyError), or another tenant's / caller scope's: 404."""
+        with contextlib.suppress(KeyError):
+            if ((doc := store.run(run_id))["summary"].get("tenant"), doc["summary"].get("caller_scope")) == who:
+                return doc
+        raise ApiError(404, f"unknown run {run_id}")
 
     @router.get("/healthz", operation_id="workflows_health_get", response_model=Status)
     def healthz() -> dict[str, str]:
@@ -273,12 +268,13 @@ def workflows_router(store: WorkflowStore) -> Any:
             ok = False
         return {"status": "ready"} if ok else _error(503, "workflow store is not accessible or not writable")
 
-    @router.get("/workflows/v1", operation_id="workflows_workflows_list", response_model=list[WorkflowInfo], responses=errs())
-    def list_workflows() -> Any:
-        return store.workflows()
-
     idem = Header(None, alias="Idempotency-Key")
     tenant_h = Header(None, alias="X-Uthereal-Tenant", description="Per-request tenant (`x-uth-attribution` account)")
+
+    @router.get("/workflows/v1", operation_id="workflows_workflows_list", response_model=list[WorkflowInfo], responses=errs())
+    def list_workflows(tenant: str | None = tenant_h) -> Any:
+        """The request tenant's namespace, then the shared one (no tenant: the shared one alone)."""
+        return store.workflows(invalid(check_tenant, tenant))
 
     def owner(tenant: str | None = tenant_h, caller_scope: str | None = Header(None, alias="X-Uthereal-Caller-Scope")) -> Who:
         """The request's (tenant, caller scope): a run is visible only to the pair that started it (absent matches absent)."""
@@ -291,7 +287,7 @@ def workflows_router(store: WorkflowStore) -> Any:
                               tenant: str | None = tenant_h) -> Any:  # fmt: skip
         async def make() -> Response:
             try:
-                name_, digest = await asyncio.to_thread(invalid, store.import_bundle, bundle, name)
+                name_, digest = await asyncio.to_thread(invalid, store.import_bundle, bundle, name, invalid(check_tenant, tenant))
             except FileExistsError as e:
                 raise ApiError(409, str(e)) from None
             return JSONResponse(Imported(name=name_, digest=digest, envelope=execution_envelope(bundle.spec)).model_dump(mode="json"))
@@ -336,9 +332,9 @@ def workflows_router(store: WorkflowStore) -> Any:
         """Sync: 200 `RunResult`. `Prefer: respond-async`: 202 + `Location` (poll it or stream its events). A failed
         run: 402/502/500 `ErrorResponse` with `details.run_id`. Sync responses carry X-Uth-Cost-Microusd (the live
         spend: cassette replays are $0). A run that reaches an `ApprovalGate` answers `status: "paused"` with its
-        `checkpoint`: decide it with `POST /workflows/v1/runs/{run_id}/resume`."""
-        return await answer(h, "invoke", [digest, body], lambda: started(
-            store.new_run(digest, body.input, body.max_cost_microusd, None, h["tenant"], **h["context"]), f"workflow {digest}"))  # fmt: skip
+        `checkpoint`: decide it with `POST /workflows/v1/runs/{run_id}/resume`. 404: a digest the tenant cannot see."""
+        return await answer(h, "invoke", [digest, body], lambda: started(store.new_run(
+            digest, body.input, body.max_cost_microusd, None, h["tenant"], namespace=h["tenant"], **h["context"]), f"workflow {digest}"))  # fmt: skip
 
     @router.post("/workflows/v1/runs/{run_id}/resume", operation_id="workflows_runs_resume", response_model=RunResult,
                  responses={202: {"model": Accepted}, **errs(402, 502)})  # fmt: skip

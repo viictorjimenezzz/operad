@@ -9,6 +9,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from pathlib import Path
 from typing import Any, Literal
+from weakref import WeakValueDictionary
 
 from operad.utils.hashing import canonical_json
 
@@ -17,8 +18,7 @@ CassetteMode = Literal["record", "replay", "record_missing"]
 _CASSETTE: ContextVar[CassetteSession | None] = ContextVar("operad_cassette", default=None)
 current_cassette = _CASSETTE.get
 
-
-_LOCKS: dict[Path, threading.Lock] = {}  # per resolved file: sessions sharing a cassette never interleave writes
+_LOCKS: WeakValueDictionary[Path, threading.Lock] = WeakValueDictionary()  # per file while held: writes never interleave
 _PREFIX = b'{"key":"'  # `canonical_json` sorts keys, so every line `put` writes starts with its key
 
 

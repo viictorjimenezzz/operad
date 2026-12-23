@@ -12,15 +12,17 @@ import httpx
 import pytest
 import respx
 from operad_dashboard.app import create_app
+from operad_dashboard.store import INDEX_MAX, SPECS_MAX, Store, _Lru
 from pydantic import BaseModel
 
 from operad import Agent
 from operad.core import Configuration
 from operad.core.build import Workflow, coerce
 from operad.core.operators import ApprovalGate, Fn
+from operad.ir.intent import WorkflowPlanSpec, compile_plan
 from operad.ir.spec import WorkflowBundle, WorkflowSpec, allow_imports
 from operad.ir.views import execution_envelope
-from operad.platform import gateways, knowledge
+from operad.platform import _http, gateways, knowledge
 from operad.platform.knowledge import EvidenceSet, KnowledgeSearch
 from operad.runtime.context import current_context
 from operad.runtime.effects import effect
@@ -210,7 +212,7 @@ async def test_specs_never_reach_the_stdlib_and_a_node_exit_is_a_run_error(app):
 async def test_new_run_loads_off_the_event_loop(app, monkeypatch):
     c, store, release = app.state.client, app.state.store, threading.Event()
     digest, find = await imported(c, Who()), store.find
-    monkeypatch.setattr(store, "find", lambda d: release.wait(5) and find(d))  # a slow registry scan
+    monkeypatch.setattr(store, "find", lambda *a: release.wait(5) and find(*a))  # a slow registry scan
     run = asyncio.ensure_future(c.post(f"{V1}/{digest}/invoke", json={"input": {"text": "x"}}))
     assert (await c.get("/healthz")).status_code == 200 and not run.done()  # served while the scan blocks
     release.set()
@@ -354,6 +356,69 @@ async def test_resume_keeps_decisions_scope_and_budget_validates_overrides_and_r
     assert (await resume({"approved": True})).json()["checkpoint"]["node_path"] == "b"
     r = await resume({"approved": True})  # the cap left is 0, not 7 again
     assert (r.status_code, r.json()["code"], WRITES) == (402, "budget_exceeded", ["edited"])
+
+
+def planned(task: str) -> dict:
+    """A `from_intent`-style bundle: its root is a `PlannedWorkflow`, whatever the plan."""
+    step = {"id": "answer", "archetype": "Agent", "database": None, "task": task, "inputs": [{"field": "q", "source": "input.q"}],
+            "output_fields": [{"name": "answer", "type": "str", "description": ""}]}  # fmt: skip
+    plan = {"rationale": "", "input_fields": [{"name": "q", "type": "str", "description": ""}], "steps": [step],
+            "output_step": "answer", "needs_calc": False}  # fmt: skip
+    return WorkflowBundle(spec=compile_plan(WorkflowPlanSpec.model_validate(plan), {}).to_spec()).model_dump(mode="json")
+
+
+async def test_registry_namespaces_are_per_tenant_and_plans_import_without_names(app):
+    c, (a, b), x = app.state.client, ({"X-Uthereal-Tenant": t} for t in ("t-a", "t-b")), {"input": {"text": "x"}}
+    bundles = [WorkflowBundle(spec=Who(task=t).to_spec()).model_dump(mode="json") for t in ("A.", "B.")]
+    rs = [await c.post(f"{V1}/import?name=foo", json=bundle, headers=h) for bundle, h in zip(bundles, (a, b), strict=True)]
+    (da, db), shared = [r.json()["digest"] for r in rs], await imported(c, Who())  # tenant-less: the shared namespace
+    assert [r.status_code for r in rs] == [200, 200] and da != db  # one name per tenant: no 409, no overwrite
+    assert [(w["name"], w["digest"]) for w in (await c.get(V1, headers=a)).json()] == [("foo", da), ("Who", shared)]
+    assert [w["digest"] for w in (await c.get(V1, headers=b)).json()] == [db, shared]
+    assert [w["digest"] for w in (await c.get(V1)).json()] == [shared]
+    r = await c.post(f"{V1}/{da}/invoke", json=x, headers=b)  # another tenant's digest: unknown
+    assert (r.status_code, r.json()["code"]) == (404, "not_found")
+    assert [(await c.post(f"{V1}/{d}/invoke", json=x, headers=h)).status_code for d, h in ((da, a), (shared, b))] == [200, 200]
+    assert {w["digest"] for w in (await c.get("/api/workflows")).json()} == {da, db, shared}  # Studio: every namespace
+    got = [(await c.post(f"{V1}/import", json=planned(t), headers=a)).json() for t in ("Answer.", "Answer briefly.", "Answer.")]
+    assert got[0]["name"] == f"planned_{got[0]['digest'][:12]}" != got[1]["name"] and got[2] == got[0]  # no 409; idempotent
+
+
+class Slow(Agent):
+    input, output = Q, Q
+
+    async def forward(self, x: Q) -> Q:
+        await asyncio.sleep(60)
+        return x
+
+
+async def test_shutdown_cancels_and_persists_runs_and_closes_pools(tmp_path):
+    app, who = create_app(tmp_path / "data", studio=False), {"X-Uthereal-Tenant": "t-a"}
+    store, bundle = app.state.store, WorkflowBundle(spec=Slow().to_spec()).model_dump(mode="json")
+    async with app.router.lifespan_context(app):
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as c:
+            digest = (await c.post(f"{V1}/import", json=bundle, headers=who)).json()["digest"]
+            r = await c.post(f"{V1}/{digest}/invoke", json={"input": {"text": "x"}}, headers={**who, "Prefer": "respond-async"})
+        await asyncio.sleep(0.05)  # the 202 run is mid-flight
+        unstarted, execute = await store.new_run(digest, {"text": "y"}, None, None, "t-a")
+        store.spawn(execute)  # cancelled before its first step: its `finally` never runs
+        tasks, pool = set(store._tasks), _http._POOLS.setdefault(asyncio.get_running_loop(), {}).setdefault("http://p", httpx.AsyncClient())
+    assert len(tasks) == 2 and all(t.cancelled() for t in tasks) and not store.live and pool.is_closed
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=create_app(tmp_path / "data", studio=False)), base_url="http://t") as c:
+        got = [(await c.get(f"{V1}/runs/{run_id}", headers=who)).json() for run_id in (r.json()["run_id"], unstarted)]
+    assert [g["status"] for g in got] == ["cancelled"] * 2  # after a restart: a 202 run id never 404s
+
+
+def test_store_caches_are_bounded_lru(tmp_path):
+    lru, store = _Lru(2), Store(tmp_path)
+    lru["a"], lru["b"] = 1, 2
+    lru.get("a")  # now the most recent
+    lru["c"] = 3
+    assert list(lru) == ["a", "c"] and (store._specs.cap, store._index.cap) == (SPECS_MAX, INDEX_MAX) == (512, 4096)
+    store._index.cap = 1
+    for i in range(3):
+        store.save(Store._summary(f"r{i}", "d", "w", None), None)
+    assert len(store._index) == 1 and [s["run_id"] for s in store.runs()] == ["r2", "r1", "r0"]  # evicted, still listed
 
 
 def test_openapi_is_deterministic(tmp_path):

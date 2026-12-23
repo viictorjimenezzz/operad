@@ -7,11 +7,13 @@ import contextlib
 import json
 import os
 import shutil
+import threading
 import time
 import uuid
-from collections import deque
+from collections import OrderedDict, deque
 from pathlib import Path
 from collections.abc import Coroutine
+from types import EllipsisType
 from typing import Any
 
 from operad import WorkflowOutput, WorkflowRegistry, WorkflowSpec, cassette_context, from_spec
@@ -23,8 +25,13 @@ from operad.platform.service import ApiError, jsonable
 from operad.runtime.context import BudgetMeter
 from operad.utils.errors import ApprovalRejected, BuildError, WorkflowPaused, error_text
 from operad.utils.files import atomic_write
+from operad.utils.hashing import sha256_hex
 
 FINISHED_MAX = 256  # finished runs' SSE logs and finished jobs kept in memory
+SPECS_MAX = 512  # `workflows()` spec fields cached (by digest)
+INDEX_MAX = 4096  # persisted run summaries cached (by run file)
+DRAIN_S = 10.0  # shutdown: how long `drain` awaits the cancelled run / job tasks
+Namespace = str | None | EllipsisType  # a registry namespace: a tenant's, the shared one (None), or every one (`...`)
 _NODE_KEYS = ("node_path", "node_kind", "status", "latency_ms", "cost_microusd")  # `Module.stream` node event subset
 
 
@@ -52,6 +59,34 @@ def _short(class_path: str) -> str:
     return class_path.rpartition(":")[2]
 
 
+class _Lru(OrderedDict[Any, Any]):
+    """A thread-safe mapping of at most `cap` entries: `get` and assignment mark a key recent, the least recent drops."""
+
+    def __init__(self, cap: int) -> None:
+        super().__init__()
+        self.cap, self._lock = cap, threading.Lock()
+
+    def get(self, key: Any, default: Any = None) -> Any:
+        with self._lock:
+            if key in self:
+                self.move_to_end(key)
+            return super().get(key, default)
+
+    def __setitem__(self, key: Any, value: Any) -> None:
+        with self._lock:
+            super().__setitem__(key, value)
+            self.move_to_end(key)
+            if len(self) > self.cap:
+                self.popitem(last=False)
+
+
+def default_name(spec: WorkflowSpec) -> str:
+    """A bundle's registry name when none is given: its root class name (generics stripped); a `PlannedWorkflow` root
+    (every `from_intent` plan shares that class) is `planned_<first 12 hex of its spec digest>`."""
+    root = spec.root.partition("[")[0]
+    return f"planned_{spec.spec_digest[:12]}" if root == "operad.ir.intent:PlannedWorkflow" else root.rpartition(":")[2]
+
+
 def name_ok(name: Any) -> bool:
     """A registry-safe workflow name (`[\\w.-]+`, no `..`, not ".")."""
     try:
@@ -65,12 +100,14 @@ class Store:
         self.root = Path(root)
         self.registry = WorkflowRegistry(self.root / "registry")
         self.runs_dir = self.root / "runs"
+        self.tenants_dir = self.root / "tenants"
         self.runs_dir.mkdir(parents=True, exist_ok=True)
         self.registry.root.mkdir(parents=True, exist_ok=True)
+        self.tenants_dir.mkdir(exist_ok=True)
         self.jobs: dict[str, dict[str, Any]] = {}
         self.live: dict[str, dict[str, Any]] = {}  # in-flight run summaries
-        self._index: dict[str, tuple[int, dict[str, Any]]] = {}  # file stem -> (mtime_ns, persisted run summary)
-        self._specs: dict[str, dict[str, Any]] = {}  # digest -> its `workflows()` spec fields (a digest never changes)
+        self._index = _Lru(INDEX_MAX)  # file stem -> (mtime_ns, persisted run summary)
+        self._specs = _Lru(SPECS_MAX)  # digest -> its `workflows()` spec fields (a digest never changes)
         self._events: dict[str, list[dict[str, Any]]] = {}  # run/job id -> `{seq, event, data}` log (seq from 1)
         self._signal: dict[str, asyncio.Event] = {}
         self._tasks: set[asyncio.Task[Any]] = set()
@@ -82,11 +119,23 @@ class Store:
         return all(p.is_dir() and os.access(p, os.W_OK | os.X_OK) for p in (self.registry.root, self.runs_dir))
 
     # -- workflows ----------------------------------------------------------------------------
-    def workflows(self) -> list[dict[str, Any]]:
+    def namespace(self, tenant: str | None) -> WorkflowRegistry:
+        """The registry `tenant` publishes to: `registry/` when None (the shared namespace), else
+        `tenants/<sha256(tenant)>/` (one path-safe, case-exact segment per tenant)."""
+        return self.registry if tenant is None else WorkflowRegistry(self.tenants_dir / sha256_hex(tenant))
+
+    def _visible(self, tenant: Namespace) -> list[WorkflowRegistry]:
+        """The namespaces `tenant` sees: its own, then the shared one (None: the shared one alone); `...`: every one."""
+        if tenant is ...:
+            return [self.registry, *(WorkflowRegistry(p) for p in sorted(self.tenants_dir.iterdir()))]
+        return [self.namespace(tenant), self.registry] if tenant else [self.registry]
+
+    def workflows(self, tenant: Namespace = ...) -> list[dict[str, Any]]:
+        """The `WorkflowInfo` rows of the namespaces `tenant` sees (`_visible`; default: every one)."""
         out = []
-        for folder in sorted(p for p in self.registry.root.iterdir() if p.is_dir()):
+        for folder in (f for r in self._visible(tenant) for f in sorted(p for p in r.root.glob("*") if p.is_dir())):
             aliases = {p.name[1:]: p.read_text(encoding="utf-8").strip() for p in folder.glob("@*")}
-            for digest in self.registry.versions(folder.name):
+            for digest in WorkflowRegistry(folder.parent).versions(folder.name):
                 path = folder / f"{digest}.json"
                 if (info := self._specs.get(digest)) is None:
                     spec = WorkflowBundle.load(path).spec
@@ -104,12 +153,12 @@ class Store:
                 })  # fmt: skip
         return out
 
-    def find(self, digest: str) -> tuple[str, WorkflowSpec]:
-        """(name, spec) of a published digest (KeyError if unknown, ValueError if not a digest)."""
+    def find(self, digest: str, tenant: Namespace = ...) -> tuple[WorkflowRegistry, str, WorkflowSpec]:
+        """(namespace, name, spec) of a digest published where `tenant` sees (`_visible`; default: anywhere). KeyError
+        if unknown there, ValueError if not a digest."""
         _check("digest", digest)
-        for folder in self.registry.root.iterdir():
-            if (path := folder / f"{digest}.json").is_file():
-                return folder.name, WorkflowBundle.load(path).spec
+        for path in (p for r in self._visible(tenant) for p in r.root.glob(f"*/{digest}.json")):
+            return WorkflowRegistry(path.parent.parent), path.parent.name, WorkflowBundle.load(path).spec
         raise KeyError(digest)
 
     # -- runs ---------------------------------------------------------------------------------
@@ -120,17 +169,18 @@ class Store:
         return self.runs_dir / f"{run_id}.json"
 
     def runs(self) -> list[dict[str, Any]]:
-        """Live + persisted summaries (copies), newest first. A run file is re-parsed only when its mtime changed."""
-        mtimes = {p.stem: p.stat().st_mtime_ns for p in self.runs_dir.glob("*.json")}
-        for gone in self._index.keys() - mtimes.keys():
-            self._index.pop(gone, None)
-        for stem, mtime in mtimes.items():
-            if (cached := self._index.get(stem)) is None or cached[0] < mtime:
-                summary = json.loads(self._run_path(stem).read_text(encoding="utf-8"))["summary"]
-                if self._index.get(stem, (mtime,))[0] <= mtime:  # else a racing `save` indexed a newer write
-                    self._index[stem] = (mtime, summary)
+        """Live + persisted summaries (copies), newest first. A run file is re-parsed only when its mtime changed or
+        its summary left the `INDEX_MAX` most recently used ones."""
+        saved = {}
+        for path in self.runs_dir.glob("*.json"):
+            mtime = path.stat().st_mtime_ns
+            if (cached := self._index.get(path.stem)) is None or cached[0] < mtime:
+                cached = (mtime, json.loads(path.read_text(encoding="utf-8"))["summary"])
+                if self._index.get(path.stem, (mtime,))[0] <= mtime:  # else a racing `save` indexed a newer write
+                    self._index[path.stem] = cached
+            saved[path.stem] = cached[1]
         live = {k: dict(s) for k, s in list(self.live.items())}  # handlers run in a worker thread: snapshot
-        done = [dict(s) for k, (_, s) in list(self._index.items()) if k not in live]  # saved, not yet retired from `live`
+        done = [dict(s) for k, s in saved.items() if k not in live]  # saved, not yet retired from `live`
         return sorted([*live.values(), *done], key=lambda s: s["started_at"], reverse=True)
 
     def run(self, run_id: str) -> dict[str, Any]:
@@ -160,15 +210,15 @@ class Store:
         atomic_write(path, json.dumps(doc))
         self._index[path.stem] = (path.stat().st_mtime_ns, dict(summary))
 
-    def publish(self, name: str, spec: WorkflowSpec, alias: str = "draft") -> str:
-        """Registry publish; an empty `spec_digest` is computed, a forged one is a ValueError."""
+    def publish(self, name: str, spec: WorkflowSpec, alias: str = "draft", tenant: str | None = None) -> str:
+        """Publish to `tenant`'s namespace; an empty `spec_digest` is computed, a forged one is a ValueError."""
         spec.spec_digest = spec.spec_digest or spec.compute_digest()
-        return self.registry.publish(name, spec, alias=alias)
+        return self.namespace(tenant).publish(name, spec, alias=alias)
 
-    def import_bundle(self, bundle: WorkflowBundle, name: str | None = None) -> tuple[str, str]:
-        """Publish a bundle as `draft` -> (name, digest). Without `name`: its registry-safe metadata name, else its
-        root class name, and a name that already holds other workflows is a FileExistsError. ValueError: an unsafe
-        `name`, schema_drift (tampered/missing digest), untrusted or unloadable imports (rebuilt via `from_spec`)."""
+    def import_bundle(self, bundle: WorkflowBundle, name: str | None = None, tenant: str | None = None) -> tuple[str, str]:
+        """Publish a bundle as `draft` in `tenant`'s namespace -> (name, digest). Without `name`: its registry-safe
+        metadata name, else `default_name`, and a name that already holds other workflows there is a FileExistsError.
+        ValueError: an unsafe `name`, schema_drift (tampered/missing digest), untrusted or unloadable imports."""
         try:
             if not bundle.spec.spec_digest:
                 raise BuildError("schema_drift", "bundle has no spec_digest")
@@ -177,12 +227,12 @@ class Store:
             raise ValueError(error_text(e)) from e
         if name is None:
             suggested = bundle.metadata.get("name")
-            name = suggested if name_ok(suggested) else bundle.spec.root.partition("[")[0].rpartition(":")[2]
-            if (self.registry.root / name).is_dir() and bundle.spec.spec_digest not in self.registry.versions(name):
+            name, registry = suggested if name_ok(suggested) else default_name(bundle.spec), self.namespace(tenant)
+            if (registry.root / name).is_dir() and bundle.spec.spec_digest not in registry.versions(name):
                 raise FileExistsError(f"workflow {name!r} already exists: import with an explicit ?name=")
         elif not name_ok(name):
             raise ValueError(f"invalid name {name!r}")
-        return name, self.publish(name, bundle.spec)
+        return name, self.publish(name, bundle.spec, tenant=tenant)
 
     def ingest(self, spec: WorkflowSpec, output: dict[str, Any], name: str | None = None) -> str:
         out = WorkflowOutput.model_validate(output)
@@ -205,9 +255,10 @@ class Store:
 
     async def new_run(
         self, digest: str, x: dict[str, Any], cap: int | None, cassette: dict[str, Any] | None, tenant: str | None,
-        run_id: str | None = None, **context: Any,
+        run_id: str | None = None, *, namespace: Namespace = ..., **context: Any,
     ) -> tuple[str, Coroutine[Any, Any, tuple[dict[str, Any], WorkflowOutput | None, BaseException | None]]]:
         """(run_id, execute): awaiting (or `spawn`ing) `execute` runs and persists the run -> (summary, output, error).
+        `digest` must be published where `namespace` sees (`_visible`; default: anywhere), else a KeyError.
         An `x` the workflow input rejects, or an `approvals` override its gate rejects, is a ValidationError here,
         before any run exists. `context`: further `run_context` kwargs (caller_scope, caller, traceparent, tracestate,
         approvals; the summary keeps caller_scope, caller and approvals). A workflow with an `ApprovalGate` always records to
@@ -218,7 +269,7 @@ class Store:
         (registry scan, spec JSON, `from_spec`, validation) run in a worker thread; the run's state stays on the loop."""
 
         def load() -> tuple[str, Any, Any, dict[str, ApprovalGate]]:
-            name, spec = self.find(digest)
+            _, name, spec = self.find(digest, namespace)
             module = from_spec(spec)
             model = module.input.model_validate(x)
             gates = {p: m for p, m in module.named_modules() if isinstance(m, ApprovalGate)}
@@ -284,6 +335,16 @@ class Store:
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
         return task
+
+    async def drain(self, timeout: float = DRAIN_S) -> None:
+        """Shutdown: cancel every spawned run / job task and await them (at most `timeout` s). A run still live then
+        (cancelled before it started, or past the timeout) is persisted `cancelled`: its run id never 404s later."""
+        for task in list(self._tasks):
+            task.cancel()
+        if self._tasks:
+            await asyncio.wait(list(self._tasks), timeout=timeout)
+        for run_id in list(self.live):
+            self.save(self.live.pop(run_id) | {"status": "cancelled", "error": "server shutdown"}, None)
 
     # -- SSE fan-out (runs and jobs: `{seq, event, data}` logs keyed by run/job id) ----------
     def _push(self, key: str, event: str, data: dict[str, Any], end: bool = False) -> None:

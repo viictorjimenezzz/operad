@@ -102,6 +102,11 @@ async def send(
         await asyncio.sleep(delay)
 
 
+async def aclose_all() -> None:
+    """Close the running loop's pooled clients (an app's shutdown); the next `send` opens new ones."""
+    await asyncio.gather(*(http.aclose() for http in _POOLS.pop(asyncio.get_running_loop(), {}).values()))
+
+
 def client_error(exc: BaseException | None) -> bool:
     """A non-retryable 4xx (not 408/429) service error: the request itself is wrong, so nothing may mask it."""
     return isinstance(exc, GatewayError | KnowledgeError) and 400 <= exc.status < 500 and exc.status not in (408, 429)

@@ -23,6 +23,7 @@ from pydantic import BaseModel, Field
 
 from operad.core.parameters import hyper
 from operad.platform._http import Secret, ServiceNode, client_error, credentials, headers, send, tenant_key
+from operad.platform.gateways import _memo
 from operad.platform.sidecar import (
     ArtifactSidecar,
     BindTicket,
@@ -470,15 +471,15 @@ class AskOut(BaseModel):
     aliases: list[str]
 
 
-_CLIENTS: dict[tuple[str, ...], KnowledgeClient] = {}
+_CLIENTS: dict[tuple[str, ...], tuple[None, KnowledgeClient]] = {}
 _BRACKETS = re.compile(r"\[([^\[\]]+)\]")
 
 
 def knowledge_client(base_url: str | None = None) -> KnowledgeClient:
-    """One process-wide client per (query URL, harness URL, tenant, token fingerprint), all env-resolved."""
+    """One shared client per (query URL, harness URL, tenant, token fingerprint), all env-resolved; `_memo`-bounded."""
     base, harness, token, tenant = _identity(base_url)
     key = (base, harness, tenant, token.fingerprint())
-    return _CLIENTS.get(key) or _CLIENTS.setdefault(key, KnowledgeClient(base_url))
+    return _memo(_CLIENTS, key, None, lambda: KnowledgeClient(base_url))
 
 
 # Every empty-output field across EvidenceSet / VerbatimSet / TableOut / AskOut (pydantic ignores the rest).

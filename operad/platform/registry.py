@@ -34,8 +34,7 @@ class WorkflowRegistry:
             raise ValueError("spec_digest does not match content")
         folder = self.root / _check("name", name)
         folder.mkdir(parents=True, exist_ok=True)
-        bundle = folder / f"{spec.spec_digest}.json"
-        if not bundle.exists():
+        if not (bundle := folder / f"{spec.spec_digest}.json").exists():
             atomic_write(bundle, WorkflowBundle(spec=spec).model_dump_json(indent=2))
         atomic_write(folder / f"@{_check('alias', alias)}", spec.spec_digest)
         return spec.spec_digest
@@ -48,8 +47,7 @@ class WorkflowRegistry:
     def resolve(self, name: str, ref: str) -> str:
         """Alias or digest -> digest (KeyError if unknown)."""
         folder = self.root / _check("name", name)
-        _check("alias", ref)
-        pointer = folder / f"@{ref}"
+        pointer = folder / f"@{_check('alias', ref)}"
         if pointer.is_file():
             return pointer.read_text(encoding="utf-8").strip()
         if (folder / f"{ref}.json").is_file():

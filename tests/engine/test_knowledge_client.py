@@ -9,7 +9,7 @@ import httpx
 import pytest
 import respx
 
-from operad.platform import knowledge
+from operad.platform import gateways, knowledge
 from operad.platform._http import DEFAULT_TENANT
 from operad.platform.knowledge import KnowledgeClient
 from operad.runtime import SLOTS, run_context
@@ -249,6 +249,7 @@ async def test_held_search_lane_does_not_block_reads(respx_mock, client):
 
 def test_shared_client_keys_on_env_identity(monkeypatch):
     monkeypatch.setattr(knowledge, "_CLIENTS", {})
+    monkeypatch.setattr(gateways, "_MEMO_MAX", 2)  # bounded: the memo starts over beyond it
     monkeypatch.setenv("UTHEREAL_TENANT", "tenant-a")
     a = knowledge.knowledge_client(URL)
     assert knowledge.knowledge_client(URL) is a
@@ -257,7 +258,7 @@ def test_shared_client_keys_on_env_identity(monkeypatch):
     monkeypatch.setenv("KNOWLEDGE_TOKEN", "other-token")
     c = knowledge.knowledge_client(URL)
     assert len({id(a), id(b), id(c)}) == 3 and b._tenant == "tenant-b"
-    assert not any("other-token" in part for key in knowledge._CLIENTS for part in key)
+    assert not any("other-token" in part for key in knowledge._CLIENTS for part in key) and len(knowledge._CLIENTS) == 1
 
 
 def _pinned_client(monkeypatch, tmp_path) -> KnowledgeClient:
