@@ -1,0 +1,75 @@
+# operad.train
+
+`operad.train` improves a built workflow. `repair` fixes one failing run. `fit` improves the workflow on a dataset. Both edit the live workflow in place. Both use the blamer, the guarded rewrites and the paired-bootstrap gates from [`operad.optim`](../optim/README.md) and [`operad.eval`](../eval/README.md). Contracts: [C4.3](../../.conductor/foundry-workflows/01-CONTRACTS.md).
+
+## Public names
+
+| Name | Kind | What it does | Key arguments |
+|---|---|---|---|
+| `fit` | async function | Optimizes a workflow on `train`. Selects on `val`. Returns a `FitReport`. | `wf`, `train`, `val`, `criterion`, `mode="quality"`, `steps`, `blamer`, `rewriter`, `minibatch=8`, `seed=0`, `max_cost_microusd`, `downshift`, `pass_threshold`, `cassette_path`, `on_event`, `concurrency=8` |
+| `FitReport` | dataclass | Result of `fit`. | `best_workflow`, `pareto_front`, `val_history`, `diffs`, `bootstrapped_examples_count`, `data_gaps`, `spent_microusd`, `val_verdict` |
+| `ParetoCandidate` | dataclass | One candidate: its parameter values and its `val` scorecard. | `assignment`, `scorecard` |
+| `repair` | async function | Fixes one failing sample. Returns a `RepairReport`. | `wf`, `sample`, `criterion`, `blamer`, `rewriter`, `guard`, `canary`, `critique`, `pass_threshold`, `cassette_path`, `on_event` |
+| `RepairReport` | dataclass | Result of `repair`. | `patched_workflow`, `blame`, `diff`, `before_out`, `after_out`, `canary_scorecard`, `abstained` |
+| `blame` | async function | Studio hook. Returns the verdict for one finished output as a dict. No re-run. | `wf`, `output`, `input`, `expected`, `critique`, `score`, `blamer` |
+| `calibrate` | function | Picks the lowest confidence threshold that keeps recall at 0.98 or more. Returns `None` if none does. | `node`, `runs`, `floor` |
+| `default_downshift` | function | Lists cheaper settings for one `.config` parameter. | `path`, `value` |
+| `TIER_LATTICE` | tuple | Model tiers, most expensive first. | none |
+
+## Modes of `fit`
+
+| Mode | Search | Changes |
+|---|---|---|
+| `quality` | Blames failing train runs. Proposes one edit at the worst node. Mines demos from passing train runs. | `task`, `rules`, `criteria`, bounded knobs, `examples` |
+| `pareto` | Calibrates thresholds. Moves expensive nodes to cheaper model tiers. Adds mined demos. | `config`, `confidence_threshold`, `examples` |
+
+Without a `rewriter`, quality mode only mines examples.
+
+## How to use
+
+1. Build the workflow. Mark the parameters to train with `wf.mark_trainable(...)`.
+2. Make disjoint `train` and `val` lists of `Sample`.
+3. Create a criterion, a `Blamer` and a rewriter.
+4. Call `fit`. Set a cost cap.
+5. Read `val_verdict` and `diffs`. Judge the result once on a locked holdout.
+
+```python
+from operad.eval import Sample
+from operad.optim import Blamer, BlamerAgent, RewriteAgent
+from operad.optim.losses import CitationGroundingLoss
+from operad.train import fit
+
+wf = wf.mark_trainable("*.task", "*.rules")
+report = await fit(
+    wf, train, val, CitationGroundingLoss(),
+    mode="quality", steps=6,
+    blamer=Blamer(llm=BlamerAgent(config=cfg)),
+    rewriter=RewriteAgent(config=cfg),
+    max_cost_microusd=5_000_000,
+    cassette_path="runs/fit.jsonl",
+)
+print(report.val_verdict, [d.path for d in report.diffs], report.spent_microusd)
+```
+
+For `repair`, build a `LeakageGuard` with `LeakageGuard.from_samples(train)`. Pass the canary samples as `canary`.
+
+## Guarantees
+
+| Rule | Behavior |
+|---|---|
+| In-place edit | `fit` and `repair` change the workflow you pass. `repair` restores the old values on rejection or error. |
+| Guarded writes | Every edit goes through `apply_rewrite`. Pinned rules never change. `LeakageGuard` rejects train-derived content. |
+| Train-only demos | Demos come from passing train runs only. `fit` raises if `train` and `val` share an id. |
+| Canary | `repair` promotes a patch only if the sample improves, the canary mean does not drop, and no grounding veto appears. `fit` runs a canary slice of `val` first. It rejects a candidate that adds a grounding veto or drops below the noise floor. |
+| Strict report | The loop promotes leniently. `FitReport.val_verdict` is a strict paired bootstrap (B=2000) of best against seed on `val`. |
+| Abstention | A `data_gap`, `control_flow`, `external_service` or `no_fault` verdict leads to no edit. `fit` lists `data_gap` ids in `data_gaps`. |
+| Budget | `max_cost_microusd` counts live cost only. Cassette-replayed cost is $0. Helper-agent cost counts. The cap is fail-closed; one evaluation can overshoot it. `cap <= 0` runs nothing. |
+| Pareto gate | A move needs a quality drop of at most 0.010, a cost cut of at least 0.15, and a lower p95 model latency. The search never retries a rejected move. |
+| Replay | Pass `cassette_path` to run in `record_missing` mode. Recorded effects replay at $0. In `replay` mode, the same workflow and inputs give the same traces and scorecard, also across processes. A missing recording raises `CassetteMiss` with the effect kind and key digest. |
+| Events | `on_event` receives JSON-safe dicts with `type` one of `blame`, `proposal`, `candidate`, `promoted`, `rejected`, `done`. |
+
+## See also
+
+- [`../eval/README.md`](../eval/README.md): scorecards and bootstrap.
+- [`../optim/README.md`](../optim/README.md): blamer, pullback, rewrites, losses.
+- [`01-CONTRACTS.md`](../../.conductor/foundry-workflows/01-CONTRACTS.md), section C4.
