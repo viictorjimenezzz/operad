@@ -10,13 +10,15 @@ from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
 from importlib.metadata import version
 from pathlib import Path
 from typing import Any, Literal
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 import httpx
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
+from fastapi.routing import APIRoute
 from pydantic import BaseModel, Field
+from starlette.datastructures import Headers
 
 from operad import WorkflowOutput, WorkflowSpec, from_spec
 from operad.ir.spec import WorkflowBundle
@@ -24,7 +26,7 @@ from operad.ir.views import execution_envelope
 from operad.utils.errors import BuildError
 from operad.ir import intent, to_io_graph, to_mermaid
 from operad.platform import gateways, knowledge
-from operad.platform.service import IMPORT_MAX_BYTES, add_error_handler, run_status, workflows_router
+from operad.platform.service import _error, add_error_handler, jsonable, read_capped, run_status, workflows_router
 from operad.runtime import run_context
 from operad.runtime.context import check_tenant
 from operad_dashboard import optimize
@@ -35,6 +37,8 @@ from operad_dashboard.store import Store
 
 DIST = Path(__file__).resolve().parents[1] / "frontend" / "dist"
 TENANT_HEADER = "X-Uthereal-Tenant"  # per-request tenant (run_context(tenant=...)); absent: the env/default tenant
+HOSTS_ENV = "OPERAD_STUDIO_HOSTS"  # comma-separated extra Host names Studio answers (beyond loopback + the bound host)
+LOCAL_HOSTS = ("localhost", "127.0.0.1", "::1")
 
 
 class IntentBody(BaseModel):
@@ -129,10 +133,48 @@ def _sse(stream: AsyncIterator[dict[str, Any]]) -> StreamingResponse:
     return StreamingResponse(body(), media_type="text/event-stream", headers={"Cache-Control": "no-cache"})
 
 
-def create_app(data_dir: str | Path | None = None, *, studio: bool = True) -> FastAPI:
+class _LocalOnly:
+    """Studio's ASGI guard, on every route: a Host naming none of `hosts` (port ignored) is a 400 (DNS rebinding); a
+    POST whose Content-Type is not `application/json` is a 415 (a cross-site page sends text/plain, form or untyped
+    bodies without a CORS preflight). Both as `ErrorResponse`s."""
+
+    def __init__(self, app: Any, hosts: set[str]) -> None:
+        self.app, self.hosts = app, hosts
+
+    async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+        if scope["type"] == "http":
+            headers = Headers(scope=scope)
+            try:
+                host = urlsplit(f"//{headers.get('host', '')}").hostname
+            except ValueError:  # a malformed IPv6 literal
+                host = None
+            if host not in self.hosts:
+                return await _error(400, "invalid Host header")(scope, receive, send)
+            if scope["method"] == "POST" and headers.get("content-type", "").partition(";")[0].strip().lower() != "application/json":
+                return await _error(415, "POST bodies must be application/json")(scope, receive, send)
+        await self.app(scope, receive, send)
+
+
+class _Bounded(APIRoute):
+    """Studio routes: a POST body is read once, bounded as on the service routes (`read_capped`: 413 beyond)."""
+
+    def get_route_handler(self) -> Callable[[Request], Awaitable[Response]]:
+        handler = super().get_route_handler()
+
+        async def route(request: Request) -> Response:
+            if request.method == "POST" and (cap := await read_capped(request)):
+                return JSONResponse({"detail": f"request body exceeds {cap} bytes"}, 413)
+            return await handler(request)
+
+        return route
+
+
+def create_app(data_dir: str | Path | None = None, *, studio: bool = True, hosts: Iterable[str] = ()) -> FastAPI:
     """Studio (`/api/*` + SPA) over the Foundry service (`/workflows/v1`, `/healthz`, `/readyz`). Studio is a local
-    developer tool: `/api/*` lists every tenant's runs and serves any trace. Foundry deploys `studio=False`
-    (`operad-dashboard --service-only`): the service routes alone, where runs are tenant + caller-scope owned."""
+    developer tool: `/api/*` lists every tenant's runs and serves any trace; it answers only `LOCAL_HOSTS`, `hosts`
+    (the bound host) and `OPERAD_STUDIO_HOSTS`, and only JSON POSTs (`_LocalOnly`). Foundry deploys `studio=False`
+    (`operad-dashboard --service-only`): the service routes alone, where runs are tenant + caller-scope owned, with
+    no Host / Content-Type rule (Foundry fronts it)."""
     store = Store(data_dir or os.environ.get("OPERAD_DATA_DIR", ".operad-studio"))
     app = FastAPI(title="operad studio" if studio else "operad workflows")
     app.state.store = store
@@ -140,6 +182,9 @@ def create_app(data_dir: str | Path | None = None, *, studio: bool = True) -> Fa
     add_error_handler(app)  # their unmatched 404 / 405: ErrorResponse too
     if not studio:
         return app
+    allowed = {*LOCAL_HOSTS, *hosts, *os.environ.get(HOSTS_ENV, "").split(",")}
+    app.add_middleware(_LocalOnly, hosts={h.strip().strip("[]").lower() for h in allowed} - {""})
+    app.router.route_class = _Bounded  # the Studio routes below
 
     @app.exception_handler(ValueError)  # unsafe names/digests, forged spec_digest, invalid ingested output / run input
     @app.exception_handler(BuildError)  # a stored spec that no longer loads (moved/removed import path)
@@ -181,12 +226,7 @@ def create_app(data_dir: str | Path | None = None, *, studio: bool = True) -> Fa
     async def import_bundle(request: Request, name: str | None = None) -> dict[str, Any]:
         """A `WorkflowBundle` body (<= `IMPORT_MAX_BYTES`). Without `?name=`, its metadata name (when registry-safe)
         or root class names it, and a name that already holds other workflows is a 409."""
-        raw = bytearray()
-        async for chunk in request.stream():
-            raw += chunk
-            if len(raw) > IMPORT_MAX_BYTES:
-                raise HTTPException(413, f"bundle exceeds {IMPORT_MAX_BYTES} bytes")
-        bundle = WorkflowBundle.model_validate_json(bytes(raw))  # ValidationError is a ValueError: 422
+        bundle = WorkflowBundle.model_validate_json(await request.body())  # ValidationError is a ValueError: 422
         try:  # ValueError (422): schema_drift, untrusted/unloadable imports, an unsafe name
             name, digest = await run_in_threadpool(store.import_bundle, bundle, name)
         except FileExistsError as e:
@@ -210,14 +250,16 @@ def create_app(data_dir: str | Path | None = None, *, studio: bool = True) -> Fa
         return {"name": name, "digest": _get(lambda: store.registry.promote(name, body.ref, body.to), "workflow ref")}
 
     # -- runs ---------------------------------------------------------------------------------
-    def new_run(digest: str, body: RunBody, request: Request) -> tuple[str, Any]:
+    async def new_run(digest: str, body: RunBody, request: Request) -> tuple[str, Any]:
         cassette = {"path": str(tapes(body.cassette.path)), "mode": body.cassette.mode} if body.cassette else None
-        args = (digest, body.input, body.max_cost_microusd, cassette, _tenant(request))
-        return _get(lambda: store.new_run(*args), "workflow")
+        try:
+            return await store.new_run(digest, body.input, body.max_cost_microusd, cassette, _tenant(request))
+        except KeyError:
+            raise HTTPException(404, "unknown workflow") from None
 
     @app.post("/api/workflows/{digest}/runs", status_code=202)
     async def start_run(digest: str, body: RunBody, request: Request) -> dict[str, str]:
-        run_id, execute = new_run(digest, body, request)
+        run_id, execute = await new_run(digest, body, request)
         store.spawn(execute)
         return {"run_id": run_id}
 
@@ -227,12 +269,12 @@ def create_app(data_dir: str | Path | None = None, *, studio: bool = True) -> Fa
         workflow rejects / bad tenant header / unloadable spec (no run). A failed run answers `{detail, run_id}`:
         402 budget, 502 Gateways/Knowledge (`OutputTruncated` too), else 500. A client disconnect never cancels the
         run (shielded task): it completes, persisted, and its spend is not repeated."""
-        run_id, execute = new_run(digest, body, request)
+        run_id, execute = await new_run(digest, body, request)
         summary, out, error = await asyncio.shield(store.spawn(execute))
         headers = {"X-Uth-Cost-Microusd": str(summary["cost_microusd"]), "X-Operad-Run-Id": run_id}
         if error is not None:
             return JSONResponse({"detail": summary["error"], "run_id": run_id}, run_status(error), headers=headers)
-        return JSONResponse(out.model_dump(mode="json"), headers=headers)  # type: ignore[union-attr]
+        return JSONResponse(jsonable(out), headers=headers)  # NaN / inf -> null
 
     @app.post("/api/runs")
     def ingest(body: IngestBody) -> dict[str, str]:

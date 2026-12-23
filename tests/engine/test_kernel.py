@@ -404,6 +404,10 @@ def test_from_spec_rejects_untrusted_import_paths(monkeypatch):
         from_spec(spec)
     with pytest.raises(BuildError, match="untrusted"):  # rejected before the module is imported
         load("operad_unregistered_pkg.mod:Thing")
+    for path in ("operad.ir.spec:os.sys.exit", "operad.ir.spec:Path", "operad.ir.spec:load.__globals__",
+                 "operad.ir.spec:TypeSpec[operad.ir.spec:TypeSpec]"):  # stdlib via module globals; not a generic
+        with pytest.raises(BuildError, match="invalid_spec"):
+            load(path)
     monkeypatch.setenv("OPERAD_TRUSTED_IMPORTS", " os , json")
     assert load("json:dumps") is json.dumps
 
@@ -661,6 +665,16 @@ async def test_otel_span_ids_are_unique_per_run_and_seq_less_frames_are_roots():
     assert parents(tr) == {"Sequential": None, "0": "Sequential", "0.0": "0", "0.1": "0", "1": "Sequential"}
     old = tr.model_copy(update={"frames": [f.model_copy(update={"seq": None, "parent_seq": None}) for f in tr.frames]})
     assert len({s["spanId"] for s in old.to_otel_spans()}) == 5 and set(parents(old).values()) == {None}
+
+
+async def test_otel_spans_join_the_callers_w3c_trace():
+    tp = "00-" + "ab" * 16 + "-" + "cd" * 8 + "-01"
+    async with run_context(traceparent=tp):
+        out = await Sequential(Upper(), Bump()).invoke(Q(text="x"))
+    spans = out.trace.to_otel_spans()
+    root = next(s for s in spans if s["name"] == "Sequential")
+    assert {s["traceId"] for s in spans} == {"ab" * 16} and root["parentSpanId"] == "cd" * 8
+    assert all(s["parentSpanId"] != "cd" * 8 for s in spans if s is not root)  # children keep their own parents
 
 
 async def test_otel_spans_are_deterministic_and_link_concurrent_map_items_and_loop_iterations(monkeypatch):

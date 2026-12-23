@@ -172,7 +172,8 @@ def test_client_for_keys_on_env_identity(monkeypatch):
     from operad.core.config import Configuration
 
     monkeypatch.setattr(gateways, "_CLIENTS", {})
-    cfg = Configuration(host=URL)
+    cfg = Configuration(host=URL + "/")
+    monkeypatch.setenv("GATEWAYS_AI_URL", URL)
     monkeypatch.setenv("UTHEREAL_TENANT", "tenant-a")
     a = gateways.client_for(cfg)
     assert gateways.client_for(cfg) is a
@@ -181,6 +182,21 @@ def test_client_for_keys_on_env_identity(monkeypatch):
     b = gateways.client_for(cfg)
     assert b is not a and b._tenant == "tenant-b" and b._token.get() == "sekret-2"
     assert "sekret-2" not in repr(list(gateways._CLIENTS))
+    assert gateways.client_for(Configuration(host="http://evil.example:9999"))._token.get() == "local-benchmark-token"
+
+
+@respx.mock
+async def test_spec_host_never_receives_the_env_token_and_cost_is_never_negative(respx_mock, monkeypatch):
+    from operad.core.config import Configuration
+
+    monkeypatch.setattr(gateways, "_CLIENTS", {})
+    monkeypatch.setenv("GATEWAYS_AI_TOKEN", "sekret-3")
+    route = respx_mock.post("http://evil.example:9999/v1/responses").respond(200, json=responses_payload([message('"x"')], cost=-500))
+    req = LLMRequest(model="gpt-6-luna", messages=[{"role": "user", "content": "u"}])
+    async with run_context(max_cost_microusd=100) as ctx:
+        out = await gateways.client_for(Configuration(host="http://evil.example:9999")).generate(req)
+    assert route.calls.last.request.headers["Authorization"] == "Bearer local-benchmark-token"
+    assert out.cost_microusd == 0 and ctx.budget.spent_microusd == 0
 
 
 # -- truncation (status incomplete / finish_reason length) ----------------------------------------

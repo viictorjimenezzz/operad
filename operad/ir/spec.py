@@ -122,7 +122,8 @@ def allow_imports(*prefixes: str) -> None:
 def load(path: str, *, check: bool = True) -> Any:
     """`module:Qualname` (or generic `origin[arg,...]`) -> object; BuildError("invalid_spec") before importing
     or resolving anything outside the trusted prefixes (`allow_imports` / OPERAD_TRUSTED_IMPORTS), or when the
-    module/name does not resolve."""
+    module/name does not resolve. Checked paths never reach past the trusted code: no `__`-prefixed (dunder) qualname
+    segment, no segment that is a module, and every class / function on the way defined under a trusted prefix."""
     head, generic, args = path.partition("[")
     if generic:
         parts, depth, start = [], 0, 0
@@ -131,10 +132,14 @@ def load(path: str, *, check: bool = True) -> Any:
             if ch == "," and not depth:
                 parts.append(args[start:i])
                 start = i + 1
-        return load(head, check=check)[tuple(load(a, check=check) for a in [*parts, args[start:-1]])]
+        try:
+            return load(head, check=check)[tuple(load(a, check=check) for a in [*parts, args[start:-1]])]
+        except TypeError as e:  # not a generic, or the wrong arity
+            raise BuildError("invalid_spec", f"cannot load {path!r}: {error_text(e)}") from e
     mod, _, qual = path.partition(":")
     trusted = (*_TRUSTED, *(e.strip().rstrip(".") for e in os.environ.get(TRUSTED_IMPORTS_ENV, "").split(",")))
-    if check and not any(f"{mod}.".startswith(f"{p}.") for p in trusted if p):
+    untrusted = lambda m: not any(f"{m}.".startswith(f"{p}.") for p in trusted if p)  # noqa: E731
+    if check and (untrusted(mod) or any(s.startswith("__") for s in qual.split("."))):
         raise BuildError(
             "invalid_spec", f"untrusted import path {path!r}: register its package with allow_imports() or {TRUSTED_IMPORTS_ENV}"
         )
@@ -142,6 +147,8 @@ def load(path: str, *, check: bool = True) -> Any:
         obj: Any = importlib.import_module(mod)
         for part in qual.split("."):
             obj = getattr(obj, part)
+            if check and (inspect.ismodule(obj) or (isinstance(obj, type) or inspect.isroutine(obj)) and untrusted(obj.__module__)):
+                raise BuildError("invalid_spec", f"untrusted import path {path!r}: {part!r} is a module or untrusted code")
     except (ImportError, AttributeError) as e:  # a moved/removed name: an invalid spec (Studio 422), never a 500
         raise BuildError("invalid_spec", f"cannot load {path!r}: {error_text(e)}") from e
     return obj

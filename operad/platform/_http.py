@@ -25,6 +25,7 @@ PLACEHOLDER_TOKEN = "local-benchmark-token"
 # `httpx.Limits` per service `kind` (the first client opened for a base URL sets its pool's limits).
 _LIMITS = {kind: {"max_connections": n, "max_keepalive_connections": n // 2, "keepalive_expiry": 60.0}
            for kind, n in (("gateways_ai", 256), ("knowledge", 64), ("foundry", 64))}  # fmt: skip
+_POOLS_MAX = 32  # base URLs pooled per loop (spec hosts are open-ended): the oldest is dropped beyond
 _POOLS: WeakKeyDictionary[asyncio.AbstractEventLoop, dict[str, httpx.AsyncClient]] = WeakKeyDictionary()
 
 
@@ -84,6 +85,8 @@ async def send(
         async with current_slots().acquire(kind, base, lane):
             pools = _POOLS.setdefault(asyncio.get_running_loop(), {})
             if (http := pools.get(base)) is None or http.is_closed:
+                if len(pools) >= _POOLS_MAX:  # in-flight calls keep their client
+                    del pools[next(iter(pools))]
                 http = pools[base] = httpx.AsyncClient(base_url=base, limits=httpx.Limits(**_LIMITS[kind]))
             try:
                 resp = await http.request(method, path, **kw)

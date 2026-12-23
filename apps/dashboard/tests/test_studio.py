@@ -18,6 +18,7 @@ from operad.runtime.context import current_context
 from operad.utils.errors import GatewayError
 
 allow_imports(__name__)  # test-local workflow classes round-trip through the Studio registry
+JSON = {"content-type": "application/json"}
 
 QUOTE = "The notice period is thirty days"
 
@@ -81,7 +82,7 @@ async def client(tmp_path, monkeypatch):
     (tmp_path / "tapes").mkdir()
     (tmp_path / "tapes" / "a.jsonl").write_text(json.dumps({"key": "k1", "kind": "llm", "response": {"x": 1}}) + "\n")
     app = create_app(tmp_path / "data")
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as c:
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://localhost") as c:
         yield c
 
 
@@ -609,8 +610,25 @@ async def test_bundle_export_import_round_trip_and_rejections(client, tmp_path):
     missing = json.loads(spec_json.replace("evil_pkg:Upper", f"{__name__}:Missing"))
     missing["spec_digest"] = WorkflowSpec.model_validate(missing).compute_digest()
     assert (await client.post("/api/workflows/import", json={**bundle, "spec": missing})).status_code == 422
-    big = await client.post("/api/workflows/import", content=b" " * (6 << 20))
+    big = await client.post("/api/workflows/import", content=b" " * (6 << 20), headers=JSON)
     assert big.status_code == 413
+
+
+async def test_studio_answers_local_hosts_and_json_posts_with_bounded_bodies(client, tmp_path, monkeypatch):
+    from operad.platform import service
+
+    assert (await client.get("/api/health", headers={"host": "evil.example"})).status_code == 400  # DNS rebinding
+    assert [(await client.get("/api/health", headers={"host": h})).status_code for h in ("127.0.0.1:7860", "[::1]:7860")] == [200] * 2
+    body = json.dumps({"name": "u", "spec": Upper().to_spec().model_dump(mode="json")})
+    for headers in ({"content-type": "text/plain"}, {}, {"content-type": "application/x-www-form-urlencoded"}):  # CSRF-able
+        assert (await client.post("/api/workflows", content=body, headers=headers)).status_code == 415
+    digest = (await client.post("/api/workflows", content=body, headers=JSON)).json()["digest"]
+    monkeypatch.setattr(service, "INVOKE_MAX_BYTES", 1024)
+    assert (await client.post(f"/api/workflows/{digest}/runs", json={"input": {"text": "x" * 2048}})).status_code == 413
+    monkeypatch.setenv("OPERAD_STUDIO_HOSTS", "studio.lan")
+    lan = httpx.AsyncClient(transport=httpx.ASGITransport(app=create_app(tmp_path / "lan", hosts=("box",))), base_url="http://studio.lan")
+    async with lan:
+        assert [(await lan.get("/api/health", headers={"host": h})).status_code for h in ("studio.lan", "box:1", "t")] == [200, 200, 400]
 
 
 async def test_import_names_are_suggestions_and_exports_name_any_script(client, monkeypatch):

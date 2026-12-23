@@ -79,6 +79,7 @@ class WorkflowTrace(BaseModel):
     run_id: str
     spec_digest: str | None = None
     tenant: str | None = None  # the run's per-request Uthereal tenant (`uthereal.account` on spans)
+    traceparent: str | None = None  # the caller's W3C trace context: spans join its trace under its span
     frames: list[TraceFrame] = Field(default_factory=list)
     edges: list[tuple[str, str]] = Field(default_factory=list)
     prompt_registry: dict[str, str] = Field(default_factory=dict)  # prompt_cache_key -> static prefix
@@ -114,7 +115,8 @@ class WorkflowTrace(BaseModel):
 
     def to_otel_spans(self) -> list[dict[str, Any]]:
         """Zero-dependency OTLP/JSON spans, one per frame (`to_otlp` wraps them); ids, attributes: README section 12."""
-        tid = self.run_id if re.fullmatch(r"[0-9a-f]{32}", self.run_id) else sha256_hex(self.run_id)[:32]
+        caller = re.fullmatch(r"[0-9a-f]{2}-([0-9a-f]{32})-([0-9a-f]{16})-[0-9a-f]{2}", self.traceparent or "")
+        tid = caller[1] if caller else self.run_id if re.fullmatch(r"[0-9a-f]{32}", self.run_id) else sha256_hex(self.run_id)[:32]
         sids = [sha256_hex([self.run_id, f.seq if f.seq is not None else f"#{i}"])[:16] for i, f in enumerate(self.frames)]
         by_seq = {f.seq: sid for f, sid in zip(self.frames, sids) if f.seq is not None}
         spans = []
@@ -133,7 +135,7 @@ class WorkflowTrace(BaseModel):
             }  # fmt: skip
             start = int(f.started_at * 1e9)
             span = {"traceId": tid, "spanId": sid, "name": f.node_path or f.node_class, "kind": 1}  # SPAN_KIND_INTERNAL
-            if (parent := by_seq.get(f.parent_seq)) is not None:  # type: ignore[arg-type]
+            if (parent := by_seq.get(f.parent_seq, caller[2] if caller else None)) is not None:  # type: ignore[arg-type]
                 span["parentSpanId"] = parent
             spans.append(span | {
                 "startTimeUnixNano": str(start), "endTimeUnixNano": str(start + int(f.latency_ms * 1e6)),

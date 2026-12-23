@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import os
 from typing import Any, ClassVar, Literal
+from urllib.parse import quote
 
 from pydantic import BaseModel, Field
 
@@ -107,6 +108,7 @@ class _FoundryNode(ServiceNode):
             resp = await send("foundry", base, kind, "POST", path, json=body, timeout=TIMEOUT_S, headers=sent, retry=unsent,
                               delays=_RETRY_DELAYS, error=GatewayError)  # fmt: skip
             data = resp.json()
+            data.pop("cost_microusd", None)  # the header alone reports cost: the body can never refund the budget
             if (cost := resp.headers.get("x-uth-cost-microusd", "")).isascii() and cost.isdigit():
                 data["cost_microusd"] = int(cost)
             return data
@@ -126,7 +128,7 @@ class PredictNode(_FoundryNode):
         self.endpoint_id = endpoint_id
 
     def _request(self, sc: ArtifactSidecar, x: PredictIn) -> tuple[str, dict[str, Any]]:
-        return f"/predict/endpoints/{self.endpoint_id}/predict", x.model_dump(mode="json", exclude_none=True)
+        return f"/predict/endpoints/{quote(self.endpoint_id, safe='')}/predict", x.model_dump(mode="json", exclude_none=True)
 
 
 class SolveNode(_FoundryNode):
@@ -140,7 +142,7 @@ class SolveNode(_FoundryNode):
         self.snapshot_id = snapshot_id
 
     def _request(self, sc: ArtifactSidecar, x: SolveIn) -> tuple[str, dict[str, Any]]:
-        return f"/solve/snapshots/{self.snapshot_id}/runs", x.model_dump(mode="json")
+        return f"/solve/snapshots/{quote(self.snapshot_id, safe='')}/runs", x.model_dump(mode="json")
 
 
 class OfficeNode(_FoundryNode):

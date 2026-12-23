@@ -108,7 +108,7 @@ class ExecutionContext:
     _sidecar: ArtifactSidecar | None = field(default=None, init=False, repr=False)
 
     def __post_init__(self) -> None:
-        self.trace = WorkflowTrace(run_id=self.run_id, tenant=self.tenant)
+        self.trace = WorkflowTrace(run_id=self.run_id, tenant=self.tenant, traceparent=self.traceparent)
 
     @property
     def sidecar(self) -> ArtifactSidecar:
@@ -252,3 +252,5 @@ class node_frame:  # noqa: N801  # a context manager, used as `with node_frame(.
         _FRAME.reset(self._token)
         if self._bus is not None:
             self._bus.emit({"type": "node_end", "run_id": self._ctx.run_id, "frame": frame})  # type: ignore[union-attr]
+        if isinstance(exc, SystemExit):  # in a task it would stop the event loop (and a server): a node error instead
+            raise RuntimeError(f"node exited: {frame.error}") from exc

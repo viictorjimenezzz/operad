@@ -3,7 +3,10 @@ SSE, errors."""
 
 from __future__ import annotations
 
+import asyncio
 import json
+import sys
+import threading
 
 import httpx
 import pytest
@@ -15,7 +18,7 @@ from operad import Agent
 from operad.core import Configuration
 from operad.core.build import Workflow, coerce
 from operad.core.operators import ApprovalGate, Fn
-from operad.ir.spec import WorkflowBundle, allow_imports
+from operad.ir.spec import WorkflowBundle, WorkflowSpec, allow_imports
 from operad.ir.views import execution_envelope
 from operad.platform import gateways, knowledge
 from operad.platform.knowledge import EvidenceSet, KnowledgeSearch
@@ -42,7 +45,7 @@ class Who(Agent):  # FakeLeaf-style: answers with the run's identity; a 0 cap tr
 @pytest.fixture
 async def app(tmp_path):
     app = create_app(tmp_path / "data")
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as c:
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://localhost") as c:
         app.state.client = c
         yield app
 
@@ -165,6 +168,7 @@ async def test_nan_output_and_post_run_failures_never_rerun(app, monkeypatch):
     first, again = [await c.post(f"{V1}/{nan}/invoke", json={"input": {"text": "x"}}, headers=key) for _ in range(2)]
     assert first.status_code == again.status_code == 500 and first.json() == again.json()
     assert first.json()["code"] == "internal_error" and len((await c.get("/api/runs")).json()) == 2  # never re-run
+    assert (await c.post(f"/api/workflows/{nan}/invoke", json={"input": {"text": "x"}})).json()["response"] == {"x": None}
 
 
 async def test_errors_are_closed_error_responses(app):
@@ -175,15 +179,42 @@ async def test_errors_are_closed_error_responses(app):
              (c.post(f"{V1}/{digest}/invoke", json={"input": {"txt": 1}}), 422, "invalid_request"),
              (c.post(f"{V1}/{digest}/invoke", json={"input": {"text": "x"}}, headers={"tracestate": "a" * 513}), 422, "invalid_request"),
              (c.post(f"{V1}/{digest}/invoke", json={"input": {"text": "x"}}, headers={"x-uthereal-caller": "\xc3\xa9".encode("latin-1")}), 422, "invalid_request"),
-             (c.post(f"{V1}/import", content=b" " * (5 * 1024 * 1024 + 1)), 413, "invalid_request"),
+             (c.post(f"{V1}/import", content=b" " * (5 * 1024 * 1024 + 1), headers={"content-type": "application/json"}), 413, "invalid_request"),
              (c.get(f"{V1}/nope/deeper"), 404, "not_found"), (c.delete(f"{V1}/runs/x"), 405, "invalid_request"),
-             (c.post("/healthz"), 405, "invalid_request"),
+             (c.post("/healthz", json={}), 405, "invalid_request"),
              (c.post(f"{V1}/{digest}/invoke", json={"input": {"text": "x"}, "max_cost_microusd": 0}), 402, "budget_exceeded")]  # fmt: skip
     for req, status, code in cases:
         r = await req
         assert (r.status_code, r.json()["code"]) == (status, code) and set(r.json()) == {"code", "message", "details"}
     assert r.json()["details"]["run_id"] == r.headers["x-operad-run-id"]
     assert (await c.post("/api/workflows/x/invoke", json={"input": []})).json().keys() == {"detail"}  # Studio: FastAPI's 422
+
+
+def exits(x: Q) -> Q:
+    sys.exit(3)
+
+
+async def test_specs_never_reach_the_stdlib_and_a_node_exit_is_a_run_error(app):
+    c = app.state.client
+    spec = Fn(exits, input=Q, output=Q).to_spec().model_dump(mode="json")
+    spec["nodes"][0]["attrs"]["func"] = "operad.ir.spec:os.sys.exit"  # trusted prefix, stdlib via module globals
+    spec["spec_digest"] = WorkflowSpec.model_validate(spec).compute_digest()
+    r = await c.post(f"{V1}/import", json={"spec": spec})
+    assert r.status_code == 422 and "invalid_spec" in r.json()["message"]
+    r = await c.post(f"{V1}/{await imported(c, Fn(exits, input=Q, output=Q))}/invoke", json={"input": {"text": "x"}})
+    assert r.status_code == 500 and "SystemExit" in r.json()["message"]
+    assert (await c.get(f"{V1}/runs/{r.json()['details']['run_id']}")).json()["status"] == "error"
+    assert (await c.get("/healthz")).json() == {"status": "ok"}  # the loop (and the server) still serve
+
+
+async def test_new_run_loads_off_the_event_loop(app, monkeypatch):
+    c, store, release = app.state.client, app.state.store, threading.Event()
+    digest, find = await imported(c, Who()), store.find
+    monkeypatch.setattr(store, "find", lambda d: release.wait(5) and find(d))  # a slow registry scan
+    run = asyncio.ensure_future(c.post(f"{V1}/{digest}/invoke", json={"input": {"text": "x"}}))
+    assert (await c.get("/healthz")).status_code == 200 and not run.done()  # served while the scan blocks
+    release.set()
+    assert (await run).status_code == 200
 
 
 WRITES: list[str] = []

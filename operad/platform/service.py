@@ -20,7 +20,7 @@ KEEPALIVE_S = 15.0  # SSE `: keepalive` period while a run is quiet
 IDEMPOTENCY_MAX = 1024  # remembered Idempotency-Keys per process (oldest finished dropped first; running ones stay)
 IMPORT_MAX_BYTES = 5 * 1024 * 1024  # bundle import body cap (413 beyond)
 INVOKE_MAX_BYTES = 64 * 1024 * 1024  # any other POST (invoke inputs may carry ImagePart images)
-_CODES: dict[int, ErrorCode] = {**dict.fromkeys((400, 405, 413, 422), "invalid_request"), 402: "budget_exceeded", 404: "not_found",
+_CODES: dict[int, ErrorCode] = {**dict.fromkeys((400, 405, 413, 415, 422), "invalid_request"), 402: "budget_exceeded", 404: "not_found",
                                 409: "conflict", **dict.fromkeys((502, 503), "upstream_unavailable")}  # fmt: skip
 
 
@@ -94,13 +94,14 @@ class WorkflowStore(Protocol):
     are `WorkflowInfo` fields. `run(id)` holds `input` and `summary`: `status`, `digest`, `tenant`, `caller_scope`,
     `budget_cap_microusd`, `cassette`, `approvals`, `checkpoint` (while paused) and, once finished or paused, `last_seq`
     (its `run_end` / `run_paused` seq; absent: 1). `new_run(..., run_id=)` resumes that paused run (its cap less its
-    live spend so far); an override its gate rejects (`ApprovalGate.check_override`) is a ValueError, before any run."""
+    live spend so far; one no longer paused: ApiError 409); an override its gate rejects (`ApprovalGate.check_override`)
+    is a ValueError, before any run. `new_run` loads (registry scan, spec build) off the event loop."""
 
     def ready(self) -> bool: ...
     def workflows(self) -> list[dict[str, Any]]: ...
     def import_bundle(self, bundle: WorkflowBundle, name: str | None = None) -> tuple[str, str]: ...
-    def new_run(self, digest: str, x: dict[str, Any], cap: int | None, cassette: dict[str, Any] | None,
-                tenant: str | None, run_id: str | None = None, **context: Any) -> tuple[str, Coroutine[Any, Any, Any]]: ...  # fmt: skip
+    async def new_run(self, digest: str, x: dict[str, Any], cap: int | None, cassette: dict[str, Any] | None,
+                      tenant: str | None, run_id: str | None = None, **context: Any) -> tuple[str, Coroutine[Any, Any, Any]]: ...  # fmt: skip
     def spawn(self, coro: Coroutine[Any, Any, Any]) -> asyncio.Task[Any]: ...
     def run(self, run_id: str) -> dict[str, Any]: ...
     def events(self, run_id: str, after: int = 0) -> AsyncIterator[dict[str, Any]]: ...
@@ -133,6 +134,18 @@ def _result(summary: dict[str, Any], out: dict[str, Any] | None) -> dict[str, An
 def _live_cost(summary: dict[str, Any]) -> str:
     """`X-Uth-Cost-Microusd`: the live spend (cassette replays are $0)."""
     return str(summary["cost_microusd"] - summary.get("replayed_cost_microusd", 0))
+
+
+async def read_capped(request: Any) -> int | None:
+    """Read a POST body once, bounded (FastAPI then parses `request._body`) -> the cap it exceeds (a 413), else None.
+    The cap: `IMPORT_MAX_BYTES` for an `/import` path, else `INVOKE_MAX_BYTES`."""
+    cap, raw = IMPORT_MAX_BYTES if request.url.path.endswith("/import") else INVOKE_MAX_BYTES, bytearray()
+    async for chunk in request.stream():
+        raw += chunk
+        if len(raw) > cap:
+            return cap
+    request._body = bytes(raw)
+    return None
 
 
 def _error(status: int, message: str, details: dict[str, Any] | None = None, headers: Any = None) -> Any:
@@ -179,14 +192,8 @@ def workflows_router(store: WorkflowStore) -> Any:
 
             async def route(request: Request) -> Response:
                 try:
-                    if request.method == "POST":  # bounded body, read once (FastAPI parses `request._body`)
-                        cap = IMPORT_MAX_BYTES if request.url.path.endswith("/import") else INVOKE_MAX_BYTES
-                        raw = bytearray()
-                        async for chunk in request.stream():
-                            raw += chunk
-                            if len(raw) > cap:
-                                return _error(413, f"request body exceeds {cap} bytes")
-                        request._body = bytes(raw)
+                    if request.method == "POST" and (cap := await read_capped(request)):
+                        return _error(413, f"request body exceeds {cap} bytes")
                     return await handler(request)
                 except ApiError as e:
                     return _error(*e.args)
@@ -230,6 +237,15 @@ def workflows_router(store: WorkflowStore) -> Any:
                 del seen[old]  # the oldest finished; running entries are never evicted
         status, body, headers = await asyncio.shield(hit[1])
         return Response(body, status, headers)
+
+    async def started(new_run: Awaitable[tuple[str, Coroutine[Any, Any, Any]]], what: str) -> tuple[str, Coroutine[Any, Any, Any]]:
+        """`await store.new_run(...)`: its KeyError (an unknown id) a 404 (`what`), its ValueError a 422."""
+        try:
+            return await new_run
+        except KeyError:
+            raise ApiError(404, f"unknown {what}") from None
+        except ValueError as e:
+            raise ApiError(422, str(e)) from None
 
     def found(call: Callable[[], Any], what: str) -> Any:
         """`call()`, its KeyError (an unknown id) a 404."""
@@ -292,11 +308,11 @@ def workflows_router(store: WorkflowStore) -> Any:
 
     run_h = Depends(run_headers)
 
-    async def answer(h: dict[str, Any], op: str, fingerprint: list[Any], start: Callable[[], tuple[str, Coroutine[Any, Any, Any]]]) -> Response:
-        """`start()` -> (run_id, execute) under the Idempotency-Key, answered as `invoke` documents."""
+    async def answer(h: dict[str, Any], op: str, fingerprint: list[Any], start: Callable[[], Awaitable[tuple[str, Coroutine[Any, Any, Any]]]]) -> Response:
+        """`await start()` -> (run_id, execute) under the Idempotency-Key, answered as `invoke` documents."""
 
         async def make() -> Response:
-            run_id, execute = start()
+            run_id, execute = await start()
             try:  # the run started: from here every failure is a cached response, never a re-run
                 if h["async"]:
                     store.spawn(execute)
@@ -321,8 +337,8 @@ def workflows_router(store: WorkflowStore) -> Any:
         run: 402/502/500 `ErrorResponse` with `details.run_id`. Sync responses carry X-Uth-Cost-Microusd (the live
         spend: cassette replays are $0). A run that reaches an `ApprovalGate` answers `status: "paused"` with its
         `checkpoint`: decide it with `POST /workflows/v1/runs/{run_id}/resume`."""
-        return await answer(h, "invoke", [digest, body], lambda: found(lambda: invalid(
-            store.new_run, digest, body.input, body.max_cost_microusd, None, h["tenant"], **h["context"]), f"workflow {digest}"))  # fmt: skip
+        return await answer(h, "invoke", [digest, body], lambda: started(
+            store.new_run(digest, body.input, body.max_cost_microusd, None, h["tenant"], **h["context"]), f"workflow {digest}"))  # fmt: skip
 
     @router.post("/workflows/v1/runs/{run_id}/resume", operation_id="workflows_runs_resume", response_model=RunResult,
                  responses={202: {"model": Accepted}, **errs(402, 502)})  # fmt: skip
@@ -336,15 +352,15 @@ def workflows_router(store: WorkflowStore) -> Any:
         decided gate whose payload changed (a recorded failed / cancelled pre-gate effect re-ran live): now paused at
         `new`. Re-open the event stream after resuming."""
 
-        def start() -> tuple[str, Coroutine[Any, Any, Any]]:
+        async def start() -> tuple[str, Coroutine[Any, Any, Any]]:
             doc = owned(run_id, h["who"])
             s, cp = doc["summary"], doc["summary"].get("checkpoint")
             if s["status"] != "paused":
                 raise ApiError(409, f"run is {s['status']}, not paused", {"run_id": run_id})
             decision = body.model_dump(exclude_none=True) | {"checkpoint_id": cp["checkpoint_id"]}
             approvals = {**s.get("approvals", {}), cp["node_path"]: decision}
-            _, execute = invalid(store.new_run, s["digest"], doc["input"], s["budget_cap_microusd"], s["cassette"],
-                                 s["tenant"], run_id=run_id, approvals=approvals, **h["context"])  # fmt: skip
+            _, execute = await started(store.new_run(s["digest"], doc["input"], s["budget_cap_microusd"], s["cassette"],
+                                                     s["tenant"], run_id=run_id, approvals=approvals, **h["context"]), f"run {run_id}")  # fmt: skip
 
             async def checked() -> Any:  # never a silent re-pause
                 summary, out, exc = await execute

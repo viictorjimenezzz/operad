@@ -293,8 +293,8 @@ class Module(Generic[In, Out]):
         ctx.trace.spec_digest = digest
         reg = ctx.trace.prompt_registry
         prompts = {k: reg[k] for k in {f.prompt_cache_key for f in frames} if k in reg} if reg else {}
-        trace = WorkflowTrace(run_id=ctx.run_id, spec_digest=digest, tenant=ctx.tenant, frames=frames, edges=self._edges(),
-                              prompt_registry=prompts)  # fmt: skip
+        trace = WorkflowTrace(run_id=ctx.run_id, spec_digest=digest, tenant=ctx.tenant, traceparent=ctx.traceparent,
+                              frames=frames, edges=self._edges(), prompt_registry=prompts)  # fmt: skip
         sidecar = getattr(ctx, "_sidecar", None)
         artifacts = {"tables": list(sidecar.tables())} if sidecar is not None and sidecar.tables() else {}
         return WorkflowOutput(

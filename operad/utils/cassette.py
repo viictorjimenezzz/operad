@@ -18,6 +18,7 @@ _CASSETTE: ContextVar[CassetteSession | None] = ContextVar("operad_cassette", de
 current_cassette = _CASSETTE.get
 
 
+_LOCKS: dict[Path, threading.Lock] = {}  # per resolved file: sessions sharing a cassette never interleave writes
 _PREFIX = b'{"key":"'  # `canonical_json` sorts keys, so every line `put` writes starts with its key
 
 
@@ -32,7 +33,7 @@ class CassetteSession:
         self.path = Path(path)
         self.mode: CassetteMode = mode
         self.replay_errors = replay_errors or mode == "replay"
-        self._lock = threading.Lock()
+        self._lock = _LOCKS.setdefault(self.path.resolve(), threading.Lock())
         self._entries: dict[str, list[bytes | str]] = {}  # a key's lines, latest last
         self._fh: Any = None
         self._sep = ""  # "\n" when the file ends mid-line: the next `put` must not extend a torn line

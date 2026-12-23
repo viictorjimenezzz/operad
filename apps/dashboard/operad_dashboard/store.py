@@ -19,7 +19,7 @@ from operad.core.operators import ApprovalGate
 from operad.ir.spec import WorkflowBundle
 from operad.ir.views import execution_envelope
 from operad.platform.registry import _check
-from operad.platform.service import jsonable
+from operad.platform.service import ApiError, jsonable
 from operad.runtime.context import BudgetMeter
 from operad.utils.errors import ApprovalRejected, BuildError, WorkflowPaused, error_text
 from operad.utils.files import atomic_write
@@ -29,12 +29,14 @@ _NODE_KEYS = ("node_path", "node_kind", "status", "latency_ms", "cost_microusd")
 
 
 def _retire(done: deque[str], key: str, *tables: dict[str, Any]) -> None:
-    """Mark `key` finished; drop the oldest finished entry of `tables` beyond `FINISHED_MAX` (live ones stay)."""
+    """Mark `key` finished; drop the oldest finished entry of `tables` beyond `FINISHED_MAX` (live ones stay). A
+    dropped signal is set: a follower of that (paused) log wakes up (`Store.follow`)."""
     done.append(key)
     if len(done) > FINISHED_MAX:
         old = done.popleft()
         for table in tables:
-            table.pop(old, None)
+            if isinstance(gone := table.pop(old, None), asyncio.Event):
+                gone.set()
 
 
 def _end(s: dict[str, Any]) -> dict[str, Any]:
@@ -201,25 +203,33 @@ class Store:
             "budget_cap_microusd": cap, "error": None, "tenant": tenant,
         }  # fmt: skip
 
-    def new_run(
+    async def new_run(
         self, digest: str, x: dict[str, Any], cap: int | None, cassette: dict[str, Any] | None, tenant: str | None,
         run_id: str | None = None, **context: Any,
-    ) -> tuple[str, Coroutine[Any, Any, tuple[dict[str, Any], WorkflowOutput | None, Exception | None]]]:
+    ) -> tuple[str, Coroutine[Any, Any, tuple[dict[str, Any], WorkflowOutput | None, BaseException | None]]]:
         """(run_id, execute): awaiting (or `spawn`ing) `execute` runs and persists the run -> (summary, output, error).
         An `x` the workflow input rejects, or an `approvals` override its gate rejects, is a ValidationError here,
         before any run exists. `context`: further `run_context` kwargs (caller_scope, caller, traceparent, tracestate,
         approvals; the summary keeps caller_scope, caller and approvals). A workflow with an `ApprovalGate` always records to
         `runs/<run_id>.jsonl` (`record_missing`), so a pause can resume at $0: a user `cassette` only seeds it (never
         written; its misses run live). `run_id`: resume that paused run (same id and cassette, the cap less its
-        earlier live spend; its SSE log continues after `run_paused`). The run ends `paused` (`checkpoint` set),
-        `rejected` (not an error), `ok`, `error` or `cancelled`."""
-        name, spec = self.find(digest)
-        module = from_spec(spec)
-        model = module.input.model_validate(x)
-        gates = {p: m for p, m in module.named_modules() if isinstance(m, ApprovalGate)}
-        for path, d in context.get("approvals", {}).items():
-            gates[path].check_override(d.get("override") or {})
+        earlier live spend; its SSE log continues after `run_paused`; no longer paused: ApiError 409). The run ends
+        `paused` (`checkpoint` set), `rejected` (not an error), `ok`, `error` or `cancelled`. The blocking loads
+        (registry scan, spec JSON, `from_spec`, validation) run in a worker thread; the run's state stays on the loop."""
+
+        def load() -> tuple[str, Any, Any, dict[str, ApprovalGate]]:
+            name, spec = self.find(digest)
+            module = from_spec(spec)
+            model = module.input.model_validate(x)
+            gates = {p: m for p, m in module.named_modules() if isinstance(m, ApprovalGate)}
+            for path, d in context.get("approvals", {}).items():
+                gates[path].check_override(d.get("override") or {})
+            return name, module, model, gates
+
+        name, module, model, gates = await asyncio.to_thread(load)
         paused = self.run(run_id)["summary"] if run_id else None
+        if paused and paused["status"] != "paused":  # resumed (or finished) by a concurrent request meanwhile
+            raise ApiError(409, f"run is {paused['status']}, not paused", {"run_id": run_id})
         run_id = run_id or uuid.uuid4().hex
         if gates:
             private = self.runs_dir / f"{run_id}.jsonl"
@@ -234,7 +244,7 @@ class Store:
         elif run_id in self._done_runs:  # live again: never evicted mid-run
             self._done_runs.remove(run_id)
 
-        async def execute() -> tuple[dict[str, Any], WorkflowOutput | None, Exception | None]:
+        async def execute() -> tuple[dict[str, Any], WorkflowOutput | None, BaseException | None]:
             out, error, budget = None, None, BudgetMeter(None if cap is None else max(cap - spent, 0))
             try:
                 if paused:
@@ -247,12 +257,12 @@ class Store:
                         else:
                             self.emit(run_id, ev["type"], **{k: ev[k] for k in _NODE_KEYS})
                 summary["status"] = "paused" if summary["checkpoint"] else "ok"
-            except BaseException as e:  # the run fails (or is cancelled), the server does not
+            except BaseException as e:  # the run fails (or is cancelled), the server does not: only a cancel propagates
                 summary["status"] = ("cancelled" if isinstance(e, asyncio.CancelledError) else
                                      "rejected" if isinstance(e, ApprovalRejected) else "error")  # fmt: skip
                 summary["error"] = error_text(e)  # cost: earlier segments (replayed as the prefix) + this segment's live spend
                 summary["cost_microusd"], summary["replayed_cost_microusd"] = spent + budget.spent_microusd, spent
-                if not isinstance(e, Exception):
+                if isinstance(e, asyncio.CancelledError):
                     raise
                 error = None if summary["status"] == "rejected" else e
             finally:
@@ -287,11 +297,12 @@ class Store:
         self._push(run_id, event, {"run_id": run_id, **data}, end=event == "run_end")
 
     async def follow(self, key: str, after: int = 0) -> Any:
-        """Replay a live/recent log from `seq > after`, then follow it until its terminal event (`run_end` / `job_end`).
-        A resumed run's log may start after seq 1 (seeded with its `run_paused`)."""
-        i, log = max(after, 0), self._events[key]
+        """Replay a live/recent log from `seq > after`, then follow it until its terminal event (`run_end` / `job_end`)
+        or its eviction (a paused log already re-seeded by a resume is followed on). A resumed run's log may start
+        after seq 1 (seeded with its `run_paused`)."""
+        i = max(after, 0)
         while True:
-            signal = self._signal.get(key)  # None only once the terminal event is logged
+            signal, log = self._signal.get(key), self._events.get(key, [])  # no signal: terminal event logged, or evicted
             for ev in log[max(i + 1 - log[0]["seq"], 0) if log else 0 :]:
                 i = ev["seq"]
                 yield ev

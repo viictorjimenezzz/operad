@@ -35,6 +35,7 @@ Runs execute in the server process: `asyncio.create_task` inside `run_context(ob
 | `GATEWAYS_AI_URL` | `http://127.0.0.1:18443` | Model calls; shown by `/api/health`. |
 | `KNOWLEDGE_QUERY_URL` | `http://127.0.0.1:18500` | Knowledge calls, `/api/knowledge/databases` (`/healthz`, 2 s timeout); shown by `/api/health`. |
 | `OPERAD_TRUSTED_IMPORTS` | unset | Extra import prefixes that specs may load (`operad` is always trusted). |
+| `OPERAD_STUDIO_HOSTS` | unset | Comma-separated extra `Host` names Studio answers. Always allowed: `localhost`, `127.0.0.1`, `::1` and the `--host` it binds. |
 
 The engine variables (tokens, tenant, timeouts, caches) are in the [root README](../../README.md#environment-variables).
 
@@ -94,11 +95,12 @@ The engine variables (tokens, tenant, timeouts, caches) are in the [root README]
 | Status | Cause |
 | --- | --- |
 | 202 | Run, repair or fit started. |
-| 400 | Fit without train/val runs, or with a run in both; run without a recorded input; repair/fit runs from more than one tenant; fit/repair of a workflow with an `ApprovalGate`. |
+| 400 | `Host` not allowed (DNS-rebinding guard, every Studio-mode route; `OPERAD_STUDIO_HOSTS`). Fit without train/val runs, or with a run in both; run without a recorded input; repair/fit runs from more than one tenant; fit/repair of a workflow with an `ApprovalGate`. |
 | 402 | `/invoke`: `BudgetExceeded`. |
 | 404 | Unknown workflow, run, frame, job or cassette; path outside the configured directory. |
 | 409 | Run has no output yet; a job of the same kind runs; import name holds other workflows. |
-| 413 | Import body > 5 MiB. |
+| 413 | Import body > 5 MiB; any other POST body > 64 MiB. |
+| 415 | Studio mode (all POST routes, `/workflows/v1` included): `Content-Type` is not `application/json` (cross-site simple requests cannot send it). `--service-only` has no Host or Content-Type rule: Foundry fronts it. |
 | 422 | `/runs`, `/invoke`: the input does not validate against the workflow input (no run starts). Invalid `X-Uthereal-Tenant`. `ValueError` or `BuildError` (unsafe name or digest, forged `spec_digest`, invalid output, unloadable spec); import with `schema_drift` or untrusted imports. |
 | 502 | `/invoke`: `GatewayError`, `KnowledgeError` or `OutputTruncated`. Any other error during an `/invoke` run: 500. |
 

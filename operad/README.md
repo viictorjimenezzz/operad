@@ -371,7 +371,7 @@ Foundry mesh nodes (`from operad import PredictNode, SolveNode`; `OfficeNode` fr
 | --- | --- |
 | Base URL | `FOUNDRY_URL`, else `GATEWAYS_AI_URL`, else the gateway default. |
 | Token | `FOUNDRY_TOKEN`. Unset: `GATEWAYS_AI_TOKEN` only when the base is the gateway's; else the local placeholder. Never another service's secret. |
-| Cost | `x-uth-cost-microusd` (a non-negative integer) is charged to the frame and `BudgetMeter`. Missing: the call is charged its reservation and fails closed under a cap. A cassette replays it at $0. |
+| Cost | `x-uth-cost-microusd` (a non-negative integer) is charged to the frame and `BudgetMeter`; a `cost_microusd` in the response body is ignored. Missing: the call is charged its reservation and fails closed under a cap. A cassette replays it at $0. |
 | Keys | Route + body hash (+ tenant when set). Never the token or caller/trace headers. |
 | Idempotency | Each POST sends `Idempotency-Key: <effect digest>`. |
 | Retry | 3 attempts (0.5 s, 1 s), only unsent requests: connect error, 429. |
@@ -384,7 +384,7 @@ Foundry mesh nodes (`from operad import PredictNode, SolveNode`; `OfficeNode` fr
 | Client | Timeouts and retries | Sharing and caches |
 | --- | --- | --- |
 | `knowledge_client()` | Lanes: `knowledge` (search), `knowledge-hedge`, `knowledge-read` (read, harness), `knowledge-local` (head, tabular); limits in section 12 (Slots). Search `KNOWLEDGE_TIMEOUT_S`, read 30 s, head/tabular 15 s. A 503 retries after 2, 5, 10, 10 ... s, for <= 60 s. Hybrid/dense: `OPERAD_HYBRID_DEADLINE_S`; a lexical hedge starts after `OPERAD_HEDGE_AFTER_S`. A lexical answer sets `fallback_mode="lexical"`. | Identical concurrent requests share one call. Pinned answers: LRU (256); disk cache with `OPERAD_KNOWLEDGE_CACHE_DIR`. |
-| `client_for(config)` (GatewaysAI) | `timeout_s`; 429, 5xx and connect errors retry after 0.5 s and 1 s (3 attempts). | One client per (host, api, timeout, tenant, token fingerprint). |
+| `client_for(config)` (GatewaysAI) | `timeout_s`; 429, 5xx and connect errors retry after 0.5 s and 1 s (3 attempts). `GATEWAYS_AI_TOKEN` goes only to the env/default gateway; any other `config.host` gets the local placeholder token. A reported cost below 0 counts as 0. | One client per (host, api, timeout, tenant, token fingerprint), at most 1024; at most 32 pooled base URLs per event loop. |
 
 ## 10. `ArtifactSidecar` (per-run evidence ledger)
 
@@ -548,7 +548,7 @@ with cassette_context("calc.jsonl", mode="replay"):
 | `WorkflowSpec` | `version="operad.workflow.v1"`, `root`, `types` (JSON schemas), `nodes` (`NodeSpec`), `edges` (`EdgeSpec` with `RefExpr`/`FieldMap`), `spec_digest`. |
 | `spec_digest` | SHA-256 of canonical JSON without `requires_grad`. It is an integrity check, not authentication. Wave 14 changed the spec JSON of `Select`, `SelfRefine`, `BestOfN`, `ReAct`, `ConfidenceCascade`, `SearchScreenRead` and `IterativeRetrieve`: their digests changed. Re-save older bundles and registry entries. Effect keys (cassettes) did not change. |
 | `WorkflowBundle` | `{spec, metadata}`; `save` is atomic. |
-| Trusted imports | `from_spec` imports each `class_path`. It loads only `operad.*`, `allow_imports(*prefixes)` and `OPERAD_TRUSTED_IMPORTS` (comma-separated). Other paths raise `invalid_spec`. |
+| Trusted imports | `from_spec` imports each `class_path`. It loads only `operad.*`, `allow_imports(*prefixes)` and `OPERAD_TRUSTED_IMPORTS` (comma-separated). Other paths raise `invalid_spec`, and so does a path that reaches past them: a dunder segment, a segment that is a module, or a class / function defined outside the trusted prefixes (`operad.x:os.sys.exit`). A `SystemExit` raised in a node is a `RuntimeError` node error. |
 | `WorkflowRegistry(root)` | `publish(name, module_or_spec, alias="draft")`, `promote(name, ref="draft", to="stable")`, `resolve`, `load(name, ref="stable")`, `versions`. Layout `<root>/<name>/<digest>.json` + `@<alias>` files. |
 
 ## 15. CLI
@@ -640,7 +640,7 @@ Each `/workflows/v1` error (request validation included) is `ErrorResponse{code,
 
 | `code` | Status | Cause |
 | --- | --- | --- |
-| `invalid_request` | 400, 405, 413, 422 | Validation, unsafe digest, bad tenant or caller header, input the workflow rejects; body over 5 MiB (import) or 64 MiB (other POSTs). |
+| `invalid_request` | 400, 405, 413, 415, 422 | Validation, unsafe digest, bad tenant or caller header, input the workflow rejects; body over 5 MiB (import) or 64 MiB (other POSTs). |
 | `not_found` | 404 | Unknown workflow or run. |
 | `conflict` | 409 | `Idempotency-Key` reuse, import name clash, otel of a run without output, resume of a run that is not paused, `checkpoint_drift`. |
 | `budget_exceeded` | 402 | `BudgetExceeded`. |

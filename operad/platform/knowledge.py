@@ -17,6 +17,7 @@ from collections import Counter, OrderedDict
 from collections.abc import Awaitable, Callable, Hashable, Sequence
 from pathlib import Path
 from typing import Any, Literal, TypeVar
+from urllib.parse import quote
 
 from pydantic import BaseModel, Field
 
@@ -172,7 +173,7 @@ class KnowledgeClient:
 
     async def head(self, database: str) -> Pin:
         """Current publication pin; `database_id` is kept as requested (slug or UUID) for sidecar lookup."""
-        data = await self._query("GET", f"/knowledge/databases/{database}/head", database)
+        data = await self._query("GET", f"/knowledge/databases/{quote(database, safe='')}/head", database)
         pub = data["scope"]["publication"]
         release = pub["release"]
         self._releases[pub["publication_id"]] = (release["revision"], release["source_snapshot_sha256"])

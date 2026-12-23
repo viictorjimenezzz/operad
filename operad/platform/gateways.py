@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Any, Literal, TypeVar
 
 from operad.core.config import reasoning_efforts, resolve_model
 from operad.core.llm import DecisionResponse, LLMRequest, LLMResponse, ToolCall
-from operad.platform._http import credentials, headers, send
+from operad.platform._http import PLACEHOLDER_TOKEN, credentials, headers, send
 from operad.runtime.effects import effect
 from operad.utils.errors import GatewayError
 from operad.utils.hashing import redact_src, sha256_hex
@@ -25,7 +25,7 @@ T = TypeVar("T")
 DEFAULT_URL = "http://127.0.0.1:18443"
 MAX_QUESTIONS = 64
 _RETRY_DELAYS = (0.5, 1.0)  # 3 attempts total
-_CLIENTS: dict[tuple[str, ...], GatewaysAI] = {}
+_CLIENTS: dict[Any, tuple[Any, Any]] = {}
 _MEMO_MAX = 1024
 _STRICT: dict[Any, tuple[Any, Any]] = {}
 _PROMPT_HASH: dict[Any, tuple[Any, Any]] = {}
@@ -200,7 +200,7 @@ def _with_cost(out: LLMResponse | DecisionResponse, resp: httpx.Response, data: 
     if total is None:
         total = resp.headers.get("x-uth-cost-microusd")
     if total is not None:
-        dumped["cost_microusd"] = int(total)
+        dumped["cost_microusd"] = max(int(total), 0)  # a hostile upstream never refunds the budget
     return dumped
 
 
@@ -292,10 +292,11 @@ class GatewaysAI:
 
 
 def client_for(config: Any) -> GatewaysAI:
-    """Shared client per (host, api, timeout, tenant, token fingerprint): env changes never reuse a stale client."""
-    host = (config.host or os.environ.get("GATEWAYS_AI_URL") or DEFAULT_URL).rstrip("/")
-    token, tenant = credentials(None, "GATEWAYS_AI_TOKEN")
+    """Shared client per (host, api, timeout, tenant, token fingerprint), `_MEMO_MAX` at most: env changes never reuse
+    a stale client. `GATEWAYS_AI_TOKEN` goes only to the env/default gateway: any other spec `host` gets the placeholder."""
+    gateway = (os.environ.get("GATEWAYS_AI_URL") or DEFAULT_URL).rstrip("/")
+    host = (config.host or gateway).rstrip("/")
+    token, tenant = credentials(None if host == gateway else PLACEHOLDER_TOKEN, "GATEWAYS_AI_TOKEN")
     key = (host, config.api, str(config.timeout_s), tenant, token.fingerprint())
-    client = _CLIENTS.get(key)
-    return client or _CLIENTS.setdefault(key, GatewaysAI(host, token=token.get(), tenant=tenant, api=config.api,
+    return _memo(_CLIENTS, key, None, lambda: GatewaysAI(host, token=token.get(), tenant=tenant, api=config.api,
                                                          timeout_s=config.timeout_s))
