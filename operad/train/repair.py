@@ -70,14 +70,15 @@ def rejected(path: str, e: Exception) -> dict[str, Any]:
 
 async def proposals(
     rewriter: Leaf, params: dict[str, Any], grads: dict[str, TextualGradient], *, failures: Callable[[str], list[Any]],
-    anchors: Sequence[Any], on_event: OnEvent,
+    anchors: Sequence[Any], on_event: OnEvent, contrasts: Sequence[tuple[str, int, int]] = (),
 ) -> Assignment:  # fmt: skip
     """`propose` every proposable gradient concurrently; a `RewriteRejected` proposal is emitted and dropped, any
-    other error propagates. `failures(path)` gives the failure payloads for that param."""
+    other error propagates. `failures(path)` gives the failure payloads for that param; `contrasts` as in `propose`."""
 
     async def one(path: str) -> Any:
         try:
-            return await propose(rewriter, params[path], grads[path], failures=failures(path), anchors=anchors, path=path)
+            return await propose(rewriter, params[path], grads[path], failures=failures(path), anchors=anchors,
+                                 contrasts=contrasts, path=path)  # fmt: skip
         except RewriteRejected as e:  # leaking / over-long / invalid proposal
             return e
 

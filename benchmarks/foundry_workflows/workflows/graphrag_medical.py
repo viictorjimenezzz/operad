@@ -8,7 +8,7 @@
 
     uv run --no-sync python -m benchmarks.foundry_workflows.workflows.graphrag_medical --split val --limit 2
 
-Every Knowledge node is `fail_soft`; every prompt is a generic goal charter, nothing in it is specific to any split's
+Every Knowledge node is `fail_soft` (`SearchScreenRead`'s default); every prompt is a generic goal charter, nothing in it is specific to any split's
 questions. The `graphrag_medical_regimens` table is not used: the official question types are prose reasoning,
 summaries and generation over the guideline text, not regimen lookups.
 """
@@ -17,7 +17,6 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-import json
 import re
 from typing import Any
 
@@ -80,7 +79,6 @@ class GraphRAGMedicalWorkflow(Workflow[Question, Answer]):
         super().__init__()
         self.retrieve = SearchScreenRead(DB, expand=True, deep=True)
         self.retrieve.planner.config = LUNA_LOW
-        self.retrieve.search.body.fail_soft = self.retrieve.read.fail_soft = True
         self.evidence = Fn(render_evidence, input=VerbatimSet, output=EvidenceText)
         self.answer = VerifiedSynthesizer(MedicalWriter())
 
@@ -102,17 +100,13 @@ def to_record(ctx: EvalContext) -> dict[str, Any]:
 
 
 async def main(split: str, limit: int | None, concurrency: int, name: str, judge_votes: int = 1) -> None:
-    """`harness.run` in this suite's W5 cassette; the judge's cost comes from its own gateway clients (one per vote)."""
-    from benchmarks.foundry_workflows import harness, scorers
+    """`harness.run` in this suite's W5 cassette."""
+    from benchmarks.foundry_workflows import harness
 
     sc = await harness.run(GraphRAGMedicalWorkflow(), SUITE, split, to_record=to_record, name=name, limit=limit,
                            concurrency=concurrency, cassette=CASSETTE, judge_votes=judge_votes)
-    path = harness.RESULTS / f"{name}.{SUITE}.{split}{'' if limit is None else f'.limit{limit}'}.json"
-    out = json.loads(path.read_text())
-    out["judge_cost_microusd"] = sum(scorers._grb_gateway(asyncio.get_running_loop(), i).cost_microusd for i in range(judge_votes))
-    path.write_text(json.dumps(out, indent=1))
     print(f"{name} {split} n={sc.n} answer_correctness={sc.mean:.4f} p50={sc.latency_p50_ms / 1000:.1f}s "
-          f"p95={sc.latency_p95_ms / 1000:.1f}s cost_mean={sc.cost_microusd_mean:.0f} judge={out['judge_cost_microusd']}")
+          f"p95={sc.latency_p95_ms / 1000:.1f}s cost_mean={sc.cost_microusd_mean:.0f}")
 
 
 if __name__ == "__main__":

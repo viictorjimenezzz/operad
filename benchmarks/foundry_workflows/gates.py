@@ -22,6 +22,7 @@ import argparse
 import asyncio
 import contextlib
 import json
+import random
 import time
 from collections.abc import Callable, Iterator
 from types import SimpleNamespace
@@ -35,7 +36,7 @@ from benchmarks.foundry_workflows import datasets, scorers
 from benchmarks.foundry_workflows.bridge import HEADERS, KNOWLEDGE, Bridge, Usage
 from operad import Agent, ApprovalGate, Fn, Guard, Loop, Map, Router, Sequential, Workflow
 from operad.eval.seam import EvalOutcome, Sample
-from operad.eval.stats import paired_bootstrap, quantile
+from operad.eval.stats import Bootstrap, paired_bootstrap, quantile
 from operad.ir.spec import allow_imports, from_spec
 from operad.runtime import run_context
 from operad.runtime.effects import effect
@@ -342,6 +343,78 @@ async def gate1_live(a: argparse.Namespace) -> None:
     print(json.dumps({k: side[k] for k in ("card", "live_spend", "judge_cost_microusd", "model_latency_ms", "trimmed_stragglers",
                                             "outage_samples", "baseline_a_live_spend_microusd", "graphrag_judge_cost_microusd_both_arms")}), flush=True)
     await gate1(a)
+
+
+# -- Gate 1 meta-bootstrap (Wave 7): stratified pooled seed - A over the three W6 suites, offline from W6 evidence ----
+def _cut(seed: float, base: float) -> float:
+    return round(1 - seed / base, 4)
+
+
+async def meta(a: argparse.Namespace) -> None:
+    """Pool the W6 `GATE1` suites' paired deltas (seed - Baseline A). Resampling is stratified by suite (each suite is
+    resampled within itself); question strata are NOT used: cells are tiny (3 in t2, fewer per cell elsewhere) and the
+    per-suite W6 bootstrap is unstratified, so the per-suite check below reproduces W6 exactly. The pooled delta is
+    sum_s w_s * mean_s (w_s ~ n_s; `equal` weights 1/3 as sensitivity). Metrics differ per suite (verified_acc, fact_score,
+    answer_correctness, all in [0, 1]): the pooled delta is an average of unlike scores, read it as a consistency check."""
+    rng, rows, ds = random.Random(0), [], {}
+    for suite, split in GATE1:
+        variant = chosen(suite) if len(VARIANTS[suite]) > 1 else VARIANTS[suite][0]
+        seed, base = _arm(suite, variant, split, "w6_"), _a_card(suite, split)
+        side = json.loads((RESULTS / f"{seed['name']}.{suite}.{split}.traces.json").read_text())
+        sc, ac = seed["scores"], base.pop("scores")
+        ids = sorted(sc.keys() & ac.keys())
+        ds[suite] = [sc[i] - ac[i] for i in ids]
+        w6 = json.loads((EVIDENCE / f"w6_gate1_seed_vs_a.{suite}.{split}.json").read_text())["bootstrap"]
+        own = _boot(sc, ac)
+        assert all(abs(own[k] - w6[k]) < 1e-12 for k in ("mean_delta", "ci_low", "ci_high", "p_ge_zero")) and own["n"] == w6["n"], suite
+        sm = [t["model_latency_ms"] for t in side["traces"].values()]
+        am = [r["model_latency_ms"] for r in map(json.loads, _a_path(suite, split).read_text().splitlines()) if not r["errors"] and "model_latency_ms" in r]
+        rows.append({"suite": suite, "split": split, "metric": scorers.PRIMARY[suite], "n_paired": len(ids), "n_seed": seed["n"], "n_a": base["n"],
+                     "seed_mean": seed["primary_mean"], "a_mean": base["mean"], "own_bootstrap": own, "w6_bootstrap_matches": True,
+                     "cost_microusd_mean": {"seed": seed["cost_microusd_mean"], "a": base["cost_microusd_mean"]},
+                     "wall_ms": {"seed": {"p50": seed["latency_p50_ms"], "p95": seed["latency_p95_ms"]},
+                                 "a": {"p50": base["p50_latency_ms"], "p95": base["p95_latency_ms"]}},
+                     "model_ms": {"seed": _q(sm), "a": _q(am)}, "_sm": sm, "_am": am})  # fmt: skip
+    for r in rows:
+        c, w, m = r["cost_microusd_mean"], r["wall_ms"], r["model_ms"]
+        r["cuts"] = {"cost": _cut(c["seed"], c["a"]), **{f"wall_{q}": _cut(w["seed"][q], w["a"][q]) for q in ("p50", "p95")},
+                     **{f"model_{q}": _cut(m["seed"][q], m["a"][q]) for q in ("p50", "p95")}}  # fmt: skip
+    sizes = [len(d) for d in ds.values()]
+    draws = [[sum(rng.choices(d, k=len(d))) / len(d) for _ in range(B)] for d in ds.values()]
+
+    def pooled(w: list[float]) -> dict[str, Any]:
+        means = [sum(wi * dr[b] for wi, dr in zip(w, draws, strict=True)) for b in range(B)]
+        mean = sum(wi * sum(d) / len(d) for wi, d in zip(w, ds.values(), strict=True))
+        return {"weights": [round(x, 4) for x in w], "mean_delta": mean, "ci_low": quantile(means, 0.025), "ci_high": quantile(means, 0.975),
+                "p_ge_zero": (sum(m > 0 for m in means) + 0.5 * sum(m == 0 for m in means)) / B, "n": sum(sizes)}  # fmt: skip
+
+    out = {k: pooled(w) for k, w in (("n_weighted", [n / sum(sizes) for n in sizes]), ("equal_weighted", [1 / len(sizes)] * len(sizes)))}
+    for v in out.values():
+        v["verdict"] = Bootstrap(**{k: v[k] for k in ("mean_delta", "ci_low", "ci_high", "p_ge_zero", "n")}).verdict
+    tot = lambda f: sum(f(r) for r in rows)  # noqa: E731
+    n_s, n_a = [r["n_seed"] for r in rows], [r["n_a"] for r in rows]
+    pc = lambda arm, n: sum(r["cost_microusd_mean"][arm] * k for r, k in zip(rows, n, strict=True)) / sum(n)  # noqa: E731
+    pm = {arm: _q([x for r in rows for x in r["_sm" if arm == "seed" else "_am"]]) for arm in ("seed", "a")}
+    wavg = lambda q: round(sum(r["cuts"][q] * r["n_paired"] for r in rows) / tot(lambda r: r["n_paired"]), 4)  # noqa: E731
+    pooled_cuts = {"cost": _cut(pc("seed", n_s), pc("a", n_a)), "model_p50": _cut(pm["seed"]["p50"], pm["a"]["p50"]),
+                   "model_p95": _cut(pm["seed"]["p95"], pm["a"]["p95"]), "wall_p50_n_weighted_mean_of_suite_cuts": wavg("wall_p50"),
+                   "wall_p95_n_weighted_mean_of_suite_cuts": wavg("wall_p95")}  # fmt: skip
+    for r in rows:
+        del r["_sm"], r["_am"]
+    nw = out["n_weighted"]
+    doc = {"wave": 7, "gate": 1, "check": "meta_bootstrap", "pass": nw["verdict"] == "Green", "of": "seed - baseline_a",
+           "method": {"B": B, "seed": 0, "stratified_by": "suite (resample within each suite, independent draws)", "question_strata": "not used (tiny cells; "
+                      "per-suite W6 bootstrap is unstratified and is reproduced exactly)", "pooling": "sum_s w_s * bootstrap_mean_s",
+                      "verdict_rule": "operad.eval.stats.Bootstrap.verdict: Green mean>0 and p>=0.85; Red mean<0 and p<=0.15",
+                      "caveat": "metrics differ per suite (verified_acc, fact_score, answer_correctness; all in [0,1]); the pooled delta averages "
+                                "unlike scales and is a consistency check, not a single-metric estimate; wall p50/p95 of the seed are published "
+                                "only as per-suite aggregates (no per-sample seed wall latency), so pooled wall cuts are n-weighted means of suite cuts; "
+                                "pooled cost is the run-weighted mean over seed/A runs; pooled model quantiles use all pooled per-sample values"},
+           "pooled": out, "pooled_cuts": pooled_cuts, "suites": rows,
+           "summary": f"n={nw['n']}: {_pp(nw)} (n-weighted), {_pp(out['equal_weighted'])} (equal); cost {pooled_cuts['cost']:+.1%}"}  # fmt: skip
+    EVIDENCE.mkdir(exist_ok=True)
+    (EVIDENCE / "w7_gate1_meta_bootstrap.json").write_text(json.dumps(doc, indent=1) + "\n")
+    print(doc["summary"], json.dumps({"pooled_cuts": pooled_cuts, "suites": [r["cuts"] for r in rows]}), flush=True)
 
 
 # -- Gate 2: offline fixtures (a provider stub fails on any HTTP request) --------------------------
@@ -745,7 +818,7 @@ async def seed_phase(a: argparse.Namespace) -> None:
     await fit_runs.split_run(await fit_runs.seed(a.suite), a.suite, a.split, f"seed_{variant}", concurrency=2)
 
 
-PHASES = {"probe": probe_phase, "seed": seed_phase, "gate1": gate1, "gate1-live": gate1_live, "build": build, "termination": termination,
+PHASES = {"probe": probe_phase, "seed": seed_phase, "gate1": gate1, "gate1-live": gate1_live, "meta": meta, "build": build, "termination": termination,
           "abstention": abstention, "baseline-c": baseline_c}  # fmt: skip
 
 if __name__ == "__main__":

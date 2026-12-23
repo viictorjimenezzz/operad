@@ -5,7 +5,8 @@ over-long values *before* writing, writes via `Param.write` (a value the paramet
 rejects, `ValueError` / pydantic `ValidationError`, is a `RewriteRejected`), re-verifies the
 `Module.pinned_rules_digest()` lock, and rolls back on any failure. `propose` asks a
 `RewriteAgent` for a contrastive edit (fix the failure cluster, keep the hardest passing
-anchors from `bootstrap.hard_anchors` unchanged) of a `text`/`rules` value, or a JSON value
+anchors from `bootstrap.hard_anchors` unchanged) of a `text`/`rules` value (a `text` value over
+`max(2 * len(current), 400)` characters is rejected), or a JSON value
 for `criteria` (DecisionAgent criteria, DecisionBatchScorer axes: keys and nesting must
 stay identical, only string leaves change) and bounded `hyper`/`float` knobs (the param's
 constraint `.check` must pass; unconstrained knobs are not proposed). Path conventions are
@@ -39,6 +40,7 @@ from operad.optim.gradient import TextualGradient
 from operad.utils.text import extract_strings
 
 RULES_CONSTRAINT = ListConstraint(max_count=8, item=TextConstraint(max_length=280))
+_TEXT_MIN_CAP = 400  # `propose` caps a `text` value at max(2 * its current length, this)
 _RULES_HINT = "At most 8 rules, each at most 280 characters; general procedural rules only, no facts from the cases."
 _CAP = r"[A-Z][\w&'-]*"
 _ENTITY = re.compile(rf"{_CAP}(?:\s+(?:(?:of|de|&)\s+)?{_CAP})+")  # connectors: of, de, &
@@ -182,6 +184,9 @@ class RewriteInput(BaseModel):
     constraint: str
     failures: list[str] = Field(description="Failing cases at this node: what went wrong.")
     anchors: list[str] = Field(description="Passing cases at this node whose behavior must not change.")
+    contrasts: list[str] = Field(
+        default_factory=list, description="Per failure: its critique, its output length and the anchors' mean output length."
+    )
 
 
 class RewriteOutput(BaseModel):
@@ -200,7 +205,8 @@ class RewriteAgent(Agent[RewriteInput, RewriteOutput]):
         "Write general procedural or structural rules (how to search, read, compute, cite, format) that hold for any "
         "question; never state topic- or entity-specific facts, names, IDs, numbers or case details from the cases.",
         "Make the smallest edit that resolves the critique.",
-        "Prefer refining or merging an existing rule over appending one; remove rules the edit makes redundant.",
+        "Prefer tightening, replacing, or pruning existing rules over appending directives; when failures show false "
+        "positives, verbosity, or over-looping, shorten instructions.",
         "For kind `rules` return the complete new list in `rules`; otherwise return the new value in `text`.",
         "Satisfy `constraint` exactly.",
     )
@@ -218,27 +224,33 @@ async def propose(
     *,
     failures: Sequence[Any],
     anchors: Sequence[Any],
+    contrasts: Sequence[tuple[str, int, int]] = (),
     path: str | None = None,
 ) -> Any:
-    kind, c = param.kind, param.constraint
+    """`contrasts`: `(critique, failure output chars, mean anchor output chars)` per failure."""
+    kind, c, current = param.kind, param.constraint, as_text(param.read())
     param_path = path or param.name
     if not proposable(param):
         raise RewriteRejected(f"{param_path}: no rewrite for kind {kind!r}")
+    cap = max(2 * len(current), _TEXT_MIN_CAP)
     hint = {
         "rules": _RULES_HINT,
-        "text": "Plain text.",
+        "text": f"Plain text, at most {cap} characters.",
         "criteria": "JSON object with exactly the current keys and nesting; rewrite only the description strings.",
     }.get(kind) or f"One JSON value satisfying {type(c).__name__} {c.model_dump(exclude_none=True)}."
     x = RewriteInput(
         parameter=param_path,
         kind=kind,
-        current_value=as_text(param.read()),
+        current_value=current,
         critique=gradient.message,
         constraint=hint,
         failures=[as_text(f) for f in failures],
         anchors=[as_text(a) for a in anchors],
+        contrasts=[f"{crit} | failure output {n} chars | anchors {m} chars" for crit, n, m in contrasts],
     )
     out = RewriteOutput.model_validate((await rewriter(x)).response)
+    if kind == "text" and len(out.text) > cap:
+        raise RewriteRejected(f"{param_path}: text of {len(out.text)} characters is over the cap of {cap}")
     if kind in ("rules", "text"):
         return list(out.rules) if kind == "rules" else out.text
     try:

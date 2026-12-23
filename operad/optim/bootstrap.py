@@ -13,9 +13,11 @@ near-boundary passes, so coverage always dominates. Offering a sample id outside
 `ImagePart` (a top-level field or list of them, as `render.image_fields` allows) is never mined: its
 dump carries a redacted `sha256:` ref, which is no image a demo could show.
 
-`hard_anchors` pairs each failing stratum at a node with its `k` hardest passing runs:
-lowest score, then highest decision entropy (`DecisionOut.entropy`, nested allowed), then
-highest token Jaccard of the node input to the failures' inputs.
+`hard_anchors` pairs each failing stratum at a node with its `k` hardest passing runs: same
+stratum first (other strata fill in, so anchors exist whenever a passing run has a view at the
+node), then lowest score, then highest decision entropy (`DecisionOut.entropy`, nested allowed),
+then highest token Jaccard of the node input to the failures' inputs. `fit` passes every passing
+train run seen so far (all steps and parents), not only the current minibatch's.
 Path conventions are documented in `operad.optim.blamer`.
 """
 
@@ -111,20 +113,21 @@ def _views(trace: WorkflowTrace, node: str) -> list[dict[str, Any]]:
 
 
 def hard_anchors(node: str, passing: Iterable[Run], failing: Iterable[Run], *, k: int = 3) -> list[dict[str, Any]]:
-    """`(input, output)` views at `node` of the `k` hardest same-stratum passing runs per failing stratum."""
+    """`(input, output)` views at `node` of the `k` hardest passing runs per failing stratum, same stratum first; a run
+    is listed once."""
     fails: dict[str, list[set[str]]] = defaultdict(list)
     for s, t, _ in failing:
         fails[s.stratum] += [_tokens(v["input"]) for v in _views(t, node)]
-    passing = list(passing)
-    out: list[dict[str, Any]] = []
+    passing = [(s, o, vs) for s, t, o in passing if (vs := _views(t, node))]
+    chosen: dict[str, list[dict[str, Any]]] = {}
     for stratum, ftoks in sorted(fails.items()):
         ranked = sorted(
-            (o.score, -entropy([v["output"] for v in vs]), -max(_jaccard(_tokens(v["input"]), f) for v in vs for f in ftoks), s.id, vs)
-            for s, t, o in passing
-            if s.stratum == stratum and ftoks and (vs := _views(t, node))
+            (s.stratum != stratum, o.score, -entropy([v["output"] for v in vs]),
+             -max((_jaccard(_tokens(v["input"]), f) for v in vs for f in ftoks), default=0.0), s.id, vs)
+            for s, o, vs in passing
         )  # fmt: skip
-        out += [v for *_, vs in ranked[:k] for v in vs]
-    return out
+        chosen.update((sid, vs) for *_, sid, vs in ranked[:k] if sid not in chosen)
+    return [v for vs in chosen.values() for v in vs]
 
 
 @dataclass(frozen=True)

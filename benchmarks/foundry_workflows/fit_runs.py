@@ -263,28 +263,25 @@ async def quality(suite: str, a: argparse.Namespace) -> None:
         rep = await fit(wf, train, val, crit, mode="quality", steps=a.steps, blamer=Blamer(llm=BlamerAgent(config=HELPER)),
                         rewriter=RewriteAgent(config=HELPER), minibatch=8, seed=0, max_cost_microusd=a.budget,
                         cassette_path=_cassette(suite), on_event=_logger(events), concurrency=a.fit_concurrency, pass_threshold=a.pass_threshold,
-                        train_canary=a.train_canary)  # fmt: skip
+                        **({} if a.train_canary is None else {"train_canary": a.train_canary}))  # fmt: skip
         fit_judge = crit.criteria[0].judge_usage.cost_microusd
-    best = {d.path: d.new for d in rep.diffs}
-    best_sc = next(c.scorecard for c in rep.pareto_front if c.assignment == best)
-    check, _ = await split_run(wf, suite, VAL, "fit_quality_best", baseline=seed_sc, concurrency=8)
+    best = {d.path: d.new for d in rep.diffs}  # {} when nothing was promoted or the fit abstained
+    best_sc, _ = await split_run(wf, suite, VAL, "fit_quality_best", baseline=seed_sc, concurrency=8)  # full val, replayed
     has_a = VAL == "val" and (harness.HERE / f"baselines/day0_monolithic.{suite}.val.jsonl").exists()  # `val` only
     a_scores = harness.baseline_a_scores(suite) if has_a else {}
-    n_rest = len(val) - min(len(val), max(8, len({s.stratum for s in val})))  # fit's canary size
     _write(f"fit_quality.{suite}.json", {
         "suite": suite, "mode": "quality", "steps": a.steps, "minibatch": 8, "max_cost_microusd": a.budget,
         "helper_config": HELPER, "pass_threshold": a.pass_threshold, "trainable": [p for p, q in wf.named_parameters() if q.requires_grad],
         "val_split": VAL, "variant": VARIANT, "judge_votes": VOTES, "train_canary": a.train_canary,
         "val": {"seed": card(seed_sc), "fit": card(best_sc), "fit_vs_seed": boot(best_sc.scores, seed_sc.scores),
-                "replayed_best_mean": round(check.mean, 4),
                 **({"baseline_a_mean": round(sum(a_scores.values()) / len(a_scores), 4), "fit_vs_a": boot(best_sc.scores, a_scores),
                     "seed_vs_a": boot(seed_sc.scores, a_scores)} if a_scores else {})},
         "val_history": rep.val_history, "event_counts": _counts(events),
         "canary_rejections": sum(e["type"] == "rejected" and e.get("stage") == "canary" for e in events),
-        "canary_val_rest_samples_skipped": n_rest * sum(e["type"] == "rejected" and e.get("stage") == "canary" for e in events),
         "train_canary_rejections": sum(e.get("reason") == "train_canary" for e in events),
         "diffs": [{"path": d.path, "old": d.old, "new": d.new} for d in rep.diffs], "final_values": best,
         "bootstrapped_examples_count": rep.bootstrapped_examples_count, "data_gaps": rep.data_gaps, "val_verdict": rep.val_verdict,
+        "abstained": rep.abstained, "abstain_reason": rep.abstain_reason,
         "fit_spent_microusd": rep.spent_microusd, "live_spend": live_spend(suite, start),
         "fit_judge_cost_microusd": fit_judge, "leak_check": (lc := leak_check(wf, train)), "spec_digest": wf._digest(),
         "leak_check_edited": {d.path: lc[d.path] for d in rep.diffs if d.path in lc},
@@ -294,6 +291,8 @@ async def quality(suite: str, a: argparse.Namespace) -> None:
 
 async def holdout_quality(suite: str, a: argparse.Namespace) -> None:
     st, holdout = _read(f"fit_quality.{suite}.json"), datasets.load(suite, HOLDOUT)
+    if not st["diffs"] or st["val_verdict"] != "Green":  # a locked holdout is spent only on a val-Green fit
+        raise SystemExit(f"{suite}: fit is not val-Green ({st['val_verdict']}, abstained={st['abstained']}); holdout stays locked")
     await wait_for_search(suite)
     await prep(suite)
     seed_h, s_side = await split_run(await seed(suite), suite, HOLDOUT, "holdout_seed", concurrency=2)
@@ -427,7 +426,7 @@ if __name__ == "__main__":
     ap.add_argument("--cassette", help="cassette file under cassettes/ (default: the suite's)")
     ap.add_argument("--judge-cassette", default="judge.jsonl", help="judge-verdict memo file under cassettes/")
     ap.add_argument("--judge-votes", type=int, default=1, help="independent judge calls per answer (LLM-judged suites)")
-    ap.add_argument("--train-canary", type=int, default=8, help="quality: fit(train_canary=...) held-out-train size (0: off)")
+    ap.add_argument("--train-canary", type=int, help="quality: fit(train_canary=...) held-out-train size (0: off; default: fit's)")
     ap.add_argument("--holdout", default="holdout", help="the locked split holdout-* evaluates once (e.g. holdout_fresh)")
     ap.add_argument("--val", default="val", help="the gate split fit selects on (e.g. val60)")
     ap.add_argument("--variant", help="seed variant passed to the suite factory (e.g. minimal)")

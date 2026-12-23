@@ -14,9 +14,8 @@ from pydantic import BaseModel, ConfigDict, computed_field
 
 from operad.core.agent import Agent
 from operad.core.config import resolve_model
-from operad.core.operators import _WARM
 from operad.core.render import static_prefix
-from operad.runtime.context import current_context, run_context
+from operad.runtime.context import current_context, prime_once, run_context
 from operad.runtime.trace import WorkflowTrace
 from operad.utils.cassette import current_cassette
 from operad.utils.errors import WorkflowPaused, error_text
@@ -105,8 +104,7 @@ async def run_samples(
     cassette = parent.cassette if parent is not None else current_cassette()
     ms = int(os.environ.get("OPERAD_PRIMER_MS", "400"))
     lead = None
-    if len(samples) > 1 and ms > 0 and (cassette is None or cassette.mode != "replay") and (cold := _cold_keys(wf)):
-        _WARM.update(cold)
+    if len(samples) > 1 and ms > 0 and (cassette is None or cassette.mode != "replay") and _cold_keys(wf):
         lead = asyncio.Event()
 
     def failed(e: BaseException) -> EvalOutcome:
@@ -152,10 +150,11 @@ async def run_samples(
 
 
 def _cold_keys(wf: Workflow) -> set[tuple[str, str]]:
-    """`(model, prompt_cache_key)` of `wf`'s agents that no `Map` / `run_samples` leader has primed yet."""
+    """`(model, prompt_cache_key)` of `wf`'s agents that no `Map` / `run_samples` leader has primed yet (now marked)."""
     modules = getattr(wf, "named_modules", None)  # offline doubles have none: nothing to prime
     agents = [m for _, m in modules()] if modules else []
-    return {(resolve_model(m.config.model), static_prefix(m)[1]) for m in agents if isinstance(m, Agent)} - _WARM
+    keys = {(resolve_model(m.config.model), static_prefix(m)[1]) for m in agents if isinstance(m, Agent)}
+    return {k for k in keys if prime_once(k)}
 
 
 def scorecard(
