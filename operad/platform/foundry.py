@@ -1,13 +1,5 @@
-"""Foundry sibling-service nodes (Predict, Solve, Office) over the loopback bridge.
-
-Base URL: `FOUNDRY_URL`, else `GATEWAYS_AI_URL`, else the gateway default; bearer: `FOUNDRY_TOKEN`, else
-`GATEWAYS_AI_TOKEN` only when the base is the gateway's, else the local placeholder (never another service's secret).
-Every call is one priced `effect` (kind `predict` / `solve` / `office`): the `x-uth-cost-microusd` response header
-(missing or not a non-negative integer: no cost reported) is charged to the frame and the run's `BudgetMeter`, and a
-cassette replays it at $0. Keys hold the route and body (plus a per-request tenant, as Knowledge's), never the token or
-caller / trace headers. Each POST carries `Idempotency-Key: <effect digest>` and retries only unsent requests (connect
-error, 429). Tables travel as `KnowledgeTableRef` objects bound in the run's sidecar, never as CSV prose.
-"""
+"""Foundry sibling-service nodes (Predict, Solve, Office) over the loopback bridge: one priced `effect` per call.
+Env, cost, keys, idempotency, retries and table refs: `operad/README.md` section 9 (Foundry rules)."""
 
 from __future__ import annotations
 
@@ -84,9 +76,6 @@ class _FoundryNode(ServiceNode):
 
     _errors = GatewayError
     effect_kind: ClassVar[Literal["predict", "solve", "office"]]
-
-    def _request(self, sc: ArtifactSidecar, x: Any) -> tuple[str, dict[str, Any]]:
-        raise NotImplementedError
 
     async def _call(self, x: BaseModel) -> BaseModel:
         """POST `_request(sc, x)` as one `effect_kind` effect: the response JSON plus `cost_microusd` when reported."""

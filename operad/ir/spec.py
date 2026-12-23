@@ -1,10 +1,6 @@
 """Zero-pickle JSON IR: `WorkflowSpec` <-> `Module` trees, addressed by SHA-256 `spec_digest`.
-
-Specs are code references, not data: `from_spec` imports every `class_path` (and `Fn`/tool import paths),
-which executes those modules' import-time code, so `load` only imports modules under trusted prefixes:
-`operad.`, those passed to `allow_imports`, and the comma-separated `OPERAD_TRUSTED_IMPORTS` env var.
-`spec_digest` is an integrity check (content matches the digest), not authentication of its author.
-"""
+Specs are code references: `from_spec` imports (executes) every `class_path`, so `load` imports only trusted prefixes
+(`operad.`, `allow_imports`, `OPERAD_TRUSTED_IMPORTS`). `spec_digest` is an integrity check, not authentication."""
 
 from __future__ import annotations
 
@@ -104,10 +100,7 @@ class WorkflowBundle(BaseModel):
 
 
 def import_path(obj: Any) -> str:
-    """`module:Qualname` of an importable class/function, else BuildError("not_serializable").
-
-    Pydantic generic parametrizations encode as `origin[arg,...]` (e.g. `pkg:MapIn[pkg:Q]`).
-    """
+    """`module:Qualname` (generics: `pkg:MapIn[pkg:Q]`) of an importable object, else BuildError("not_serializable")."""
     meta = getattr(obj, "__pydantic_generic_metadata__", None)
     if meta and meta["origin"] is not None and all(isinstance(a, type) for a in meta["args"]):
         return f"{import_path(meta['origin'])}[{','.join(import_path(a) for a in meta['args'])}]"
@@ -246,8 +239,7 @@ def from_spec(spec: WorkflowSpec | dict[str, Any] | str) -> Module:
         cls = load(node.class_path)
         if not (isinstance(cls, type) and issubclass(cls, Module)):
             raise BuildError("invalid_spec", f"{node.class_path} is not a Module subclass", path=node.path)
-        children = {c.name: make(c) for c in kids.get(node.path, ())}
-        m = cls._from_spec(node, children)
+        m = cls._from_spec(node, {c.name: make(c) for c in kids.get(node.path, ())})
         for name, ps in node.params.items():
             p = m._params.get(name)
             if p is None:

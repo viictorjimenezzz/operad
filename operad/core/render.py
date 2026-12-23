@@ -62,7 +62,6 @@ def _is_image(t: Any) -> bool:
 
 
 def _is_images(t: Any) -> bool:
-    """`ImagePart` or `list[ImagePart]` / `Sequence[ImagePart]`."""
     args = get_args(t)
     return _is_image(t) or (get_origin(t) in (list, Sequence) and len(args) == 1 and _is_image(args[0]))
 
@@ -77,8 +76,7 @@ def has_image(t: Any, seen: frozenset[type] = frozenset()) -> bool:
 @cache
 def image_fields(cls: type[BaseModel]) -> frozenset[str]:
     """Top-level `ImagePart` / `list[ImagePart]` / `Sequence[ImagePart]` fields, each optionally `| None`; any other
-    shape holding an image (dict, tuple, nested model, mixed union) is a BuildError("port_mismatch"): it would
-    render as text JSON."""
+    shape holding an image would render as text JSON: BuildError("port_mismatch")."""
     out = set()
     for k, f in cls.model_fields.items():
         t, args = f.annotation, get_args(f.annotation)
@@ -93,9 +91,8 @@ def image_fields(cls: type[BaseModel]) -> frozenset[str]:
 
 
 def user_parts(agent: Agent, x: BaseModel) -> tuple[str, list[ImagePart]]:
-    """(text, images): sorted input fields, except `type(x).render_last` (per-turn fields) at the end: turns that
-    differ only there share the cached prefix through every other field. Top-level `ImagePart` / `list[ImagePart]`
-    values leave the text as `"<image n>"` placeholders (numbered in render order) and come back as `images`."""
+    """(text, images): sorted input fields, `type(x).render_last` ones (per-turn) last, so turns share the cached
+    prefix; images leave `"<image n>"` placeholders (render order) in the text (README section 2)."""
     last = getattr(x, "render_last", ())
     data = x.model_dump(mode="json", context=REDACT)  # image data is replaced below: never dump the base64
     order = [*(k for k in sorted(data) if k not in last), *(k for k in last if k in data)]

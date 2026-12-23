@@ -1,10 +1,6 @@
 """Knowledge + Harness HTTP client over the loopback bridge (`KNOWLEDGE_QUERY_URL`, `KNOWLEDGE_HARNESS_URL`).
-
-Every call is one `effect` (keys carry the pinned publication, never the token). Lanes split by upstream cost:
-`knowledge` (search), `knowledge-read` (read*/harness), `knowledge-local` (head + tabular). Cold publications
-503 while hydrating (retried 2s -> 5s -> 10s... for <= 60s). Coalescing, the pinned LRU and the opt-in disk cache
-(`OPERAD_KNOWLEDGE_CACHE_DIR`) live inside the effect's `call`, so cassettes record every occurrence.
-"""
+Every call is one `effect` (keys never hold the token); coalescing and the caches live inside its `call`, so
+cassettes record every occurrence. Lanes, timeouts and cold-start retries: `operad/README.md` section 9."""
 
 from __future__ import annotations
 
@@ -109,8 +105,7 @@ class KnowledgeHits(BaseModel):
 
     @classmethod
     def from_wire(cls, data: dict[str, Any]) -> KnowledgeHits:
-        """`objects`, then the `per_source` `groups[].hits` not among them (by reference) whose `excerpt` is complete:
-        it is their verbatim `content` (a partial or missing excerpt never binds)."""
+        """`objects`, then the complete-excerpt `per_source` hits not among them (README section 9)."""
         objects = [KnowledgeObject.from_wire(o) for o in data.get("objects") or ()]
         seen = {canonical_json(o.reference) for o in objects}
         for h in (h for g in data.get("groups") or () for h in g.get("hits") or ()):
@@ -364,8 +359,7 @@ class KnowledgeClient:
                 await asyncio.wait((task,))
 
     def _cached(self, key: str, disk: Path | None) -> dict[str, Any] | None:
-        """A private parsed copy of the LRU answer, else of the disk one (then kept in the LRU); a missing,
-        unreadable or corrupt file is a miss."""
+        """A private parsed copy of the LRU answer, else of the disk one (then kept in the LRU); a bad file misses."""
         if (hit := self._lru.get(key)) is not None:
             self._lru.move_to_end(key)
             return json.loads(hit)
@@ -486,10 +480,6 @@ def knowledge_client(base_url: str | None = None) -> KnowledgeClient:
     return _CLIENTS.get(key) or _CLIENTS.setdefault(key, KnowledgeClient(base_url))
 
 
-def _sidecar() -> ArtifactSidecar:
-    return current_context().sidecar  # type: ignore[union-attr]  # nodes always run inside invoke()
-
-
 # Every empty-output field across EvidenceSet / VerbatimSet / TableOut / AskOut (pydantic ignores the rest).
 _EMPTY: dict[str, Any] = {"items": [], "windows": [], "alias": "", "columns": [], "rows": [], "truncated": False,
                           "text": "", "aliases": []}  # fmt: skip
@@ -505,8 +495,7 @@ _GAP = object()  # `rrf_fuse` padding past a list's end
 
 
 def rrf_fuse(ranked_lists: Sequence[Sequence[T]], *, k: int = 60, key: Callable[[T], Hashable] = lambda x: x) -> list[T]:
-    """$0 Reciprocal Rank Fusion: unique items (by `key`) by descending sum of 1/(k + rank) over the lists (1-based; a
-    repeat within a list counts once); ties keep first appearance, read rank by rank across the lists."""
+    """$0 Reciprocal Rank Fusion of `ranked_lists`, unique by `key` (score, duplicates, ties: README section 8)."""
     score: dict[Hashable, float] = {}
     first: dict[Hashable, T] = {}
     seen: list[set[Hashable]] = [set() for _ in ranked_lists]
@@ -541,15 +530,12 @@ class _KnowledgeNode(ServiceNode):
         return sc.pin(db) or sc.set_pin(await sc.coalesce(("head", db), lambda: knowledge_client().head(db)))
 
     async def _call(self, x: BaseModel) -> BaseModel:
-        sc = _sidecar()
+        sc = current_context().sidecar  # type: ignore[union-attr]  # nodes always run inside invoke()
         ticket = sc.ticket()
         try:
             return await self._answer(sc, ticket, x)
         finally:
             ticket.release()
-
-    async def _answer(self, sc: ArtifactSidecar, ticket: BindTicket, x: Any) -> BaseModel:
-        raise NotImplementedError
 
     def _approved(self, sc: ArtifactSidecar, aliases: list[str]) -> list[VerifiedCitationBinding]:
         """Distinct known aliases (not handles) bound from this database, in request order."""
@@ -568,9 +554,8 @@ class _KnowledgeNode(ServiceNode):
 
 
 class _SearchNode(_KnowledgeNode):
-    """Static filters: `source` (one `(id_database, id_datasource)` document, as `source_of`) and `kinds` (object
-    models). One search per kind (x `mode` and `lexical` if `dual_search`), `rrf_fuse`d, cut to `top_k`. `per_source`:
-    sent to the bridge (3x `top_k` requested; its `groups` hits extend `objects`), kept per source when fused."""
+    """`source` / `kinds` filters; one search per kind (x `mode` and `lexical` if `dual_search`), `rrf_fuse`d, cut to
+    `top_k`; `per_source`: README section 8."""
 
     top_k = hyper(8, (4, 8, 16, 32))
     mode = hyper("hybrid", ("hybrid", "lexical", "dense"))
@@ -633,7 +618,7 @@ class KnowledgeRead(_KnowledgeNode):
     input, output = ReadRequest, VerbatimSet
 
     async def forward(self, x: ReadRequest) -> VerbatimSet:
-        sc = _sidecar()
+        sc = current_context().sidecar  # type: ignore[union-attr]  # nodes always run inside invoke()
         return VerbatimSet(windows=[sc.window(b.alias, x.focus) for b in self._approved(sc, x.aliases)])
 
 
@@ -658,14 +643,10 @@ def _reading_key(reading: dict[str, int | None], alias: str) -> tuple[bool, int]
 
 class KnowledgeExpand(_KnowledgeNode):
     """Approved aliases -> verbatim windows read around them: one source-scoped element search per document.
-
-    The first `max_docs` source documents (`source_of`) each get one focus-ranked `DocumentElement` search (a
-    record-type source, <= `FEW_ELEMENTS` short elements, also one unfiltered search). Hits bind as new `[C#]`s; each
-    document returns <= `DOC_CHARS` (all <= `TOTAL_CHARS`) of <= `window_chars` windows (approved first, then by
-    rank) in reading order. Other approved aliases get their plain focused window (as `KnowledgeRead`).
-    `grace_s`: document reads still running that long after one returned >= 1 hit are dropped (`fanout.grace`):
-    their approved aliases get plain windows too.
-    """
+    The first `max_docs` documents (`source_of`) each get a focus-ranked `DocumentElement` search (a record-type
+    source, `FEW_ELEMENTS`, also an unfiltered one); hits bind as new `[C#]`s, each document returning <= `DOC_CHARS`
+    (all <= `TOTAL_CHARS`) of `window_chars` windows, approved first, then by rank, in reading order. Other approved
+    aliases, and those of reads `grace_s` trimmed (`fanout.grace`), get their plain focused window (`KnowledgeRead`)."""
 
     input, output = ReadRequest, VerbatimSet
     per_doc = hyper(12, (6, 12, 20))

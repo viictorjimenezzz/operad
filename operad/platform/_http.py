@@ -1,8 +1,4 @@
-"""Shared loopback-bridge transport: keep-alive pools, the bearer `Secret`, env credentials, the retrying `send`, and
-the fail-soft `ServiceNode` base of the platform nodes.
-
-`httpx` is imported on first use, keeping it off the `import operad` path.
-"""
+"""Shared loopback-bridge transport and the fail-soft `ServiceNode` base; `httpx` is imported on first use."""
 
 from __future__ import annotations
 
@@ -110,8 +106,7 @@ def client_error(exc: BaseException | None) -> bool:
 
 class ServiceNode(Module):
     """A platform node whose `_call` reaches one service. `fail_soft`: a terminal `_errors` failure (not a
-    `client_error`) marks the frame `error="external_service: ..."` and returns the empty output (`_empty` fields)
-    carrying that `error` where the output has the field."""
+    `client_error`) returns the empty output (`_empty`) with `error="external_service: ..."` (README section 9)."""
 
     node_kind = "platform"
     _errors: ClassVar[type[GatewayError | KnowledgeError]]
@@ -137,6 +132,3 @@ class ServiceNode(Module):
             if (frame := current_frame()) is not None:  # `node_frame` exit keeps it: no exception escapes
                 frame.status, frame.error = "error", msg
             return self.output.model_validate({**self._empty, "error": msg})
-
-    async def _call(self, x: Any) -> BaseModel:
-        raise NotImplementedError

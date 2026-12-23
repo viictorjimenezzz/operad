@@ -1,8 +1,5 @@
-"""Task-scoped `ExecutionContext`: run identity, trace, budget, observers, cassette, slots, caller identity.
-
-ContextVars isolate concurrent runs; child tasks inherit the context and append to the same trace, while
-`trace_sink()` gives each concurrent `invoke` in one run its own frames.
-"""
+"""Task-scoped `ExecutionContext`: ContextVars isolate concurrent runs; child tasks inherit the context and append to
+the same trace, while `trace_sink()` gives each concurrent `invoke` in one run its own frames."""
 
 from __future__ import annotations
 
@@ -49,7 +46,6 @@ class BudgetMeter:
     _probe: dict[str, asyncio.Event] = field(default_factory=dict, repr=False)
 
     def check(self) -> None:
-        """Raise BudgetExceeded if max is set and spent >= max."""
         if self.max_cost_microusd is not None and self.spent_microusd >= self.max_cost_microusd:
             raise BudgetExceeded(f"spent {self.spent_microusd} >= max {self.max_cost_microusd} micro-USD")
 
@@ -126,19 +122,12 @@ class ExecutionContext:
 _CONTEXT: ContextVar[ExecutionContext | None] = ContextVar("operad_context", default=None)
 _FRAME: ContextVar[TraceFrame | None] = ContextVar("operad_frame", default=None)
 _SINKS: ContextVar[tuple[list[TraceFrame], ...]] = ContextVar("operad_sinks", default=())
-
-
-def current_context() -> ExecutionContext | None:
-    return _CONTEXT.get()
-
-
-def current_frame() -> TraceFrame | None:
-    return _FRAME.get()
+current_context = _CONTEXT.get
+current_frame = _FRAME.get
 
 
 def current_tenant(default: str | None = None) -> str | None:
-    """The effective tenant of a request: the active run's `tenant`, else `default` (a client's env/default tenant;
-    None: effect keys of runs without a per-request tenant keep their default form)."""
+    """The active run's `tenant`, else `default` (a client's env/default tenant; None: effect keys stay default)."""
     ctx = _CONTEXT.get()
     return default if ctx is None or ctx.tenant is None else ctx.tenant
 

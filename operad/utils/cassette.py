@@ -1,8 +1,4 @@
-"""Content-addressed JSONL cassette for effects (`{"key", "kind", "response"}` per line).
-
-A failed service effect's `response` is an error envelope `{"__error__", "message", "status"}`, a trimmed straggler's
-a tombstone `{"__trimmed__": true}` (`operad.runtime.effects`).
-"""
+"""Content-addressed JSONL cassette for effects: `{"key", "kind", "response"}` per line (`operad.runtime.effects`)."""
 
 from __future__ import annotations
 
@@ -19,6 +15,7 @@ from operad.utils.hashing import canonical_json
 CassetteMode = Literal["record", "replay", "record_missing"]
 
 _CASSETTE: ContextVar[CassetteSession | None] = ContextVar("operad_cassette", default=None)
+current_cassette = _CASSETTE.get
 
 
 _PREFIX = b'{"key":"'  # `canonical_json` sorts keys, so every line `put` writes starts with its key
@@ -27,13 +24,9 @@ _PREFIX = b'{"key":"'  # `canonical_json` sorts keys, so every line `put` writes
 class CassetteSession:
     """Indexes the file once (`record` mode never reads it); `put` appends one line and flushes. Entries are kept
     as their JSONL lines and parsed on every `get`: a caller mutating a response never changes the cassette.
-
     Later lines win on reload; a torn line (crash mid-write) falls back to that key's previous line, else a
-    miss. Lines split on b"\\n" only: raw U+2028/U+0085 inside JSON strings are data.
-
-    `replay_errors`: `record_missing` replays a recorded error envelope like `replay` does instead of retrying it
-    live (deterministic reruns over transient failures); `replay` always does, `record` never reads.
-    """
+    miss. Lines split on b"\\n" only: raw U+2028/U+0085 inside JSON strings are data. Modes and `replay_errors`:
+    `operad/README.md` section 12."""
 
     def __init__(self, path: str | Path, mode: CassetteMode = "record_missing", *, replay_errors: bool = False) -> None:
         self.path = Path(path)
@@ -89,10 +82,6 @@ class CassetteSession:
             if self._fh is not None:
                 self._fh.close()
                 self._fh = None
-
-
-def current_cassette() -> CassetteSession | None:
-    return _CASSETTE.get()
 
 
 @contextmanager

@@ -1,7 +1,4 @@
-"""Cognitive leaves: thin `Agent` declarations plus `/v1/decisions` (s1-decision) scorers.
-
-Output models put their rationale field first so generation reasons before it commits.
-"""
+"""Cognitive leaves + s1-decision scorers; rationale fields come first, so generation reasons before it commits."""
 
 from __future__ import annotations
 

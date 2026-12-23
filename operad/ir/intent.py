@@ -273,13 +273,9 @@ def compile_plan(
     plan: WorkflowPlanSpec, tables: Mapping[str, str], *, goal: str = "", straggler_grace_s: float | None = None
 ) -> PlannedWorkflow:
     """Plan -> built workflow over `tables` (database -> its table digest, "" = text only); defects are `BuildError`s.
-
-    A Knowledge-backed output Agent compiles to a `VerifiedSynthesizer` on `SYNTHESIS_CONFIG` (+ `calculate` when
-    `needs_calc`). Goal wording sets the `SearchScreenRead` flags (`exceptions`, `expand`, `deep`, `reasoning`: see
-    `_KEYWORDS`); `HybridTabularRetrieve` is `routed`; `IterativeRetrieve` is `routed` for `numeric` goals, else
-    `fallback`, and its synthesizer gets `HOP_RULE` + `calculate`. `straggler_grace_s` (a caller latency policy, never
-    the architect's) goes to every `SearchScreenRead` / `IterativeRetrieve`; `None` keeps plans and digests unchanged.
-    """
+    A Knowledge-backed output Agent compiles to a `VerifiedSynthesizer` (README section 11); goal wording sets the
+    `SearchScreenRead` flags (`_KEYWORDS`) and `IterativeRetrieve`'s `tabular_mode` (`numeric`). `straggler_grace_s`
+    (a caller latency policy) goes to every `SearchScreenRead` / `IterativeRetrieve`; `None` keeps digests unchanged."""
     grounded = any(s.archetype in _DATABASE for s in plan.steps)
     calc, policy = needs_calc(plan, goal), bool(_EXCEPTIONS.search(goal))
     hybrid = any(s.archetype == "HybridTabularRetrieve" for s in plan.steps)
@@ -454,9 +450,8 @@ async def catalog_digest(databases: Sequence[str]) -> str:
 async def from_intent(
     goal: str, *, knowledge: Sequence[str] = (), config: Configuration | None = None, straggler_grace_s: float | None = None
 ) -> Module:
-    """Goal -> built workflow: catalog digest, 1 architect call, $0 lint + compile; errors feed <= 1 repair call,
-    whose plan wins only if it compiles and lints no worse (else the original, when it built).
-    `straggler_grace_s`: passed to `compile_plan` (a caller latency policy, never planned by the architect)."""
+    """Goal -> built workflow: catalog digest, 1 architect call, $0 lint + compile, <= 1 repair (README section 11);
+    `straggler_grace_s` goes to `compile_plan` (a caller latency policy, never planned by the architect)."""
     opts = {"goal": goal, "straggler_grace_s": straggler_grace_s}
     catalog = await _catalog(list(knowledge))
     tables = {db: t for db, (_, t) in catalog.items()}

@@ -74,10 +74,8 @@ class KnowledgeError(RuntimeError):
 
 
 class WorkflowPaused(BaseException):
-    """Control flow, not a failure (a BaseException, as `CancelledError`: no `except Exception` swallows it): the
-    `ApprovalGate` at `node_path` has no decision. `payload`: its input's trace dump; `checkpoint_id`: sha256 of
-    `{node_path, payload}`, so a replayed resume reaches the same id. `partial`: the run so far as a `WorkflowOutput`
-    (`response` None: trace, cost, citations, artifacts), set by `Module.invoke`."""
+    """Control flow, not a failure (a BaseException: no `except Exception` swallows it): the `ApprovalGate` at
+    `node_path` has no decision; `partial` (set by `Module.invoke`): the run so far (README section 5)."""
 
     def __init__(self, checkpoint_id: str, node_path: str, payload: Any, prompt: str) -> None:
         self.checkpoint_id, self.node_path, self.payload, self.prompt = checkpoint_id, node_path, payload, prompt

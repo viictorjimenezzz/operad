@@ -1,9 +1,5 @@
 """Structured fan-out: siblings are cancelled and awaited when one fails; the first error propagates unwrapped.
-
-`grace(s)` scopes a straggler-bounded fan-out: each `bounded` call in it still running `s` seconds after the first hit
-of a sibling that ran alongside it (a hit before its start never counts) is cancelled (and awaited) and yields None.
-A recording cassette keeps a tombstone for each effect a trim cancelled (`trimming`): replay trims exactly those
-calls, and any other miss still raises."""
+`grace(s)` / `bounded`: straggler trimming, with cassette tombstones (`operad/README.md` "Straggler grace")."""
 
 from __future__ import annotations
 
@@ -56,8 +52,7 @@ def grace(s: float | None) -> Iterator[None]:
 
 
 async def bounded(aw: Awaitable[T], hit: Callable[[T], Any] = bool) -> T | None:
-    """`aw`'s result (a `hit` one starts the grace of the calls still running), or None when trimmed (live, or its
-    replayed tombstone)."""
+    """`aw`'s result (a `hit` one starts the others' grace), or None when trimmed (live, or a replayed tombstone)."""
     if (g := _GRACE.get()) is None:
         return await aw
     s, running = g
@@ -89,7 +84,6 @@ async def _expire(hit: asyncio.Event, s: float) -> None:
 
 
 def note_trimmed(n: int) -> None:
-    """Stamp the enclosing frame (its status stays ok) with the count of trimmed stragglers, as an external-service
-    note (the blamer's `external_service:` class)."""
+    """Stamp the enclosing frame (status stays ok) with the trimmed-straggler count, as an `external_service:` note."""
     if n and (frame := current_frame()) is not None:
         frame.error = f"external_service: trimmed stragglers: {n}"

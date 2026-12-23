@@ -136,12 +136,8 @@ class Fn(Module):
 
 class ApprovalGate(Module):
     """Human checkpoint, `In -> In`, run at most once per run: its decision is `run_context(approvals={node_path:
-    decision})` (never inherited by a nested run). None (or one whose `checkpoint_id` differs: the payload changed;
-    absent: any payload, the service always pins it) raises `WorkflowPaused`; `{"approved": True, "override"?:
-    {field: value}}` passes `x` on (`override`: `In` fields only); any other is `ApprovalRejected`.
-
-    Resume: invoke the same workflow on the same input under the paused run's cassette (`record_missing`) with the
-    decision: the prefix replays at $0 and rebinds the same [C#] / [T#]; only the nodes after the gate run live."""
+    decision})`. None (or a stale `checkpoint_id`) raises `WorkflowPaused`; `{"approved": True, "override"?: {...}}`
+    passes `x` on; any other is `ApprovalRejected`. Decisions and resume: `operad/README.md` section 5."""
 
     _spec_fields, _spec_paths = ("input", "prompt"), ("input",)
 
@@ -394,6 +390,7 @@ class Loop(Module):
     composite_kind = "loop"
     _back_edges = ("body",)
     _spec_fields, _spec_predicate = ("max_iter",), "until"
+    _trace_graph = Map._trace_graph
 
     def __init__(self, body: Module, *, until: Callable[[Any], Any] | PredicateExpr, max_iter: int) -> None:
         if max_iter < 1:
@@ -417,6 +414,3 @@ class Loop(Module):
             if (frame := current_frame()) is not None:
                 frame.converged = False
         return s
-
-    def _trace_graph(self, path: str = "") -> TraceGraph:
-        return self.body._trace_graph(join(path, "body"))

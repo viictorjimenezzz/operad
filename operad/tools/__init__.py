@@ -11,7 +11,6 @@ from pydantic import BaseModel, Field, ValidationError, create_model
 
 from operad.core.build import coerce
 from operad.core.module import Module
-from operad.ir.spec import import_path
 from operad.runtime.effects import effect
 from operad.utils.errors import BudgetExceeded, CassetteMiss, error_text
 from operad.utils.hashing import sha256_hex
@@ -104,7 +103,7 @@ class ToolNode(Module[Args, Out]):
     """A tool as a graph node: zero prompt parameters, serialized by the tool's import path."""
 
     node_kind = "platform"
-    _spec_paths = ("tool",)
+    _spec_fields = _spec_paths = ("tool",)
 
     def __init__(self, tool: Tool) -> None:
         super().__init__()
@@ -112,6 +111,3 @@ class ToolNode(Module[Args, Out]):
 
     async def forward(self, x: Args) -> Out:
         return await self.tool.run(x)
-
-    def _spec_attrs(self) -> dict[str, Any]:
-        return {"tool": import_path(self.tool)}

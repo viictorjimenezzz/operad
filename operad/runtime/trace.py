@@ -113,13 +113,7 @@ class WorkflowTrace(BaseModel):
     output_tokens = property(lambda self: self._leaf_sum("output_tokens"))
 
     def to_otel_spans(self) -> list[dict[str, Any]]:
-        """Zero-dependency OTLP/JSON spans, one per frame (`to_otlp` wraps them for export).
-
-        `traceId` is `run_id` (sha256-derived unless 32 hex); `spanId` is sha256(run_id, seq or frame index)[:16];
-        `parentSpanId` follows `parent_seq` (a frame without one is a root), wherever the parent sits in `frames`.
-        `operad.*` attributes plus the Uthereal Foundry `uthereal.*` set (service, operation, model, outcome,
-        duration_ms, error.code: `error_code`, account).
-        """
+        """Zero-dependency OTLP/JSON spans, one per frame (`to_otlp` wraps them); ids, attributes: README section 12."""
         tid = self.run_id if re.fullmatch(r"[0-9a-f]{32}", self.run_id) else sha256_hex(self.run_id)[:32]
         sids = [sha256_hex([self.run_id, f.seq if f.seq is not None else f"#{i}"])[:16] for i, f in enumerate(self.frames)]
         by_seq = {f.seq: sid for f, sid in zip(self.frames, sids) if f.seq is not None}

@@ -1,7 +1,5 @@
-"""Foundry service contract: `/healthz`, `/readyz` and `/workflows/v1/*` as `workflows_router(store)`, mountable on any
-FastAPI app over a `WorkflowStore` (Studio's `Store`, or Foundry's own). FastAPI is imported lazily, so `import operad`
-never needs it (`pip install 'operad[dashboard]'`). Contract: `.conductor/foundry-workflows/design/studio-api-wave2.md`.
-"""
+"""Foundry service contract (`/healthz`, `/readyz`, `/workflows/v1/*`): `workflows_router` over a `WorkflowStore`.
+FastAPI imports lazily. Contract: `.conductor/foundry-workflows/design/studio-api-wave2.md`, README section 16."""
 
 # No `from __future__ import annotations`: FastAPI resolves the route signatures' local (lazily imported) names.
 import asyncio

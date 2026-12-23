@@ -25,11 +25,7 @@ RECORDED_ERRORS: dict[str, type[GatewayError | KnowledgeError]] = {"GatewayError
 
 
 _DIGEST: ContextVar[str] = ContextVar("effect_digest")
-
-
-def effect_digest() -> str:
-    """The running effect's cassette key, read inside its `call`: an idempotency key for a non-idempotent POST."""
-    return _DIGEST.get()
+effect_digest = _DIGEST.get  # the running effect's cassette key, inside its `call`: an idempotency key for a POST
 
 
 def _replayed(err: dict[str, Any]) -> GatewayError | KnowledgeError:
@@ -48,14 +44,8 @@ async def effect(
     key: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Run `call` (or replay it); `key` is caller-chosen key material and must never hold secrets.
-
     Cassette key: `sha256(base:n)`, `base = sha256({"kind", **key})`, `n` = earlier identical effects in the run.
-    Only live calls are budgeted (a priced one reporting no cost under a budget is charged its reservation, then fails
-    closed); replays stamp the recorded usage at $0. `RECORDED_ERRORS` are recorded: `replay` re-raises them,
-    `record_missing` retries live (re-raises them under `replay_errors`); so are the tombstones `{"__trimmed__": true}`
-    of calls a `fanout.bounded` trim cancelled (in a `grace` scope both modes raise `Trimmed`: a resumed run trims
-    exactly what its paused run trimmed; outside one a tombstone is a miss).
-    """
+    Budgeting, recorded errors and trim tombstones (`Trimmed` in a `grace` scope): `operad/README.md` sections 8, 12."""
     ctx = current_context()
     cassette = ctx.cassette if ctx is not None else current_cassette()
     base = sha256_hex({"kind": kind, **(key or request)})

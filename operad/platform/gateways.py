@@ -1,7 +1,5 @@
-"""GatewaysAI `ModelClient` over the loopback bridge: /v1/responses, /v1/chat/completions, /v1/decisions.
-
-HTTP/1.1 keep-alive pools (the plaintext bridge never negotiates h2c); tokens never enter effect keys or cassettes.
-"""
+"""GatewaysAI `ModelClient` over the loopback bridge (/v1/responses, /v1/chat/completions, /v1/decisions): HTTP/1.1
+keep-alive pools (the plaintext bridge never negotiates h2c); tokens never enter effect keys or cassettes."""
 
 from __future__ import annotations
 
@@ -11,7 +9,7 @@ import time
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any, Literal, TypeVar
 
-from operad.core.config import resolve_model, supports_reasoning
+from operad.core.config import reasoning_efforts, resolve_model
 from operad.core.llm import DecisionResponse, LLMRequest, LLMResponse, ToolCall
 from operad.platform._http import credentials, headers, send
 from operad.runtime.effects import effect
@@ -234,7 +232,7 @@ class GatewaysAI:
 
     async def generate(self, req: LLMRequest) -> LLMResponse:
         model = resolve_model(req.model)
-        if req.reasoning_effort is not None and not supports_reasoning(model):  # others reject the parameter
+        if req.reasoning_effort is not None and reasoning_efforts(model) is None:  # others reject the parameter
             req = req.model_copy(update={"reasoning_effort": None})
         temp = req.temperature if (req.temperature is not None and not model.startswith("gpt-6-luna")) else None
         config = {"api": self.api, "reasoning_effort": req.reasoning_effort, "max_output_tokens": req.max_output_tokens,

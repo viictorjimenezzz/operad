@@ -37,13 +37,7 @@ def resolve_model(name: str) -> str:
 
 def reasoning_efforts(model: str) -> tuple[str, ...] | None:
     """Efforts `model` (tier alias or name) accepts; None: its requests carry no reasoning effort."""
-    name = resolve_model(model)
-    return next((v for t in name.split("-") if (v := REASONING_EFFORTS.get(t)) is not None), None)
-
-
-def supports_reasoning(model: str) -> bool:
-    """Whether a provider request for `model` (tier alias or name) may carry a reasoning effort."""
-    return reasoning_efforts(model) is not None
+    return next((v for t in resolve_model(model).split("-") if (v := REASONING_EFFORTS.get(t)) is not None), None)
 
 
 def check_reasoning(model: str, effort: str | None) -> None:

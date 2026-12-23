@@ -1,7 +1,4 @@
-"""Per-run evidence ledger: verified Knowledge citations, receipts, windows, tables, read coalescing.
-
-Pure Python, no network. One `ArtifactSidecar` per `ExecutionContext` (`ctx.sidecar`).
-"""
+"""Per-run evidence ledger (`ctx.sidecar`, no network): verified Knowledge citations, receipts, windows, tables."""
 
 from __future__ import annotations
 

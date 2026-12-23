@@ -230,10 +230,8 @@ class Module(Generic[In, Out]):
         return await self._invoke(ctx, x)
 
     async def stream(self, x: Any, **ctx_kw: Any) -> AsyncIterator[dict[str, Any]]:
-        """`invoke(x)` in its own `run_context(**ctx_kw)`, yielding `node_start` / `node_end` events and a terminal
-        `run_end` (`output` or `error`; a failed run re-raises after it) or `run_paused` (`output`: the partial run,
-        `checkpoint`: the `WorkflowPaused` fields; then ends, or re-raises it in an enclosing run). Closing the generator
-        early cancels the run; without `budget` / `max_cost_microusd` it spends the enclosing run's `BudgetMeter`."""
+        """`invoke(x)` in its own `run_context(**ctx_kw)`, yielding `node_start` / `node_end`, then `run_end` or
+        `run_paused`; closing it early cancels the run. Events and endings: `operad/README.md` section 12."""
         queue: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue()
         run_id = ctx_kw.pop("run_id", None) or uuid.uuid4().hex
         observers = [*ctx_kw.pop("observers", ()), lambda ev: queue.put_nowait(_stream_event(ev))]

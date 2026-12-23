@@ -62,10 +62,7 @@ ParameterConstraint = TextConstraint | ListConstraint | NumericConstraint | Choi
 
 
 class Parameter(Generic[T]):
-    """One trainable value with persistent identity (`.grad` / `.momentum_state` survive writes).
-
-    Writes (`set` / `requires_grad`) bump the owning module's cache version (`Module._touch`).
-    """
+    """One trainable value; `.grad` / `.momentum_state` survive writes, which `_touch` its owner (cache versions)."""
 
     kind: ClassVar[ParamKind]
     __slots__ = ("name", "value", "_requires_grad", "grad", "momentum_state", "constraint", "_owner")

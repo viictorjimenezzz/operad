@@ -16,13 +16,11 @@ def _load(path: str, trust: list[str]):
 
 
 def _inspect(a: argparse.Namespace) -> int:
-    from operad.ir.views import execution_envelope
-
     wf = _load(a.bundle, a.trust)
     print(wf.summary())
     print(f"\nspec_digest: {wf.spec_digest}")
     print(f"pinned_rules: {wf.pinned_rules_digest()}")
-    print(f"envelope: {execution_envelope(wf.to_spec()).model_dump_json(indent=2)}")
+    print(f"envelope: {wf.envelope().model_dump_json(indent=2)}")
     if a.mermaid:
         print(f"\n```mermaid\n{wf.to_mermaid()}\n```")
     return 0

@@ -28,10 +28,7 @@ class WorkflowRegistry:
         self.root = Path(root)
 
     def publish(self, name: str, module_or_spec: Module | WorkflowSpec, *, alias: str = "draft") -> str:
-        """Store the bundle (idempotent per digest), point `@alias` at it, return the digest.
-
-        ValueError on an unsafe name/alias or a `spec_digest` that does not match the content.
-        """
+        """Store the bundle (idempotent per digest), point `@alias` at it; ValueError on a bad name, alias or digest."""
         spec = module_or_spec if isinstance(module_or_spec, WorkflowSpec) else module_or_spec.to_spec()
         if spec.spec_digest != spec.compute_digest():
             raise ValueError("spec_digest does not match content")
@@ -60,8 +57,7 @@ class WorkflowRegistry:
         raise KeyError(f"{name}@{ref}")
 
     def load(self, name: str, ref: str = "stable") -> Module:
-        path = self.root / name / f"{self.resolve(name, ref)}.json"
-        return from_spec(WorkflowBundle.load(path).spec)
+        return from_spec(WorkflowBundle.load(self.root / name / f"{self.resolve(name, ref)}.json").spec)
 
     def versions(self, name: str) -> list[str]:
         """Published digests, oldest first."""

@@ -1,5 +1,4 @@
-"""Lean projections of a `WorkflowSpec`: Mermaid flowchart, the canonical Studio node/edge graph, and the static
-execution envelope."""
+"""Lean projections of a `WorkflowSpec`: Mermaid, the canonical Studio node/edge graph and the execution envelope."""
 
 from __future__ import annotations
 
@@ -82,10 +81,7 @@ def _calibration(outs: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 def _decision(mine: list[TraceFrame]) -> dict[str, Any] | None:
-    """`trace_stats.decision` from `DecisionOut` or `ScoredBatchOut` (per-axis) frame dumps.
-
-    With axes, the top-level stats are the first (relevance) axis's: labels are never pooled across axes.
-    """
+    """`trace_stats.decision` from `DecisionOut` / per-axis `ScoredBatchOut` dumps (top level: the first axis's)."""
     outs: list[dict[str, Any]] = []
     axes: dict[str, list[dict[str, Any]]] = {}
     for f in mine:
@@ -103,10 +99,7 @@ def _decision(mine: list[TraceFrame]) -> dict[str, Any] | None:
 
 
 def _verdicts(mine: list[TraceFrame]) -> list[dict[str, Any]] | None:
-    """Per-iteration ✓/✗ of a loop-body leaf that produces a boolean `sufficient` / `ok` (e.g. a hop auditor).
-
-    Leaves that merely pass the flag through (it is already in their input) are not verdicts.
-    """
+    """Per-iteration ✓/✗ of a loop-body leaf producing a boolean `sufficient` / `ok` absent from its input."""
     out = []
     for f in mine:
         d = f.output_dump if isinstance(f.output_dump, dict) else {}
@@ -162,7 +155,6 @@ def _node(spec: WorkflowSpec, n: NodeSpec, kids: dict[str, NodeSpec], ran: dict[
 
 
 def _kids(spec: WorkflowSpec) -> dict[str, dict[str, NodeSpec]]:
-    """Each node's children by name, in spec order."""
     kids: dict[str, dict[str, NodeSpec]] = {n.path: {} for n in spec.nodes}
     for n in spec.nodes:
         if n.parent is not None:
@@ -262,19 +254,8 @@ class Envelope(BaseModel):
 
 def execution_envelope(spec: WorkflowSpec) -> Envelope:
     """$0, deterministic: bounds of one run from the spec alone (nothing is built, imported or executed).
-
-    Calls count effects. A cognitive leaf: 1 LLM call, + `max_tool_rounds` with tools, x 2 when `config` sets
-    `max_output_tokens` (each call may retry once on truncation); a `DecisionBatchScorer`: ceil(axes / 64) requests per
-    item (<= 64 questions each), path in `per_item["llm"]`. An `operad.platform.knowledge` node: 1 knowledge call, except
-    a search with `kinds` (one per kind), `KnowledgeExpand` (2 x `max_docs`), `KnowledgeAsk` (2), `KnowledgeRead` (0);
-    + 1 head pin per database a knowledge node pins (once per run). A Foundry `PredictNode` / `SolveNode` /
-    `OfficeNode`: 1 service call. A Loop: `max_iter` x body. A Guard or single-label Router: selector + its costliest
-    branch; a multi-label Router: all routes. A graph: each child once per traced step; Sequential / Parallel: once.
-    A Map's item count is input-dependent: its body counts once (per item) and its path is in `per_item[kind]` for
-    each call kind (`llm` / `knowledge` / `service`) its body makes; a `max_<kind>_calls` without `per_item[kind]` is
-    a hard upper bound. `max_hops`: the most times a loop body can run (nested bounds multiply; 0 without loops).
-    `pinned_rules_digest` equals the loaded module's `pinned_rules_digest()`.
-    """
+    Calls count effects. A Loop: `max_iter` x body; a Guard or single-label Router: selector + its costliest branch;
+    a graph: each child once per traced step. Fields and per-node counting rules: `operad/README.md` section 16."""
     kids = _kids(spec)
     steps = Counter((e.parent, e.step.split("#")[0]) for e in spec.edges)
     per_item: dict[str, set[str]] = {}

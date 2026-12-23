@@ -134,8 +134,7 @@ def approve(
 
 
 class _Approve(Module):
-    """$0 transform `Screened -> ReadRequest` (`approve`) with a trainable `keep_k`, ranking on `primary_axis`;
-    without `fallback`, only the `min_keep` best hits are read when nothing passes the screen (none at `min_keep=0`)."""
+    """$0 `approve`; without `fallback`, a screen nothing passes reads only the `min_keep` best hits (none at 0)."""
 
     input, output = Screened, ReadRequest
     keep_k = hyper(8, (4, 8, 12, 16))
@@ -152,8 +151,7 @@ class _Approve(Module):
 
 
 class _ApproveDocuments(_Approve):
-    """`_Approve` ranking hits by their source document's summed score (documents from the run's sidecar
-    bindings), padded to >= `min_docs` documents; the reader's `max_docs` caps how many are read."""
+    """`_Approve` by source document (`approve(docs=...)`, from the run's sidecar), padded to >= `min_docs`."""
 
     min_docs = hyper(1, (1, 2, 3))
 
@@ -187,8 +185,7 @@ MECHANISM_CONFIG = Configuration(model="luna", reasoning_effort="low")  # the re
 
 
 class QueryPlanner(Agent):
-    """Question -> 1 lexical + 1 conceptual query; `reasoning=True`: 2-3 mechanism queries + 1 lexical one
-    (`MechanismQueries`, on `MECHANISM_CONFIG` unless `config` is given)."""
+    """Question -> 1 lexical + 1 conceptual query; `reasoning=True`: 2-3 mechanism queries + 1 lexical one."""
 
     input, output = KnowledgeQuery, Queries
     role = "You write search queries for a private document collection."
@@ -221,8 +218,7 @@ def _norm(q: str) -> str:
 
 
 def fan_out(x: Expansion) -> dict[str, Any]:
-    """$0: the question + the planner's lexical and conceptual queries, or (reasoning goals) <= MECHANISMS mechanism
-    queries + the lexical one; deduped case/whitespace-insensitively, minus `searched`."""
+    """$0: the question + the planner's queries (<= MECHANISMS mechanism ones first), deduped, minus `searched`."""
     qs: dict[str, str] = {}
     for q in (*x.mechanisms[:MECHANISMS], x.lexical) if x.mechanisms else (x.query, x.lexical, x.conceptual):
         if q.strip():
@@ -241,8 +237,7 @@ class _Hits(MapOut[EvidenceSet]):
 
 
 class _Fuse(Module):
-    """$0: the per-query hit lists (`base` first) `rrf_fuse`d by handle, capped to the top `screen_k` (the screen's
-    input size)."""
+    """$0: the per-query hit lists (`base` first) `rrf_fuse`d by handle, cut to the top `screen_k`."""
 
     input, output = _Hits, EvidenceSet
     screen_k = hyper(16, (8, 12, 16, 24, 32))
@@ -254,17 +249,7 @@ class _Fuse(Module):
 
 class SearchScreenRead(_Pattern):
     """top_k Tier-1 receipts -> one s1-decision screen (relevance [+ authority_or_exception]) -> keep_k focused windows.
-
-    `exceptions`: + the authority axis. `expand`: searches the question (beside the planner) + 2 `QueryPlanner` queries
-    and screens the top `merge.screen_k` RRF-fused hits. `reasoning` (implies `expand`): mechanism queries, screened on
-    `transferable_mechanism` instead of `relevance`. `deep`: reads around approved hits (`KnowledgeExpand`, documents
-    clamped to [`approve.min_docs`, `read.max_docs`]) instead of windowing them (`KnowledgeRead`). Knobs live on the
-    children (`search[.body].{top_k,per_source}`, `approve.{keep_k,min_keep}`, `merge.screen_k`); `source` / `kinds`
-    are `KnowledgeSearch` filters; `primary_axis` is the axis `approve` ranks on (checked against `screen.axes` at build).
-    `straggler_grace_s`: a search (the question's, the planned ones) still running that long after the first hit of
-    another running alongside it is trimmed: it adds no hits (`fanout.grace`); `deep` reads likewise, in their own
-    scope (`read.grace_s`).
-    """
+    Flags, knob paths and `straggler_grace_s`: `operad/README.md` section 8."""
 
     input, output = KnowledgeQuery, VerbatimSet
     _spec_fields = ("database", "exceptions", "expand", "deep", "reasoning", "straggler_grace_s")
@@ -443,10 +428,7 @@ def table_gate(database: str, catalog: str | None, mode: TabularMode) -> Module:
 
 class HybridTabularRetrieve(_Pattern):
     """Query-focused verbatim windows of the top hits [C#] beside SQLPlanner -> KnowledgeTabular rows [T#].
-
-    `tabular_mode` gates the SQL branch only: `always` runs it beside the search; `routed` only when an s1-decision
-    router labels the query `tabular` or is uncertain; `fallback` only when no screened text window is confident.
-    """
+    `tabular_mode` gates the SQL branch only (`table_gate`; `operad/README.md` section 8)."""
 
     input, output = KnowledgeQuery, HybridEvidence
     _spec_fields = ("database", "tabular_mode")
@@ -532,8 +514,7 @@ _FACT = re.compile(  # bounded quantifiers only: linear on long digit/hyphen run
 
 
 def bridge_facts(text: str, known: str = "") -> list[str]:
-    """$0: distinct dates, numbers with units, years and multi-word names in `text` (first seen first) that `known`
-    does not already contain; <= FACTS_MAX."""
+    """$0: <= FACTS_MAX distinct dates, numbers with units, years and multi-word names of `text` not in `known`."""
     return [f for f in dict.fromkeys(m.group() for m in _FACT.finditer(text)) if f not in known][:FACTS_MAX]
 
 
@@ -567,8 +548,7 @@ def excerpt(text: str, focus: str) -> str:
 
 
 def hop_digest(sc: ArtifactSidecar, windows: Sequence[FocusedVerbatimWindow], focus: str) -> str:
-    """$0: one line per source document: its title + an `excerpt` of its windows on `focus` (the question and the
-    searched queries) + the bridge facts of its windows the excerpt lacks."""
+    """$0: one line per source document: its title, an `excerpt` of its windows and the bridge facts it lacks."""
     lines = []
     for ws in _by_source(sc, windows).values():
         text = " ".join(w.text for w in ws)
@@ -665,18 +645,9 @@ class _HopLoop(Loop):
 
 class IterativeRetrieve(_Pattern):
     """Multi-hop Loop(search -> screen -> read new [C#] -> gap audit) + gated SQL rows [T#] (tabular databases).
-
-    Each hop searches `next_query` (hop 0: the question), drops hits seen on earlier hops, screens the rest, reads
-    around <= `per_hop_keep` approved ones (`KnowledgeExpand`) and merges them within its budget share (`merge_read`);
-    `HopAuditor` then judges `hop_digest` and writes the next bridge query, until sufficient or a repeated query (the
-    final hop, after which the loop exits regardless, skips both: `last_hop`).
-    `table` (with `tabular`, the catalog; else the $0 empty table) is gated by `tabular_mode` (`table_gate`):
-    `fallback` runs SQL after the loop only when hop 1 had no `confident` hit; `routed` / `always` run beside it.
-    Knobs: `max_hops` (= `loop.max_iter`), `loop.body.{search.top_k,approve.keep_k,read.*,audit.otherwise.auditor}`.
-    `straggler_grace_s`: each hop's document reads drop those still running that long after one returned >= 1 hit
-    (`loop.body.read.grace_s`). `dual_search` / `per_source`: each hop's search (`loop.body.search`) also runs
-    `lexical`, RRF-fused, and keeps <= `per_source` hits per source document (`KnowledgeSearch`).
-    """
+    Each hop reads around <= `per_hop_keep` new approved hits, within its budget share (`merge_read`), until the
+    `HopAuditor` finds the evidence sufficient or repeats a query; the final hop skips the audit (`last_hop`).
+    `table` (with `tabular`, the catalog) is gated by `tabular_mode` (`table_gate`). Knobs: README section 8."""
 
     input, output = KnowledgeQuery, HybridEvidence
     max_hops = hyper(3, (1, 2, 3, 4))

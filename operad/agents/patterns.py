@@ -99,8 +99,7 @@ class _Pattern(Workflow):
 
     @classmethod
     def _from_spec(cls, node: NodeSpec, children: dict[str, Module]) -> Self:
-        """Restored, not re-constructed: a pattern is its loaded `attrs`, children, params and edges; its ports are
-        types of its descendants (else imported)."""
+        """Restored, not re-constructed: its loaded `attrs` and children; ports from its descendants' types."""
         m = cls.__new__(cls)
         Module.__init__(m)
         known = {type_key(t): t for c in children.values() for _, d in c.named_modules() for t in (d.input, d.output)}
@@ -275,10 +274,7 @@ class _Think(_Graph):
 
 class ReAct(_Pattern):
     """Loop[max_steps](reasoner -> Router{tool..., finish} -> record) until label == "finish"; returns the last decision.
-
-    The reasoner maps `{question, steps: list[Step[D]]}` to `D` with `label: Literal[<tools>, "finish"]` and
-    `args_json: str` (the chosen tool's args as JSON: strict structured outputs have no free-form `args`).
-    """
+    The reasoner maps `{question, steps: list[Step[D]]}` to `D{label: Literal[<tools>, "finish"], args_json: str}`."""
 
     def __init__(self, reasoner: Module, tools: Sequence[Tool], *, max_steps: int = 4) -> None:
         super().__init__()
@@ -326,8 +322,7 @@ _CODE = re.compile(r"`[^`]*`")  # inline code spans: their `"` are literals, nev
 
 
 def _grounding(draft: Any) -> tuple[bool, list[str], list[str], list[str], list[Any]]:
-    """$0 check of every string in `draft` against `ctx.sidecar`: (uncited: evidence exists but no valid marker,
-    unknown markers, valid markers, quotes (>= 20 chars, `...` splits) verbatim in no cited source, bound citations)."""
+    """$0 check of `draft`'s strings: (uncited: no valid marker despite evidence, unknown, valid, misquoted, bound)."""
     sc: ArtifactSidecar = current_context().sidecar  # type: ignore[union-attr]  # always inside invoke()
     text = "\n".join(extract_strings(draft))
     unknown, bound = sc.unknown_markers(text), sc.resolve_markers(text)
@@ -342,8 +337,7 @@ def _grounding(draft: Any) -> tuple[bool, list[str], list[str], list[str], list[
 
 
 class DraftAuditor(Module):
-    """$0 grounding audit of a draft against `ctx.sidecar`: errors for fabricated markers, no citation while evidence
-    exists, or quotes (>= 20 chars, `...` splits) verbatim in no cited source; warnings for typed conflicts."""
+    """$0 grounding audit of a draft against `ctx.sidecar` (errors and warnings: `operad/README.md` section 8)."""
 
     input, output = DraftIn, Audit
 
@@ -473,8 +467,7 @@ class _Ground(Module):
 
 
 class _SelfConfidence(_Ground):
-    """`_Ground` + the draft's self-reported `confidence` gate (uncalibrated; its frames are not decision-shaped, so
-    `fit(mode="pareto")` cannot sweep it: use `verify_criteria`)."""
+    """`_Ground` + the draft's self-reported `confidence` gate (uncalibrated: `fit(mode="pareto")` cannot sweep it)."""
 
     confidence_threshold = floating(0.8, min=0.0, max=1.0)
 
@@ -503,10 +496,8 @@ VERIFY_SOURCES, VERIFY_CHARS, QUESTION_CHARS = 8, 1200, 2000  # evidence: <= 8 c
 
 
 class _Verify(_DecisionLeaf[Answered, VerifyOut]):
-    """One `/v1/decisions` call, a pass/fail choice per `criteria` item (1..64), over `{question, answer, evidence}`
-    (`question`: its `question` field, else its string leaves <= QUESTION_CHARS; `answer` without its self-reported
-    `confidence`; `evidence`: `{alias: verbatim window | table rows}` of the answer's valid cited markers). `confidence`
-    = min over criteria of P(pass), so `confidence_threshold` gates on the weakest criterion."""
+    """One `/v1/decisions` pass/fail call per `criteria` (1..64) over bounded `{question, answer, evidence}`;
+    `confidence` = min P(pass), so `confidence_threshold` gates on the weakest criterion (README section 8)."""
 
     output = VerifyOut
     criteria = rules(())
@@ -549,14 +540,7 @@ class _Escalate(_Graph):
 
 class ConfidenceCascade(_Pattern):
     """fast -> [`verify`] -> $0 `check` -> Guard `escalate` (then: frontier on the original input | otherwise: fast's answer).
-
-    `escalate`'s traced predicate (spec / Studio DAG) ORs: an unknown marker or non-verbatim quote (`audit_grounding`);
-    `check.uncited` (`require_citation_when_evidence`); `check.cited < min_citations` (> 0); the confidence gate, whose
-    node owns `confidence_threshold`: `verify.needs_escalation` with `verify_criteria` (confidence = min P(pass), a
-    decision frame `fit(mode="pareto")` calibrates), else `check.needs_escalation` when `Out.confidence` is `float` /
-    `float | None` (None/NaN escalate; `int` is a BuildError; not calibratable). The fast path runs no frontier
-    (`trace.unfired == {"escalate": ["escalate.then"]}`).
-    """
+    `escalate`'s traced predicate ORs the enabled rules and the confidence gate: `operad/README.md` section 8."""
 
     _spec_fields = ("audit_grounding", "require_citation_when_evidence", "min_citations")
 
