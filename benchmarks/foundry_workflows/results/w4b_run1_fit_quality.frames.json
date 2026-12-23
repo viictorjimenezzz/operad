@@ -1,0 +1,155 @@
+{
+ "suite": "frames",
+ "mode": "quality",
+ "steps": 8,
+ "minibatch": 8,
+ "max_cost_microusd": 600000,
+ "helper_config": {
+  "backend": "gateways_ai",
+  "model": "gpt-6.1-terra",
+  "host": null,
+  "api": "responses",
+  "reasoning_effort": "medium",
+  "temperature": null,
+  "max_output_tokens": null,
+  "timeout_s": 120.0
+ },
+ "trainable": [
+  "retrieve.loop.body.auditor.task",
+  "retrieve.loop.body.auditor.rules",
+  "answer.loop.body.writer.task",
+  "answer.loop.body.writer.rules",
+  "answer.loop.body.writer.examples"
+ ],
+ "val_split": "val",
+ "variant": null,
+ "val": {
+  "seed": {
+   "n": 20,
+   "mean": 0.7,
+   "per_stratum": {
+    "multiple_constraints": 0.6667,
+    "numerical": 0.3333,
+    "postprocessing": 1.0,
+    "tabular": 1.0,
+    "temporal": 0.6667
+   },
+   "cost_microusd_mean": 1103.8,
+   "latency_p50_ms": 24,
+   "latency_p95_ms": 58,
+   "grounding_vetoes": 0,
+   "errors": 2
+  },
+  "fit": {
+   "n": 20,
+   "mean": 0.7,
+   "per_stratum": {
+    "multiple_constraints": 0.6667,
+    "numerical": 0.3333,
+    "postprocessing": 1.0,
+    "tabular": 1.0,
+    "temporal": 0.6667
+   },
+   "cost_microusd_mean": 1103.8,
+   "latency_p50_ms": 103,
+   "latency_p95_ms": 129,
+   "grounding_vetoes": 0,
+   "errors": 2
+  },
+  "fit_vs_seed": {
+   "mean_delta": 0.0,
+   "ci_low": 0.0,
+   "ci_high": 0.0,
+   "p_ge_zero": 0.5,
+   "n": 20,
+   "verdict": "Yellow"
+  },
+  "replayed_best_mean": 0.7
+ },
+ "val_history": [
+  0.7
+ ],
+ "event_counts": {
+  "blame": 2,
+  "done": 1
+ },
+ "canary_rejections": 0,
+ "canary_val_rest_samples_skipped": 0,
+ "diffs": [],
+ "final_values": {},
+ "bootstrapped_examples_count": 0,
+ "data_gaps": [
+  "frames_full_453",
+  "frames_full_175",
+  "frames_full_047",
+  "frames_full_010",
+  "frames_full_475"
+ ],
+ "val_verdict": null,
+ "fit_spent_microusd_incl_replayed": 96418,
+ "live_spend": {
+  "microusd": 56852,
+  "new_effects": {
+   "llm": 6
+  },
+  "search_lexical_fallbacks": 0
+ },
+ "fit_judge_cost_microusd": 0,
+ "leak_check": {
+  "retrieve.loop.body.screen.axes": [],
+  "retrieve.loop.body.auditor.task": [],
+  "retrieve.loop.body.auditor.rules": [],
+  "retrieve.loop.body.auditor.examples": [],
+  "retrieve.table.otherwise.planner.task": [],
+  "retrieve.table.otherwise.planner.rules": [],
+  "retrieve.table.otherwise.planner.examples": [],
+  "answer.loop.body.writer.task": [],
+  "answer.loop.body.writer.rules": [],
+  "answer.loop.body.writer.examples": []
+ },
+ "spec_digest": "eb51781910d97d3ed3f7e0baf3618df0a801efd6f201cc694dd14aa348ecd05a",
+ "leak_check_edited": {},
+ "archive": [
+  {
+   "paths": [],
+   "n": 20,
+   "mean": 0.7,
+   "per_stratum": {
+    "multiple_constraints": 0.6667,
+    "numerical": 0.3333,
+    "postprocessing": 1.0,
+    "tabular": 1.0,
+    "temporal": 0.6667
+   },
+   "cost_microusd_mean": 1103.8,
+   "latency_p50_ms": 103,
+   "latency_p95_ms": 129,
+   "grounding_vetoes": 0,
+   "errors": 2
+  }
+ ],
+ "events": [
+  {
+   "type": "blame",
+   "node": "retrieve.loop.body.screen",
+   "failing": 2,
+   "blamed": 1,
+   "data_gaps": 2
+  },
+  {
+   "type": "blame",
+   "node": "retrieve.loop.body.screen",
+   "failing": 1,
+   "blamed": 1,
+   "data_gaps": 5
+  },
+  {
+   "type": "done",
+   "val_history": [
+    0.7
+   ],
+   "spent_microusd": 96418,
+   "diffs": []
+  }
+ ]
+}

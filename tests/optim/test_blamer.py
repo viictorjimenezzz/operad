@@ -47,6 +47,24 @@ async def test_control_flow_screen() -> None:
     assert (await Blamer().blame(ctx(Trace(frames=[Frame("draft"), loop])), FAIL)).kind == "control_flow"
 
 
+async def test_capped_retrieval_loop_feeding_a_writer_is_blamed_not_control_flow() -> None:
+    loop = Frame("hop", node_kind="composite", composite_kind="loop", output_dump={"converged": False})
+    trace = Trace(frames=[loop, Frame("hop.body.search", node_kind="platform", output_dump={"hits": ["notice period is 30 days"]}),
+                          Frame("hop.body.auditor"), Frame("answer", output_dump={"text": "45 days"})],
+                  edges=[("hop.body.search", "hop.body.auditor"), ("hop.body.auditor", "answer")])  # fmt: skip
+    leaf = llm(node_path="answer")
+    v = await Blamer(leaf).blame(ctx(trace), FAIL)
+    assert (v.kind, v.target_paths) == ("node", ["answer"]) and "loop `hop` hit its iteration cap" in leaf.seen[0].critique
+
+
+async def test_terminal_capped_loop_is_control_flow() -> None:
+    loop = Frame("answer", node_kind="composite", composite_kind="loop", output_dump={"converged": False})
+    trace = Trace(frames=[Frame("search", node_kind="platform"), loop, Frame("answer.body.writer"), Frame("answer.body.check", node_kind="transform")],
+                  edges=[("search", "answer.body.writer"), ("answer.body.writer", "answer.body.check")])  # fmt: skip
+    v = await Blamer(llm(node_path="answer.body.writer")).blame(ctx(trace), FAIL)
+    assert (v.kind, v.target_paths) == ("control_flow", ["answer"])
+
+
 async def test_data_gap_abstains_and_pullback_empty() -> None:
     trace = rag_trace(evidence="the contract renews annually")
     v = await Blamer().blame(ctx(trace), FAIL)

@@ -1,0 +1,355 @@
+{
+ "suite": "frames",
+ "mode": "quality",
+ "steps": 8,
+ "minibatch": 8,
+ "max_cost_microusd": 600000,
+ "helper_config": {
+  "backend": "gateways_ai",
+  "model": "gpt-6.1-terra",
+  "host": null,
+  "api": "responses",
+  "reasoning_effort": "medium",
+  "temperature": null,
+  "max_output_tokens": null,
+  "timeout_s": 120.0
+ },
+ "trainable": [
+  "retrieve.loop.body.screen.axes",
+  "retrieve.loop.body.auditor.task",
+  "retrieve.loop.body.auditor.rules",
+  "answer.loop.body.writer.task",
+  "answer.loop.body.writer.rules",
+  "answer.loop.body.writer.examples"
+ ],
+ "val_split": "val",
+ "variant": null,
+ "val": {
+  "seed": {
+   "n": 20,
+   "mean": 0.7,
+   "per_stratum": {
+    "multiple_constraints": 0.6667,
+    "numerical": 0.3333,
+    "postprocessing": 1.0,
+    "tabular": 1.0,
+    "temporal": 0.6667
+   },
+   "cost_microusd_mean": 1103.8,
+   "latency_p50_ms": 23,
+   "latency_p95_ms": 33,
+   "grounding_vetoes": 0,
+   "errors": 2
+  },
+  "fit": {
+   "n": 20,
+   "mean": 0.8,
+   "per_stratum": {
+    "multiple_constraints": 0.8889,
+    "numerical": 0.3333,
+    "postprocessing": 1.0,
+    "tabular": 0.75,
+    "temporal": 1.0
+   },
+   "cost_microusd_mean": 1180.6,
+   "latency_p50_ms": 836,
+   "latency_p95_ms": 92366,
+   "grounding_vetoes": 0,
+   "errors": 1
+  },
+  "fit_vs_seed": {
+   "mean_delta": 0.1,
+   "ci_low": -0.1,
+   "ci_high": 0.3,
+   "p_ge_zero": 0.8365,
+   "n": 20,
+   "verdict": "Yellow"
+  },
+  "replayed_best_mean": 0.8
+ },
+ "val_history": [
+  0.7,
+  0.7,
+  0.8,
+  0.8,
+  0.75
+ ],
+ "event_counts": {
+  "blame": 4,
+  "proposal": 5,
+  "candidate:canary": 4,
+  "candidate:val": 4,
+  "promoted": 1,
+  "done": 1
+ },
+ "canary_rejections": 0,
+ "canary_val_rest_samples_skipped": 0,
+ "diffs": [
+  {
+   "path": "retrieve.loop.body.screen.axes",
+   "old": {
+    "relevance": {
+     "instructions": "Is the item relevant to the context?",
+     "criteria": {
+      "relevant": "Bears directly on the context.",
+      "irrelevant": "Does not."
+     }
+    }
+   },
+   "new": {
+    "relevance": {
+     "criteria": {
+      "irrelevant": "Does not.",
+      "relevant": "Bears directly on the context, including an exact title for a key entity in the question even when shown alone, an introductory profile for a queried entity, or a relevant season-by-season role table associated with that entity, even if the preview omits the target year. Also retain a page about an entity known to be specifically related to a queried entity when it may provide a bridge for a comparison, even if the preview omits that connection. Generic headings, shared dates, names, or topics alone do not establish relevance."
+     },
+     "instructions": "Is the item relevant to the context?"
+    }
+   }
+  }
+ ],
+ "final_values": {
+  "retrieve.loop.body.screen.axes": {
+   "relevance": {
+    "criteria": {
+     "irrelevant": "Does not.",
+     "relevant": "Bears directly on the context, including an exact title for a key entity in the question even when shown alone, an introductory profile for a queried entity, or a relevant season-by-season role table associated with that entity, even if the preview omits the target year. Also retain a page about an entity known to be specifically related to a queried entity when it may provide a bridge for a comparison, even if the preview omits that connection. Generic headings, shared dates, names, or topics alone do not establish relevance."
+    },
+    "instructions": "Is the item relevant to the context?"
+   }
+  }
+ },
+ "bootstrapped_examples_count": 0,
+ "data_gaps": [
+  "frames_full_453",
+  "frames_full_175",
+  "frames_full_047",
+  "frames_full_010",
+  "frames_full_475"
+ ],
+ "val_verdict": "Yellow",
+ "fit_spent_microusd_incl_replayed": 193195,
+ "live_spend": {
+  "microusd": 132155,
+  "new_effects": {
+   "llm": 216,
+   "decision": 238,
+   "knowledge_query": 182
+  },
+  "search_lexical_fallbacks": 68
+ },
+ "fit_judge_cost_microusd": 0,
+ "leak_check": {
+  "retrieve.loop.body.screen.axes": [],
+  "retrieve.loop.body.auditor.task": [],
+  "retrieve.loop.body.auditor.rules": [],
+  "retrieve.loop.body.auditor.examples": [],
+  "retrieve.table.otherwise.planner.task": [],
+  "retrieve.table.otherwise.planner.rules": [],
+  "retrieve.table.otherwise.planner.examples": [],
+  "answer.loop.body.writer.task": [],
+  "answer.loop.body.writer.rules": [],
+  "answer.loop.body.writer.examples": []
+ },
+ "spec_digest": "df13ff1ea3ec2ca86cf47dfc1d9d83469334fe7511475be5010dc3105057f8b9",
+ "leak_check_edited": {
+  "retrieve.loop.body.screen.axes": []
+ },
+ "archive": [
+  {
+   "paths": [
+    "retrieve.loop.body.screen.axes"
+   ],
+   "n": 20,
+   "mean": 0.8,
+   "per_stratum": {
+    "multiple_constraints": 0.8889,
+    "numerical": 0.3333,
+    "postprocessing": 1.0,
+    "tabular": 0.75,
+    "temporal": 1.0
+   },
+   "cost_microusd_mean": 1180.6,
+   "latency_p50_ms": 836,
+   "latency_p95_ms": 92366,
+   "grounding_vetoes": 0,
+   "errors": 1
+  },
+  {
+   "paths": [
+    "retrieve.loop.body.auditor.rules",
+    "retrieve.loop.body.auditor.task",
+    "retrieve.loop.body.screen.axes"
+   ],
+   "n": 20,
+   "mean": 0.8,
+   "per_stratum": {
+    "multiple_constraints": 1.0,
+    "numerical": 0.3333,
+    "postprocessing": 1.0,
+    "tabular": 0.75,
+    "temporal": 0.6667
+   },
+   "cost_microusd_mean": 1228.0,
+   "latency_p50_ms": 89123,
+   "latency_p95_ms": 163505,
+   "grounding_vetoes": 0,
+   "errors": 0
+  },
+  {
+   "paths": [],
+   "n": 20,
+   "mean": 0.7,
+   "per_stratum": {
+    "multiple_constraints": 0.6667,
+    "numerical": 0.3333,
+    "postprocessing": 1.0,
+    "tabular": 1.0,
+    "temporal": 0.6667
+   },
+   "cost_microusd_mean": 1103.8,
+   "latency_p50_ms": 95,
+   "latency_p95_ms": 127,
+   "grounding_vetoes": 0,
+   "errors": 2
+  },
+  {
+   "paths": [
+    "retrieve.loop.body.screen.axes"
+   ],
+   "n": 20,
+   "mean": 0.7,
+   "per_stratum": {
+    "multiple_constraints": 0.7778,
+    "numerical": 0.3333,
+    "postprocessing": 1.0,
+    "tabular": 1.0,
+    "temporal": 0.3333
+   },
+   "cost_microusd_mean": 1202.0,
+   "latency_p50_ms": 811,
+   "latency_p95_ms": 61406,
+   "grounding_vetoes": 0,
+   "errors": 3
+  }
+ ],
+ "events": [
+  {
+   "type": "blame",
+   "node": "retrieve.loop.body.screen",
+   "failing": 2,
+   "blamed": 1,
+   "data_gaps": 2
+  },
+  {
+   "type": "proposal",
+   "path": "retrieve.loop.body.screen.axes"
+  },
+  {
+   "type": "candidate",
+   "stage": "canary",
+   "mean": 0.5,
+   "delta": 0.0
+  },
+  {
+   "type": "candidate",
+   "stage": "val",
+   "mean": 0.7,
+   "verdict": "Yellow"
+  },
+  {
+   "type": "blame",
+   "node": "retrieve.loop.body.screen",
+   "failing": 3,
+   "blamed": 1,
+   "data_gaps": 5
+  },
+  {
+   "type": "proposal",
+   "path": "retrieve.loop.body.screen.axes"
+  },
+  {
+   "type": "candidate",
+   "stage": "canary",
+   "mean": 0.625,
+   "delta": 0.125
+  },
+  {
+   "type": "candidate",
+   "stage": "val",
+   "mean": 0.8,
+   "verdict": "Yellow"
+  },
+  {
+   "type": "promoted",
+   "mean": 0.8,
+   "verdict": "Yellow",
+   "paths": [
+    "retrieve.loop.body.screen.axes"
+   ]
+  },
+  {
+   "type": "blame",
+   "node": "retrieve.loop.body.auditor",
+   "failing": 2,
+   "blamed": 1,
+   "data_gaps": 5
+  },
+  {
+   "type": "proposal",
+   "path": "retrieve.loop.body.auditor.task"
+  },
+  {
+   "type": "proposal",
+   "path": "retrieve.loop.body.auditor.rules"
+  },
+  {
+   "type": "candidate",
+   "stage": "canary",
+   "mean": 0.625,
+   "delta": 0.0
+  },
+  {
+   "type": "candidate",
+   "stage": "val",
+   "mean": 0.8,
+   "verdict": "Yellow"
+  },
+  {
+   "type": "blame",
+   "node": "retrieve.loop.body.screen",
+   "failing": 1,
+   "blamed": 1,
+   "data_gaps": 5
+  },
+  {
+   "type": "proposal",
+   "path": "retrieve.loop.body.screen.axes"
+  },
+  {
+   "type": "candidate",
+   "stage": "canary",
+   "mean": 0.625,
+   "delta": 0.0
+  },
+  {
+   "type": "candidate",
+   "stage": "val",
+   "mean": 0.75,
+   "verdict": "Yellow"
+  },
+  {
+   "type": "done",
+   "val_history": [
+    0.7,
+    0.7,
+    0.8,
+    0.8,
+    0.75
+   ],
+   "spent_microusd": 193195,
+   "diffs": [
+    "retrieve.loop.body.screen.axes"
+   ]
+  }
+ ]
+}

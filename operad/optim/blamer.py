@@ -12,8 +12,11 @@ Conventions (shared with `pullback`, `rewrite`, `bootstrap`):
   `iteration_or_item_index`.
 - Frames are in execution order, which is a topological order of the DAG.
 - Control flow: a frame with `composite_kind == "loop"` whose `output_dump` has
-  `converged: False`, or any frame whose `output_dump["stopped_by"]` is `"guard"`
-  or `"budget"` (proposed fields), or a `BudgetExceeded` frame (or run) error. External:
+  `converged: False` (or `frame.converged is False`) and no executed cognitive node downstream of it
+  via `edges` (a terminal loop: its last draft is the answer), or any frame whose
+  `output_dump["stopped_by"]` is `"guard"` or `"budget"` (proposed fields), or a `BudgetExceeded`
+  frame (or run) error. A capped loop with a downstream cognitive consumer (e.g. a bounded retrieval
+  loop feeding a writer) is no stop: blame goes on, and the LLM critique notes the cap. External:
   `frame.error` (or, for a frame-less run, `ctx.error`) starting with the engine's fail-soft
   `external_service:` stamp or matching 500/502/503/504/429/timeout/connection;
   the verdict targets the first failing leaf (frames are parents-first, so the root
@@ -38,8 +41,8 @@ Conventions (shared with `pullback`, `rewrite`, `bootstrap`):
 
 Decision (deterministic first, LLM second):
 1. passing outcome -> `no_fault`; `error` frame (or run error) matching `_EXTERNAL` ->
-   `external_service`, even when the node then returned an empty result; loop, guard or budget
-   stop -> `control_flow`; answer-novel gold key content < 50% covered by all platform outputs
+   `external_service`, even when the node then returned an empty result; terminal loop cap, guard or
+   budget stop -> `control_flow`; answer-novel gold key content < 50% covered by all platform outputs
    (`_evidence_lacks`) -> `data_gap` unless the LLM blames a node other than a wide search
    (>= 8 hits on a query holding >= half the question's content words) or returns `no_fault`.
 2. LLM names the earliest defective node (or `no_fault` for purely stylistic
@@ -249,8 +252,9 @@ class Blamer:
             return abstain("external_service", [f.node_path], f.error)
         if ctx.error and _EXTERNAL.search(ctx.error):  # raised before any frame recorded it
             return abstain("external_service", why=ctx.error)
+        capped = [f for f in frames if _capped(f)]
         for f in frames:
-            if _stopped(f):
+            if _halted(f) or (_capped(f) and not _feeds_cognitive(f.node_path, trace)):
                 return abstain("control_flow", [f.node_path], as_text(f.output_dump))
         if ctx.error and "BudgetExceeded" in ctx.error:
             return abstain("control_flow", why=ctx.error)
@@ -261,11 +265,13 @@ class Blamer:
         decision = None
         if self.llm is not None:
             fields = "; ".join(f"{k}: {v}" for k, v in outcome.gradient.by_field.items())
+            caps = "".join(f"\nNote: loop `{f.node_path}` hit its iteration cap; downstream nodes used what it gathered."
+                           for f in capped)  # fmt: skip
             x = BlameInput(
                 input=as_text(ctx.input),
                 predicted=as_text(ctx.predicted),
                 expected=as_text(ctx.expected),
-                critique=f"{critique}\nPer field: {_clip(fields, _SCREEN_HEAD)}" if fields else critique,
+                critique=(f"{critique}\nPer field: {_clip(fields, _SCREEN_HEAD)}" if fields else critique) + caps,
                 evidence_lacks_gold=gap,
                 nodes=_cone(trace),
             )
@@ -310,14 +316,31 @@ def _resolve(path: str | None, trace: WorkflowTrace, tag: str) -> str | None:
     return path
 
 
-def _stopped(f: TraceFrame) -> bool:
+def _capped(f: TraceFrame) -> bool:
     out = f.output_dump if isinstance(f.output_dump, dict) else {}
-    return (
-        getattr(f, "converged", None) is False
-        or (f.composite_kind == "loop" and out.get("converged") is False)
-        or out.get("stopped_by") in ("guard", "budget")
-        or bool(f.error and "BudgetExceeded" in f.error)
-    )
+    return getattr(f, "converged", None) is False or (f.composite_kind == "loop" and out.get("converged") is False)
+
+
+def _halted(f: TraceFrame) -> bool:
+    out = f.output_dump if isinstance(f.output_dump, dict) else {}
+    return out.get("stopped_by") in ("guard", "budget") or bool(f.error and "BudgetExceeded" in f.error)
+
+
+def _feeds_cognitive(path: str, trace: WorkflowTrace) -> bool:
+    """An executed cognitive node outside `path`'s subtree is reachable via `edges` from a node inside it."""
+    inside = lambda p: not path or p == path or p.startswith(path + ".")  # noqa: E731  (root: everything is inside)
+    cognitive = {f.node_path for f in trace.frames if f.node_kind == "cognitive"}
+    queue = [d for u, d in trace.edges if inside(u) and not inside(d)]
+    seen = set(queue)
+    while queue:
+        cur = queue.pop(0)
+        if cur in cognitive:
+            return True
+        for u, d in trace.edges:
+            if u == cur and d not in seen:
+                seen.add(d)
+                queue.append(d)
+    return False
 
 
 def _content(text: str) -> set[str]:
