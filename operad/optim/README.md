@@ -76,10 +76,11 @@ Most callers use [`operad.train`](../train/README.md) instead. It does these ste
 | Examples | An `examples` value is accepted only if each item carries a train `sample_id`. `propose` never rewrites `examples` or `config`. |
 | Rule cap | A `rules` value has at most 8 rules of at most 280 characters. |
 | Demos | The miner uses passing train runs only. It raises on a sample id outside `train_ids`. |
-| Abstention | Only a `node` verdict yields gradients. Other kinds give `{}`. A run paused at an `ApprovalGate` is `control_flow`, never a node fault. |
+| Abstention | Only a `node` verdict yields gradients. Other kinds give `{}`. A run paused at an `ApprovalGate` is `control_flow`, never a node fault. A frame note `external_service: trimmed stragglers: N` (straggler grace) is a partial result, not an outage: blame continues. |
 | Sparse blame | A parameter gets a gradient only if its node is blamed and `requires_grad` is true. |
+| Node views | The blamer sees each node's prompt, input and output as the first 220 and the last 220 characters. A paired test on 41 fresh failing cases (Wave 6) gave 95.8% top-1 at 220 + 220 and 87.5% at 600 + 600, at 27% more helper cost. Thus the clip stays at 220 + 220. |
 | Guard blame | Blame on a `Guard` or its unfired branch goes to the node that made the choice: the latest cognitive or platform node that feeds the guard (`ConfidenceCascade`: `verify`, else `fast`). |
-| Evidence | The data-gap screen reads retrieval outputs only. `PredictNode` and `SolveNode` outputs are not evidence. |
+| Evidence | The data-gap screen reads retrieval outputs only. `PredictNode` and `SolveNode` outputs are not evidence. A gold number is in the evidence when it is there in other units (thousands, millions or billions), within 0.1%. |
 | Determinism | The miner and `pullback` have no randomness. Replay through a cassette gives the same blame, given the same helper outputs. |
 
 ## See also

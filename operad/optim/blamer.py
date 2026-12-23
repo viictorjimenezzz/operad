@@ -88,6 +88,7 @@ STOPWORDS = frozenset(
     "about also only such each any all".split()
 )
 _EXTERNAL = re.compile(r"^external_service:|\b(?:500|502|503|504|429|ReadError)\b|time[d ]?\s?out|connection", re.I)
+_TRIMMED = "external_service: trimmed stragglers"  # `fanout.note_trimmed` on an ok frame: partial results, not an outage
 _NUMBER = re.compile(r"\d[\d,]*(?:\.\d+)?")
 _WORD = re.compile(r"[a-z][a-z0-9-]*")
 _HEAD, _SCREEN_HEAD = 220, 400  # node text; screen prompt/input/criteria and per-field critique
@@ -245,7 +246,7 @@ class Blamer:
             return abstain("no_fault", why="unrated outcome: no rating, no blame")
         if ctx.error and ctx.error.startswith(PAUSED):  # awaiting a human decision: no node failed
             return abstain("control_flow", why=ctx.error)
-        hits = [f for f in frames if f.error and _EXTERNAL.search(f.error)]
+        hits = [f for f in frames if f.error and not f.error.startswith(_TRIMMED) and _EXTERNAL.search(f.error)]
         if hits:
             f = next((h for h in hits if h.node_kind != "composite"), hits[-1])
             return abstain("external_service", [f.node_path], f.error)
@@ -394,14 +395,22 @@ def _label(v: float) -> bool:
 
 
 _SCALES = (1.0, 100.0, 0.01)  # percent vs ratio (-25% vs -0.25)
+_UNITS = (1e-3, 1e-6, 1e-9, 1e3, 1e6, 1e9)  # thousands / millions / billions (100100000 vs "100.1 million"): direct match only
+_UNIT_TOL = 1e-3  # relative: the evidence figure is rounded to its own unit (100.1 million = 100,100,000 +- 0.05%)
 
 
 def _derivable(gold: str, pool: list[float]) -> bool:
     """Unsigned `gold` is, up to a x100 percent/ratio rescale, a `pool` number or one +, -, x, / or percent
     change of two `pool` numbers (sorted, unsigned, nonzero), within the gold's printed precision (half its
-    last digit, capped at 1% of it: the t2 scorer's tolerance, tightened so a large pool rarely matches by chance)."""
+    last digit, capped at 1% of it: the t2 scorer's tolerance, tightened so a large pool rarely matches by chance);
+    or, up to a unit rescale (`_UNITS`), a `pool` number within `_UNIT_TOL`."""
     g = float(gold)
     tol = min(0.5 * 10.0 ** -len(gold.partition(".")[2]), 0.01 * g)
+    for u in _UNITS:
+        t = g * u
+        i = bisect_left(pool, t)
+        if any(abs(b - t) <= _UNIT_TOL * t for b in pool[max(0, i - 1) : i + 1]):
+            return True
     for s in _SCALES:
         t, eps = g * s, tol * s
         i = bisect_left(pool, t)

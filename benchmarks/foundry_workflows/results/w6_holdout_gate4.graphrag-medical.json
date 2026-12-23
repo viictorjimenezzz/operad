@@ -1,0 +1,74 @@
+{
+ "suite": "graphrag-medical",
+ "n": 60,
+ "seed": {
+  "n": 60,
+  "mean": 0.5859,
+  "per_stratum": {
+   "complex_reasoning": 0.5772,
+   "contextual_summarization": 0.5796,
+   "creative_generation": 0.4672,
+   "fact_retrieval": 0.7195
+  },
+  "cost_microusd_mean": 606.6,
+  "latency_p50_ms": 7465,
+  "latency_p95_ms": 14678,
+  "grounding_vetoes": 0,
+  "errors": 0
+ },
+ "fit_quality": {
+  "n": 60,
+  "mean": 0.5502,
+  "per_stratum": {
+   "complex_reasoning": 0.5008,
+   "contextual_summarization": 0.5271,
+   "creative_generation": 0.4782,
+   "fact_retrieval": 0.6945
+  },
+  "cost_microusd_mean": 634.7,
+  "latency_p50_ms": 3746,
+  "latency_p95_ms": 8238,
+  "grounding_vetoes": 0,
+  "errors": 0
+ },
+ "fit_vs_seed": {
+  "mean_delta": -0.03572456042008381,
+  "ci_low": -0.06824664346399564,
+  "ci_high": -0.0019106382890408226,
+  "p_ge_zero": 0.0215,
+  "n": 60,
+  "verdict": "Red"
+ },
+ "live_spend": {
+  "seed": {
+   "microusd": 36396,
+   "new_effects": {
+    "knowledge_query": 358,
+    "llm": 121,
+    "decision": 60
+   },
+   "search_lexical_fallbacks": 0
+  },
+  "fit": {
+   "microusd": 29662,
+   "new_effects": {
+    "llm": 60
+   },
+   "search_lexical_fallbacks": 0
+  }
+ },
+ "judge_cost_microusd": {
+  "seed": 0,
+  "fit": 0
+ },
+ "model_latency_ms": {
+  "seed": {
+   "p50": 5010,
+   "p95": 7859
+  },
+  "fit": {
+   "p50": 6161,
+   "p95": 10900
+  }
+ }
+}

@@ -233,6 +233,8 @@ def test_numeric_gap_needs_gold_derivable_from_evidence() -> None:
     assert lacks("13235.0", "Segment net sales 2010: 8,246")  # a present operand alone is no derivation
     assert not lacks("3315.0", "net sales: 1,570 (Q1) and 1,745 (Q2)")  # 1,570 + 1,745
     assert not lacks("-25", "pension cost ratio -0.25 [C4]")  # -25% vs -0.25: scale-insensitive
+    assert not lacks("100100000", "net sales were $100.1 million [C2]")  # base units vs millions: unit-insensitive
+    assert lacks("100900000", "net sales were $100.1 million [C2]")  # a unit rescale is a direct match only (0.1%)
 
 
 @pytest.mark.parametrize(("verify", "owner"), [(True, "verify"), (False, "fast")])
@@ -264,3 +266,12 @@ async def test_paused_run_abstains_as_control_flow() -> None:
     [(c, o)] = await run_samples(FakeWorkflow({}, fn), [Sample(id="s", input={"q": "notice?"}, expected="30 days")], None)
     v = await Blamer(llm(node_path="answer")).blame(c, o)
     assert c.error.startswith(PAUSED) and (v.kind, v.target_paths) == ("control_flow", [])
+
+
+async def test_trimmed_stragglers_are_no_outage() -> None:
+    trimmed = Frame("search", node_kind="platform", error="external_service: trimmed stragglers: 3")
+    leaf = llm(node_path="answer", failure_tag="precision_spill")
+    v = await Blamer(leaf).blame(ctx(Trace(frames=[trimmed, Frame("answer")])), FAIL)
+    assert (v.kind, v.target_paths) == ("node", ["answer"])  # straggler grace kept the other searches
+    outage = Frame("search", node_kind="platform", error="external_service: 503 database_unavailable")
+    assert (await Blamer(leaf).blame(ctx(Trace(frames=[outage, Frame("answer")])), FAIL)).kind == "external_service"

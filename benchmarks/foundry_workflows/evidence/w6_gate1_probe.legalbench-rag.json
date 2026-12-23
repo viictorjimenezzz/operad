@@ -1,0 +1,13 @@
+{
+ "wave": 6,
+ "gate": 1,
+ "check": "knowledge_probe",
+ "suite": "legalbench-rag",
+ "pass": false,
+ "summary": "503 in 30.1 s",
+ "status": 503,
+ "hits": 0,
+ "latency_s": 30.1,
+ "query": "Under the agreement, which notice period applies when a party terminates for convenience after 395 days of uncured breach? (ref 8421000)",
+ "t": 1798034623
+}

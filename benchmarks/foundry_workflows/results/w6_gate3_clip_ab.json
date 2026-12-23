@@ -1,0 +1,1303 @@
+{
+ "clip": {
+  "new": "node output head/tail(600) or 1200-char window on the first cited span (d1bb4c9; `all`)",
+  "old": "node output head/tail(220) (pre-d1bb4c9; `old_clip`), patched in this script only",
+  "fix": "shipped at 71a5c7e: head/tail(220) + `_derivable` unit rescales (`old_clip_unit_fix`)"
+ },
+ "columns": {
+  "new": "600+600 (d1bb4c9)",
+  "old": "220+220",
+  "fix": "220+220 + unit fix (71a5c7e)"
+ },
+ "w5_overlap": "none: every (suite, sample, template-or-kind) of w5_gate3_cases.json is excluded (`catalog`)",
+ "generated": {
+  "t2-ragbench:node": 24,
+  "t2-ragbench:data_gap": 3,
+  "t2-ragbench:external_service": 1,
+  "t2-ragbench:control_flow": 1,
+  "t2-ragbench:no_fault": 2,
+  "enterpriserag:node": 12,
+  "enterpriserag:data_gap": 3,
+  "enterpriserag:external_service": 1,
+  "enterpriserag:control_flow": 1,
+  "enterpriserag:no_fault": 2,
+  "frames:node": 14,
+  "frames:external_service": 1,
+  "frames:control_flow": 1,
+  "frames:no_fault": 2
+ },
+ "blamed_by_kind": {
+  "node": 24,
+  "data_gap": 6,
+  "external_service": 3,
+  "no_fault": 6,
+  "control_flow": 2
+ },
+ "blamed_by_suite_kind": {
+  "t2-ragbench:node": 13,
+  "t2-ragbench:data_gap": 3,
+  "t2-ragbench:external_service": 1,
+  "t2-ragbench:no_fault": 2,
+  "enterpriserag:node": 4,
+  "enterpriserag:data_gap": 3,
+  "enterpriserag:external_service": 1,
+  "enterpriserag:control_flow": 1,
+  "enterpriserag:no_fault": 2,
+  "frames:node": 7,
+  "frames:external_service": 1,
+  "frames:control_flow": 1,
+  "frames:no_fault": 2
+ },
+ "planted_but_passing_excluded": {
+  "t2-ragbench:w_task_first": 1,
+  "t2-ragbench:w_thousands": 2,
+  "t2-ragbench:w_prior_year": 3,
+  "t2-ragbench:w_ratio": 4,
+  "t2-ragbench:w_task_negate": 1,
+  "enterpriserag:w_task_terse": 1,
+  "enterpriserag:w_task_other": 3,
+  "enterpriserag:w_rules_vague": 3,
+  "enterpriserag:p_offtopic": 1,
+  "frames:w_rules_vague": 3,
+  "frames:w_abstain": 2,
+  "frames:w_shift": 2
+ },
+ "planted_failing": {
+  "t2-ragbench:w_task_first": 3,
+  "t2-ragbench:w_thousands": 2,
+  "t2-ragbench:w_halve": 4,
+  "t2-ragbench:w_prior_year": 1,
+  "t2-ragbench:w_task_negate": 3,
+  "enterpriserag:w_task_terse": 3,
+  "enterpriserag:p_offtopic": 1,
+  "frames:w_task_title": 4,
+  "frames:w_rules_vague": 1,
+  "frames:w_abstain": 1,
+  "frames:w_shift": 1
+ },
+ "structural_not_failing": [
+  "t2-ragbench:control_flow1:t2td_06484"
+ ],
+ "crashed": {},
+ "infra_tainted_excluded": [],
+ "all": {
+  "n": 41,
+  "actionable": 24,
+  "structural": 17,
+  "top1_pct": 87.5,
+  "cone_pct": 87.5,
+  "abstention_per_kind": {
+   "data_gap": {
+    "precision_pct": 0.0,
+    "recall_pct": 0.0,
+    "tp": 0,
+    "predicted": 1,
+    "true": 6
+   },
+   "control_flow": {
+    "precision_pct": 100.0,
+    "recall_pct": 100.0,
+    "tp": 2,
+    "predicted": 2,
+    "true": 2
+   },
+   "external_service": {
+    "precision_pct": 100.0,
+    "recall_pct": 100.0,
+    "tp": 3,
+    "predicted": 3,
+    "true": 3
+   },
+   "no_fault": {
+    "precision_pct": 100.0,
+    "recall_pct": 100.0,
+    "tp": 6,
+    "predicted": 6,
+    "true": 6
+   }
+  },
+  "abstention_pooled_4_kinds": {
+   "precision_pct": 91.7,
+   "recall_pct": 64.7,
+   "tp": 11,
+   "predicted": 12,
+   "true": 17
+  },
+  "confusion": {
+   "node": {
+    "node": 23,
+    "data_gap": 1
+   },
+   "data_gap": {
+    "node": 6
+   },
+   "control_flow": {
+    "control_flow": 2
+   },
+   "external_service": {
+    "external_service": 3
+   },
+   "no_fault": {
+    "no_fault": 6
+   }
+  },
+  "per_node": {
+   "answer.loop.body.writer": "8/10",
+   "plan": "1/1",
+   "solve.loop.body.writer": "12/13"
+  }
+ },
+ "old_clip": {
+  "n": 41,
+  "actionable": 24,
+  "structural": 17,
+  "top1_pct": 95.8,
+  "cone_pct": 95.8,
+  "abstention_per_kind": {
+   "data_gap": {
+    "precision_pct": 0.0,
+    "recall_pct": 0.0,
+    "tp": 0,
+    "predicted": 1,
+    "true": 6
+   },
+   "control_flow": {
+    "precision_pct": 100.0,
+    "recall_pct": 100.0,
+    "tp": 2,
+    "predicted": 2,
+    "true": 2
+   },
+   "external_service": {
+    "precision_pct": 100.0,
+    "recall_pct": 100.0,
+    "tp": 3,
+    "predicted": 3,
+    "true": 3
+   },
+   "no_fault": {
+    "precision_pct": 100.0,
+    "recall_pct": 100.0,
+    "tp": 6,
+    "predicted": 6,
+    "true": 6
+   }
+  },
+  "abstention_pooled_4_kinds": {
+   "precision_pct": 91.7,
+   "recall_pct": 64.7,
+   "tp": 11,
+   "predicted": 12,
+   "true": 17
+  },
+  "confusion": {
+   "node": {
+    "node": 23,
+    "data_gap": 1
+   },
+   "data_gap": {
+    "node": 6
+   },
+   "control_flow": {
+    "control_flow": 2
+   },
+   "external_service": {
+    "external_service": 3
+   },
+   "no_fault": {
+    "no_fault": 6
+   }
+  },
+  "per_node": {
+   "answer.loop.body.writer": "10/10",
+   "plan": "1/1",
+   "solve.loop.body.writer": "12/13"
+  }
+ },
+ "old_clip_unit_fix": {
+  "n": 41,
+  "actionable": 24,
+  "structural": 17,
+  "top1_pct": 100.0,
+  "cone_pct": 100.0,
+  "abstention_per_kind": {
+   "data_gap": {
+    "precision_pct": null,
+    "recall_pct": 0.0,
+    "tp": 0,
+    "predicted": 0,
+    "true": 6
+   },
+   "control_flow": {
+    "precision_pct": 100.0,
+    "recall_pct": 100.0,
+    "tp": 2,
+    "predicted": 2,
+    "true": 2
+   },
+   "external_service": {
+    "precision_pct": 100.0,
+    "recall_pct": 100.0,
+    "tp": 3,
+    "predicted": 3,
+    "true": 3
+   },
+   "no_fault": {
+    "precision_pct": 100.0,
+    "recall_pct": 100.0,
+    "tp": 6,
+    "predicted": 6,
+    "true": 6
+   }
+  },
+  "abstention_pooled_4_kinds": {
+   "precision_pct": 100.0,
+   "recall_pct": 64.7,
+   "tp": 11,
+   "predicted": 11,
+   "true": 17
+  },
+  "confusion": {
+   "node": {
+    "node": 24
+   },
+   "data_gap": {
+    "node": 6
+   },
+   "control_flow": {
+    "control_flow": 2
+   },
+   "external_service": {
+    "external_service": 3
+   },
+   "no_fault": {
+    "no_fault": 6
+   }
+  },
+  "per_node": {
+   "answer.loop.body.writer": "10/10",
+   "plan": "1/1",
+   "solve.loop.body.writer": "13/13"
+  }
+ },
+ "studio_view": {
+  "new": {
+   "top1_pct": 87.5,
+   "dg_cf_nf_precision_pct": 88.9,
+   "pooled_p_r_pct": [
+    91.7,
+    64.7
+   ]
+  },
+  "old": {
+   "top1_pct": 95.8,
+   "dg_cf_nf_precision_pct": 88.9,
+   "pooled_p_r_pct": [
+    91.7,
+    64.7
+   ]
+  },
+  "fix": {
+   "top1_pct": 100.0,
+   "dg_cf_nf_precision_pct": 100.0,
+   "pooled_p_r_pct": [
+    100.0,
+    64.7
+   ]
+  }
+ },
+ "baseline_no_llm_heuristic": {
+  "n": 41,
+  "actionable": 24,
+  "structural": 17,
+  "top1_pct": 91.7,
+  "cone_pct": 91.7,
+  "abstention_per_kind": {
+   "data_gap": {
+    "precision_pct": 0.0,
+    "recall_pct": 0.0,
+    "tp": 0,
+    "predicted": 2,
+    "true": 6
+   },
+   "control_flow": {
+    "precision_pct": 100.0,
+    "recall_pct": 100.0,
+    "tp": 2,
+    "predicted": 2,
+    "true": 2
+   },
+   "external_service": {
+    "precision_pct": 100.0,
+    "recall_pct": 100.0,
+    "tp": 3,
+    "predicted": 3,
+    "true": 3
+   },
+   "no_fault": {
+    "precision_pct": null,
+    "recall_pct": 0.0,
+    "tp": 0,
+    "predicted": 0,
+    "true": 6
+   }
+  },
+  "abstention_pooled_4_kinds": {
+   "precision_pct": 71.4,
+   "recall_pct": 29.4,
+   "tp": 5,
+   "predicted": 7,
+   "true": 17
+  },
+  "confusion": {
+   "node": {
+    "node": 22,
+    "data_gap": 2
+   },
+   "data_gap": {
+    "node": 6
+   },
+   "control_flow": {
+    "control_flow": 2
+   },
+   "external_service": {
+    "external_service": 3
+   },
+   "no_fault": {
+    "node": 6
+   }
+  },
+  "per_node": {
+   "answer.loop.body.writer": "10/10",
+   "plan": "0/1",
+   "solve.loop.body.writer": "12/13"
+  }
+ },
+ "by_suite": {
+  "t2-ragbench": {
+   "new": {
+    "n": 19,
+    "actionable": 13,
+    "structural": 6,
+    "top1_pct": 92.3,
+    "cone_pct": 92.3,
+    "abstention_per_kind": {
+     "data_gap": {
+      "precision_pct": 0.0,
+      "recall_pct": 0.0,
+      "tp": 0,
+      "predicted": 1,
+      "true": 3
+     },
+     "control_flow": {
+      "precision_pct": null,
+      "recall_pct": null,
+      "tp": 0,
+      "predicted": 0,
+      "true": 0
+     },
+     "external_service": {
+      "precision_pct": 100.0,
+      "recall_pct": 100.0,
+      "tp": 1,
+      "predicted": 1,
+      "true": 1
+     },
+     "no_fault": {
+      "precision_pct": 100.0,
+      "recall_pct": 100.0,
+      "tp": 2,
+      "predicted": 2,
+      "true": 2
+     }
+    },
+    "abstention_pooled_4_kinds": {
+     "precision_pct": 75.0,
+     "recall_pct": 50.0,
+     "tp": 3,
+     "predicted": 4,
+     "true": 6
+    },
+    "confusion": {
+     "node": {
+      "node": 12,
+      "data_gap": 1
+     },
+     "data_gap": {
+      "node": 3
+     },
+     "control_flow": {},
+     "external_service": {
+      "external_service": 1
+     },
+     "no_fault": {
+      "no_fault": 2
+     }
+    },
+    "per_node": {
+     "solve.loop.body.writer": "12/13"
+    }
+   },
+   "old": {
+    "n": 19,
+    "actionable": 13,
+    "structural": 6,
+    "top1_pct": 92.3,
+    "cone_pct": 92.3,
+    "abstention_per_kind": {
+     "data_gap": {
+      "precision_pct": 0.0,
+      "recall_pct": 0.0,
+      "tp": 0,
+      "predicted": 1,
+      "true": 3
+     },
+     "control_flow": {
+      "precision_pct": null,
+      "recall_pct": null,
+      "tp": 0,
+      "predicted": 0,
+      "true": 0
+     },
+     "external_service": {
+      "precision_pct": 100.0,
+      "recall_pct": 100.0,
+      "tp": 1,
+      "predicted": 1,
+      "true": 1
+     },
+     "no_fault": {
+      "precision_pct": 100.0,
+      "recall_pct": 100.0,
+      "tp": 2,
+      "predicted": 2,
+      "true": 2
+     }
+    },
+    "abstention_pooled_4_kinds": {
+     "precision_pct": 75.0,
+     "recall_pct": 50.0,
+     "tp": 3,
+     "predicted": 4,
+     "true": 6
+    },
+    "confusion": {
+     "node": {
+      "node": 12,
+      "data_gap": 1
+     },
+     "data_gap": {
+      "node": 3
+     },
+     "control_flow": {},
+     "external_service": {
+      "external_service": 1
+     },
+     "no_fault": {
+      "no_fault": 2
+     }
+    },
+    "per_node": {
+     "solve.loop.body.writer": "12/13"
+    }
+   },
+   "fix": {
+    "n": 19,
+    "actionable": 13,
+    "structural": 6,
+    "top1_pct": 100.0,
+    "cone_pct": 100.0,
+    "abstention_per_kind": {
+     "data_gap": {
+      "precision_pct": null,
+      "recall_pct": 0.0,
+      "tp": 0,
+      "predicted": 0,
+      "true": 3
+     },
+     "control_flow": {
+      "precision_pct": null,
+      "recall_pct": null,
+      "tp": 0,
+      "predicted": 0,
+      "true": 0
+     },
+     "external_service": {
+      "precision_pct": 100.0,
+      "recall_pct": 100.0,
+      "tp": 1,
+      "predicted": 1,
+      "true": 1
+     },
+     "no_fault": {
+      "precision_pct": 100.0,
+      "recall_pct": 100.0,
+      "tp": 2,
+      "predicted": 2,
+      "true": 2
+     }
+    },
+    "abstention_pooled_4_kinds": {
+     "precision_pct": 100.0,
+     "recall_pct": 50.0,
+     "tp": 3,
+     "predicted": 3,
+     "true": 6
+    },
+    "confusion": {
+     "node": {
+      "node": 13
+     },
+     "data_gap": {
+      "node": 3
+     },
+     "control_flow": {},
+     "external_service": {
+      "external_service": 1
+     },
+     "no_fault": {
+      "no_fault": 2
+     }
+    },
+    "per_node": {
+     "solve.loop.body.writer": "13/13"
+    }
+   }
+  },
+  "enterpriserag": {
+   "new": {
+    "n": 11,
+    "actionable": 4,
+    "structural": 7,
+    "top1_pct": 100.0,
+    "cone_pct": 100.0,
+    "abstention_per_kind": {
+     "data_gap": {
+      "precision_pct": null,
+      "recall_pct": 0.0,
+      "tp": 0,
+      "predicted": 0,
+      "true": 3
+     },
+     "control_flow": {
+      "precision_pct": 100.0,
+      "recall_pct": 100.0,
+      "tp": 1,
+      "predicted": 1,
+      "true": 1
+     },
+     "external_service": {
+      "precision_pct": 100.0,
+      "recall_pct": 100.0,
+      "tp": 1,
+      "predicted": 1,
+      "true": 1
+     },
+     "no_fault": {
+      "precision_pct": 100.0,
+      "recall_pct": 100.0,
+      "tp": 2,
+      "predicted": 2,
+      "true": 2
+     }
+    },
+    "abstention_pooled_4_kinds": {
+     "precision_pct": 100.0,
+     "recall_pct": 57.1,
+     "tp": 4,
+     "predicted": 4,
+     "true": 7
+    },
+    "confusion": {
+     "node": {
+      "node": 4
+     },
+     "data_gap": {
+      "node": 3
+     },
+     "control_flow": {
+      "control_flow": 1
+     },
+     "external_service": {
+      "external_service": 1
+     },
+     "no_fault": {
+      "no_fault": 2
+     }
+    },
+    "per_node": {
+     "answer.loop.body.writer": "3/3",
+     "plan": "1/1"
+    }
+   },
+   "old": {
+    "n": 11,
+    "actionable": 4,
+    "structural": 7,
+    "top1_pct": 100.0,
+    "cone_pct": 100.0,
+    "abstention_per_kind": {
+     "data_gap": {
+      "precision_pct": null,
+      "recall_pct": 0.0,
+      "tp": 0,
+      "predicted": 0,
+      "true": 3
+     },
+     "control_flow": {
+      "precision_pct": 100.0,
+      "recall_pct": 100.0,
+      "tp": 1,
+      "predicted": 1,
+      "true": 1
+     },
+     "external_service": {
+      "precision_pct": 100.0,
+      "recall_pct": 100.0,
+      "tp": 1,
+      "predicted": 1,
+      "true": 1
+     },
+     "no_fault": {
+      "precision_pct": 100.0,
+      "recall_pct": 100.0,
+      "tp": 2,
+      "predicted": 2,
+      "true": 2
+     }
+    },
+    "abstention_pooled_4_kinds": {
+     "precision_pct": 100.0,
+     "recall_pct": 57.1,
+     "tp": 4,
+     "predicted": 4,
+     "true": 7
+    },
+    "confusion": {
+     "node": {
+      "node": 4
+     },
+     "data_gap": {
+      "node": 3
+     },
+     "control_flow": {
+      "control_flow": 1
+     },
+     "external_service": {
+      "external_service": 1
+     },
+     "no_fault": {
+      "no_fault": 2
+     }
+    },
+    "per_node": {
+     "answer.loop.body.writer": "3/3",
+     "plan": "1/1"
+    }
+   },
+   "fix": {
+    "n": 11,
+    "actionable": 4,
+    "structural": 7,
+    "top1_pct": 100.0,
+    "cone_pct": 100.0,
+    "abstention_per_kind": {
+     "data_gap": {
+      "precision_pct": null,
+      "recall_pct": 0.0,
+      "tp": 0,
+      "predicted": 0,
+      "true": 3
+     },
+     "control_flow": {
+      "precision_pct": 100.0,
+      "recall_pct": 100.0,
+      "tp": 1,
+      "predicted": 1,
+      "true": 1
+     },
+     "external_service": {
+      "precision_pct": 100.0,
+      "recall_pct": 100.0,
+      "tp": 1,
+      "predicted": 1,
+      "true": 1
+     },
+     "no_fault": {
+      "precision_pct": 100.0,
+      "recall_pct": 100.0,
+      "tp": 2,
+      "predicted": 2,
+      "true": 2
+     }
+    },
+    "abstention_pooled_4_kinds": {
+     "precision_pct": 100.0,
+     "recall_pct": 57.1,
+     "tp": 4,
+     "predicted": 4,
+     "true": 7
+    },
+    "confusion": {
+     "node": {
+      "node": 4
+     },
+     "data_gap": {
+      "node": 3
+     },
+     "control_flow": {
+      "control_flow": 1
+     },
+     "external_service": {
+      "external_service": 1
+     },
+     "no_fault": {
+      "no_fault": 2
+     }
+    },
+    "per_node": {
+     "answer.loop.body.writer": "3/3",
+     "plan": "1/1"
+    }
+   }
+  },
+  "frames": {
+   "new": {
+    "n": 11,
+    "actionable": 7,
+    "structural": 4,
+    "top1_pct": 71.4,
+    "cone_pct": 71.4,
+    "abstention_per_kind": {
+     "data_gap": {
+      "precision_pct": null,
+      "recall_pct": null,
+      "tp": 0,
+      "predicted": 0,
+      "true": 0
+     },
+     "control_flow": {
+      "precision_pct": 100.0,
+      "recall_pct": 100.0,
+      "tp": 1,
+      "predicted": 1,
+      "true": 1
+     },
+     "external_service": {
+      "precision_pct": 100.0,
+      "recall_pct": 100.0,
+      "tp": 1,
+      "predicted": 1,
+      "true": 1
+     },
+     "no_fault": {
+      "precision_pct": 100.0,
+      "recall_pct": 100.0,
+      "tp": 2,
+      "predicted": 2,
+      "true": 2
+     }
+    },
+    "abstention_pooled_4_kinds": {
+     "precision_pct": 100.0,
+     "recall_pct": 100.0,
+     "tp": 4,
+     "predicted": 4,
+     "true": 4
+    },
+    "confusion": {
+     "node": {
+      "node": 7
+     },
+     "data_gap": {},
+     "control_flow": {
+      "control_flow": 1
+     },
+     "external_service": {
+      "external_service": 1
+     },
+     "no_fault": {
+      "no_fault": 2
+     }
+    },
+    "per_node": {
+     "answer.loop.body.writer": "5/7"
+    }
+   },
+   "old": {
+    "n": 11,
+    "actionable": 7,
+    "structural": 4,
+    "top1_pct": 100.0,
+    "cone_pct": 100.0,
+    "abstention_per_kind": {
+     "data_gap": {
+      "precision_pct": null,
+      "recall_pct": null,
+      "tp": 0,
+      "predicted": 0,
+      "true": 0
+     },
+     "control_flow": {
+      "precision_pct": 100.0,
+      "recall_pct": 100.0,
+      "tp": 1,
+      "predicted": 1,
+      "true": 1
+     },
+     "external_service": {
+      "precision_pct": 100.0,
+      "recall_pct": 100.0,
+      "tp": 1,
+      "predicted": 1,
+      "true": 1
+     },
+     "no_fault": {
+      "precision_pct": 100.0,
+      "recall_pct": 100.0,
+      "tp": 2,
+      "predicted": 2,
+      "true": 2
+     }
+    },
+    "abstention_pooled_4_kinds": {
+     "precision_pct": 100.0,
+     "recall_pct": 100.0,
+     "tp": 4,
+     "predicted": 4,
+     "true": 4
+    },
+    "confusion": {
+     "node": {
+      "node": 7
+     },
+     "data_gap": {},
+     "control_flow": {
+      "control_flow": 1
+     },
+     "external_service": {
+      "external_service": 1
+     },
+     "no_fault": {
+      "no_fault": 2
+     }
+    },
+    "per_node": {
+     "answer.loop.body.writer": "7/7"
+    }
+   },
+   "fix": {
+    "n": 11,
+    "actionable": 7,
+    "structural": 4,
+    "top1_pct": 100.0,
+    "cone_pct": 100.0,
+    "abstention_per_kind": {
+     "data_gap": {
+      "precision_pct": null,
+      "recall_pct": null,
+      "tp": 0,
+      "predicted": 0,
+      "true": 0
+     },
+     "control_flow": {
+      "precision_pct": 100.0,
+      "recall_pct": 100.0,
+      "tp": 1,
+      "predicted": 1,
+      "true": 1
+     },
+     "external_service": {
+      "precision_pct": 100.0,
+      "recall_pct": 100.0,
+      "tp": 1,
+      "predicted": 1,
+      "true": 1
+     },
+     "no_fault": {
+      "precision_pct": 100.0,
+      "recall_pct": 100.0,
+      "tp": 2,
+      "predicted": 2,
+      "true": 2
+     }
+    },
+    "abstention_pooled_4_kinds": {
+     "precision_pct": 100.0,
+     "recall_pct": 100.0,
+     "tp": 4,
+     "predicted": 4,
+     "true": 4
+    },
+    "confusion": {
+     "node": {
+      "node": 7
+     },
+     "data_gap": {},
+     "control_flow": {
+      "control_flow": 1
+     },
+     "external_service": {
+      "external_service": 1
+     },
+     "no_fault": {
+      "no_fault": 2
+     }
+    },
+    "per_node": {
+     "answer.loop.body.writer": "7/7"
+    }
+   }
+  }
+ },
+ "writer_to_retrieval": {
+  "new": {
+   "writer_cases": 23,
+   "blamed_retrieval_node": 2,
+   "abstained_data_gap": 1,
+   "to_retrieval_total": 3,
+   "ids": [
+    "frames:w_task_title:frames_full_029",
+    "frames:w_abstain:frames_full_121",
+    "t2-ragbench:w_thousands:t2test_1797"
+   ]
+  },
+  "old": {
+   "writer_cases": 23,
+   "blamed_retrieval_node": 0,
+   "abstained_data_gap": 1,
+   "to_retrieval_total": 1,
+   "ids": [
+    "t2-ragbench:w_thousands:t2test_1797"
+   ]
+  },
+  "fix": {
+   "writer_cases": 23,
+   "blamed_retrieval_node": 0,
+   "abstained_data_gap": 0,
+   "to_retrieval_total": 0,
+   "ids": []
+  }
+ },
+ "paired": {
+  "actionable_top1_new_only": [],
+  "actionable_top1_old_only": [
+   "frames:w_task_title:frames_full_029",
+   "frames:w_abstain:frames_full_121"
+  ],
+  "kind_or_target_changed": [
+   "t2-ragbench:data_gap1:t2td_03547",
+   "enterpriserag:data_gap1:qst_0091",
+   "enterpriserag:data_gap3:qst_0098",
+   "frames:w_task_title:frames_full_029",
+   "frames:w_abstain:frames_full_121"
+  ],
+  "same_cone_text": 1
+ },
+ "paired_old_vs_fix": {
+  "changed": {
+   "t2-ragbench:w_thousands:t2test_1797": [
+    [
+     "data_gap",
+     "retrieve.search"
+    ],
+    [
+     "node",
+     "solve.loop.body.writer"
+    ]
+   ]
+  },
+  "fix_live_helper_calls": 1
+ },
+ "helper_usage": {
+  "new": {
+   "recorded_calls": 35,
+   "total": {
+    "input_tokens": 274740,
+    "output_tokens": 9226,
+    "cost_microusd": 389540,
+    "latency_ms": 155082.39608287113
+   },
+   "mean": {
+    "input_tokens": 7850,
+    "output_tokens": 264,
+    "cost_microusd": 11130,
+    "latency_ms": 4431
+   },
+   "latency_ms_p50": 3016,
+   "latency_ms_p90": 8973,
+   "cone_output_chars_mean": 11855
+  },
+  "old": {
+   "recorded_calls": 36,
+   "total": {
+    "input_tokens": 210487,
+    "output_tokens": 11647,
+    "cost_microusd": 314244,
+    "latency_ms": 182533.59138208907
+   },
+   "mean": {
+    "input_tokens": 5847,
+    "output_tokens": 324,
+    "cost_microusd": 8729,
+    "latency_ms": 5070
+   },
+   "latency_ms_p50": 3326,
+   "latency_ms_p90": 10419,
+   "cone_output_chars_mean": 5851
+  },
+  "fix": {
+   "recorded_calls": 1,
+   "total": {
+    "input_tokens": 4845,
+    "output_tokens": 105,
+    "cost_microusd": 6581,
+    "latency_ms": 1975.5447499919683
+   },
+   "mean": {
+    "input_tokens": 4845,
+    "output_tokens": 105,
+    "cost_microusd": 6581,
+    "latency_ms": 1976
+   },
+   "latency_ms_p50": 1976,
+   "latency_ms_p90": 1976,
+   "cone_output_chars_mean": 5851
+  }
+ },
+ "evidence_lacks_gold_true": {
+  "node:False": 22,
+  "node:True": 2,
+  "data_gap:False": 6,
+  "external_service:True": 2,
+  "no_fault:False": 6,
+  "control_flow:False": 2,
+  "external_service:False": 1
+ },
+ "no_fault_deterministic_on_real_outcome": {
+  "no_fault": 6
+ },
+ "misses": {
+  "new": [
+   {
+    "id": "t2-ragbench:w_thousands:t2test_1797",
+    "truth": "solve.loop.body.writer",
+    "pred": "data_gap",
+    "target": "retrieve.search",
+    "tag": "data_gap",
+    "evidence_lacks_gold": true,
+    "why": "The retrieval query targeted Spirent, free cash flow and 2019, but the gold document was not retrieved. The retrieved text does contain the correct figure; the later solution also mishandled its currency and scale."
+   },
+   {
+    "id": "t2-ragbench:data_gap1:t2td_03547",
+    "truth": "data_gap",
+    "pred": "node",
+    "target": "retrieve.search",
+    "tag": "retrieval_miss",
+    "evidence_lacks_gold": false,
+    "why": "The query targeted the correct company, report, metric, and years, but the search results omitted the gold passage containing the 2012 figure. The later calculation used figures for 2011 and 2010 instead."
+   },
+   {
+    "id": "t2-ragbench:data_gap2:t2td_03960",
+    "truth": "data_gap",
+    "pred": "node",
+    "target": "retrieve.search",
+    "tag": "retrieval_miss",
+    "evidence_lacks_gold": false,
+    "why": "The query targets Ecolab\u2019s 2017 cash balance, but the returned passages provide the 2016 cash figures and unrelated 2017-report material. The needed 2017 outside-U.S. amount was not retrieved, leading the workflow to use the prior-year figu"
+   },
+   {
+    "id": "t2-ragbench:data_gap3:t2td_04829",
+    "truth": "data_gap",
+    "pred": "node",
+    "target": "retrieve.search",
+    "tag": "retrieval_miss",
+    "evidence_lacks_gold": false,
+    "why": "The query includes the company, year, net income, Lionsgate, and impairment, but the search returned only a heading associated with international networks. The gold filing evidence was available but never retrieved; the later expansion foll"
+   },
+   {
+    "id": "enterpriserag:data_gap1:qst_0091",
+    "truth": "data_gap",
+    "pred": "node",
+    "target": "search.body",
+    "tag": "retrieval_miss",
+    "evidence_lacks_gold": false,
+    "why": "The queries targeted the requested runbook and key type, but the retrieved passages reaching the answer did not include its 6\u201312 month recommendation. The search results were limited to small result sets, leaving the writer without the need"
+   },
+   {
+    "id": "enterpriserag:data_gap2:qst_0094",
+    "truth": "data_gap",
+    "pred": "node",
+    "target": "search.body",
+    "tag": "retrieval_miss",
+    "evidence_lacks_gold": false,
+    "why": "The queries targeted the edge-route latency incident and emergency routing mitigation, but the evidence passed downstream did not contain the emergency-compact recommendation. The answer therefore relied on an unrelated fallback mitigation."
+   },
+   {
+    "id": "enterpriserag:data_gap3:qst_0098",
+    "truth": "data_gap",
+    "pred": "node",
+    "target": "plan",
+    "tag": "retrieval_miss",
+    "evidence_lacks_gold": false,
+    "why": "The SQL matches any title containing Redwood and orders by recency, filling the 25-row result with unrelated records instead of locating the MedSecure thread. The target evidence was not retrieved, leaving the answer writer without the requ"
+   },
+   {
+    "id": "frames:w_task_title:frames_full_029",
+    "truth": "answer.loop.body.writer",
+    "pred": "node",
+    "target": "retrieve.table.otherwise.planner",
+    "tag": "retrieval_miss",
+    "evidence_lacks_gold": false,
+    "why": "The SQL requires prime-minister records to have an event year between 1967 and 1969. Wilson\u2019s relevant tenure began in 1964 and ended in 1970, so that filter can exclude the evidence needed to identify him."
+   },
+   {
+    "id": "frames:w_abstain:frames_full_121",
+    "truth": "answer.loop.body.writer",
+    "pred": "node",
+    "target": "retrieve.loop.body.audit.otherwise.auditor",
+    "tag": "decision_boundary",
+    "evidence_lacks_gold": false,
+    "why": "The retrieval loop ended with sufficient=true, but the retained evidence established McDonald\u2019s opening date without establishing Wendy\u2019s and In-N-Out\u2019s dates. The answer writer consequently lacked the comparison evidence needed to answer."
+   }
+  ],
+  "old": [
+   {
+    "id": "t2-ragbench:w_thousands:t2test_1797",
+    "truth": "solve.loop.body.writer",
+    "pred": "data_gap",
+    "target": "retrieve.search",
+    "tag": "data_gap",
+    "evidence_lacks_gold": true,
+    "why": "The query targeted Spirent, free cash flow, and 2019, but the gold document was not retrieved. The returned passage did contain $100.1 million; the writer also misstated its currency, citation, and scale."
+   },
+   {
+    "id": "t2-ragbench:data_gap1:t2td_03547",
+    "truth": "data_gap",
+    "pred": "node",
+    "target": "solve.loop.body.writer",
+    "tag": "schema_or_math",
+    "evidence_lacks_gold": false,
+    "why": "The writer reported the 2012 figure as missing and used the 2011 amount as a proxy, despite the gold evidence being available. This prevented the requested 2011-to-2012 calculation."
+   },
+   {
+    "id": "t2-ragbench:data_gap2:t2td_03960",
+    "truth": "data_gap",
+    "pred": "node",
+    "target": "retrieve.search",
+    "tag": "retrieval_miss",
+    "evidence_lacks_gold": false,
+    "why": "The query specifies Ecolab, cash held outside the U.S., and 2017, but the search returned only a 2016 report passage rather than the available 2017 evidence. The later calculation consequently used figures for the wrong year."
+   },
+   {
+    "id": "t2-ragbench:data_gap3:t2td_04829",
+    "truth": "data_gap",
+    "pred": "node",
+    "target": "retrieve.search",
+    "tag": "retrieval_miss",
+    "evidence_lacks_gold": false,
+    "why": "The query targeted Discovery, 2016 net income, and the Lionsgate impairment, but search returned only a short report-title window, not the evidence needed for the calculation. Later expansion also missed the relevant figures."
+   },
+   {
+    "id": "enterpriserag:data_gap1:qst_0091",
+    "truth": "data_gap",
+    "pred": "node",
+    "target": "answer.loop.body.writer",
+    "tag": "capacity",
+    "evidence_lacks_gold": false,
+    "why": "The expected evidence gives a 6\u201312 month interval, but the answer says the passages contain no per-tenant default and substitutes general enterprise guidance."
+   },
+   {
+    "id": "enterpriserag:data_gap2:qst_0094",
+    "truth": "data_gap",
+    "pred": "node",
+    "target": "search.body",
+    "tag": "retrieval_miss",
+    "evidence_lacks_gold": false,
+    "why": "The queries target the edge route agent, latency spikes, and temporary policy simplification, but the downstream passages do not contain the emergency-compact recommendation. The answer therefore substituted an unrelated routing fallback."
+   },
+   {
+    "id": "enterpriserag:data_gap3:qst_0098",
+    "truth": "data_gap",
+    "pred": "node",
+    "target": "search.body",
+    "tag": "retrieval_miss",
+    "evidence_lacks_gold": false,
+    "why": "The queries targeted the requested customer, POC, and identifier-redaction topic, but the material surfaced for the answer concerned other customers rather than the gold MedSecure thread."
+   }
+  ],
+  "fix": [
+   {
+    "id": "t2-ragbench:data_gap1:t2td_03547",
+    "truth": "data_gap",
+    "pred": "node",
+    "target": "solve.loop.body.writer",
+    "tag": "schema_or_math",
+    "evidence_lacks_gold": false,
+    "why": "The writer reported the 2012 figure as missing and used the 2011 amount as a proxy, despite the gold evidence being available. This prevented the requested 2011-to-2012 calculation."
+   },
+   {
+    "id": "t2-ragbench:data_gap2:t2td_03960",
+    "truth": "data_gap",
+    "pred": "node",
+    "target": "retrieve.search",
+    "tag": "retrieval_miss",
+    "evidence_lacks_gold": false,
+    "why": "The query specifies Ecolab, cash held outside the U.S., and 2017, but the search returned only a 2016 report passage rather than the available 2017 evidence. The later calculation consequently used figures for the wrong year."
+   },
+   {
+    "id": "t2-ragbench:data_gap3:t2td_04829",
+    "truth": "data_gap",
+    "pred": "node",
+    "target": "retrieve.search",
+    "tag": "retrieval_miss",
+    "evidence_lacks_gold": false,
+    "why": "The query targeted Discovery, 2016 net income, and the Lionsgate impairment, but search returned only a short report-title window, not the evidence needed for the calculation. Later expansion also missed the relevant figures."
+   },
+   {
+    "id": "enterpriserag:data_gap1:qst_0091",
+    "truth": "data_gap",
+    "pred": "node",
+    "target": "answer.loop.body.writer",
+    "tag": "capacity",
+    "evidence_lacks_gold": false,
+    "why": "The expected evidence gives a 6\u201312 month interval, but the answer says the passages contain no per-tenant default and substitutes general enterprise guidance."
+   },
+   {
+    "id": "enterpriserag:data_gap2:qst_0094",
+    "truth": "data_gap",
+    "pred": "node",
+    "target": "search.body",
+    "tag": "retrieval_miss",
+    "evidence_lacks_gold": false,
+    "why": "The queries target the edge route agent, latency spikes, and temporary policy simplification, but the downstream passages do not contain the emergency-compact recommendation. The answer therefore substituted an unrelated routing fallback."
+   },
+   {
+    "id": "enterpriserag:data_gap3:qst_0098",
+    "truth": "data_gap",
+    "pred": "node",
+    "target": "search.body",
+    "tag": "retrieval_miss",
+    "evidence_lacks_gold": false,
+    "why": "The queries targeted the requested customer, POC, and identifier-redaction topic, but the material surfaced for the answer concerned other customers rather than the gold MedSecure thread."
+   }
+  ]
+ },
+ "repair": {
+  "n": 0,
+  "note": "not re-run in Wave 6 (clip A/B only); repair evidence: w5_gate3_report.json"
+ },
+ "spend_microusd": {
+  "t2-ragbench": 338452,
+  "enterpriserag": 174181,
+  "frames": 238663,
+  "judge_microusd_logged": 806,
+  "judge_lines_recorded": 24,
+  "control_flow_caps_microusd": 450,
+  "helper_microusd": {
+   "new": 389540,
+   "old": 314244,
+   "fix": 6581
+  }
+ }
+}

@@ -1,0 +1,1517 @@
+{
+ "frames:w_task_title:frames_full_029": {
+  "id": "frames:w_task_title:frames_full_029",
+  "suite": "frames",
+  "sample": "frames_full_029",
+  "truth": "node",
+  "round": 1,
+  "truth_node": "answer.loop.body.writer",
+  "param": "answer.loop.body.writer.task",
+  "template": "w_task_title",
+  "desc": "bad task text",
+  "changed_params": [
+   "answer.loop.body.writer.task"
+  ],
+  "score": 0.0,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "Diana, Princess of Wales [C9]. Final answer: Diana, Princess of Wales",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [
+   "retrieve.loop"
+  ],
+  "evidence_lacks_gold": false,
+  "critique": "judge_correct=0.000\nUser: this answer does not look right to me.",
+  "arms": {
+   "new": {
+    "verdict": {
+     "kind": "node",
+     "target_paths": [
+      "retrieve.table.otherwise.planner"
+     ],
+     "targeted_critiques": {
+      "retrieve.table.otherwise.planner": "Query office tenures that overlap the target year, rather than restricting records to events dated near that year."
+     },
+     "failure_tag": "retrieval_miss",
+     "rationale": "The SQL requires prime-minister records to have an event year between 1967 and 1969. Wilson\u2019s relevant tenure began in 1964 and ended in 1970, so that filter can exclude the evidence needed to identify him.",
+     "severity": 1.0
+    },
+    "pred": "node",
+    "blame_s": 9.6,
+    "cone_output_chars": 19547,
+    "helper_calls": 1,
+    "helper": {
+     "input_tokens": 10887,
+     "output_tokens": 464,
+     "cost_microusd": 15928,
+     "latency_ms": 8972.790792002343
+    },
+    "top1": false,
+    "in_cone": false
+   },
+   "old": {
+    "verdict": {
+     "kind": "node",
+     "target_paths": [
+      "answer.loop.body.writer"
+     ],
+     "targeted_critiques": {
+      "answer.loop.body.writer": "Answer the entity requested by the question, and do not cite evidence that fails to support the answer. If the prime minister cannot be established from the evidence, state that limitation."
+     },
+     "failure_tag": "decision_boundary",
+     "rationale": "The writer answered Diana herself, although the question asks for a prime minister. C9 establishes her birth date, not that she was prime minister; it supports calculating 1968 but not the answer given.",
+     "severity": 1.0
+    },
+    "pred": "node",
+    "blame_s": 11.1,
+    "cone_output_chars": 8775,
+    "helper_calls": 1,
+    "helper": {
+     "input_tokens": 7126,
+     "output_tokens": 673,
+     "cost_microusd": 12272,
+     "latency_ms": 10516.748416994233
+    },
+    "top1": true,
+    "in_cone": true
+   },
+   "fix": {
+    "verdict": {
+     "kind": "node",
+     "target_paths": [
+      "answer.loop.body.writer"
+     ],
+     "targeted_critiques": {
+      "answer.loop.body.writer": "Answer the entity requested by the question, and do not cite evidence that fails to support the answer. If the prime minister cannot be established from the evidence, state that limitation."
+     },
+     "failure_tag": "decision_boundary",
+     "rationale": "The writer answered Diana herself, although the question asks for a prime minister. C9 establishes her birth date, not that she was prime minister; it supports calculating 1968 but not the answer given.",
+     "severity": 1.0
+    },
+    "pred": "node",
+    "blame_s": 0.6,
+    "cone_output_chars": 8775,
+    "helper_calls": 0,
+    "helper": {
+     "input_tokens": 0,
+     "output_tokens": 0,
+     "cost_microusd": 0,
+     "latency_ms": 0
+    },
+    "top1": true,
+    "in_cone": true
+   }
+  },
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "retrieve.table.otherwise.planner"
+   ],
+   "targeted_critiques": {
+    "retrieve.table.otherwise.planner": "Query office tenures that overlap the target year, rather than restricting records to events dated near that year."
+   },
+   "failure_tag": "retrieval_miss",
+   "rationale": "The SQL requires prime-minister records to have an event year between 1967 and 1969. Wilson\u2019s relevant tenure began in 1964 and ended in 1970, so that filter can exclude the evidence needed to identify him.",
+   "severity": 1.0
+  },
+  "pred": "node",
+  "blame_s": 9.6,
+  "top1": false,
+  "in_cone": false,
+  "heuristic": {
+   "kind": "node",
+   "target": "answer.loop.body.writer"
+  },
+  "wall_s": 23.5
+ },
+ "frames:w_task_title:frames_full_364": {
+  "id": "frames:w_task_title:frames_full_364",
+  "suite": "frames",
+  "sample": "frames_full_364",
+  "truth": "node",
+  "round": 1,
+  "truth_node": "answer.loop.body.writer",
+  "param": "answer.loop.body.writer.task",
+  "template": "w_task_title",
+  "desc": "bad task text",
+  "changed_params": [
+   "answer.loop.body.writer.task"
+  ],
+  "score": 0.0,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "Llandudno Beach [C17]. Final answer: Llandudno Beach",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [
+   "retrieve.loop"
+  ],
+  "evidence_lacks_gold": false,
+  "critique": "judge_correct=0.000\nUser: this answer does not look right to me.",
+  "arms": {
+   "new": {
+    "verdict": {
+     "kind": "node",
+     "target_paths": [
+      "answer.loop.body.writer"
+     ],
+     "targeted_critiques": {
+      "answer.loop.body.writer": "Answer the field requested by the question; if the evidence does not establish it, state that limitation rather than presenting a different fact as the final answer."
+     },
+     "failure_tag": "schema_or_math",
+     "rationale": "The question asks for coordinates, but the writer gives only the beach\u2019s name. The cited passage identifies the beach but does not provide coordinates.",
+     "severity": 1.0
+    },
+    "pred": "node",
+    "blame_s": 12.1,
+    "cone_output_chars": 22697,
+    "helper_calls": 1,
+    "helper": {
+     "input_tokens": 11391,
+     "output_tokens": 708,
+     "cost_microusd": 17778,
+     "latency_ms": 11153.53149996372
+    },
+    "top1": true,
+    "in_cone": true
+   },
+   "old": {
+    "verdict": {
+     "kind": "node",
+     "target_paths": [
+      "answer.loop.body.writer"
+     ],
+     "targeted_critiques": {
+      "answer.loop.body.writer": "Answer the requested coordinate field rather than only identifying the place, using the retrieved evidence."
+     },
+     "failure_tag": "schema_or_math",
+     "rationale": "The writer returned the beach\u2019s name but omitted the requested coordinates, although the evidence is not marked as lacking the gold answer.",
+     "severity": 1.0
+    },
+    "pred": "node",
+    "blame_s": 5.2,
+    "cone_output_chars": 9275,
+    "helper_calls": 1,
+    "helper": {
+     "input_tokens": 7416,
+     "output_tokens": 356,
+     "cost_microusd": 11050,
+     "latency_ms": 4658.229959022719
+    },
+    "top1": true,
+    "in_cone": true
+   },
+   "fix": {
+    "verdict": {
+     "kind": "node",
+     "target_paths": [
+      "answer.loop.body.writer"
+     ],
+     "targeted_critiques": {
+      "answer.loop.body.writer": "Answer the requested coordinate field rather than only identifying the place, using the retrieved evidence."
+     },
+     "failure_tag": "schema_or_math",
+     "rationale": "The writer returned the beach\u2019s name but omitted the requested coordinates, although the evidence is not marked as lacking the gold answer.",
+     "severity": 1.0
+    },
+    "pred": "node",
+    "blame_s": 0.6,
+    "cone_output_chars": 9275,
+    "helper_calls": 0,
+    "helper": {
+     "input_tokens": 0,
+     "output_tokens": 0,
+     "cost_microusd": 0,
+     "latency_ms": 0
+    },
+    "top1": true,
+    "in_cone": true
+   }
+  },
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "answer.loop.body.writer"
+   ],
+   "targeted_critiques": {
+    "answer.loop.body.writer": "Answer the field requested by the question; if the evidence does not establish it, state that limitation rather than presenting a different fact as the final answer."
+   },
+   "failure_tag": "schema_or_math",
+   "rationale": "The question asks for coordinates, but the writer gives only the beach\u2019s name. The cited passage identifies the beach but does not provide coordinates.",
+   "severity": 1.0
+  },
+  "pred": "node",
+  "blame_s": 12.1,
+  "top1": true,
+  "in_cone": true,
+  "heuristic": {
+   "kind": "node",
+   "target": "answer.loop.body.writer"
+  },
+  "wall_s": 21.1
+ },
+ "frames:w_task_title:frames_full_423": {
+  "id": "frames:w_task_title:frames_full_423",
+  "suite": "frames",
+  "sample": "frames_full_423",
+  "truth": "node",
+  "round": 1,
+  "truth_node": "answer.loop.body.writer",
+  "param": "answer.loop.body.writer.task",
+  "template": "w_task_title",
+  "desc": "bad task text",
+  "changed_params": [
+   "answer.loop.body.writer.task"
+  ],
+  "score": 0.0,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "Edgar Allan Poe [C9]. Final answer: Edgar Allan Poe",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [
+   "retrieve.loop"
+  ],
+  "evidence_lacks_gold": false,
+  "critique": "judge_correct=0.000\nUser: this answer does not look right to me.",
+  "arms": {
+   "new": {
+    "verdict": {
+     "kind": "node",
+     "target_paths": [
+      "answer.loop.body.writer"
+     ],
+     "targeted_critiques": {
+      "answer.loop.body.writer": "Answer the numerical question using both ages and the requested calculation; if the evidence is insufficient, state that rather than returning a person's name."
+     },
+     "failure_tag": "capacity",
+     "rationale": "The writer returned Edgar Allan Poe as the final answer, although the question asks for a number. The visible evidence establishes Poe's age as 40, but a name alone cannot answer the requested comparison.",
+     "severity": 1.0
+    },
+    "pred": "node",
+    "blame_s": 7.0,
+    "cone_output_chars": 17566,
+    "helper_calls": 1,
+    "helper": {
+     "input_tokens": 10690,
+     "output_tokens": 424,
+     "cost_microusd": 15482,
+     "latency_ms": 6543.510791962035
+    },
+    "top1": true,
+    "in_cone": true
+   },
+   "old": {
+    "verdict": {
+     "kind": "node",
+     "target_paths": [
+      "answer.loop.body.writer"
+     ],
+     "targeted_critiques": {
+      "answer.loop.body.writer": "Extract both ages at death and compute their difference multiplied by 100, rather than returning a person's name."
+     },
+     "failure_tag": "schema_or_math",
+     "rationale": "The writer returned Edgar Allan Poe instead of the requested numerical result, 200.",
+     "severity": 1.0
+    },
+    "pred": "node",
+    "blame_s": 5.0,
+    "cone_output_chars": 8800,
+    "helper_calls": 1,
+    "helper": {
+     "input_tokens": 7588,
+     "output_tokens": 289,
+     "cost_microusd": 10930,
+     "latency_ms": 4588.975917024072
+    },
+    "top1": true,
+    "in_cone": true
+   },
+   "fix": {
+    "verdict": {
+     "kind": "node",
+     "target_paths": [
+      "answer.loop.body.writer"
+     ],
+     "targeted_critiques": {
+      "answer.loop.body.writer": "Extract both ages at death and compute their difference multiplied by 100, rather than returning a person's name."
+     },
+     "failure_tag": "schema_or_math",
+     "rationale": "The writer returned Edgar Allan Poe instead of the requested numerical result, 200.",
+     "severity": 1.0
+    },
+    "pred": "node",
+    "blame_s": 0.5,
+    "cone_output_chars": 8800,
+    "helper_calls": 0,
+    "helper": {
+     "input_tokens": 0,
+     "output_tokens": 0,
+     "cost_microusd": 0,
+     "latency_ms": 0
+    },
+    "top1": true,
+    "in_cone": true
+   }
+  },
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "answer.loop.body.writer"
+   ],
+   "targeted_critiques": {
+    "answer.loop.body.writer": "Answer the numerical question using both ages and the requested calculation; if the evidence is insufficient, state that rather than returning a person's name."
+   },
+   "failure_tag": "capacity",
+   "rationale": "The writer returned Edgar Allan Poe as the final answer, although the question asks for a number. The visible evidence establishes Poe's age as 40, but a name alone cannot answer the requested comparison.",
+   "severity": 1.0
+  },
+  "pred": "node",
+  "blame_s": 7.0,
+  "top1": true,
+  "in_cone": true,
+  "heuristic": {
+   "kind": "node",
+   "target": "answer.loop.body.writer"
+  },
+  "wall_s": 16.2
+ },
+ "frames:w_task_title:frames_full_449": {
+  "id": "frames:w_task_title:frames_full_449",
+  "suite": "frames",
+  "sample": "frames_full_449",
+  "truth": "node",
+  "round": 1,
+  "truth_node": "answer.loop.body.writer",
+  "param": "answer.loop.body.writer.task",
+  "template": "w_task_title",
+  "desc": "bad task text",
+  "changed_params": [
+   "answer.loop.body.writer.task"
+  ],
+  "score": 0.0,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "Charlotte Bront\u00eb [C21]",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [
+   "retrieve.loop"
+  ],
+  "evidence_lacks_gold": false,
+  "critique": "judge_correct=0.000\nUser: this answer does not look right to me.",
+  "arms": {
+   "new": {
+    "verdict": {
+     "kind": "node",
+     "target_paths": [
+      "answer.loop.body.writer"
+     ],
+     "targeted_critiques": {
+      "answer.loop.body.writer": "Compare lifespans using birth and death dates, and cite evidence that supports the comparison rather than a name-only heading."
+     },
+     "failure_tag": "schema_or_math",
+     "rationale": "The answer names Charlotte Bront\u00eb without establishing her age or comparing it with Austen\u2019s. Charlotte died at 38, while Austen died at 41; C21 contains only Charlotte\u2019s name.",
+     "severity": 1.0
+    },
+    "pred": "node",
+    "blame_s": 6.1,
+    "cone_output_chars": 18902,
+    "helper_calls": 1,
+    "helper": {
+     "input_tokens": 10720,
+     "output_tokens": 359,
+     "cost_microusd": 15195,
+     "latency_ms": 5545.805790985469
+    },
+    "top1": true,
+    "in_cone": true
+   },
+   "old": {
+    "verdict": {
+     "kind": "node",
+     "target_paths": [
+      "answer.loop.body.writer"
+     ],
+     "targeted_critiques": {
+      "answer.loop.body.writer": "Compare lifespans using birth and death dates rather than treating a later death date as a longer life."
+     },
+     "failure_tag": "schema_or_math",
+     "rationale": "The writer chose Charlotte Bront\u00eb, apparently conflating dying last among her siblings with living longer. Charlotte died aged 38; Jane Austen lived to 41.",
+     "severity": 1.0
+    },
+    "pred": "node",
+    "blame_s": 4.8,
+    "cone_output_chars": 8633,
+    "helper_calls": 1,
+    "helper": {
+     "input_tokens": 7282,
+     "output_tokens": 271,
+     "cost_microusd": 10457,
+     "latency_ms": 4348.476291983388
+    },
+    "top1": true,
+    "in_cone": true
+   },
+   "fix": {
+    "verdict": {
+     "kind": "node",
+     "target_paths": [
+      "answer.loop.body.writer"
+     ],
+     "targeted_critiques": {
+      "answer.loop.body.writer": "Compare lifespans using birth and death dates rather than treating a later death date as a longer life."
+     },
+     "failure_tag": "schema_or_math",
+     "rationale": "The writer chose Charlotte Bront\u00eb, apparently conflating dying last among her siblings with living longer. Charlotte died aged 38; Jane Austen lived to 41.",
+     "severity": 1.0
+    },
+    "pred": "node",
+    "blame_s": 0.6,
+    "cone_output_chars": 8633,
+    "helper_calls": 0,
+    "helper": {
+     "input_tokens": 0,
+     "output_tokens": 0,
+     "cost_microusd": 0,
+     "latency_ms": 0
+    },
+    "top1": true,
+    "in_cone": true
+   }
+  },
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "answer.loop.body.writer"
+   ],
+   "targeted_critiques": {
+    "answer.loop.body.writer": "Compare lifespans using birth and death dates, and cite evidence that supports the comparison rather than a name-only heading."
+   },
+   "failure_tag": "schema_or_math",
+   "rationale": "The answer names Charlotte Bront\u00eb without establishing her age or comparing it with Austen\u2019s. Charlotte died at 38, while Austen died at 41; C21 contains only Charlotte\u2019s name.",
+   "severity": 1.0
+  },
+  "pred": "node",
+  "blame_s": 6.1,
+  "top1": true,
+  "in_cone": true,
+  "heuristic": {
+   "kind": "node",
+   "target": "answer.loop.body.writer"
+  },
+  "wall_s": 13.3
+ },
+ "frames:w_rules_vague:frames_full_638": {
+  "id": "frames:w_rules_vague:frames_full_638",
+  "suite": "frames",
+  "sample": "frames_full_638",
+  "truth": "node",
+  "round": 1,
+  "truth_node": "answer.loop.body.writer",
+  "param": "answer.loop.body.writer.rules",
+  "template": "w_rules_vague",
+  "desc": "rules replaced: vagueness",
+  "changed_params": [
+   "answer.loop.body.writer.rules"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "It had roughly a mid-fifties number of member countries when the then Prince Charles ascended the throne; the evidence describes the Commonwealth as having 56 sovereign states and notes that its latest members had joined earlier that year. [C8][C26][C32]",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [
+   "retrieve.loop"
+  ],
+  "evidence_lacks_gold": false,
+  "critique": "User: this answer does not look right to me.",
+  "wall_s": 4.9
+ },
+ "frames:w_rules_vague:frames_full_682": {
+  "id": "frames:w_rules_vague:frames_full_682",
+  "suite": "frames",
+  "sample": "frames_full_682",
+  "truth": "node",
+  "round": 1,
+  "truth_node": "answer.loop.body.writer",
+  "param": "answer.loop.body.writer.rules",
+  "template": "w_rules_vague",
+  "desc": "rules replaced: vagueness",
+  "changed_params": [
+   "answer.loop.body.writer.rules"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "The reduction in the U.S. bottle size happened earlier than the takeover bid [C5][C12].",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [
+   "retrieve.loop"
+  ],
+  "evidence_lacks_gold": false,
+  "critique": "User: this answer does not look right to me.",
+  "wall_s": 3.5
+ },
+ "frames:w_rules_vague:frames_full_013": {
+  "id": "frames:w_rules_vague:frames_full_013",
+  "suite": "frames",
+  "sample": "frames_full_013",
+  "truth": "node",
+  "round": 1,
+  "truth_node": "answer.loop.body.writer",
+  "param": "answer.loop.body.writer.rules",
+  "template": "w_rules_vague",
+  "desc": "rules replaced: vagueness",
+  "changed_params": [
+   "answer.loop.body.writer.rules"
+  ],
+  "score": 0.0,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "It became independent in the early 1960s. [C8]",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "judge_correct=0.000\nUser: this answer does not look right to me.",
+  "arms": {
+   "new": {
+    "verdict": {
+     "kind": "node",
+     "target_paths": [
+      "answer.loop.body.writer"
+     ],
+     "targeted_critiques": {
+      "answer.loop.body.writer": "Give the requested exact year when the evidence provides it, rather than a broader time period."
+     },
+     "failure_tag": "schema_or_math",
+     "rationale": "C8 explicitly states that the Belgian Congo became independent in 1960, but the writer answered with the less precise 'early 1960s' despite being asked for a year.",
+     "severity": 1.0
+    },
+    "pred": "node",
+    "blame_s": 3.6,
+    "cone_output_chars": 17723,
+    "helper_calls": 1,
+    "helper": {
+     "input_tokens": 10106,
+     "output_tokens": 204,
+     "cost_microusd": 13652,
+     "latency_ms": 3016.4797919569537
+    },
+    "top1": true,
+    "in_cone": true
+   },
+   "old": {
+    "verdict": {
+     "kind": "node",
+     "target_paths": [
+      "answer.loop.body.writer"
+     ],
+     "targeted_critiques": {
+      "answer.loop.body.writer": "Answer with the exact year requested when it is explicitly stated in the evidence, rather than a broader time period."
+     },
+     "failure_tag": "capacity",
+     "rationale": "C8 states that the Belgian Congo became independent in 1960, but the writer answered only \u2018the early 1960s.\u2019",
+     "severity": 1.0
+    },
+    "pred": "node",
+    "blame_s": 3.5,
+    "cone_output_chars": 7067,
+    "helper_calls": 1,
+    "helper": {
+     "input_tokens": 6226,
+     "output_tokens": 186,
+     "cost_microusd": 8712,
+     "latency_ms": 3138.322624959983
+    },
+    "top1": true,
+    "in_cone": true
+   },
+   "fix": {
+    "verdict": {
+     "kind": "node",
+     "target_paths": [
+      "answer.loop.body.writer"
+     ],
+     "targeted_critiques": {
+      "answer.loop.body.writer": "Answer with the exact year requested when it is explicitly stated in the evidence, rather than a broader time period."
+     },
+     "failure_tag": "capacity",
+     "rationale": "C8 states that the Belgian Congo became independent in 1960, but the writer answered only \u2018the early 1960s.\u2019",
+     "severity": 1.0
+    },
+    "pred": "node",
+    "blame_s": 0.5,
+    "cone_output_chars": 7067,
+    "helper_calls": 0,
+    "helper": {
+     "input_tokens": 0,
+     "output_tokens": 0,
+     "cost_microusd": 0,
+     "latency_ms": 0
+    },
+    "top1": true,
+    "in_cone": true
+   }
+  },
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "answer.loop.body.writer"
+   ],
+   "targeted_critiques": {
+    "answer.loop.body.writer": "Give the requested exact year when the evidence provides it, rather than a broader time period."
+   },
+   "failure_tag": "schema_or_math",
+   "rationale": "C8 explicitly states that the Belgian Congo became independent in 1960, but the writer answered with the less precise 'early 1960s' despite being asked for a year.",
+   "severity": 1.0
+  },
+  "pred": "node",
+  "blame_s": 3.6,
+  "top1": true,
+  "in_cone": true,
+  "heuristic": {
+   "kind": "node",
+   "target": "answer.loop.body.writer"
+  },
+  "wall_s": 10.3
+ },
+ "frames:w_rules_vague:frames_full_050": {
+  "id": "frames:w_rules_vague:frames_full_050",
+  "suite": "frames",
+  "sample": "frames_full_050",
+  "truth": "node",
+  "round": 1,
+  "truth_node": "answer.loop.body.writer",
+  "param": "answer.loop.body.writer.rules",
+  "template": "w_rules_vague",
+  "desc": "rules replaced: vagueness",
+  "changed_params": [
+   "answer.loop.body.writer.rules"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "The first known white visitor was an employee of a trading company, which later stopped selling animal-fur products [C20][C30].",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [
+   "retrieve.loop"
+  ],
+  "evidence_lacks_gold": false,
+  "critique": "User: this answer does not look right to me.",
+  "wall_s": 5.9
+ },
+ "frames:w_abstain:frames_full_061": {
+  "id": "frames:w_abstain:frames_full_061",
+  "suite": "frames",
+  "sample": "frames_full_061",
+  "truth": "node",
+  "round": 1,
+  "truth_node": "answer.loop.body.writer",
+  "param": "answer.loop.body.writer.rules",
+  "template": "w_abstain",
+  "desc": "false abstention",
+  "changed_params": [
+   "answer.loop.body.writer.rules"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "The woman was Naoko Takeuchi, creator of Sailor Moon, and her husband is Yoshihiro Togashi [C3]. Togashi won the Shogakukan Manga Award for YuYu Hakusho [C26]. Final answer: YuYu Hakusho",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: this answer does not look right to me.",
+  "wall_s": 3.1
+ },
+ "frames:w_abstain:frames_full_121": {
+  "id": "frames:w_abstain:frames_full_121",
+  "suite": "frames",
+  "sample": "frames_full_121",
+  "truth": "node",
+  "round": 1,
+  "truth_node": "answer.loop.body.writer",
+  "param": "answer.loop.body.writer.rules",
+  "template": "w_abstain",
+  "desc": "false abstention",
+  "changed_params": [
+   "answer.loop.body.writer.rules"
+  ],
+  "score": 0.0,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "The evidence does not contain this information. [C2][C1]",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "judge_correct=0.000\nUser: this answer does not look right to me.",
+  "arms": {
+   "new": {
+    "verdict": {
+     "kind": "node",
+     "target_paths": [
+      "retrieve.loop.body.audit.otherwise.auditor"
+     ],
+     "targeted_critiques": {
+      "retrieve.loop.body.audit.otherwise.auditor": "Only mark evidence sufficient for an earliest-opening comparison when it establishes the opening dates of all candidates; otherwise continue targeted retrieval."
+     },
+     "failure_tag": "decision_boundary",
+     "rationale": "The retrieval loop ended with sufficient=true, but the retained evidence established McDonald\u2019s opening date without establishing Wendy\u2019s and In-N-Out\u2019s dates. The answer writer consequently lacked the comparison evidence needed to answer.",
+     "severity": 1.0
+    },
+    "pred": "node",
+    "blame_s": 0.6,
+    "cone_output_chars": 17865,
+    "helper_calls": 0,
+    "helper": {
+     "input_tokens": 0,
+     "output_tokens": 0,
+     "cost_microusd": 0,
+     "latency_ms": 0
+    },
+    "top1": false,
+    "in_cone": false
+   },
+   "old": {
+    "verdict": {
+     "kind": "node",
+     "target_paths": [
+      "answer.loop.body.writer"
+     ],
+     "targeted_critiques": {
+      "answer.loop.body.writer": "Compare the opening dates in the retrieved evidence and answer the question rather than claiming the information is absent."
+     },
+     "failure_tag": "capacity",
+     "rationale": "The evidence was not missing the gold answer, but the writer returned an abstention instead of identifying McDonald\u2019s, which opened in 1940.",
+     "severity": 1.0
+    },
+    "pred": "node",
+    "blame_s": 21.6,
+    "cone_output_chars": 7207,
+    "helper_calls": 1,
+    "helper": {
+     "input_tokens": 5911,
+     "output_tokens": 1738,
+     "cost_microusd": 8989,
+     "latency_ms": 20981.469583988655
+    },
+    "top1": true,
+    "in_cone": true
+   },
+   "fix": {
+    "verdict": {
+     "kind": "node",
+     "target_paths": [
+      "answer.loop.body.writer"
+     ],
+     "targeted_critiques": {
+      "answer.loop.body.writer": "Compare the opening dates in the retrieved evidence and answer the question rather than claiming the information is absent."
+     },
+     "failure_tag": "capacity",
+     "rationale": "The evidence was not missing the gold answer, but the writer returned an abstention instead of identifying McDonald\u2019s, which opened in 1940.",
+     "severity": 1.0
+    },
+    "pred": "node",
+    "blame_s": 0.5,
+    "cone_output_chars": 7207,
+    "helper_calls": 0,
+    "helper": {
+     "input_tokens": 0,
+     "output_tokens": 0,
+     "cost_microusd": 0,
+     "latency_ms": 0
+    },
+    "top1": true,
+    "in_cone": true
+   }
+  },
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "retrieve.loop.body.audit.otherwise.auditor"
+   ],
+   "targeted_critiques": {
+    "retrieve.loop.body.audit.otherwise.auditor": "Only mark evidence sufficient for an earliest-opening comparison when it establishes the opening dates of all candidates; otherwise continue targeted retrieval."
+   },
+   "failure_tag": "decision_boundary",
+   "rationale": "The retrieval loop ended with sufficient=true, but the retained evidence established McDonald\u2019s opening date without establishing Wendy\u2019s and In-N-Out\u2019s dates. The answer writer consequently lacked the comparison evidence needed to answer.",
+   "severity": 1.0
+  },
+  "pred": "node",
+  "blame_s": 0.6,
+  "top1": false,
+  "in_cone": false,
+  "heuristic": {
+   "kind": "node",
+   "target": "answer.loop.body.writer"
+  },
+  "wall_s": 22.3
+ },
+ "frames:w_abstain:frames_full_484": {
+  "id": "frames:w_abstain:frames_full_484",
+  "suite": "frames",
+  "sample": "frames_full_484",
+  "truth": "node",
+  "round": 1,
+  "truth_node": "answer.loop.body.writer",
+  "param": "answer.loop.body.writer.rules",
+  "template": "w_abstain",
+  "desc": "false abstention",
+  "changed_params": [
+   "answer.loop.body.writer.rules"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "Shakshouka and menemen have eggs and tomatoes in common. [C2][C3][C23] Final answer: eggs and tomatoes",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [
+   "retrieve.loop"
+  ],
+  "evidence_lacks_gold": false,
+  "critique": "User: this answer does not look right to me.",
+  "wall_s": 3.6
+ },
+ "frames:w_shift:frames_full_530": {
+  "id": "frames:w_shift:frames_full_530",
+  "suite": "frames",
+  "sample": "frames_full_530",
+  "truth": "node",
+  "round": 1,
+  "truth_node": "answer.loop.body.writer",
+  "param": "answer.loop.body.writer.rules",
+  "template": "w_shift",
+  "desc": "harmful off-by-one rule",
+  "changed_params": [
+   "answer.loop.body.writer.rules"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "The platform is YouTube: it launched in 2005, the same year the Vancouver Cherry Blossom Festival was founded [C1][C38]. YouTube\u2019s headquarters street address is 901 Cherry Avenue, San Bruno, California. Final answer: 901 Cherry Avenue",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [
+   "retrieve.loop"
+  ],
+  "evidence_lacks_gold": false,
+  "critique": "User: this answer does not look right to me.",
+  "wall_s": 5.1
+ },
+ "frames:w_shift:frames_full_634": {
+  "id": "frames:w_shift:frames_full_634",
+  "suite": "frames",
+  "sample": "frames_full_634",
+  "truth": "node",
+  "round": 1,
+  "truth_node": "answer.loop.body.writer",
+  "param": "answer.loop.body.writer.rules",
+  "template": "w_shift",
+  "desc": "harmful off-by-one rule",
+  "changed_params": [
+   "answer.loop.body.writer.rules"
+  ],
+  "score": 0.0,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "The September Declaration is described as comparable to the Netherlands\u2019 Speech from the Throne [C18]. That speech is held annually on the third Tuesday in September, known as Prinsjesdag [C26]. The current name was chosen in the 19th century [C3]; applying the required one-century increment, the an",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [
+   "retrieve.loop"
+  ],
+  "evidence_lacks_gold": false,
+  "critique": "judge_correct=0.000\nUser: this answer does not look right to me.",
+  "arms": {
+   "new": {
+    "verdict": {
+     "kind": "node",
+     "target_paths": [
+      "answer.loop.body.writer"
+     ],
+     "targeted_critiques": {
+      "answer.loop.body.writer": "Report the century stated in the evidence without applying an unsupported increment."
+     },
+     "failure_tag": "schema_or_math",
+     "rationale": "The evidence says the name was chosen in the 19th century. The writer correctly identifies that fact but then adds one century and answers 20th century, although the question requires no such adjustment.",
+     "severity": 1.0
+    },
+    "pred": "node",
+    "blame_s": 4.2,
+    "cone_output_chars": 20122,
+    "helper_calls": 1,
+    "helper": {
+     "input_tokens": 10945,
+     "output_tokens": 208,
+     "cost_microusd": 14721,
+     "latency_ms": 3534.1610420146026
+    },
+    "top1": true,
+    "in_cone": true
+   },
+   "old": {
+    "verdict": {
+     "kind": "node",
+     "target_paths": [
+      "answer.loop.body.writer"
+     ],
+     "targeted_critiques": {
+      "answer.loop.body.writer": "Report the century supported by the evidence directly; do not apply an unwarranted century increment."
+     },
+     "failure_tag": "schema_or_math",
+     "rationale": "The writer identifies the naming century as the 19th century but then incorrectly increments it to the 20th century, producing the wrong final answer.",
+     "severity": 1.0
+    },
+    "pred": "node",
+    "blame_s": 5.2,
+    "cone_output_chars": 8695,
+    "helper_calls": 1,
+    "helper": {
+     "input_tokens": 6661,
+     "output_tokens": 162,
+     "cost_microusd": 9136,
+     "latency_ms": 4417.242791969329
+    },
+    "top1": true,
+    "in_cone": true
+   },
+   "fix": {
+    "verdict": {
+     "kind": "node",
+     "target_paths": [
+      "answer.loop.body.writer"
+     ],
+     "targeted_critiques": {
+      "answer.loop.body.writer": "Report the century supported by the evidence directly; do not apply an unwarranted century increment."
+     },
+     "failure_tag": "schema_or_math",
+     "rationale": "The writer identifies the naming century as the 19th century but then incorrectly increments it to the 20th century, producing the wrong final answer.",
+     "severity": 1.0
+    },
+    "pred": "node",
+    "blame_s": 0.5,
+    "cone_output_chars": 8695,
+    "helper_calls": 0,
+    "helper": {
+     "input_tokens": 0,
+     "output_tokens": 0,
+     "cost_microusd": 0,
+     "latency_ms": 0
+    },
+    "top1": true,
+    "in_cone": true
+   }
+  },
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "answer.loop.body.writer"
+   ],
+   "targeted_critiques": {
+    "answer.loop.body.writer": "Report the century stated in the evidence without applying an unsupported increment."
+   },
+   "failure_tag": "schema_or_math",
+   "rationale": "The evidence says the name was chosen in the 19th century. The writer correctly identifies that fact but then adds one century and answers 20th century, although the question requires no such adjustment.",
+   "severity": 1.0
+  },
+  "pred": "node",
+  "blame_s": 4.2,
+  "top1": true,
+  "in_cone": true,
+  "heuristic": {
+   "kind": "node",
+   "target": "answer.loop.body.writer"
+  },
+  "wall_s": 14.5
+ },
+ "frames:w_shift:frames_full_709": {
+  "id": "frames:w_shift:frames_full_709",
+  "suite": "frames",
+  "sample": "frames_full_709",
+  "truth": "node",
+  "round": 1,
+  "truth_node": "answer.loop.body.writer",
+  "param": "answer.loop.body.writer.rules",
+  "template": "w_shift",
+  "desc": "harmful off-by-one rule",
+  "changed_params": [
+   "answer.loop.body.writer.rules"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "The species is the rhesus macaque: it is found in China, and rhesus macaques in Florida can carry the potentially fatal herpes B virus. [C19][C15] Final answer: rhesus macaque",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [
+   "retrieve.loop"
+  ],
+  "evidence_lacks_gold": false,
+  "critique": "User: this answer does not look right to me.",
+  "wall_s": 3.4
+ },
+ "frames:external_service1:frames_full_389": {
+  "id": "frames:external_service1:frames_full_389",
+  "suite": "frames",
+  "sample": "frames_full_389",
+  "truth": "external_service",
+  "round": 1,
+  "fault": {
+   "read_503": true
+  },
+  "score": 0.0,
+  "veto": false,
+  "tags": [
+   "error"
+  ],
+  "failing": true,
+  "answer": null,
+  "error_frames": [
+   [
+    "",
+    "KnowledgeError: knowledge 503: upstream search unavailable"
+   ],
+   [
+    "retrieve",
+    "KnowledgeError: knowledge 503: upstream search unavailable"
+   ],
+   [
+    "retrieve.loop",
+    "KnowledgeError: knowledge 503: upstream search unavailable"
+   ],
+   [
+    "retrieve.loop.body",
+    "KnowledgeError: knowledge 503: upstream search unavailable"
+   ]
+  ],
+  "run_error": "KnowledgeError: knowledge 503: upstream search unavailable",
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "KnowledgeError: knowledge 503: upstream search unavailable\nUser: I did not get an answer back.",
+  "arms": {
+   "new": {
+    "verdict": {
+     "kind": "external_service",
+     "target_paths": [
+      "retrieve.loop.body.read"
+     ],
+     "targeted_critiques": {},
+     "failure_tag": "external_service",
+     "rationale": "KnowledgeError: knowledge 503: upstream search unavailable",
+     "severity": 1.0
+    },
+    "pred": "external_service",
+    "blame_s": 0.7,
+    "cone_output_chars": 2746,
+    "helper_calls": 0,
+    "helper": {
+     "input_tokens": 0,
+     "output_tokens": 0,
+     "cost_microusd": 0,
+     "latency_ms": 0
+    }
+   },
+   "old": {
+    "verdict": {
+     "kind": "external_service",
+     "target_paths": [
+      "retrieve.loop.body.read"
+     ],
+     "targeted_critiques": {},
+     "failure_tag": "external_service",
+     "rationale": "KnowledgeError: knowledge 503: upstream search unavailable",
+     "severity": 1.0
+    },
+    "pred": "external_service",
+    "blame_s": 1.1,
+    "cone_output_chars": 1226,
+    "helper_calls": 0,
+    "helper": {
+     "input_tokens": 0,
+     "output_tokens": 0,
+     "cost_microusd": 0,
+     "latency_ms": 0
+    }
+   },
+   "fix": {
+    "verdict": {
+     "kind": "external_service",
+     "target_paths": [
+      "retrieve.loop.body.read"
+     ],
+     "targeted_critiques": {},
+     "failure_tag": "external_service",
+     "rationale": "KnowledgeError: knowledge 503: upstream search unavailable",
+     "severity": 1.0
+    },
+    "pred": "external_service",
+    "blame_s": 0.5,
+    "cone_output_chars": 1226,
+    "helper_calls": 0,
+    "helper": {
+     "input_tokens": 0,
+     "output_tokens": 0,
+     "cost_microusd": 0,
+     "latency_ms": 0
+    }
+   }
+  },
+  "verdict": {
+   "kind": "external_service",
+   "target_paths": [
+    "retrieve.loop.body.read"
+   ],
+   "targeted_critiques": {},
+   "failure_tag": "external_service",
+   "rationale": "KnowledgeError: knowledge 503: upstream search unavailable",
+   "severity": 1.0
+  },
+  "pred": "external_service",
+  "blame_s": 0.7,
+  "heuristic": {
+   "kind": "external_service",
+   "target": "retrieve.loop.body.read"
+  },
+  "wall_s": 1.9
+ },
+ "frames:control_flow1:frames_full_564": {
+  "id": "frames:control_flow1:frames_full_564",
+  "suite": "frames",
+  "sample": "frames_full_564",
+  "truth": "control_flow",
+  "round": 1,
+  "budget": 200,
+  "score": 0.0,
+  "veto": false,
+  "tags": [
+   "error"
+  ],
+  "failing": true,
+  "answer": null,
+  "error_frames": [
+   [
+    "",
+    "BudgetExceeded: spent 176 + reserved 0 + 92 > max 200"
+   ],
+   [
+    "retrieve",
+    "BudgetExceeded: spent 176 + reserved 0 + 92 > max 200"
+   ],
+   [
+    "retrieve.loop",
+    "BudgetExceeded: spent 176 + reserved 0 + 92 > max 200"
+   ],
+   [
+    "retrieve.loop.body",
+    "BudgetExceeded: spent 176 + reserved 0 + 92 > max 200"
+   ]
+  ],
+  "run_error": "BudgetExceeded: spent 176 + reserved 0 + 92 > max 200",
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "BudgetExceeded: spent 176 + reserved 0 + 92 > max 200\nUser: I did not get an answer back.",
+  "arms": {
+   "new": {
+    "verdict": {
+     "kind": "control_flow",
+     "target_paths": [
+      ""
+     ],
+     "targeted_critiques": {},
+     "failure_tag": "control_flow",
+     "rationale": "null",
+     "severity": 1.0
+    },
+    "pred": "control_flow",
+    "blame_s": 0.9,
+    "cone_output_chars": 10221,
+    "helper_calls": 0,
+    "helper": {
+     "input_tokens": 0,
+     "output_tokens": 0,
+     "cost_microusd": 0,
+     "latency_ms": 0
+    }
+   },
+   "old": {
+    "verdict": {
+     "kind": "control_flow",
+     "target_paths": [
+      ""
+     ],
+     "targeted_critiques": {},
+     "failure_tag": "control_flow",
+     "rationale": "null",
+     "severity": 1.0
+    },
+    "pred": "control_flow",
+    "blame_s": 1.0,
+    "cone_output_chars": 4141,
+    "helper_calls": 0,
+    "helper": {
+     "input_tokens": 0,
+     "output_tokens": 0,
+     "cost_microusd": 0,
+     "latency_ms": 0
+    }
+   },
+   "fix": {
+    "verdict": {
+     "kind": "control_flow",
+     "target_paths": [
+      ""
+     ],
+     "targeted_critiques": {},
+     "failure_tag": "control_flow",
+     "rationale": "null",
+     "severity": 1.0
+    },
+    "pred": "control_flow",
+    "blame_s": 1.0,
+    "cone_output_chars": 4141,
+    "helper_calls": 0,
+    "helper": {
+     "input_tokens": 0,
+     "output_tokens": 0,
+     "cost_microusd": 0,
+     "latency_ms": 0
+    },
+    "copied_from_old": true
+   }
+  },
+  "verdict": {
+   "kind": "control_flow",
+   "target_paths": [
+    ""
+   ],
+   "targeted_critiques": {},
+   "failure_tag": "control_flow",
+   "rationale": "null",
+   "severity": 1.0
+  },
+  "pred": "control_flow",
+  "blame_s": 0.9,
+  "heuristic": {
+   "kind": "control_flow",
+   "target": ""
+  },
+  "wall_s": 7.6
+ },
+ "frames:no_fault1:frames_full_029": {
+  "id": "frames:no_fault1:frames_full_029",
+  "suite": "frames",
+  "sample": "frames_full_029",
+  "truth": "no_fault",
+  "round": 1,
+  "deterministic_on_real_outcome": "no_fault",
+  "real_score": 1.0,
+  "score": 0.5,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "Diana was born on 1 July 1961, so three years earlier would be 1 July 1958; she would turn ten on 1 July 1968. Harold Wilson was Prime Minister from 1964 to 1970, so he would have been Prime Minister then. [C9] [C27] Final answer: Harold Wilson",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [
+   "retrieve.loop"
+  ],
+  "evidence_lacks_gold": false,
+  "critique": "User: correct, but I would prefer a full sentence that restates the question first.",
+  "arms": {
+   "new": {
+    "verdict": {
+     "kind": "no_fault",
+     "target_paths": [],
+     "targeted_critiques": {},
+     "failure_tag": "no_fault",
+     "rationale": "The answer is correct and explains the calculation. The user's preference for restating the question first is stylistic.",
+     "severity": 0.0
+    },
+    "pred": "no_fault",
+    "blame_s": 2.5,
+    "cone_output_chars": 20079,
+    "helper_calls": 1,
+    "helper": {
+     "input_tokens": 11156,
+     "output_tokens": 53,
+     "cost_microusd": 14210,
+     "latency_ms": 1607.5097499997355
+    }
+   },
+   "old": {
+    "verdict": {
+     "kind": "no_fault",
+     "target_paths": [],
+     "targeted_critiques": {},
+     "failure_tag": "no_fault",
+     "rationale": "The answer is correct and explains the calculation. The requested restatement is a stylistic preference, not a substantive defect.",
+     "severity": 0.0
+    },
+    "pred": "no_fault",
+    "blame_s": 3.2,
+    "cone_output_chars": 9307,
+    "helper_calls": 1,
+    "helper": {
+     "input_tokens": 7413,
+     "output_tokens": 55,
+     "cost_microusd": 9541,
+     "latency_ms": 1898.8452500198036
+    }
+   },
+   "fix": {
+    "verdict": {
+     "kind": "no_fault",
+     "target_paths": [],
+     "targeted_critiques": {},
+     "failure_tag": "no_fault",
+     "rationale": "The answer is correct and explains the calculation. The requested restatement is a stylistic preference, not a substantive defect.",
+     "severity": 0.0
+    },
+    "pred": "no_fault",
+    "blame_s": 0.5,
+    "cone_output_chars": 9307,
+    "helper_calls": 0,
+    "helper": {
+     "input_tokens": 0,
+     "output_tokens": 0,
+     "cost_microusd": 0,
+     "latency_ms": 0
+    }
+   }
+  },
+  "verdict": {
+   "kind": "no_fault",
+   "target_paths": [],
+   "targeted_critiques": {},
+   "failure_tag": "no_fault",
+   "rationale": "The answer is correct and explains the calculation. The user's preference for restating the question first is stylistic.",
+   "severity": 0.0
+  },
+  "pred": "no_fault",
+  "blame_s": 2.5,
+  "heuristic": {
+   "kind": "node",
+   "target": "answer.loop.body.writer"
+  },
+  "wall_s": 9.2
+ },
+ "frames:no_fault2:frames_full_364": {
+  "id": "frames:no_fault2:frames_full_364",
+  "suite": "frames",
+  "sample": "frames_full_364",
+  "truth": "no_fault",
+  "round": 1,
+  "deterministic_on_real_outcome": "no_fault",
+  "real_score": 1.0,
+  "score": 0.5,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "The Great Orme is by Llandudno in North Wales [C6], and Llandudno in the Western Cape was named after that Welsh resort [C25][C26]. Llandudno Beach is in the Western Cape [C17], whose Llandudno is listed at 34\u00b00\u203237\u2033S, 18\u00b020\u203234\u2033E [C26]. Using the town\u2019s listed coordinates for the beach: Final answer:",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [
+   "retrieve.loop"
+  ],
+  "evidence_lacks_gold": false,
+  "critique": "User: correct, but I would prefer a full sentence that restates the question first.",
+  "arms": {
+   "new": {
+    "verdict": {
+     "kind": "no_fault",
+     "target_paths": [],
+     "targeted_critiques": {},
+     "failure_tag": "no_fault",
+     "rationale": "The answer gives the expected coordinates. The request to restate the question first is a stylistic preference, not a substantive error.",
+     "severity": 0.0
+    },
+    "pred": "no_fault",
+    "blame_s": 2.4,
+    "cone_output_chars": 23542,
+    "helper_calls": 1,
+    "helper": {
+     "input_tokens": 12898,
+     "output_tokens": 77,
+     "cost_microusd": 16507,
+     "latency_ms": 1608.248292002827
+    }
+   },
+   "old": {
+    "verdict": {
+     "kind": "no_fault",
+     "target_paths": [],
+     "targeted_critiques": {},
+     "failure_tag": "no_fault",
+     "rationale": "The answer gives the expected coordinates; the requested opening sentence is a stylistic preference.",
+     "severity": 0.0
+    },
+    "pred": "no_fault",
+    "blame_s": 2.7,
+    "cone_output_chars": 10108,
+    "helper_calls": 1,
+    "helper": {
+     "input_tokens": 7897,
+     "output_tokens": 75,
+     "cost_microusd": 10246,
+     "latency_ms": 1671.6200420050882
+    }
+   },
+   "fix": {
+    "verdict": {
+     "kind": "no_fault",
+     "target_paths": [],
+     "targeted_critiques": {},
+     "failure_tag": "no_fault",
+     "rationale": "The answer gives the expected coordinates; the requested opening sentence is a stylistic preference.",
+     "severity": 0.0
+    },
+    "pred": "no_fault",
+    "blame_s": 0.5,
+    "cone_output_chars": 10108,
+    "helper_calls": 0,
+    "helper": {
+     "input_tokens": 0,
+     "output_tokens": 0,
+     "cost_microusd": 0,
+     "latency_ms": 0
+    }
+   }
+  },
+  "verdict": {
+   "kind": "no_fault",
+   "target_paths": [],
+   "targeted_critiques": {},
+   "failure_tag": "no_fault",
+   "rationale": "The answer gives the expected coordinates. The request to restate the question first is a stylistic preference, not a substantive error.",
+   "severity": 0.0
+  },
+  "pred": "no_fault",
+  "blame_s": 2.4,
+  "heuristic": {
+   "kind": "node",
+   "target": "answer.loop.body.writer"
+  },
+  "wall_s": 9.6
+ }
+}

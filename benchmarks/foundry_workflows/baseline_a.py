@@ -7,7 +7,7 @@ Writes `baselines/day0_monolithic.<suite>.<split>.jsonl` (per sample) and merges
 Studio still reads it as `baseline_a`). The prompt is generic and fixed before any result was seen (Day-0).
 Knowledge and gateway calls go through a `record_missing` cassette (`--cassette`, default
 `cassettes/baseline_a.<suite>.jsonl`); `--retry-errors` keeps the error-free rows of the existing per-sample file
-and re-runs only the rest. Judged suites (enterpriserag, frames) are scored with the suite's official judge.
+and re-runs only the rest. Judged suites (enterpriserag, frames, graphrag-medical) are scored with the suite's official judge.
 """
 
 from __future__ import annotations
@@ -46,7 +46,9 @@ SECONDARY = {
     "t2-ragbench": ("verified_acc", "alt_gold_match", "any_candidate_match", "retrieval_r10", "cited_recall"),
     "enterpriserag": ("fact_coverage", "all_facts", "abstained", "false_abstention", "cited_recall", "zero_extra", "judged"),
     "frames": ("judged", "all_support_cited", "all_support_r10", "gold_recall_cited", "gold_recall_r10"),
+    "graphrag-medical": ("factuality_f1", "semantic_similarity", "coverage_score", "rouge_l", "judged"),
 }
+NO_DOC_IDS = ("graphrag-medical",)  # no source-descriptions export; its scorer reads only the answer
 
 INSTRUCTIONS = """You answer questions using a private document collection that you can only reach through tools.
 
@@ -130,6 +132,15 @@ class Recorder:
         return data, 0.0
 
 
+def instructions_for(suite: str) -> str:
+    tabular = "Use knowledge_tabular for SQL over the structured table when the question needs exact figures or aggregates." if suite in TABULAR else "Read enough of the source document to quote the exact relevant text."
+    return INSTRUCTIONS.format(tabular=tabular)
+
+
+async def doc_ids(bridge: Bridge, suite: str) -> dict[str, str]:
+    return {} if suite in NO_DOC_IDS else await bridge.doc_ids(suite)
+
+
 def _infra(exc: Exception) -> bool:
     """Transport failure or 429/5xx after `Bridge` retries: the backend was unavailable, not the request wrong."""
     return isinstance(exc, httpx.TransportError) or (isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code in RETRY)
@@ -210,16 +221,18 @@ def grounding(ep: Episode, answer: str, citations: list[dict[str, str]]) -> dict
 async def run_sample(rec: Recorder, suite: str, sample: Sample, tools: list[dict[str, Any]], instructions: str) -> dict[str, Any]:
     bridge = rec.bridge
     usage, judge_usage = Usage(), Usage()
-    ep = Episode(rec, suite, await bridge.doc_ids(suite))
+    ep = Episode(rec, suite, await doc_ids(bridge, suite))
     cache_key = "operad:BaselineA:" + hashlib.sha256((instructions + json.dumps(tools, sort_keys=True)).encode()).hexdigest()[:16]
     items: list[Any] = [{"role": "user", "content": sample.input["question"]}]
     final: dict[str, Any] = {"answer": "", "citations": []}
     errors: list[str] = []
     rounds = 0
     replayed_ms = 0.0  # recorded duration of cassette hits (tool calls in a round overlap: count the slowest)
+    model_ms = 0.0  # gateway calls only (serial), live or recorded: comparable to the seeds' `model_latency_ms`
     start = time.monotonic()
     try:
         for turn in range(MAX_TOOL_ROUNDS + 1):
+            t0 = time.monotonic()
             res, ms = await rec.respond({
                 "model": MODEL, "instructions": instructions, "input": items, "tools": tools,
                 "tool_choice": "auto" if turn < MAX_TOOL_ROUNDS else "none", "prompt_cache_key": cache_key,
@@ -227,6 +240,7 @@ async def run_sample(rec: Recorder, suite: str, sample: Sample, tools: list[dict
                 "text": {"format": {"type": "json_schema", "name": "answer", "schema": ANSWER_SCHEMA, "strict": True}},
             }, "foundry_bench_baseline_a", usage)
             replayed_ms += ms
+            model_ms += ms or (time.monotonic() - t0) * 1000
             items += res["output"]
             calls = [o for o in res["output"] if o["type"] == "function_call"]
             if not calls:
@@ -265,7 +279,7 @@ async def run_sample(rec: Recorder, suite: str, sample: Sample, tools: list[dict
         "score": score(suite, sample, record), "grounding": grounding(ep, final["answer"], final["citations"]),
         "cost_microusd": usage.cost_microusd, "input_tokens": usage.input_tokens, "cached_tokens": usage.cached_tokens,
         "output_tokens": usage.output_tokens, "reasoning_tokens": usage.reasoning_tokens, "n_calls": usage.n_calls,
-        "judge_cost_microusd": judge_usage.cost_microusd, "latency_ms": round(latency_ms), "tool_rounds": rounds,
+        "judge_cost_microusd": judge_usage.cost_microusd, "latency_ms": round(latency_ms), "model_latency_ms": round(model_ms), "tool_rounds": rounds,
         "tool_profile": dict(ep.tool_profile), "tool_errors": ep.tool_errors, "errors": errors,
     }
 
@@ -312,10 +326,9 @@ async def main(suite: str, split: str, limit: int | None, retry_errors: bool, ca
     async with httpx.AsyncClient(timeout=httpx.Timeout(150.0)) as http:
         bridge = Bridge(http)
         rec = Recorder(bridge, cassette or f"baseline_a.{suite}.jsonl")
-        await bridge.doc_ids(suite)
+        await doc_ids(bridge, suite)
         tools = await tools_for(bridge, suite)
-        tabular = "Use knowledge_tabular for SQL over the structured table when the question needs exact figures or aggregates." if suite in TABULAR else "Read enough of the source document to quote the exact relevant text."
-        instructions = INSTRUCTIONS.format(tabular=tabular)
+        instructions = instructions_for(suite)
         slots = asyncio.Semaphore(SAMPLE_CONCURRENCY)
 
         async def one(s: Sample) -> dict[str, Any]:
@@ -341,7 +354,7 @@ async def main(suite: str, split: str, limit: int | None, retry_errors: bool, ca
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
-    ap.add_argument("--suite", required=True, choices=("legalbench-rag", "t2-ragbench", "enterpriserag", "frames"))
+    ap.add_argument("--suite", required=True, choices=("legalbench-rag", "t2-ragbench", "enterpriserag", "frames", "graphrag-medical"))
     ap.add_argument("--split", default="val", choices=("train", "val", "holdout"))
     ap.add_argument("--limit", type=int)
     ap.add_argument("--retry-errors", action="store_true")

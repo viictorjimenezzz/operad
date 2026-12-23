@@ -1,0 +1,106 @@
+{
+ "wave": 6,
+ "gate": 1,
+ "check": "seed_vs_baseline_a",
+ "suite": "graphrag-medical",
+ "split": "val",
+ "metric": "answer_correctness",
+ "pass": false,
+ "checks": {
+  "quality": false,
+  "cost": true,
+  "p50": true,
+  "p95": true
+ },
+ "bootstrap": {
+  "B": 2000,
+  "seed": 0,
+  "of": "seed - baseline_a",
+  "mean_delta": -0.013766739792947163,
+  "ci_low": -0.07712390734196574,
+  "ci_high": 0.05118614740887354,
+  "p_ge_zero": 0.324,
+  "n": 40,
+  "verdict": "Yellow"
+ },
+ "seed": {
+  "arm": "w6_seed_stock",
+  "variant": "stock",
+  "source": "results/w6_seed_stock.graphrag-medical.val.json",
+  "n": 40,
+  "errors": 0,
+  "mean": 0.5378,
+  "cost_microusd_mean": 625.0,
+  "p50_latency_ms": 7107,
+  "p95_latency_ms": 10913,
+  "citation_grounding_rate": 1.0,
+  "veto_rate": 0.0,
+  "live_spend_microusd": 25184,
+  "judge_cost_microusd": 0,
+  "model_latency_ms": {
+   "p50": 4663,
+   "p95": 8114
+  },
+  "straggler_grace_s": 5.0,
+  "trimmed_stragglers": 0
+ },
+ "baseline_a": {
+  "arm": "baseline_a",
+  "source": "baselines/w6_day0_monolithic.graphrag-medical.val.jsonl",
+  "n": 40,
+  "errors": 0,
+  "mean": 0.5515,
+  "cost_microusd_mean": 2181.4,
+  "p50_latency_ms": 18838,
+  "p95_latency_ms": 37882,
+  "model_latency_ms": {
+   "p50": 14676,
+   "p95": 29736
+  },
+  "citation_grounding_rate": null,
+  "judge_cost_microusd": 0,
+  "live_spend_microusd": 92095
+ },
+ "interleave": {
+  "scheme": "per sample, both arms start together (asyncio.gather); <= 2 samples in flight, so <= 2 per arm; Knowledge lanes 2 per arm (seed SLOTS knowledge + knowledge-hedge, Baseline A Bridge.knowledge_slots); fresh W6 cassettes, record_missing, replay_errors=True",
+  "runs": [
+   {
+    "tag": "",
+    "window_epoch_s": [
+     1798058651,
+     1798059613
+    ],
+    "wall_s": 962.5,
+    "cassettes": [
+     "w6_gate1.graphrag-medical.stock.jsonl",
+     "w6_baseline_a.graphrag-medical.jsonl"
+    ],
+    "n": 40
+   },
+   {
+    "tag": ".rerun1",
+    "window_epoch_s": [
+     1798059615,
+     1798059700
+    ],
+    "wall_s": 85.6,
+    "cassettes": [
+     "w6_gate1.graphrag-medical.stock.rerun1.jsonl",
+     "w6_baseline_a.graphrag-medical.rerun1.jsonl"
+    ],
+    "n": 1
+   }
+  ],
+  "rerun_ids": [
+   "med_all_2052"
+  ]
+ },
+ "selection": {
+  "rule": "highest val primary mean (w6_seed_* arms)",
+  "val_means": {
+   "stock": 0.5378
+  },
+  "chosen": "stock"
+ },
+ "summary": "0.538 vs A 0.551: -1.4 pp [-7.7, +5.1] Yellow; \u00b5$ 625 vs 2,181; p50 7.1 vs 18.8 s; p95 10.9 vs 37.9 s"
+}

@@ -1,0 +1,847 @@
+{
+ "suite": "enterpriserag",
+ "mode": "quality",
+ "steps": 8,
+ "minibatch": 8,
+ "max_cost_microusd": 1400000,
+ "helper_config": {
+  "backend": "gateways_ai",
+  "model": "gpt-6.1-terra",
+  "host": null,
+  "api": "responses",
+  "reasoning_effort": "medium",
+  "temperature": null,
+  "max_output_tokens": null,
+  "timeout_s": 120.0
+ },
+ "pass_threshold": null,
+ "trainable": [
+  "answer.loop.body.writer.task",
+  "answer.loop.body.writer.rules",
+  "answer.loop.body.writer.examples"
+ ],
+ "val_split": "val100",
+ "variant": "minimal",
+ "judge_votes": 3,
+ "train_canary": 8,
+ "val": {
+  "seed": {
+   "n": 100,
+   "mean": 0.6688,
+   "per_stratum": {
+    "basic": 0.8129,
+    "completeness": 0.6042,
+    "conflicting_info": 0.5795,
+    "constrained": 0.7049,
+    "high_level": 0.125,
+    "info_not_found": 1.0,
+    "intra_document_reasoning": 0.7292,
+    "miscellaneous": 1.0,
+    "project_related": 0.2081,
+    "semantic": 0.5488
+   },
+   "cost_microusd_mean": 714.3,
+   "latency_p50_ms": 10,
+   "latency_p95_ms": 14,
+   "grounding_vetoes": 0,
+   "errors": 0
+  },
+  "fit": {
+   "n": 100,
+   "mean": 0.6822,
+   "per_stratum": {
+    "basic": 0.8652,
+    "completeness": 0.6042,
+    "conflicting_info": 0.6732,
+    "constrained": 0.7049,
+    "high_level": 0.25,
+    "info_not_found": 1.0,
+    "intra_document_reasoning": 0.8854,
+    "miscellaneous": 0.75,
+    "project_related": 0.2714,
+    "semantic": 0.4739
+   },
+   "cost_microusd_mean": 740.9,
+   "latency_p50_ms": 1646,
+   "latency_p95_ms": 4673,
+   "grounding_vetoes": 0,
+   "errors": 0
+  },
+  "fit_vs_seed": {
+   "mean_delta": 0.013413780663780666,
+   "ci_low": -0.034384199134199135,
+   "ci_high": 0.06063676948051946,
+   "p_ge_zero": 0.7185,
+   "n": 100,
+   "verdict": "Yellow"
+  },
+  "replayed_best_mean": 0.6822
+ },
+ "val_history": [
+  0.6688300865800866,
+  0.6433697691197692,
+  0.6669321789321789,
+  0.6822438672438672,
+  0.678537518037518,
+  0.6596746031746032,
+  0.6689181096681096
+ ],
+ "event_counts": {
+  "blame": 8,
+  "proposal": 21,
+  "candidate:train": 7,
+  "candidate:canary": 6,
+  "candidate:val": 6,
+  "promoted": 1,
+  "rejected:train": 1,
+  "rejected:val": 1,
+  "done": 1
+ },
+ "canary_rejections": 0,
+ "canary_val_rest_samples_skipped": 0,
+ "train_canary_rejections": 1,
+ "diffs": [
+  {
+   "path": "answer.loop.body.writer.task",
+   "old": "Answer the question using only the passages in `documents`, citing each claim's [C#] right after it.",
+   "new": "Answer the question using only the passages in `documents`, citing each claim's [C#] right after it. Include all material, question-relevant specifics rather than generic summaries: enumerate supported categories and checks, identify dependencies and failure-report details, and explain causal mechanisms, including the specific values or types on each side when available. If a requested detail is not in the passages, say so rather than infer it."
+  },
+  {
+   "path": "answer.loop.body.writer.rules",
+   "old": [
+    "Never use quotation marks."
+   ],
+   "new": [
+    "Never use quotation marks.",
+    "Answer every part of the question using specific details from the retrieved evidence; enumerate material categories, checks and report fields rather than replacing them with broad summaries.",
+    "Explain supported causal chains and dependencies, including which items depend on each prerequisite and how failures lead to observed outcomes. Preserve distinctions between reported facts, hypotheses and expected behavior.",
+    "Cite evidence for material claims. If a requested detail is not present in the retrieved sources, say so rather than guessing."
+   ]
+  },
+  {
+   "path": "answer.loop.body.writer.examples",
+   "old": [],
+   "new": [
+    {
+     "sample_id": "qst_0381",
+     "input": {
+      "draft": null,
+      "audit": null,
+      "question": "In the planned controlled failover game day on 2026-01-15 (Hosted API us-east \u2192 eu-west), what caused the routing automation to oscillate (flip/rollback), and what follow-up ticket and target ship date were created to fix the streaming disconnect/reconnect behavior clients saw during cross-region redirects?",
+      "documents": [
+       {
+        "source": "Retro: Controlled Regional Failover Game Day (us-east \u2192 eu-west) \u2014 2026-01-16 | google_drive file | status: draft | updated: 2026-01-16",
+        "passages": [
+         {
+          "alias": "C21",
+          "text": "- Streaming redirect/reconnect: ship fix and add docs/SDK guidance (idempotency + backoff + reconnect)\n  - Owner: Peter Holtz (gateway) + Vikram Singh (data plane integration) + Elliot Price (docs)\n  - Due: 2026-01-31\n  - Notes: reference SUP-25322."
+         }
+        ]
+       },
+       {
+        "source": "Post-game-day action items: regional failover (us-east \u2192 eu-west) hardening | linear issue | status: In Progress | updated: 2026-01-23",
+        "passages": [
+         {
+          "alias": "C11",
+          "text": "3) Fix / validate streaming reconnect behavior on region redirect for long-lived sessions\n   - Problem: streaming sessions showed higher disconnect rate; reconnect wasn\u2019t consistently idempotent under redirect.\n   - Owner: Vikram Singh\n   - Deliverable: client-visible behavior documented + server-side redirect handling; add regression tests.\n   - Links: ENG-2422, redwood PR-19821, SUP-25322."
+         }
+        ]
+       },
+       {
+        "source": "Postmortem: Controlled failover test regression (us-east \u2192 eu-west) \u2013 transient 5xx + tail latency | confluence page | status: published | updated: 2026-02-03",
+        "passages": [
+         {
+          "alias": "C4",
+          "text": "On 2026-01-15, during a planned controlled regional failover test of Hosted API and a limited Dedicated slice from us-east to eu-west, the authors report that they introduced a customer-visible regression. Noisy regional-impairment signals and insufficient rollback and anti-flap guardrails caused repeated routing policy changes and a transient overload in the target region. The postmortem attributes the regression to policy oscillation between flips and rollbacks, triggered by noisy reachability signals and insufficient guardrails; the oscillation increased cross-region redirects and amplified gateway/client-level retries, leading to transient overload and elevated target-region errors. The source also says reachability probes produced brief, correlated false positives treated as authoritative without adequate corroboration, hold-down and anti-flap timers were too permissive for the observed volatility, and rollback occurred too quickly and immediately re-triggered failover despite being correct per implementation but misaligned with intended ADR-level behavior. Probe failures were described as likely influenced by transient provider or network behavior, not as having an established cause."
+         }
+        ]
+       }
+      ]
+     },
+     "output": {
+      "answer": "Noisy regional-impairment signals, including brief correlated false positives treated as authoritative without sufficient corroboration, combined with insufficient anti-flap/hold-down guardrails and rollback occurring too quickly, caused repeated routing flips and rollbacks. [C4] The streaming disconnect/reconnect follow-up was ENG-2422, owned by Vikram Singh, to fix or validate redirect handling, document client-visible behavior, and add regression tests. [C11] The related retro action to ship the reconnect fix and publish SDK guidance had a target date of 2026-01-31. [C21]"
+     },
+     "tags": [
+      "enterpriserag",
+      "train"
+     ]
+    },
+    {
+     "sample_id": "qst_0464",
+     "input": {
+      "draft": null,
+      "audit": null,
+      "question": "For the casual soccer game being organized on Friday after work, what was the agreed maximum number of players?",
+      "documents": [
+       {
+        "source": "#sports: Anyone up for a pickup soccer game Friday? 5:30pm on the courtyard lawn? :soccer: | slack thread | status: open | updated: 2024-10-20",
+        "passages": [
+         {
+          "alias": "C1",
+          "text": "Miguel Santos proposes capping soccer players at 14 so that they can use a 7-versus-7 rotation."
+         },
+         {
+          "alias": "C31",
+          "text": "Ethan Brooks agrees with Miguel Santos's proposed player cap and says he will bring a first-aid kit."
+         }
+        ]
+       }
+      ]
+     },
+     "output": {
+      "answer": "The agreed maximum was 14 players, as Miguel proposed for a 7-versus-7 rotation and Ethan agreed with that proposal. [C1] [C31]"
+     },
+     "tags": [
+      "enterpriserag",
+      "train"
+     ]
+    },
+    {
+     "sample_id": "qst_0484",
+     "input": {
+      "draft": null,
+      "audit": null,
+      "question": "What is the complete mapping of `billing_tag` \u2192 Finance GL code (and cost center owner) used for chargebacks in the Eval Budget Ledger, and where is that mapping source-of-truth maintained?",
+      "documents": [
+       {
+        "source": "Eval Budget Ledger and Cost Attribution Framework | confluence page | status: published | updated: 2026-02-20",
+        "passages": [
+         {
+          "alias": "C14",
+          "text": "Contact and ownership\n---------------------\n- Doc owner: Priya Kapoor (applied-ml infra).\n- Platform contact (ledger implementation): Miguel Torres.\n- Finance contact (cost mappings): Dianne Wu."
+         },
+         {
+          "alias": "C1",
+          "text": "Ownership and governance rules\n------------------------------\n- Campaign owner (owning_team) is responsible for setting a campaign budget and tagging critical probes with high-priority flags.\n- Platform (eval-harness) owns the compute_price table and publishing weekly baseline rates to the ledger generator.\n- Finance owns final mapping of billing_tag to GL codes."
+         },
+         {
+          "alias": "C6",
+          "text": "FAQ\n---\nQ: How are cross-team shared probes charged?\nA: The campaign owner selects a billing_tag and can add split percentages to rows (stored in notes). We recommend assigning shared probes to a platform cost pool (owning_team: platform) and then splitting via internal chargebacks in finance."
+         }
+        ]
+       }
+      ]
+     },
+     "output": {
+      "answer": "The documents do not provide a complete `billing_tag` \u2192 Finance GL code and cost center owner mapping, or identify where that mapping source of truth is maintained. They say Finance owns the final mapping of `billing_tag` to GL codes [C1], and that Finance is the contact for cost mappings [C14]. For shared-probe chargebacks, the campaign owner selects a `billing_tag`; split percentages may be recorded in row notes, with finance handling internal chargebacks [C6]."
+     },
+     "tags": [
+      "enterpriserag",
+      "train"
+     ]
+    }
+   ]
+  }
+ ],
+ "final_values": {
+  "answer.loop.body.writer.task": "Answer the question using only the passages in `documents`, citing each claim's [C#] right after it. Include all material, question-relevant specifics rather than generic summaries: enumerate supported categories and checks, identify dependencies and failure-report details, and explain causal mechanisms, including the specific values or types on each side when available. If a requested detail is not in the passages, say so rather than infer it.",
+  "answer.loop.body.writer.rules": [
+   "Never use quotation marks.",
+   "Answer every part of the question using specific details from the retrieved evidence; enumerate material categories, checks and report fields rather than replacing them with broad summaries.",
+   "Explain supported causal chains and dependencies, including which items depend on each prerequisite and how failures lead to observed outcomes. Preserve distinctions between reported facts, hypotheses and expected behavior.",
+   "Cite evidence for material claims. If a requested detail is not present in the retrieved sources, say so rather than guessing."
+  ],
+  "answer.loop.body.writer.examples": [
+   {
+    "sample_id": "qst_0381",
+    "input": {
+     "draft": null,
+     "audit": null,
+     "question": "In the planned controlled failover game day on 2026-01-15 (Hosted API us-east \u2192 eu-west), what caused the routing automation to oscillate (flip/rollback), and what follow-up ticket and target ship date were created to fix the streaming disconnect/reconnect behavior clients saw during cross-region redirects?",
+     "documents": [
+      {
+       "source": "Retro: Controlled Regional Failover Game Day (us-east \u2192 eu-west) \u2014 2026-01-16 | google_drive file | status: draft | updated: 2026-01-16",
+       "passages": [
+        {
+         "alias": "C21",
+         "text": "- Streaming redirect/reconnect: ship fix and add docs/SDK guidance (idempotency + backoff + reconnect)\n  - Owner: Peter Holtz (gateway) + Vikram Singh (data plane integration) + Elliot Price (docs)\n  - Due: 2026-01-31\n  - Notes: reference SUP-25322."
+        }
+       ]
+      },
+      {
+       "source": "Post-game-day action items: regional failover (us-east \u2192 eu-west) hardening | linear issue | status: In Progress | updated: 2026-01-23",
+       "passages": [
+        {
+         "alias": "C11",
+         "text": "3) Fix / validate streaming reconnect behavior on region redirect for long-lived sessions\n   - Problem: streaming sessions showed higher disconnect rate; reconnect wasn\u2019t consistently idempotent under redirect.\n   - Owner: Vikram Singh\n   - Deliverable: client-visible behavior documented + server-side redirect handling; add regression tests.\n   - Links: ENG-2422, redwood PR-19821, SUP-25322."
+        }
+       ]
+      },
+      {
+       "source": "Postmortem: Controlled failover test regression (us-east \u2192 eu-west) \u2013 transient 5xx + tail latency | confluence page | status: published | updated: 2026-02-03",
+       "passages": [
+        {
+         "alias": "C4",
+         "text": "On 2026-01-15, during a planned controlled regional failover test of Hosted API and a limited Dedicated slice from us-east to eu-west, the authors report that they introduced a customer-visible regression. Noisy regional-impairment signals and insufficient rollback and anti-flap guardrails caused repeated routing policy changes and a transient overload in the target region. The postmortem attributes the regression to policy oscillation between flips and rollbacks, triggered by noisy reachability signals and insufficient guardrails; the oscillation increased cross-region redirects and amplified gateway/client-level retries, leading to transient overload and elevated target-region errors. The source also says reachability probes produced brief, correlated false positives treated as authoritative without adequate corroboration, hold-down and anti-flap timers were too permissive for the observed volatility, and rollback occurred too quickly and immediately re-triggered failover despite being correct per implementation but misaligned with intended ADR-level behavior. Probe failures were described as likely influenced by transient provider or network behavior, not as having an established cause."
+        }
+       ]
+      }
+     ]
+    },
+    "output": {
+     "answer": "Noisy regional-impairment signals, including brief correlated false positives treated as authoritative without sufficient corroboration, combined with insufficient anti-flap/hold-down guardrails and rollback occurring too quickly, caused repeated routing flips and rollbacks. [C4] The streaming disconnect/reconnect follow-up was ENG-2422, owned by Vikram Singh, to fix or validate redirect handling, document client-visible behavior, and add regression tests. [C11] The related retro action to ship the reconnect fix and publish SDK guidance had a target date of 2026-01-31. [C21]"
+    },
+    "tags": [
+     "enterpriserag",
+     "train"
+    ]
+   },
+   {
+    "sample_id": "qst_0464",
+    "input": {
+     "draft": null,
+     "audit": null,
+     "question": "For the casual soccer game being organized on Friday after work, what was the agreed maximum number of players?",
+     "documents": [
+      {
+       "source": "#sports: Anyone up for a pickup soccer game Friday? 5:30pm on the courtyard lawn? :soccer: | slack thread | status: open | updated: 2024-10-20",
+       "passages": [
+        {
+         "alias": "C1",
+         "text": "Miguel Santos proposes capping soccer players at 14 so that they can use a 7-versus-7 rotation."
+        },
+        {
+         "alias": "C31",
+         "text": "Ethan Brooks agrees with Miguel Santos's proposed player cap and says he will bring a first-aid kit."
+        }
+       ]
+      }
+     ]
+    },
+    "output": {
+     "answer": "The agreed maximum was 14 players, as Miguel proposed for a 7-versus-7 rotation and Ethan agreed with that proposal. [C1] [C31]"
+    },
+    "tags": [
+     "enterpriserag",
+     "train"
+    ]
+   },
+   {
+    "sample_id": "qst_0484",
+    "input": {
+     "draft": null,
+     "audit": null,
+     "question": "What is the complete mapping of `billing_tag` \u2192 Finance GL code (and cost center owner) used for chargebacks in the Eval Budget Ledger, and where is that mapping source-of-truth maintained?",
+     "documents": [
+      {
+       "source": "Eval Budget Ledger and Cost Attribution Framework | confluence page | status: published | updated: 2026-02-20",
+       "passages": [
+        {
+         "alias": "C14",
+         "text": "Contact and ownership\n---------------------\n- Doc owner: Priya Kapoor (applied-ml infra).\n- Platform contact (ledger implementation): Miguel Torres.\n- Finance contact (cost mappings): Dianne Wu."
+        },
+        {
+         "alias": "C1",
+         "text": "Ownership and governance rules\n------------------------------\n- Campaign owner (owning_team) is responsible for setting a campaign budget and tagging critical probes with high-priority flags.\n- Platform (eval-harness) owns the compute_price table and publishing weekly baseline rates to the ledger generator.\n- Finance owns final mapping of billing_tag to GL codes."
+        },
+        {
+         "alias": "C6",
+         "text": "FAQ\n---\nQ: How are cross-team shared probes charged?\nA: The campaign owner selects a billing_tag and can add split percentages to rows (stored in notes). We recommend assigning shared probes to a platform cost pool (owning_team: platform) and then splitting via internal chargebacks in finance."
+        }
+       ]
+      }
+     ]
+    },
+    "output": {
+     "answer": "The documents do not provide a complete `billing_tag` \u2192 Finance GL code and cost center owner mapping, or identify where that mapping source of truth is maintained. They say Finance owns the final mapping of `billing_tag` to GL codes [C1], and that Finance is the contact for cost mappings [C14]. For shared-probe chargebacks, the campaign owner selects a `billing_tag`; split percentages may be recorded in row notes, with finance handling internal chargebacks [C6]."
+    },
+    "tags": [
+     "enterpriserag",
+     "train"
+    ]
+   }
+  ]
+ },
+ "bootstrapped_examples_count": 3,
+ "data_gaps": [
+  "qst_0474",
+  "qst_0363",
+  "qst_0222",
+  "qst_0441",
+  "qst_0468",
+  "qst_0262",
+  "qst_0191",
+  "qst_0240"
+ ],
+ "val_verdict": "Yellow",
+ "fit_spent_microusd": 791758,
+ "live_spend": {
+  "microusd": 791758,
+  "new_effects": {
+   "llm": 757
+  },
+  "search_lexical_fallbacks": 0
+ },
+ "fit_judge_cost_microusd": 347729,
+ "leak_check": {
+  "plan.task": [],
+  "plan.rules": [],
+  "plan.examples": [],
+  "screen.axes": [],
+  "answer.loop.body.writer.task": [],
+  "answer.loop.body.writer.rules": [],
+  "answer.loop.body.writer.examples": []
+ },
+ "spec_digest": "c5a60456f10f80873fc2b805b6b6196522d7893fed9570df3e19682c2843662c",
+ "leak_check_edited": {
+  "answer.loop.body.writer.task": [],
+  "answer.loop.body.writer.rules": [],
+  "answer.loop.body.writer.examples": []
+ },
+ "archive": [
+  {
+   "paths": [
+    "answer.loop.body.writer.examples",
+    "answer.loop.body.writer.rules",
+    "answer.loop.body.writer.task"
+   ],
+   "n": 100,
+   "mean": 0.6822,
+   "per_stratum": {
+    "basic": 0.8652,
+    "completeness": 0.6042,
+    "conflicting_info": 0.6732,
+    "constrained": 0.7049,
+    "high_level": 0.25,
+    "info_not_found": 1.0,
+    "intra_document_reasoning": 0.8854,
+    "miscellaneous": 0.75,
+    "project_related": 0.2714,
+    "semantic": 0.4739
+   },
+   "cost_microusd_mean": 740.9,
+   "latency_p50_ms": 1646,
+   "latency_p95_ms": 4673,
+   "grounding_vetoes": 0,
+   "errors": 0
+  },
+  {
+   "paths": [
+    "answer.loop.body.writer.examples",
+    "answer.loop.body.writer.rules",
+    "answer.loop.body.writer.task"
+   ],
+   "n": 100,
+   "mean": 0.6785,
+   "per_stratum": {
+    "basic": 0.8648,
+    "completeness": 0.6042,
+    "conflicting_info": 0.6982,
+    "constrained": 0.6753,
+    "high_level": 0.125,
+    "info_not_found": 1.0,
+    "intra_document_reasoning": 0.8854,
+    "miscellaneous": 0.9375,
+    "project_related": 0.2443,
+    "semantic": 0.4515
+   },
+   "cost_microusd_mean": 741.0,
+   "latency_p50_ms": 1631,
+   "latency_p95_ms": 4779,
+   "grounding_vetoes": 0,
+   "errors": 0
+  },
+  {
+   "paths": [],
+   "n": 100,
+   "mean": 0.6688,
+   "per_stratum": {
+    "basic": 0.8129,
+    "completeness": 0.6042,
+    "conflicting_info": 0.5795,
+    "constrained": 0.7049,
+    "high_level": 0.125,
+    "info_not_found": 1.0,
+    "intra_document_reasoning": 0.7292,
+    "miscellaneous": 1.0,
+    "project_related": 0.2081,
+    "semantic": 0.5488
+   },
+   "cost_microusd_mean": 714.3,
+   "latency_p50_ms": 19,
+   "latency_p95_ms": 26,
+   "grounding_vetoes": 0,
+   "errors": 0
+  },
+  {
+   "paths": [
+    "answer.loop.body.writer.examples",
+    "answer.loop.body.writer.rules",
+    "answer.loop.body.writer.task"
+   ],
+   "n": 100,
+   "mean": 0.6669,
+   "per_stratum": {
+    "basic": 0.8462,
+    "completeness": 0.6042,
+    "conflicting_info": 0.7232,
+    "constrained": 0.6644,
+    "high_level": 0.125,
+    "info_not_found": 1.0,
+    "intra_document_reasoning": 0.8542,
+    "miscellaneous": 0.75,
+    "project_related": 0.1553,
+    "semantic": 0.4982
+   },
+   "cost_microusd_mean": 742.9,
+   "latency_p50_ms": 1707,
+   "latency_p95_ms": 4937,
+   "grounding_vetoes": 0,
+   "errors": 1
+  },
+  {
+   "paths": [
+    "answer.loop.body.writer.examples",
+    "answer.loop.body.writer.rules",
+    "answer.loop.body.writer.task"
+   ],
+   "n": 100,
+   "mean": 0.6597,
+   "per_stratum": {
+    "basic": 0.8367,
+    "completeness": 0.5417,
+    "conflicting_info": 0.7045,
+    "constrained": 0.6979,
+    "high_level": 0.125,
+    "info_not_found": 1.0,
+    "intra_document_reasoning": 0.8854,
+    "miscellaneous": 0.75,
+    "project_related": 0.1958,
+    "semantic": 0.4645
+   },
+   "cost_microusd_mean": 742.8,
+   "latency_p50_ms": 2044,
+   "latency_p95_ms": 5768,
+   "grounding_vetoes": 0,
+   "errors": 0
+  },
+  {
+   "paths": [
+    "answer.loop.body.writer.examples",
+    "answer.loop.body.writer.rules",
+    "answer.loop.body.writer.task"
+   ],
+   "n": 100,
+   "mean": 0.6434,
+   "per_stratum": {
+    "basic": 0.7738,
+    "completeness": 0.6042,
+    "conflicting_info": 0.642,
+    "constrained": 0.6697,
+    "high_level": 0.25,
+    "info_not_found": 1.0,
+    "intra_document_reasoning": 0.8542,
+    "miscellaneous": 1.0,
+    "project_related": 0.2081,
+    "semantic": 0.4501
+   },
+   "cost_microusd_mean": 723.9,
+   "latency_p50_ms": 1588,
+   "latency_p95_ms": 4483,
+   "grounding_vetoes": 0,
+   "errors": 0
+  }
+ ],
+ "events": [
+  {
+   "type": "blame",
+   "node": "answer.loop.body.writer",
+   "failing": 6,
+   "blamed": 3,
+   "data_gaps": 2
+  },
+  {
+   "type": "proposal",
+   "path": "answer.loop.body.writer.task"
+  },
+  {
+   "type": "proposal",
+   "path": "answer.loop.body.writer.rules"
+  },
+  {
+   "type": "proposal",
+   "path": "answer.loop.body.writer.examples"
+  },
+  {
+   "type": "candidate",
+   "stage": "train",
+   "mean": 0.5800595238095239,
+   "delta": -0.014583333333333323,
+   "strata": 8
+  },
+  {
+   "type": "candidate",
+   "stage": "canary",
+   "mean": 0.6923160173160173,
+   "delta": -0.029292929292929294
+  },
+  {
+   "type": "candidate",
+   "stage": "val",
+   "mean": 0.6433697691197692,
+   "verdict": "Red"
+  },
+  {
+   "type": "blame",
+   "node": "answer.loop.body.writer",
+   "failing": 6,
+   "blamed": 2,
+   "data_gaps": 4
+  },
+  {
+   "type": "proposal",
+   "path": "answer.loop.body.writer.task"
+  },
+  {
+   "type": "proposal",
+   "path": "answer.loop.body.writer.rules"
+  },
+  {
+   "type": "proposal",
+   "path": "answer.loop.body.writer.examples"
+  },
+  {
+   "type": "candidate",
+   "stage": "train",
+   "mean": 0.696875,
+   "delta": 0.006249999999999999,
+   "strata": 8
+  },
+  {
+   "type": "candidate",
+   "stage": "canary",
+   "mean": 0.7125180375180376,
+   "delta": -0.009090909090909089
+  },
+  {
+   "type": "candidate",
+   "stage": "val",
+   "mean": 0.6669321789321789,
+   "verdict": "Yellow"
+  },
+  {
+   "type": "blame",
+   "node": "answer.loop.body.writer",
+   "failing": 6,
+   "blamed": 3,
+   "data_gaps": 5
+  },
+  {
+   "type": "proposal",
+   "path": "answer.loop.body.writer.task"
+  },
+  {
+   "type": "proposal",
+   "path": "answer.loop.body.writer.rules"
+  },
+  {
+   "type": "proposal",
+   "path": "answer.loop.body.writer.examples"
+  },
+  {
+   "type": "candidate",
+   "stage": "train",
+   "mean": 0.5541666666666667,
+   "delta": 0.037500000000000006,
+   "strata": 8
+  },
+  {
+   "type": "candidate",
+   "stage": "canary",
+   "mean": 0.7306998556998556,
+   "delta": 0.009090909090909094
+  },
+  {
+   "type": "candidate",
+   "stage": "val",
+   "mean": 0.6822438672438672,
+   "verdict": "Yellow"
+  },
+  {
+   "type": "promoted",
+   "mean": 0.6822438672438672,
+   "verdict": "Yellow",
+   "paths": [
+    "answer.loop.body.writer.examples",
+    "answer.loop.body.writer.rules",
+    "answer.loop.body.writer.task"
+   ]
+  },
+  {
+   "type": "blame",
+   "node": "answer.loop.body.writer",
+   "failing": 7,
+   "blamed": 3,
+   "data_gaps": 5
+  },
+  {
+   "type": "proposal",
+   "path": "answer.loop.body.writer.task"
+  },
+  {
+   "type": "proposal",
+   "path": "answer.loop.body.writer.rules"
+  },
+  {
+   "type": "proposal",
+   "path": "answer.loop.body.writer.examples"
+  },
+  {
+   "type": "candidate",
+   "stage": "train",
+   "mean": 0.725,
+   "delta": -0.10416666666666666,
+   "strata": 8
+  },
+  {
+   "type": "candidate",
+   "stage": "canary",
+   "mean": 0.7014069264069265,
+   "delta": -0.029292929292929298
+  },
+  {
+   "type": "candidate",
+   "stage": "val",
+   "mean": 0.678537518037518,
+   "verdict": "Yellow"
+  },
+  {
+   "type": "blame",
+   "node": "answer.loop.body.writer",
+   "failing": 5,
+   "blamed": 2,
+   "data_gaps": 6
+  },
+  {
+   "type": "proposal",
+   "path": "answer.loop.body.writer.task"
+  },
+  {
+   "type": "proposal",
+   "path": "answer.loop.body.writer.rules"
+  },
+  {
+   "type": "proposal",
+   "path": "answer.loop.body.writer.examples"
+  },
+  {
+   "type": "candidate",
+   "stage": "train",
+   "mean": 0.625,
+   "delta": -0.14583333333333334,
+   "strata": 8
+  },
+  {
+   "type": "rejected",
+   "stage": "train",
+   "reason": "train_canary",
+   "delta": -0.14583333333333334
+  },
+  {
+   "type": "blame",
+   "node": "search.body",
+   "failing": 6,
+   "blamed": 1,
+   "data_gaps": 7
+  },
+  {
+   "type": "blame",
+   "node": "answer.loop.body.writer",
+   "failing": 6,
+   "blamed": 4,
+   "data_gaps": 7
+  },
+  {
+   "type": "proposal",
+   "path": "answer.loop.body.writer.task"
+  },
+  {
+   "type": "proposal",
+   "path": "answer.loop.body.writer.rules"
+  },
+  {
+   "type": "proposal",
+   "path": "answer.loop.body.writer.examples"
+  },
+  {
+   "type": "candidate",
+   "stage": "train",
+   "mean": 0.6047619047619047,
+   "delta": 0.12529761904761905,
+   "strata": 8
+  },
+  {
+   "type": "candidate",
+   "stage": "canary",
+   "mean": 0.6875180375180375,
+   "delta": -0.04318181818181818
+  },
+  {
+   "type": "candidate",
+   "stage": "val",
+   "mean": 0.6596746031746032,
+   "verdict": "Red"
+  },
+  {
+   "type": "blame",
+   "node": "answer.loop.body.writer",
+   "failing": 5,
+   "blamed": 3,
+   "data_gaps": 8
+  },
+  {
+   "type": "proposal",
+   "path": "answer.loop.body.writer.task"
+  },
+  {
+   "type": "proposal",
+   "path": "answer.loop.body.writer.rules"
+  },
+  {
+   "type": "proposal",
+   "path": "answer.loop.body.writer.examples"
+  },
+  {
+   "type": "candidate",
+   "stage": "train",
+   "mean": 0.5875,
+   "delta": 0.0,
+   "strata": 8
+  },
+  {
+   "type": "candidate",
+   "stage": "canary",
+   "mean": 0.6945887445887446,
+   "delta": -0.036111111111111115
+  },
+  {
+   "type": "candidate",
+   "stage": "val",
+   "mean": 0.6689181096681096,
+   "verdict": "Yellow"
+  },
+  {
+   "type": "rejected",
+   "stage": "val",
+   "reason": "grounding_veto"
+  },
+  {
+   "type": "done",
+   "val_history": [
+    0.6688300865800866,
+    0.6433697691197692,
+    0.6669321789321789,
+    0.6822438672438672,
+    0.678537518037518,
+    0.6596746031746032,
+    0.6689181096681096
+   ],
+   "spent_microusd": 791758,
+   "diffs": [
+    "answer.loop.body.writer.task",
+    "answer.loop.body.writer.rules",
+    "answer.loop.body.writer.examples"
+   ]
+  }
+ ]
+}

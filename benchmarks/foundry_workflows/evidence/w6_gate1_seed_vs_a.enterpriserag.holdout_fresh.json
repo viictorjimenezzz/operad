@@ -1,0 +1,161 @@
+{
+ "wave": 6,
+ "gate": 1,
+ "check": "seed_vs_baseline_a",
+ "suite": "enterpriserag",
+ "split": "holdout_fresh",
+ "metric": "fact_score",
+ "pass": false,
+ "checks": {
+  "quality": false,
+  "cost": true,
+  "p50": true,
+  "p95": true
+ },
+ "bootstrap": {
+  "B": 2000,
+  "seed": 0,
+  "of": "seed - baseline_a",
+  "mean_delta": 0.02162171162171162,
+  "ci_low": -0.04762771603396603,
+  "ci_high": 0.08610846185064934,
+  "p_ge_zero": 0.7385,
+  "n": 80,
+  "verdict": "Yellow"
+ },
+ "seed": {
+  "arm": "w6_seed_v2",
+  "variant": "v2",
+  "source": "results/w6_seed_v2.enterpriserag.holdout_fresh.json",
+  "n": 80,
+  "errors": 0,
+  "mean": 0.718,
+  "cost_microusd_mean": 612.4,
+  "p50_latency_ms": 62990,
+  "p95_latency_ms": 174982,
+  "citation_grounding_rate": 0.9875,
+  "veto_rate": 0.0125,
+  "live_spend_microusd": 71458,
+  "judge_cost_microusd": 16305,
+  "model_latency_ms": {
+   "p50": 4907,
+   "p95": 7987
+  },
+  "straggler_grace_s": 5.0,
+  "trimmed_stragglers": 106
+ },
+ "baseline_a": {
+  "arm": "baseline_a",
+  "source": "baselines/w6_day0_monolithic.enterpriserag.holdout_fresh.jsonl",
+  "n": 80,
+  "errors": 4,
+  "mean": 0.6964,
+  "cost_microusd_mean": 1683.6,
+  "p50_latency_ms": 97336,
+  "p95_latency_ms": 270960,
+  "model_latency_ms": {
+   "p50": 15318,
+   "p95": 34480
+  },
+  "citation_grounding_rate": null,
+  "judge_cost_microusd": 12101,
+  "live_spend_microusd": 204181
+ },
+ "interleave": {
+  "scheme": "per sample, both arms start together (asyncio.gather); <= 2 samples in flight, so <= 2 per arm; Knowledge lanes 2 per arm (seed SLOTS knowledge + knowledge-hedge, Baseline A Bridge.knowledge_slots); fresh W6 cassettes, record_missing, replay_errors=True",
+  "runs": [
+   {
+    "tag": "",
+    "window_epoch_s": [
+     1798048512,
+     1798055543
+    ],
+    "wall_s": 7030.6,
+    "cassettes": [
+     "w6_gate1.enterpriserag.v2.jsonl",
+     "w6_baseline_a.enterpriserag.jsonl"
+    ],
+    "n": 80
+   },
+   {
+    "tag": ".rerun1",
+    "window_epoch_s": [
+     1798055881,
+     1798058649
+    ],
+    "wall_s": 2768.2,
+    "cassettes": [
+     "w6_gate1.enterpriserag.v2.rerun1.jsonl",
+     "w6_baseline_a.enterpriserag.rerun1.jsonl"
+    ],
+    "n": 31
+   },
+   {
+    "tag": ".rerun2",
+    "window_epoch_s": [
+     1798059723,
+     1798060970
+    ],
+    "wall_s": 1247.5,
+    "cassettes": [
+     "w6_gate1.enterpriserag.v2.rerun2.jsonl",
+     "w6_baseline_a.enterpriserag.rerun2.jsonl"
+    ],
+    "n": 11
+   }
+  ],
+  "rerun_ids": [
+   "qst_0011",
+   "qst_0019",
+   "qst_0020",
+   "qst_0062",
+   "qst_0079",
+   "qst_0115",
+   "qst_0117",
+   "qst_0132",
+   "qst_0169",
+   "qst_0170",
+   "qst_0435",
+   "qst_0416",
+   "qst_0419",
+   "qst_0425",
+   "qst_0396",
+   "qst_0398",
+   "qst_0406",
+   "qst_0408",
+   "qst_0488",
+   "qst_0492",
+   "qst_0337",
+   "qst_0339",
+   "qst_0460",
+   "qst_0465",
+   "qst_0469",
+   "qst_0350",
+   "qst_0370",
+   "qst_0376",
+   "qst_0280",
+   "qst_0282",
+   "qst_0300",
+   "qst_0020",
+   "qst_0079",
+   "qst_0115",
+   "qst_0117",
+   "qst_0396",
+   "qst_0406",
+   "qst_0339",
+   "qst_0460",
+   "qst_0465",
+   "qst_0469",
+   "qst_0300"
+  ]
+ },
+ "selection": {
+  "rule": "highest val primary mean (w5_seed_* arms)",
+  "val_means": {
+   "v2": 0.73,
+   "minimal": 0.6959
+  },
+  "chosen": "v2"
+ },
+ "summary": "0.718 vs A 0.696: +2.2 pp [-4.8, +8.6] Yellow; \u00b5$ 612 vs 1,684; p50 63.0 vs 97.3 s; p95 175.0 vs 271.0 s"
+}

@@ -16,7 +16,7 @@ SOURCES = (ds.LBR_EXPORT, ds.LBR_MINI, ds.LBR_DATASET, ds.T2_EXPORT, ds.T2_POOL,
 pytestmark = pytest.mark.skipif(not all(p.exists() for p in SOURCES), reason="read-only benchmark sources absent")
 
 COUNTS = {"legalbench-rag": {"train": 64, "val": 24, "holdout": 72}, "t2-ragbench": {"train": 51, "val": 24, "holdout": 66},
-          "enterpriserag": {"train": 70, "val": 30, "holdout": 60, "val60": 60}, "frames": {"train": 40, "val": 20, "holdout": 40},
+          "enterpriserag": {"train": 70, "val": 30, "holdout": 60, "val60": 60, "holdout_fresh": 80, "val100": 100}, "frames": {"train": 40, "val": 20, "holdout": 40},
           "graphrag-medical": {"train": 40, "val": 40, "holdout": 60}}
 
 
@@ -34,6 +34,18 @@ def test_enterprise_val60_is_the_untouched_pool() -> None:
     ids, full = ds.regenerate("enterpriserag")
     dev100 = {r["question_id"] for r in ds._jsonl(ds.ENT_DEV100)}
     assert set(ids["val60"]) <= set(full) - dev100 - set(ids["holdout"])
+
+
+def test_enterprise_w6_fresh_splits_are_the_untouched_pool() -> None:
+    ids, full = ds.regenerate("enterpriserag")
+    dev100 = {r["question_id"] for r in ds._jsonl(ds.ENT_DEV100)}
+    pool = set(full) - dev100 - set(ids["train"]) - set(ids["val"]) - set(ids["holdout"]) - set(ids["val60"])
+    assert len(pool) == 280
+    assert set(ids["holdout_fresh"]) | set(ids["val100"]) <= pool
+    prior = {"dev100": dev100, **{s: ids[s] for s in ("train", "val", "holdout", "val60")}}
+    for fresh in ("holdout_fresh", "val100"):
+        for name, other in prior.items():  # pairwise: dev100 holds train + val
+            assert_disjoint(**{fresh: ids[fresh], name: other})
 
 
 def test_frames_splits_avoid_every_earlier_panel_and_resolve_docs() -> None:
@@ -96,3 +108,53 @@ def test_frames_scores_memoised_verdict_and_support() -> None:
     out = score("frames", sample, {"cited_doc_ids": ["d1"]})  # no verdict: 0, never a judge call
     assert (out["primary"], out["all_support_cited"], out["gold_recall_cited"], out["judged"]) == (0, 0, 0.5, 0)
     assert "frames" in JUDGES and score("frames", sample, rec) == score("frames", sample, rec)
+
+
+async def test_judge_votes_memoised_per_vote_aggregated_and_k1_keeps_the_single_judge_memo(tmp_path, monkeypatch) -> None:
+    from benchmarks.foundry_workflows import harness, scorers
+    from operad.eval.seam import EvalContext
+    from operad.utils.cassette import CassetteSession
+
+    calls: list[int] = []
+
+    async def judge(respond, sample, answer, vote):
+        calls.append(vote)
+        return {"judge_correct": int(vote != 1), "judge_rationale": f"v{vote}"}
+
+    monkeypatch.setitem(scorers.JUDGES, "frames", judge)
+    q = {"question": "?", "gold_answer": "x", "gold_doc_ids": ["d1"], "hardness_signals": {"num_gold_docs": 1}}
+    ctx = EvalContext(sample_id="f", input={"question": "?"}, predicted="a", expected=q)
+    memo = CassetteSession(tmp_path / "judge.jsonl")
+    crit = harness.SuiteCriterion("frames", lambda c: {"answer": c.predicted}, None, memo, judge_votes=3)
+    assert (await crit(ctx)).score == 1.0 and crit.details["f"]["judge_votes"] == [1, 0, 1] and sorted(calls) == [0, 1, 2]
+    one = harness.SuiteCriterion("frames", lambda c: {"answer": c.predicted}, None, memo)
+    assert (await one(ctx)).score == 1.0 and (await crit(ctx)).score == 1.0 and len(calls) == 3  # memo hits only
+    facts = [[(1, True), (2, False)], [(1, True), (2, True)], [(1, False), (2, False)]]
+    verdicts = [{"facts": [{"index": i, "supported": y} for i, y in f], "abstains": a, "answer_correctness": c}
+                for f, a, c in zip(facts, (False, True, False), (0.2, 0.5, 0.8))]  # fmt: skip
+    assert scorers.vote(verdicts) == {"facts": [{"index": 1, "supported": True}, {"index": 2, "supported": False}],
+                                      "abstains": False, "answer_correctness": 0.5}  # fmt: skip
+
+
+@pytest.mark.skipif(not (ds.U / "bench-hub/scorers/graphrag-bench-med_scorer.py").exists(), reason="graphrag scorer absent")
+async def test_graphrag_gradient_has_statement_counts_and_length_but_no_gold_text(monkeypatch) -> None:
+    from benchmarks.foundry_workflows import harness, scorers
+
+    grb = scorers._official("graphrag-bench-med")
+
+    class Gateway:  # the official `Gateway` surface `QuestionScorer.answer_correctness` uses
+        async def chat(self, prompt, validate):
+            return {grb.v_statements: ["s1", "s2"], grb.v_classification: (1, 3, 1)}[validate], None
+
+        async def embed(self, text):
+            return [1.0, 0.0]
+
+    monkeypatch.setattr(scorers, "_grb_gateway", lambda loop, vote=0: Gateway())
+    gold = "Surgery removes tumours; chemotherapy shrinks remaining disease"
+    q = {"question": "Which treatments?", "gold_answer": gold, "stratum": "fact_retrieval"}
+    sample, answer = Sample(id="g", input={"question": q["question"]}, expected=q), " ".join(["word"] * 14) + " [C1]"
+    s = scorers.score("graphrag-medical", sample, {"answer": answer, "judge": await scorers.judge_graphrag(None, sample, answer)})
+    msg = harness.message("answer_correctness", s)
+    assert msg == "answer_correctness=0.500; statements TP=1 FP=3 FN=1 (precision 0.25, recall 0.50); answer 2.0x reference length"
+    assert not {w.strip(";").lower() for w in gold.split()} & set(msg.lower().split())
+    assert harness.message("verified_acc", {"primary": 1, "numerical_accuracy_tol": 1}) == "verified_acc=1.000"

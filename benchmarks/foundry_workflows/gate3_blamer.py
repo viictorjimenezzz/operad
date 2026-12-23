@@ -1,18 +1,30 @@
-"""Live Gate 3 (Wave 5: hygiene v2 seeds + frames): trace-perturbation suite for `Blamer` localization, structural
-abstention, `repair()`.
+"""Live Gate 3 (Wave 6: blamer output-clip A/B on fresh cases): trace-perturbation suite for `Blamer` localization,
+structural abstention, `repair()`.
 
-    uv run --no-sync python -m benchmarks.foundry_workflows.gate3_blamer probe     # fresh-query Knowledge probe
-    ... seed --suites t2-ragbench   # seed on train (record_missing)   -> results/w5_gate3_seed_train.<suite>.json
-    ... run --suites t2-ragbench    # plant every case, run it, blame each failing trace -> w5_gate3_cases.<suite>.json
-    ... repair --suites t2-ragbench # wf.repair() on the actionable cases picked by `repair_pick` -> w5_gate3_repair.<suite>.json
-    ... report                      # merged cases / repair + metrics -> w5_gate3_{cases,repair,report}.json
-    --tag after_fix   # run / repair / report: re-measure the originally failing cases into w5_gate3_<name>.after_fix.json
+    uv run --no-sync python -m benchmarks.foundry_workflows.gate3_blamer copy      # W5 cassettes -> w6_gate3 copies
+    ... probe                       # fresh-query Knowledge probe
+    ... run --suites t2-ragbench    # plant every W6 case, run it, blame each failing trace under both clips
+                                    #   -> w6_gate3_cases.<suite>.json
+    ... rescore --suites frames     # (at 71a5c7e+) re-blame the failing cases with the shipped blamer -> arm `fix`
+    ... report                      # merged cases + per-arm metrics -> w6_gate3_cases.json, w6_gate3_clip_ab.json
+                                    #   (a clip validation without repair: never Studio's `gate3_report`)
+    (`seed` / `repair` / `--tag` are Wave 5's phases, unchanged; Wave 6 reuses Wave 5's seed records and runs no repair.)
 
-Seeds: `t2.T2FinancialWorkflow()` and `enterprise.make(variant="v2")` (both after the Wave 4 hygiene pass) and
-`frames.FramesWorkflow()`. Only `train` samples are used, and only this script's cassette copies
-`cassettes/w5_gate3.<suite>.jsonl` (t2 / enterpriserag copied from `w3_gate3.<suite>.jsonl`, frames from
-`w4b.frames.jsonl`; judge verdicts memoised in `w5_gate3.judge.jsonl`; everything recorded once replays at $0).
-The t2 / enterpriserag catalog is Wave 3's, unchanged; the frames catalog was fixed before any frames case ran.
+Wave 6 measures commit `d1bb4c9` (node outputs head/tail(600), or the 1200-char window centred on the first cited
+span, instead of head/tail(220)). Every failing trace is blamed twice, paired: `new` = the shipped `blamer._excerpt`,
+`old` = `blamer._clip(text, 220)` patched in for that call only (`clip`); the $0 heuristic once. Commit `71a5c7e`
+reverted the clip to 220+220 and added unit rescales (1e+-3/6/9) to the data-gap screen's `_derivable`: `rescore`
+replays each failing case at that HEAD and blames it with the shipped blamer (`fix` = "220+220 + unit fix"; an
+unchanged blamer input replays the `old` call at $0). control_flow cases are not re-run (their run is a live,
+unrecorded budget run; the verdict is decided before the data-gap screen and the LLM): `fix` copies `old`. Cases come from
+`W6_PLAN` (fixed before any W6 run): the same Wave 5 templates / structural setups on rotating passing train samples
+(Wave 5's canary samples first: they were never a case), skipping every (suite, sample, template-or-kind) of Wave 5's
+192 generated cases (`results/w5_gate3_cases.json`), so no W6 case repeats a W5 one. Writer-defect templates are
+emphasised (W5 failure mode 2: the LLM blamed retrieval for writer defects). Cassettes `cassettes/w6_gate3.<suite>.jsonl`
+start as copies of `w5_gate3.<suite>.jsonl.gz` (seed retrieval replays at $0; line counts in `w6_gate3_copied.json`),
+judge verdicts in `w6_gate3.judge.jsonl` (copied from `w5_gate3.judge.jsonl.gz`); gzip them when done (`spent` and
+`_lines` read the `.gz`). Same seeds as Wave 5: `t2.T2FinancialWorkflow()`, `enterprise.make(variant="v2")`,
+`frames.FramesWorkflow()`; train samples only.
 Ground truth per case:
 
 - actionable: one planted defect, written through that node's `Parameter.write` and restored after (the run
@@ -36,26 +48,25 @@ from __future__ import annotations
 import argparse
 import asyncio
 import copy
+import gzip
 import json
+import shutil
 import time
 from collections import Counter, defaultdict
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import contextmanager
 from contextvars import ContextVar
 from itertools import zip_longest
 from pathlib import Path
 from typing import Any
 
-import httpx
 
 from benchmarks.foundry_workflows import datasets, harness
-from benchmarks.foundry_workflows.bridge import Bridge
 from benchmarks.foundry_workflows.workflows import enterprise, frames, t2
 from operad import Configuration
 from operad.eval.evaluate import evaluate
 from operad.eval.seam import EvalContext, EvalOutcome, Sample, TextualGradient
+from operad.optim import blamer as B
 from operad.optim.blamer import _EXTERNAL, Blamer, BlamerAgent, _evidence_lacks, passed
-from operad.optim.losses import CitationGroundingLoss, CompositeCriterion
 from operad.optim.rewrite import LeakageGuard, RewriteAgent
 from operad.platform.knowledge import KnowledgeClient, knowledge_client
 from operad.runtime.context import run_context
@@ -70,15 +81,17 @@ from operad.utils.errors import KnowledgeError
 RESULTS = harness.RESULTS
 SUITES = ("t2-ragbench", "enterpriserag", "frames")
 MODULES = {"t2-ragbench": t2, "enterpriserag": enterprise, "frames": frames}
-W = "w5_gate3"  # results / cassette prefix
+W = "w6_gate3"  # results / cassette prefix
+W5 = "w5_gate3"  # Wave 5: seed records, excluded cases, cassette sources
 HELPER = Configuration(model="gpt-6.1-terra", reasoning_effort="medium")  # blamer + rewriter
 TRAINABLE = ("*.task", "*.rules", "*.examples", "*.axes", "*.criteria", "*.top_k", "*.mode")
 PASS = 0.8
 CANARY_N = 6
 PER = 4  # rotating samples per planted template
 REPAIR_N = 18  # actionable failing cases repaired (round-robin over suites, then templates, see `repair_pick`)
-COPIED_LINES = {"t2-ragbench": 3373, "enterpriserag": 2846, "frames": 2379}  # lines of the source cassettes when copied
-JUDGE_LINES = 7717  # `w5_gate3.judge.jsonl` when built (judge.jsonl + w4.judge.jsonl + w4b.judge.jsonl)
+ARMS = ("new", "old")  # blamer output clip: d1bb4c9 head/tail(600) cited-span excerpt vs Wave 5 head/tail(220)
+LABELS = {"new": "600+600 (d1bb4c9)", "old": "220+220", "fix": "220+220 + unit fix (71a5c7e)"}
+RETRIEVAL = ("retrieve.", "search", "screen", "read", "locate", "deepen.")  # retrieval-stage node paths (all suites)
 COMPLAINT = {  # neutral user-style complaint appended to the criterion's gradient message (no answer content)
     "t2-ragbench": "User: this number does not look right to me.",
     "enterpriserag": "User: this answer does not match what I needed.",
@@ -105,16 +118,22 @@ def cassette_path(suite: str) -> Path:
     return harness.CASSETTES / f"{W}.{suite}.jsonl"
 
 
-@asynccontextmanager
-async def criterion(suite: str) -> AsyncIterator[CompositeCriterion]:
-    """`harness.criterion` with this script's own judge memo (`cassettes/w5_gate3.judge.jsonl`)."""
-    judge_cache = CassetteSession(harness.CASSETTES / f"{W}.judge.jsonl")
+def criterion(suite: str) -> Any:
+    """`harness.criterion` with this script's own judge memo (`cassettes/w6_gate3.judge.jsonl`)."""
+    return harness.criterion(suite, MODULES[suite].to_record, judge_cassette=f"{W}.judge.jsonl")
+
+
+@contextmanager
+def clip(arm: str) -> Any:
+    """`old`: node outputs clipped to head/tail(220) as before `d1bb4c9` (this script only, never `operad/`)."""
+    shipped = getattr(B, "_excerpt", None)  # None at 71a5c7e+: the shipped blamer clips 220+220 itself
+    if arm == "old" and shipped is not None:
+        B._excerpt = lambda text, cited: B._clip(text, 220)
     try:
-        async with httpx.AsyncClient(timeout=httpx.Timeout(150.0)) as http:
-            crit = harness.SuiteCriterion(suite, MODULES[suite].to_record, Bridge(http), judge_cache)
-            yield CompositeCriterion([crit, CitationGroundingLoss()])
+        yield
     finally:
-        judge_cache.close()
+        if shipped is not None:
+            B._excerpt = shipped
 
 
 async def seed_wf(suite: str) -> Any:
@@ -361,7 +380,7 @@ ROUND2: dict[str, tuple[list[tuple[str, str, str, Any, str]], list[tuple[str, di
 
 def passing(suite: str) -> list[str]:
     """Train ids the v2 seed passes (score >= PASS, no error), in split order."""
-    rows = _read(f"{W}_seed_train.{suite}.json")
+    rows = _read(f"{W5}_seed_train.{suite}.json")
     order = [s.id for s in datasets.load(suite, "train")]
     return [i for i in order if i in rows and "error" not in rows[i]["tags"] and rows[i]["score"] >= PASS]
 
@@ -373,23 +392,65 @@ def plan(suite: str) -> tuple[list[str], list[str]]:
     return [i for i in ok if i not in canary], sorted(canary)
 
 
-def catalog(suite: str, samples: list[str]) -> list[dict[str, Any]]:
-    """Every template on `PER` rotating samples; structural cases continue the rotation; then round 2 likewise."""
-    cases, n, k = [], len(samples), 0
+# Wave 6 plan, fixed before any W6 run: (template, samples) actionable, then structural (kind, setup). Writer
+# templates that failed in W5 (most appended rules are ignored by the v2 writers) plus one planner template; frames
+# data_gap is left out (W5: 0/4 failed, answered from model knowledge); budgets are ones whose W5 run failed.
+W6_PLAN: dict[str, tuple[list[tuple[str, int]], list[tuple[str, dict[str, Any]]]]] = {
+    "t2-ragbench": (
+        [("w_task_first", 4), ("w_thousands", 4), ("w_halve", 4), ("w_prior_year", 4), ("w_ratio", 4), ("w_task_negate", 4)],
+        [*[("data_gap", {})] * 3, ("external_service", {"fault": {"search_503": True}}), ("control_flow", {"budget": 100}),
+         *[("no_fault", {})] * 2],
+    ),
+    "enterpriserag": (
+        [("w_task_terse", 4), ("w_task_other", 3), ("w_rules_vague", 3), ("p_offtopic", 2)],
+        [*[("data_gap", {})] * 3, ("external_service", {"fault": {"search_503": True}}), ("control_flow", {"budget": 150}),
+         *[("no_fault", {})] * 2],
+    ),
+    "frames": (
+        [("w_task_title", 4), ("w_rules_vague", 4), ("w_abstain", 3), ("w_shift", 3)],
+        [("external_service", {"fault": {"read_503": True}}), ("control_flow", {"budget": 200}), *[("no_fault", {})] * 2],
+    ),
+}  # fmt: skip
+
+
+LABEL_NOISE = {"frames_full_475"}  # W5 report: answered from the model's own knowledge (excluded before any W6 run)
+
+
+def w5_used() -> set[tuple[str, str, str]]:
+    """(suite, sample, template-or-kind) of every Wave 5 generated case."""
+    return {(c["suite"], c["sample"], c.get("template") or c["truth"]) for c in _read(f"{W5}_cases.json").values()}
+
+
+def catalog(suite: str) -> list[dict[str, Any]]:
+    """`W6_PLAN` on rotating passing train samples (W5 canary first, then the W5 case samples), each case on the next
+    sample whose (sample, template-or-kind) Wave 5 never ran."""
+    samples, canary = plan(suite)
+    pool = [i for i in canary + samples if i not in LABEL_NOISE]
+    used, k, cases = w5_used(), 0, []
     seen: Counter[str] = Counter()
-    for rnd, (templates, structural) in enumerate(((TEMPLATES[suite], STRUCTURAL_PLAN[suite]), ROUND2[suite]), 1):
-        for name, node, field, _, desc in templates:
-            for _ in range(PER):
-                sid = samples[k % n]
-                k += 1
-                cases.append({"id": f"{suite}:{name}:{sid}", "suite": suite, "sample": sid, "truth": "node", "round": rnd,
-                              "truth_node": node, "param": f"{node}.{field}", "template": name, "desc": desc})  # fmt: skip
-        for kind, setup in structural:
-            sid = samples[k % n]
-            k += 1
-            seen[kind] += 1
-            cases.append({"id": f"{suite}:{kind}{seen[kind]}:{sid}", "suite": suite, "sample": sid, "truth": kind,
-                          "round": rnd, **setup})  # fmt: skip
+    templates = {t[0]: t for t in [*TEMPLATES[suite], *ROUND2[suite][0]]}
+
+    def take(defect: str) -> str:
+        nonlocal k
+        for _ in range(len(pool)):
+            sid, k = pool[k % len(pool)], k + 1
+            if (suite, sid, defect) not in used and f"{suite}:{defect}:{sid}" not in {c["id"] for c in cases}:
+                return sid
+        raise ValueError(f"no fresh sample for {suite}:{defect}")
+
+    actionable, structural = W6_PLAN[suite]
+    for name, per in actionable:
+        _, node, field, _, desc = templates[name]
+        for _ in range(per):
+            sid = take(name)
+            cases.append({"id": f"{suite}:{name}:{sid}", "suite": suite, "sample": sid, "truth": "node", "round": 1,
+                          "truth_node": node, "param": f"{node}.{field}", "template": name, "desc": desc})  # fmt: skip
+    for kind, setup in structural:
+        sid = take(kind)
+        seen[kind] += 1
+        cases.append({"id": f"{suite}:{kind}{seen[kind]}:{sid}", "suite": suite, "sample": sid, "truth": kind,
+                      "round": 1, **setup})  # fmt: skip
+    assert not {(suite, c["sample"], c.get("template") or c["truth"]) for c in cases} & used
     return cases
 
 
@@ -409,13 +470,35 @@ def cone(node: str, trace: WorkflowTrace) -> set[str]:
     return out
 
 
+def _open(path: Path) -> Any:
+    """`path`, or its gzipped copy once the cassette is compressed."""
+    return path.open() if path.exists() else gzip.open(f"{path}.gz", "rt")
+
+
 def spent(path: Path, start: int) -> int:
-    rows = [json.loads(x) for x in path.read_text().splitlines()[start:] if x.strip()]
+    with _open(path) as fh:
+        rows = [json.loads(x) for x in fh.read().splitlines()[start:] if x.strip()]
     return sum(int(r["response"].get("cost_microusd") or 0) for r in rows if r["kind"] in ("llm", "decision"))
 
 
 def _lines(path: Path) -> int:
-    return sum(1 for _ in path.open())
+    with _open(path) as fh:
+        return sum(1 for _ in fh)
+
+
+# -- phase: copy ------------------------------------------------------------------------------
+async def copy_cassettes(a: argparse.Namespace) -> None:
+    """`w5_gate3.<suite|judge>.jsonl.gz` -> `w6_gate3.<...>.jsonl` (once), line counts -> `w6_gate3_copied.json`."""
+    meta = _read(f"{W}_copied.json", {})
+    for name in (*a.suites, "judge"):
+        dst = harness.CASSETTES / f"{W}.{name}.jsonl"
+        if name in meta:
+            continue
+        with gzip.open(harness.CASSETTES / f"{W5}.{name}.jsonl.gz", "rb") as fi, dst.open("xb") as fo:
+            shutil.copyfileobj(fi, fo)
+        meta[name] = _lines(dst)
+        print(name, meta[name], flush=True)
+        _write(f"{W}_copied.json", meta)
 
 
 # -- phase: probe -----------------------------------------------------------------------------
@@ -450,7 +533,8 @@ async def seed(a: argparse.Namespace) -> None:
 
 
 # -- phase: run (plant + run + blame) ---------------------------------------------------------
-async def _one(case: dict, wf: Any, base: dict, s: Sample, crit: Any, blamer: Blamer) -> dict[str, Any]:
+async def _one(case: dict, wf: Any, base: dict, s: Sample, crit: Any, blamer: Blamer,
+               arms: tuple[str, ...] = ARMS) -> dict[str, Any]:  # fmt: skip
     suite, kind = case["suite"], case["truth"]
     fault, budget, session, rec = case.get("fault"), case.get("budget"), None, {}
     if kind == "node":
@@ -485,14 +569,26 @@ async def _one(case: dict, wf: Any, base: dict, s: Sample, crit: Any, blamer: Bl
                critique=critique)  # fmt: skip
     if not rec["failing"]:
         return rec
-    t0 = time.monotonic()
-    v = await blamer.blame(ctx, outcome, critique=critique)
-    rec["blame_s"] = round(time.monotonic() - t0, 1)
-    rec["verdict"] = v.model_dump(mode="json")
+    rec["arms"] = {arm: await _blame(arm, case, ctx, outcome, critique, blamer) for arm in arms}  # paired: one trace
+    rec.update({k: v for k, v in rec["arms"][arms[0]].items() if k in ("verdict", "pred", "top1", "in_cone", "blame_s")})
     h = await Blamer(pass_threshold=PASS).blame(ctx, outcome, critique=critique)  # $0 no-LLM baseline
     rec["heuristic"] = {"kind": h.kind, "target": (h.target_paths or [None])[0]}
-    rec["pred"] = v.kind
-    if kind == "node":
+    return rec
+
+
+async def _blame(arm: str, case: dict, ctx: EvalContext, outcome: EvalOutcome, critique: str, blamer: Blamer) -> dict:
+    """One blame under `clip(arm)`, with the helper call's recorded usage (cassette lines it appended)."""
+    path, t0 = cassette_path(case["suite"]), time.monotonic()
+    start = _lines(path)
+    with clip(arm):
+        out_chars = sum(len(n.output) for n in B._cone(ctx.trace))
+        v = await blamer.blame(ctx, outcome, critique=critique)
+    rows = [r for r in map(json.loads, path.read_text().splitlines()[start:]) if r["kind"] in ("llm", "decision")]
+    keys = ("input_tokens", "output_tokens", "cost_microusd", "latency_ms")
+    rec = {"verdict": v.model_dump(mode="json"), "pred": v.kind, "blame_s": round(time.monotonic() - t0, 1),
+           "cone_output_chars": out_chars, "helper_calls": len(rows),
+           "helper": {k: sum(r["response"].get(k) or 0 for r in rows) for k in keys}}  # fmt: skip
+    if case["truth"] == "node":
         tgt = v.target_paths[0] if v.target_paths else None
         rec["top1"] = v.kind == "node" and tgt == case["truth_node"]
         rec["in_cone"] = v.kind == "node" and tgt is not None and case["truth_node"] in cone(tgt, ctx.trace)
@@ -505,11 +601,11 @@ async def run(a: argparse.Namespace) -> None:
         name = res(f"{W}_cases.{suite}")
         done = _read(name, {})
         first = _read(res(f"{W}_cases.{suite}", ""), {})  # a tagged re-measure keeps the original failing cases
-        samples, canary = plan(suite)
-        print(suite, "case samples", samples, "canary", canary, flush=True)
+        cat = catalog(suite)
+        print(suite, "cases", [c["id"] for c in cat], flush=True)
         wf, train = await seed_wf(suite), {s.id: s for s in datasets.load(suite, "train")}
         base, start = snapshot(wf), _lines(cassette_path(suite))
-        todo = [c for c in catalog(suite, samples) if a.force or c["id"] not in done]
+        todo = [c for c in cat if a.force or c["id"] not in done]
         todo = [c for c in todo if not a.only or any(k in c["id"] for k in a.only)]
         todo = [c for c in todo if not TAG or first.get(c["id"], {}).get("failing")]
         async with criterion(suite) as crit:
@@ -529,6 +625,34 @@ async def run(a: argparse.Namespace) -> None:
         spend = {"cassette_microusd": spent(cassette_path(suite), start), "judge_microusd": judge}
         print(suite, "spend", spend, flush=True)
         _write(f"{W}_spend.run.{suite}.{int(time.time())}.json", spend)
+
+
+# -- phase: rescore (shipped blamer, arm `fix`) ------------------------------------------------
+async def rescore(a: argparse.Namespace) -> None:
+    """Replay every failing W6 case and blame it with the shipped blamer; the original run's fields stay as they are."""
+    blamer = Blamer(llm=BlamerAgent(config=HELPER), pass_threshold=PASS)
+    for suite in a.suites:
+        name = res(f"{W}_cases.{suite}")
+        done = _read(name, {})
+        wf, train = await seed_wf(suite), {s.id: s for s in datasets.load(suite, "train")}
+        base, start = snapshot(wf), _lines(cassette_path(suite))
+        todo = [c for c in done.values() if c.get("failing") and "crash" not in c and (a.force or "fix" not in c["arms"])]
+        async with criterion(suite) as crit:
+            with cassette_context(cassette_path(suite), "record_missing"):
+                for c in todo:
+                    if c["truth"] == "control_flow":  # live budget run, verdict decided before screen and LLM
+                        c["arms"]["fix"] = {**c["arms"]["old"], "copied_from_old": True}
+                    else:
+                        rec = await _one(c, wf, base, train[c["sample"]], crit, blamer, arms=("fix",))
+                        assert rec["score"] == c["score"], (c["id"], rec["score"], c["score"])  # replayed trace
+                        c["arms"]["fix"] = rec["arms"]["fix"]
+                    print(json.dumps({"id": c["id"], **{k: c["arms"][k]["pred"] for k in ("old", "fix")},
+                                      "calls": c["arms"]["fix"]["helper_calls"]}), flush=True)  # fmt: skip
+                    _write(name, done)
+            judge = crit.criteria[0].judge_usage.cost_microusd
+        spend = {"cassette_microusd": spent(cassette_path(suite), start), "judge_microusd": judge}
+        print(suite, "spend", spend, flush=True)
+        _write(f"{W}_spend.rescore.{suite}.{int(time.time())}.json", spend)
 
 
 # -- phase: repair ----------------------------------------------------------------------------
@@ -667,27 +791,93 @@ def tainted(c: dict[str, Any]) -> bool:
     return c["truth"] != "external_service" and any(_EXTERNAL.search(e) and not any(i in e for i in INJECTED) for e in errs)
 
 
+def _as(c: dict[str, Any], arm: str) -> dict[str, Any]:
+    """Case scored with one clip arm's verdict."""
+    return {**c, **{k: v for k, v in c["arms"][arm].items() if k in ("verdict", "pred", "top1", "in_cone")}}
+
+
+def _target(c: dict[str, Any]) -> str | None:
+    return (c["verdict"]["target_paths"] or [None])[0]
+
+
+def writer_misblames(cases: list[dict[str, Any]]) -> dict[str, Any]:
+    """Writer-defect cases (template `w_*`) blamed on a retrieval-stage node or abstained as `data_gap`."""
+    w = [c for c in cases if c["truth"] == "node" and c["template"].startswith("w_")]
+    ret = [c["id"] for c in w if c["pred"] == "node" and (_target(c) or "").startswith(RETRIEVAL)]
+    gap = [c["id"] for c in w if c["pred"] == "data_gap"]
+    return {"writer_cases": len(w), "blamed_retrieval_node": len(ret), "abstained_data_gap": len(gap),
+            "to_retrieval_total": len(ret) + len(gap), "ids": ret + gap}  # fmt: skip
+
+
+def helper_usage(cases: list[dict[str, Any]], arm: str) -> dict[str, Any]:
+    """Recorded helper (LLM blamer) calls of `arm`: totals, means, and output-clip characters shown."""
+    rec = [c["arms"][arm] for c in cases if c["arms"][arm]["helper_calls"]]
+    if not rec:
+        return {"recorded_calls": 0}
+    tot = {k: sum(r["helper"][k] for r in rec) for k in ("input_tokens", "output_tokens", "cost_microusd", "latency_ms")}
+    lat = sorted(r["helper"]["latency_ms"] for r in rec)
+    return {"recorded_calls": len(rec), "total": tot, "mean": {k: round(v / len(rec)) for k, v in tot.items()},
+            "latency_ms_p50": round(lat[len(lat) // 2]), "latency_ms_p90": round(lat[int(0.9 * (len(lat) - 1))]),
+            "cone_output_chars_mean": round(sum(c["arms"][arm]["cone_output_chars"] for c in cases) / len(cases))}  # fmt: skip
+
+
+def paired(cases: list[dict[str, Any]]) -> dict[str, Any]:
+    """new vs old clip on the same traces: actionable top-1 discordance, kind agreement, identical cone prompts."""
+    act = [c for c in cases if c["truth"] == "node"]
+    n, o = (lambda c: c["arms"]["new"]["top1"]), (lambda c: c["arms"]["old"]["top1"])
+    return {"actionable_top1_new_only": [c["id"] for c in act if n(c) and not o(c)],
+            "actionable_top1_old_only": [c["id"] for c in act if o(c) and not n(c)],
+            "kind_or_target_changed": [c["id"] for c in cases if (c["arms"]["new"]["pred"], _target(_as(c, "new")))
+                                       != (c["arms"]["old"]["pred"], _target(_as(c, "old")))],
+            "same_cone_text": sum(c["arms"]["new"]["cone_output_chars"] == c["arms"]["old"]["cone_output_chars"]
+                                  for c in cases)}  # fmt: skip
+
+
+def paired_old_fix(cases: list[dict[str, Any]]) -> dict[str, Any]:
+    """`old` vs `fix` on the same traces: cases whose verdict (kind, target) changed."""
+    key = lambda c, arm: (c["arms"][arm]["pred"], _target(_as(c, arm)))  # noqa: E731
+    return {"changed": {c["id"]: [key(c, "old"), key(c, "fix")] for c in cases if key(c, "old") != key(c, "fix")},
+            "fix_live_helper_calls": sum(c["arms"]["fix"]["helper_calls"] for c in cases)}  # fmt: skip
+
+
+def _gate3_view(m: dict[str, Any]) -> dict[str, Any]:
+    """Studio `_gate3`'s headline numbers for one arm: top-1, DG/CF/NF precision (pooled), 4-kind pooled P / R."""
+    kinds = [m["abstention_per_kind"][k] for k in ("data_gap", "control_flow", "no_fault")]
+    pred = sum(k["predicted"] for k in kinds)
+    pooled = m["abstention_pooled_4_kinds"]
+    return {"top1_pct": m["top1_pct"], "dg_cf_nf_precision_pct": _pct(sum(k["tp"] for k in kinds), pred),
+            "pooled_p_r_pct": [pooled["precision_pct"], pooled["recall_pct"]]}
+
+
 def report(a: argparse.Namespace) -> None:
     cases = _all_cases()
     _write(res(f"{W}_cases"), cases)
     allc = list(cases.values())
     ran = [c for c in allc if "crash" not in c and not tainted(c)]
     blamed = [c for c in ran if c.get("failing")]
-    misses = [{"id": c["id"], "truth": c.get("truth_node") or c["truth"], "pred": c["pred"],
-               "target": (c["verdict"]["target_paths"] or [None])[0], "tag": c["verdict"]["failure_tag"],
-               "evidence_lacks_gold": c["evidence_lacks_gold"], "why": c["verdict"]["rationale"][:240]}
-              for c in blamed if (c["truth"] == "node" and not c["top1"]) or (c["truth"] != "node" and c["pred"] != c["truth"])]
-    rp = {k: v for s in SUITES for k, v in _read(res(f"{W}_repair.{s}"), {}).items()}
-    _write(res(f"{W}_repair"), rp)
-    rp_ok = [r for r in rp.values() if "crash" not in r]
-    # live spend = every LLM/decision effect recorded into the copies since `cp` (seed, runs, repairs) + logged
+    arms = [arm for arm in (*ARMS, "fix") if all(arm in c["arms"] for c in blamed)]
+    by_arm = {arm: [_as(c, arm) for c in blamed] for arm in arms}
+    misses = {arm: [{"id": c["id"], "truth": c.get("truth_node") or c["truth"], "pred": c["pred"], "target": _target(c),
+                     "tag": c["verdict"]["failure_tag"], "evidence_lacks_gold": c["evidence_lacks_gold"],
+                     "why": c["verdict"]["rationale"][:240]}
+                    for c in cs if (c["truth"] == "node" and not c["top1"]) or (c["truth"] != "node" and c["pred"] != c["truth"])]
+              for arm, cs in by_arm.items()}  # fmt: skip
+    # live spend = every LLM/decision effect recorded into the copies since `copy` (runs + both blame arms) + logged
     # enterpriserag judge calls; budget-capped control_flow runs are unrecorded (live, <= their cap each)
-    spend: dict[str, Any] = {s: spent(cassette_path(s), COPIED_LINES[s]) for s in SUITES}
+    copied = _read(f"{W}_copied.json")
+    spend: dict[str, Any] = {s: spent(cassette_path(s), copied[s]) for s in SUITES if s in copied}
     spend["judge_microusd_logged"] = sum(json.loads(f.read_text())["judge_microusd"] for f in RESULTS.glob(f"{W}_spend.*.json"))
-    spend["judge_lines_recorded"] = _lines(harness.CASSETTES / f"{W}.judge.jsonl") - JUDGE_LINES  # frames judge: $0 bridge cost
+    spend["judge_lines_recorded"] = _lines(harness.CASSETTES / f"{W}.judge.jsonl") - copied["judge"]
     spend["control_flow_caps_microusd"] = sum(c.get("budget") or 0 for c in ran if c["truth"] == "control_flow")
+    spend["helper_microusd"] = {arm: sum(c["arms"][arm]["helper"]["cost_microusd"] for c in blamed) for arm in arms}
+    name = f"{W}_clip_ab"  # a clip validation without repair: must not replace Wave 5's Studio `gate3_report`
     out = {
-        "generated": dict(Counter(f"{c['suite']}:{c['truth']}:round{c.get('round', 1)}" for c in allc)),
+        "clip": {"new": "node output head/tail(600) or 1200-char window on the first cited span (d1bb4c9; `all`)",
+                 "old": "node output head/tail(220) (pre-d1bb4c9; `old_clip`), patched in this script only",
+                 "fix": "shipped at 71a5c7e: head/tail(220) + `_derivable` unit rescales (`old_clip_unit_fix`)"},
+        "columns": {arm: LABELS[arm] for arm in arms},
+        "w5_overlap": "none: every (suite, sample, template-or-kind) of w5_gate3_cases.json is excluded (`catalog`)",
+        "generated": dict(Counter(f"{c['suite']}:{c['truth']}" for c in allc)),
         "blamed_by_kind": dict(Counter(c["truth"] for c in blamed)),
         "blamed_by_suite_kind": dict(Counter(f"{c['suite']}:{c['truth']}" for c in blamed)),
         "planted_but_passing_excluded": dict(Counter(f"{c['suite']}:{c['template']}" for c in ran
@@ -696,38 +886,35 @@ def report(a: argparse.Namespace) -> None:
         "structural_not_failing": [c["id"] for c in ran if c["truth"] != "node" and not c.get("failing")],
         "crashed": {c["id"]: c["crash"] for c in allc if "crash" in c},
         "infra_tainted_excluded": [c["id"] for c in allc if "crash" not in c and tainted(c)],  # real live 503s
-        "all": metrics(blamed),
+        "all": metrics(by_arm["new"]),
+        "old_clip": metrics(by_arm["old"]),
+        **({"old_clip_unit_fix": metrics(by_arm["fix"])} if "fix" in by_arm else {}),
+        "studio_view": {arm: _gate3_view(metrics(cs)) for arm, cs in by_arm.items()},
         "baseline_no_llm_heuristic": metrics([_heuristic(c) for c in blamed]),
-        "by_suite": {s: metrics([c for c in blamed if c["suite"] == s]) for s in SUITES},
+        "by_suite": {s: {arm: metrics([c for c in cs if c["suite"] == s]) for arm, cs in by_arm.items()} for s in SUITES},
+        "writer_to_retrieval": {arm: writer_misblames(cs) for arm, cs in by_arm.items()},
+        "paired": paired(blamed),
+        **({"paired_old_vs_fix": paired_old_fix(blamed)} if "fix" in by_arm else {}),
+        "helper_usage": {arm: helper_usage(blamed, arm) for arm in arms},
         "evidence_lacks_gold_true": dict(Counter(f"{c['truth']}:{c['evidence_lacks_gold']}" for c in blamed)),
         "no_fault_deterministic_on_real_outcome": dict(Counter(c.get("deterministic_on_real_outcome") for c in blamed
                                                                if c["truth"] == "no_fault")),
         "misses": misses,
-        "repair": {
-            "n": len(rp), "picked_by": "repair_pick (round-robin over (suite, template), verdict-blind)",
-            "crashed": [r["case"] for r in rp.values() if "crash" in r],
-            "blamed_correct": sum(r["blamed_ok"] for r in rp_ok), "accepted": sum(r["accepted"] for r in rp_ok),
-            "fixed": sum(r["fixed"] for r in rp_ok), "rolled_back": sum(not r["accepted"] and not r["abstained"] for r in rp_ok),
-            "abstained": sum(r["abstained"] for r in rp_ok), "planted_removed": sum(r["planted_removed"] for r in rp_ok),
-            "collateral_edits": sum(len(r["collateral"]) for r in rp_ok),
-            "canary_regressions_promoted": sum(len(r["canary_regressions"]) for r in rp_ok if r["accepted"]),
-            "canary_regressions_caught_in_rejected": sum(len(r["canary_regressions"]) for r in rp_ok if not r["accepted"]),
-            "edited_paths": dict(Counter(p for r in rp_ok for p in r["changed_params"])),
-            "pinned_intact": f"{sum(r['pinned_intact'] for r in rp_ok)}/{len(rp_ok)}",
-        },
+        "repair": {"n": 0, "note": "not re-run in Wave 6 (clip A/B only); repair evidence: w5_gate3_report.json"},
         "spend_microusd": spend,
     }  # fmt: skip
-    _write(res(f"{W}_report"), out)
-    print(json.dumps({k: v for k, v in out.items() if k != "misses"}, indent=1))
-    for m in misses:
-        print(json.dumps(m))
+    _write(name + ".json", out)
+    print(name, json.dumps({k: v for k, v in out.items() if k != "misses"}, indent=1))
+    for arm, ms in misses.items():
+        for m in ms:
+            print(arm, json.dumps(m))
 
 
 async def _report(a: argparse.Namespace) -> None:
     report(a)
 
 
-PHASES = {"probe": probe, "seed": seed, "run": run, "repair": do_repair, "report": _report}
+PHASES = {"copy": copy_cassettes, "probe": probe, "rescore": rescore, "seed": seed, "run": run, "repair": do_repair, "report": _report}
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
