@@ -125,8 +125,9 @@ def _blocked(doc: dict[str, Any], source: str) -> dict[str, Any]:
             "blocked": reason, "val_history": [], "vs": {}, "live_spend_microusd": None, "leaks": None}  # fmt: skip
 
 
-def _check(label: str, value: Any, ok: bool | None) -> dict[str, Any]:
-    return {"label": label, "value": value, "ok": ok}
+def _check(label: str, value: Any, ok: bool | None, threshold: str | None = None, evidence: tuple[str | None, ...] = ()) -> dict[str, Any]:
+    """One criterion: its measured `value`, `ok` (None: pending), the `threshold` it is held to and its `evidence` files."""
+    return {"label": label, "value": value, "ok": ok, "threshold": threshold, "evidence": list(dict.fromkeys(e for e in evidence if e))}
 
 
 _n = lambda x: "–" if x is None else f"{x:,.0f}"  # noqa: E731
@@ -135,6 +136,7 @@ _lt = lambda a, b: None if a is None or b is None else a < b  # noqa: E731
 _ge = lambda v, t: None if v is None else v >= t  # noqa: E731
 _pp = lambda x: f"{x * 100:+.1f} pp"  # noqa: E731
 _chg = lambda cut: f"{0.0 - cut * 100:+.1f}%"  # a cut (0.797) as a change (-79.7%)  # noqa: E731
+_GREEN = "paired bootstrap Green"
 _boot = lambda b: f"{_pp(b['mean_delta'])} [{_pp(b['ci_low'])}, {_pp(b['ci_high'])}] {b['verdict']}"  # noqa: E731
 
 
@@ -142,12 +144,12 @@ def _seed_vs_a(d: dict[str, Any]) -> list[dict[str, Any]]:
     """`gate1_seed_vs_a.<suite>.<split>`: the seed arm vs Baseline A, a paired bootstrap of seed - A on the gate metric
     (Green = decisive) and lower mean cost, p50 and p95 latency. Incomplete (pending) when the seed run has errors or a
     sample A scored is not paired (samples A's scorer leaves unscored are omitted, as in its mean)."""
-    s, a, b, at = d["seed"], d["baseline_a"], d["bootstrap"], f"{d['suite']} {d['split']}"
+    s, a, b, at, ev = d["seed"], d["baseline_a"], d["bootstrap"], f"{d['suite']} {d['split']}", (d.get("_file"),)
     if s["errors"] or b["n"] != a["n"]:
-        return [_check(f"{at} {d['metric']} ({s['arm']})", f"incomplete: {b['n']} paired of A {a['n']}, {s['errors']} seed errors", None)]
+        return [_check(f"{at} {d['metric']} ({s['arm']})", f"incomplete: {b['n']} paired of A {a['n']}, {s['errors']} seed errors", None, _GREEN, ev)]
     return [
-        _check(f"{at} {d['metric']} ({s['arm']}) vs A", f"{_f3(s['mean'])} vs {_f3(a['mean'])} ({_boot(b)}, n {b['n']}/{s['n']})", b["verdict"] == "Green"),
-        *(_check(f"{at} {label}", f"{_n(s[k])} vs A {_n(a[k])}", _lt(s[k], a[k]))
+        _check(f"{at} {d['metric']} ({s['arm']}) vs A", f"{_f3(s['mean'])} vs {_f3(a['mean'])} ({_boot(b)}, n {b['n']}/{s['n']})", b["verdict"] == "Green", _GREEN, ev),
+        *(_check(f"{at} {label}", f"{_n(s[k])} vs A {_n(a[k])}", _lt(s[k], a[k]), "< A", ev)
           for label, k in (("cost µUSD", "cost_microusd_mean"), ("p50 ms", "p50_latency_ms"), ("p95 ms", "p95_latency_ms"))),
     ]  # fmt: skip
 
@@ -165,15 +167,16 @@ def _gate1(suites: list[dict[str, Any]], seed_vs_a: list[dict[str, Any]]) -> lis
         base, m, at = max(bases, key=lambda a: _wave(a["arm"])), s["gate_metric"], f"{s['suite']} {s['split']}"
         score = lambda a: a["primary_mean"] if m == s["primary_metric"] else a["secondary"].get(m)  # noqa: E731
         if not seeds:
-            checks.append(_check(f"{at} {m}", "no b_seed arm or gate1_seed_vs_a evidence yet", None))
+            checks.append(_check(f"{at} {m}", "no b_seed arm or gate1_seed_vs_a evidence yet", None, _GREEN, (base["source"],)))
             continue
         a = max(seeds, key=lambda a: _gen(a["arm"]))
+        ev = (a["source"], base["source"])
         if a["n"] != base["n"] or a["errors"] or score(a) is None:
-            checks.append(_check(f"{at} {m} ({a['arm']})", f"incomplete: n {a['n']} vs A {base['n']}, {a['errors'] or 0} errors", None))
+            checks.append(_check(f"{at} {m} ({a['arm']})", f"incomplete: n {a['n']} vs A {base['n']}, {a['errors'] or 0} errors", None, _GREEN, ev))
             continue
         checks += [
-            _check(f"{at} {m} ({a['arm']})", f"{_f3(score(a))} vs A {_f3(score(base))} (no paired bootstrap vs A)", None),
-            *(_check(f"{at} {label}", f"{_n(a[k])} vs A {_n(base[k])}", _lt(a[k], base[k]))
+            _check(f"{at} {m} ({a['arm']})", f"{_f3(score(a))} vs A {_f3(score(base))} (no paired bootstrap vs A)", None, _GREEN, ev),
+            *(_check(f"{at} {label}", f"{_n(a[k])} vs A {_n(base[k])}", _lt(a[k], base[k]), "< A", ev)
               for label, k in (("cost µUSD", "mean_cost_microusd"), ("p50 ms", "p50_latency_ms"), ("p95 ms", "p95_latency_ms"))),
         ]  # fmt: skip
     return checks
@@ -183,60 +186,62 @@ def _build(d: dict[str, Any]) -> list[dict[str, Any]]:
     """`gate2_build_rejection`: every invalid graph rejected before any provider call (`rejected` counts only those)."""
     ok = d["rejected"] == d["total"] > 0 and d["provider_calls"] == 0
     return [_check("build() rejection of invalid graphs", f"{d['rejected']}/{d['total']} before a provider call, "
-                   f"{d['provider_calls']} provider calls", ok)]  # fmt: skip
+                   f"{d['provider_calls']} provider calls", ok, "all rejected, 0 provider calls", (d.get("_file"),))]  # fmt: skip
 
 
 def _abstention(d: dict[str, Any]) -> list[dict[str, Any]]:
     """`gate2_abstention`: every unrecorded fact abstained without a `[C#]`, every answerable control answered (an
     always-abstaining workflow fails; no controls: pending), 0 fabricated markers in all cases."""
-    answered, controls = d["controls_answered"], d["answerable_controls"]
+    answered, controls, ev = d["controls_answered"], d["answerable_controls"], (d.get("_file"),)
     return [
-        _check("clean abstention on unrecorded facts", f"{d['clean_abstentions']}/{d['unrecorded']}", d["clean_abstentions"] == d["unrecorded"] > 0),
-        _check("answerable controls answered", f"{answered}/{controls}", answered == controls if controls else None),
-        _check("fabricated [C#] (abstention cases)", d["fabricated_markers"], d["fabricated_markers"] == 0),
+        _check("clean abstention on unrecorded facts", f"{d['clean_abstentions']}/{d['unrecorded']}", d["clean_abstentions"] == d["unrecorded"] > 0, "all (> 0)", ev),
+        _check("answerable controls answered", f"{answered}/{controls}", answered == controls if controls else None, "all", ev),
+        _check("fabricated [C#] (abstention cases)", d["fabricated_markers"], d["fabricated_markers"] == 0, "0", ev),
     ]  # fmt: skip
 
 
 def _termination(d: dict[str, Any]) -> list[dict[str, Any]]:
     """`gate2_bounded_termination`: every adversarial loop stopped at its `max_iter` / `max_hops` / budget cap, offline."""
     ok = d["bounded"] == d["total"] > 0 and d["provider_calls"] == 0
-    return [_check("bounded termination (max_iter, budget caps)", f"{d['bounded']}/{d['total']} bounded", ok)]
+    return [_check("bounded termination (max_iter, budget caps)", f"{d['bounded']}/{d['total']} bounded", ok, "all bounded, 0 provider calls", (d.get("_file"),))]
 
 
 def _baseline_c(d: dict[str, Any]) -> list[dict[str, Any]]:
     """`gate2_baseline_c.<suite>.<split>`: `VerifiedSynthesizer` arm vs a blind rewriter on the same retrieval: lower
     cost and model p50/p95 latency, 0 vetoes, and the blind arm not significantly better (bootstrap of blind - verified)."""
-    v, c, b, at = d["verified"], d["blind"], d["bootstrap"], f"{d['suite']} {d['split']} Baseline C"
+    v, c, b, at, ev = d["verified"], d["blind"], d["bootstrap"], f"{d['suite']} {d['split']} Baseline C", (d.get("_file"),)
     vl, cl = v["model_latency_ms"], c["model_latency_ms"]
     return [
-        _check(f"{at} cost µUSD", f"{_n(v['cost_microusd_mean'])} vs blind {_n(c['cost_microusd_mean'])}", _lt(v["cost_microusd_mean"], c["cost_microusd_mean"])),
+        _check(f"{at} cost µUSD", f"{_n(v['cost_microusd_mean'])} vs blind {_n(c['cost_microusd_mean'])}", _lt(v["cost_microusd_mean"], c["cost_microusd_mean"]), "< blind", ev),
         _check(f"{at} model p50 / p95 ms", f"{_n(vl['p50'])} / {_n(vl['p95'])} vs blind {_n(cl['p50'])} / {_n(cl['p95'])}",
-               vl["p50"] < cl["p50"] and vl["p95"] < cl["p95"]),
-        _check(f"{at} veto rate", f"{v['veto_rate']:.0%} vs blind {c['veto_rate']:.0%}", v["veto_rate"] == 0),
-        _check(f"{at} blind - verified", f"{_f3(c['mean'])} vs {_f3(v['mean'])} ({_boot(b)})", b["verdict"] != "Green"),
+               vl["p50"] < cl["p50"] and vl["p95"] < cl["p95"], "both < blind", ev),
+        _check(f"{at} veto rate", f"{v['veto_rate']:.0%} vs blind {c['veto_rate']:.0%}", v["veto_rate"] == 0, "0%", ev),
+        _check(f"{at} blind - verified", f"{_f3(c['mean'])} vs {_f3(v['mean'])} ({_boot(b)})", b["verdict"] != "Green", "blind not Green", ev),
     ]  # fmt: skip
 
 
-_G2 = {  # Gate 2 evidence kind -> (its criterion while unmeasured, its checks)
-    "gate2_build_rejection": ("build() rejection of invalid graphs", _build),
-    "gate2_abstention": ("clean abstention on unrecorded facts", _abstention),
-    "gate2_bounded_termination": ("bounded termination (max_iter, budget caps)", _termination),
-    "gate2_baseline_c": ("Baseline C ablation (blind rewrite vs VerifiedSynthesizer)", _baseline_c),
+_G2 = {  # Gate 2 evidence kind -> (its criterion while unmeasured, its checks, its threshold while unmeasured)
+    "gate2_build_rejection": ("build() rejection of invalid graphs", _build, "all rejected, 0 provider calls"),
+    "gate2_abstention": ("clean abstention on unrecorded facts", _abstention, "all (> 0), 0 fabricated [C#]"),
+    "gate2_bounded_termination": ("bounded termination (max_iter, budget caps)", _termination, "all bounded, 0 provider calls"),
+    "gate2_baseline_c": ("Baseline C ablation (blind rewrite vs VerifiedSynthesizer)", _baseline_c, "cheaper, faster, 0% vetoes"),
 }
 
 
 def _gate2(suites: list[dict[str, Any]], runs: list[dict[str, Any]], ev: dict[str, list[dict[str, Any]]]) -> list[dict[str, Any]]:
     """Citation grounding of every val/holdout workflow arm, grounding vetoes of the holdout gate runs, and the latest
     `gate2_*` evidence files; a criterion without its file is pending."""
-    rates = [a["citation_grounding_rate"] for s in suites if s["split"] != "train" for a in s["arms"]
-             if not _stem(a["arm"])[1].startswith("baseline") and a["citation_grounding_rate"] is not None]  # fmt: skip
+    arms = [a for s in suites if s["split"] != "train" for a in s["arms"]
+            if not _stem(a["arm"])[1].startswith("baseline") and a["citation_grounding_rate"] is not None]  # fmt: skip
+    rates, low = [a["citation_grounding_rate"] for a in arms], min(arms, key=lambda a: a["citation_grounding_rate"], default=None)
     vetoes = [r["grounding_vetoes"] for r in runs]
-    of = lambda k: [c for d in ev[k] for c in _G2[k][1](d)] or [_check(_G2[k][0], "not measured", None)]  # noqa: E731
+    of = lambda k: [c for d in ev[k] for c in _G2[k][1](d)] or [_check(_G2[k][0], "not measured", None, _G2[k][2])]  # noqa: E731
     return [
         *of("gate2_build_rejection"),
         _check(f"citation grounding rate (min of {len(rates)} val/holdout arms)", min(rates, default=None),
-               min(rates) == 1.0 if rates else None),
-        _check(f"grounding vetoes ({len(vetoes)} holdout gate runs)", sum(vetoes), sum(vetoes) == 0 if vetoes else None),
+               min(rates) == 1.0 if rates else None, "1.0", (low and low["source"],)),
+        _check(f"grounding vetoes ({len(vetoes)} holdout gate runs)", sum(vetoes), sum(vetoes) == 0 if vetoes else None, "0",
+               tuple(sorted({r["_file"] for r in runs if r["_file"]}))),
         *of("gate2_abstention"),
         *of("gate2_bounded_termination"),
         *of("gate2_baseline_c"),
@@ -253,15 +258,15 @@ def _gate3(r: dict[str, Any]) -> list[dict[str, Any]]:
     else:
         precision = a["gate_kinds_dg_cf_nf"]["precision_pct"]
     kept, total = (int(x) for x in str(rep.get("pinned_intact", "0/0")).split("/"))
-    pooled = a.get("abstention_pooled_4_kinds")
+    pooled, ev = a.get("abstention_pooled_4_kinds"), (r.get("_file"),)
     return [
-        _check("failing traces", a["n"], a["n"] >= 40),
-        _check("top-1 localization %", a["top1_pct"], _ge(a["top1_pct"], 85)),
-        _check("DG/CF/NF abstention precision %", precision, _ge(precision, 90)),
+        _check("failing traces", a["n"], a["n"] >= 40, ">= 40", ev),
+        _check("top-1 localization %", a["top1_pct"], _ge(a["top1_pct"], 85), ">= 85", ev),
+        _check("DG/CF/NF abstention precision %", precision, _ge(precision, 90), ">= 90", ev),
         *([_check("abstention P / R % (4 kinds pooled)", f"{pooled['precision_pct']} / {pooled['recall_pct']}",
-                  _ge(pooled["precision_pct"], 90))] if pooled else []),
-        _check("collateral edits", rep.get("collateral_edits"), rep.get("collateral_edits") == 0 if rep.get("n") else None),
-        _check("pinned_rules intact", f"{kept}/{total}", kept == total if total else None),
+                  _ge(pooled["precision_pct"], 90), "P >= 90", ev)] if pooled else []),
+        _check("collateral edits", rep.get("collateral_edits"), rep.get("collateral_edits") == 0 if rep.get("n") else None, "0", ev),
+        _check("pinned_rules intact", f"{kept}/{total}", kept == total if total else None, "all", ev),
     ]  # fmt: skip
 
 
@@ -270,12 +275,13 @@ def _gate4(d: dict[str, Any], fit: dict[str, Any] | None) -> list[dict[str, Any]
     verdict as evidence text, edited-value leaks, canary rejections). No holdout baseline_c run yet: pending."""
     s, b, run, val = d["suite"], d["fit_vs_seed"], d["fit_quality"], (fit or {}).get("vs", {}).get("seed")
     leaks, canary = (fit or {}).get("leaks"), (fit or {}).get("canary_rejections")
+    ev, fev = (d.get("_file"),), (d.get("_file"), (fit or {}).get("source"))
     return [
-        _check(f"{s} holdout fit vs Day-0 seed", _boot(b) + (f" (val {_boot(val)})" if val else ""), b["verdict"] == "Green"),
-        _check(f"{s} holdout fit vs blind rewrite (baseline_c)", "no holdout run", None),
-        _check(f"{s} holdout grounding vetoes", run["grounding_vetoes"], run["grounding_vetoes"] == 0),
-        _check(f"{s} leaks (edited values)", leaks, None if leaks is None else leaks == 0),
-        _check(f"{s} canary-regressing candidates rejected", "no fit run" if canary is None else f"{canary} rejected; regressing total not recorded", None),
+        _check(f"{s} holdout fit vs Day-0 seed", _boot(b) + (f" (val {_boot(val)})" if val else ""), b["verdict"] == "Green", _GREEN, fev),
+        _check(f"{s} holdout fit vs blind rewrite (baseline_c)", "no holdout run", None, _GREEN),
+        _check(f"{s} holdout grounding vetoes", run["grounding_vetoes"], run["grounding_vetoes"] == 0, "0", ev),
+        _check(f"{s} leaks (edited values)", leaks, None if leaks is None else leaks == 0, "0", fev[1:]),
+        _check(f"{s} canary-regressing candidates rejected", "no fit run" if canary is None else f"{canary} rejected; regressing total not recorded", None, "all", fev[1:]),
     ]  # fmt: skip
 
 
@@ -293,14 +299,14 @@ def _gate5(d: dict[str, Any], replays: list[dict[str, Any]]) -> list[dict[str, A
     s, b, t, c = d["suite"], d["candidate_vs_teacher"], d["teacher"], d["candidate"]
     p95 = d.get("model_latency_p95_cut", d["wall_p95_cut"])  # model time: replayed wall latency is not a cut
     par = [_parity(r) for r in replays]
-    seen = ", ".join(sorted({f"{n}/{total}" for n, total, _ in par}))
+    seen, ev = ", ".join(sorted({f"{n}/{total}" for n, total, _ in par})), (d.get("_file"),)
     return [
         _check(f"{s} holdout cost", f"{_chg(d['cost_cut'])} ({_n(t['cost_microusd_mean'])} → {_n(c['cost_microusd_mean'])} µUSD)",
-               d["cost_cut"] >= 0.45),
-        _check(f"{s} holdout quality (CI low >= -1.0 pp)", f"{t['mean']:.3f} → {c['mean']:.3f} ({_boot(b)})", b["ci_low"] >= -0.01),
-        _check(f"{s} p95 latency (model / wall)", f"{_chg(p95)} / {_chg(d['wall_p95_cut'])}", p95 > 0),
+               d["cost_cut"] >= 0.45, "<= -45.0%", ev),
+        _check(f"{s} holdout quality (CI low >= -1.0 pp)", f"{t['mean']:.3f} → {c['mean']:.3f} ({_boot(b)})", b["ci_low"] >= -0.01, "CI low >= -1.0 pp", ev),
+        _check(f"{s} p95 latency (model / wall)", f"{_chg(p95)} / {_chg(d['wall_p95_cut'])}", p95 > 0, "model < 0%", ev),
         _check(f"{s} replay parity", f"{seen} traces × {len(par)} replays" if par else "no replay",
-               all(ok for *_, ok in par) if par else None),
+               all(ok for *_, ok in par) if par else None, "all identical, cross-seed, 0 misses, $0", tuple(r.get("_file") for r in replays)),
     ]  # fmt: skip
 
 
@@ -327,7 +333,7 @@ def gates(suites: list[dict[str, Any]], fits: dict[str, list[dict[str, Any]]], e
     g12 = {k: [d for _, d in _latest(ev.get(k, []), lambda d: (d.get("suite"), d.get("split")))] for k in ("gate1_seed_vs_a", *GATE2)}
     replays = [(k[2], d) for k, d in ev.get("replay_parity", []) if d.get("name") == CANDIDATE]
     quality = lambda s, pre: next((f for f in reversed(fits.get(s, [])) if f["mode"] == "quality" and not f.get("blocked") and _stem(Path(f["source"]).name)[0] == pre), None)  # noqa: E731
-    runs = lambda: [v for _, d in (*g4, *g5) for v in d.values() if isinstance(v, dict) and "grounding_vetoes" in v]  # noqa: E731
+    runs = lambda: [{**v, "_file": d.get("_file")} for _, d in (*g4, *g5) for v in d.values() if isinstance(v, dict) and "grounding_vetoes" in v]  # noqa: E731
     groups = {  # gate -> its checks, grouped per suite for Gate 5
         1: lambda: [_gate1(suites, g12["gate1_seed_vs_a"])],
         2: lambda: [_gate2(suites, runs(), g12)],
@@ -351,7 +357,7 @@ def benchmarks(root: Path) -> dict[str, Any]:
     suites: dict[tuple[str, str], dict[str, Any]] = {}
     fits: dict[str, list[dict[str, Any]]] = {}
     ev: dict[str, list[Ev]] = {}
-    validate = {"gate1_seed_vs_a": _seed_vs_a, **{k: f for k, (_, f) in _G2.items()}, "gate3_report": _gate3,
+    validate = {"gate1_seed_vs_a": _seed_vs_a, **{k: f for k, (_, f, _) in _G2.items()}, "gate3_report": _gate3,
                 "holdout_gate4": lambda d: _gate4(d, None), "holdout_gate5": lambda d: _gate5(d, []), "replay_parity": _parity}  # fmt: skip
     errors = []
     for path in sorted(p for sub in ("baselines", "results", "evidence") for p in (root / sub).glob("*.json")):
@@ -368,7 +374,7 @@ def benchmarks(root: Path) -> dict[str, Any]:
                     raise ValueError("gate evidence without a `suite`")
                 validate[kind](doc)  # a malformed evidence file is an error here, not a broken gate later
                 key = (_wave(path.name), ".after_fix." in bare, _stem(path.name)[0], path.parent.name == "evidence", path.stat().st_mtime_ns)
-                ev.setdefault(kind, []).append((key, doc))
+                ev.setdefault(kind, []).append((key, {**doc, "_file": source}))  # `_file`: each check's `evidence`
                 continue
             if bare.endswith(".blocked.json"):
                 fits.setdefault(doc["suite"], []).append(_blocked(doc, source))

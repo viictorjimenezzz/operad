@@ -323,6 +323,10 @@ async def test_benchmarks_wave3_results_vision_gates_1_to_5(client, tmp_path, mo
     assert [(c["value"], c["ok"]) for c in g5["checks"]] == [("-79.7% (2,782 → 564 µUSD)", True),
                                                              ("0.970 → 0.985 (+1.5 pp [+0.0 pp, +4.5 pp] Yellow)", True),
                                                              ("+32.9% / -22.0%", False), ("66/66 traces × 1 replays", True)]  # fmt: skip
+    assert [(c["threshold"], c["evidence"]) for c in (g1["checks"][1], g3["checks"][0], g5["checks"][-1])] == [  # each criterion's threshold + files
+        ("< A", ["results/b2_seed.t2-ragbench.val.json", "baselines/day0_monolithic.json"]), (">= 40", ["results/w3_gate3_report.after_fix.json"]),
+        ("all identical, cross-seed, 0 misses, $0", ["results/w3_replay_parity.h7.t2-ragbench.json"])]  # fmt: skip
+    assert (g2["checks"][0]["threshold"], g2["checks"][0]["evidence"]) == ("all rejected, 0 provider calls", [])  # unmeasured
 
 
 

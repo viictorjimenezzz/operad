@@ -291,7 +291,8 @@ export interface Gate {
   gate: number;
   target: string;
   status: "pass" | "fail" | "pending";
-  checks: { label: string; value: Json; ok: boolean | null }[];
+  /** `threshold`: what the criterion is held to; `evidence`: the result files it is derived from (relative paths). */
+  checks: { label: string; value: Json; ok: boolean | null; threshold: string | null; evidence: string[] }[];
 }
 
 export interface Benchmarks {
