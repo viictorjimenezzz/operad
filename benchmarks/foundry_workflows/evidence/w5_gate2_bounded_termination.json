@@ -1,0 +1,85 @@
+{
+ "wave": 5,
+ "gate": 2,
+ "check": "bounded_termination",
+ "pass": true,
+ "bounded": 10,
+ "total": 10,
+ "provider_calls": 0,
+ "cases": [
+  {
+   "case": "Loop never converges, max_iter=1",
+   "bound": 1,
+   "iterations": 1,
+   "converged": false,
+   "ok": true
+  },
+  {
+   "case": "Loop never converges, max_iter=3",
+   "bound": 3,
+   "iterations": 3,
+   "converged": false,
+   "ok": true
+  },
+  {
+   "case": "Loop never converges, max_iter=8",
+   "bound": 8,
+   "iterations": 8,
+   "converged": false,
+   "ok": true
+  },
+  {
+   "case": "VerifiedSynthesizer, auditor never satisfied, max_iter=2",
+   "bound": 2,
+   "iterations": 2,
+   "converged": false,
+   "ok": true
+  },
+  {
+   "case": "VerifiedSynthesizer, auditor never satisfied, max_iter=4",
+   "bound": 4,
+   "iterations": 4,
+   "converged": false,
+   "ok": true
+  },
+  {
+   "case": "IterativeRetrieve, HopAuditor never sufficient, max_hops=1",
+   "bound": 1,
+   "iterations": 1,
+   "auditor_calls": 0,
+   "converged": false,
+   "ok": true
+  },
+  {
+   "case": "IterativeRetrieve, HopAuditor never sufficient, max_hops=2",
+   "bound": 2,
+   "iterations": 2,
+   "auditor_calls": 1,
+   "converged": false,
+   "ok": true
+  },
+  {
+   "case": "IterativeRetrieve, HopAuditor never sufficient, max_hops=4",
+   "bound": 4,
+   "iterations": 4,
+   "auditor_calls": 3,
+   "converged": false,
+   "ok": true
+  },
+  {
+   "case": "Loop(max_iter=1000) of a 100 \u00b5$ effect, max_cost_microusd=250",
+   "bound": 250,
+   "spent_microusd": 200,
+   "budget_exceeded": "BudgetExceeded: spent 200 + reserved 0 + 100 > max 250",
+   "ok": true
+  },
+  {
+   "case": "Loop(max_iter=1000) of a 100 \u00b5$ effect, max_cost_microusd=1000",
+   "bound": 1000,
+   "spent_microusd": 1000,
+   "budget_exceeded": "BudgetExceeded: spent 1000 >= max 1000 micro-USD",
+   "ok": true
+  }
+ ],
+ "summary": "10/10 adversarial loops stopped exactly at max_iter / max_hops or under the budget cap"
+}

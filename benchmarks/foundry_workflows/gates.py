@@ -1,0 +1,569 @@
+"""Vision Gate 1 and Gate 2 evidence: one re-runnable emitter writing `evidence/<prefix>gate<g>_<check>[.<suite>.<split>].json`.
+
+    uv run --no-sync python -m benchmarks.foundry_workflows.gates probe --suite legalbench-rag   # one fresh search
+    ... seed --suite enterpriserag --split val --variant minimal   # live seed arm (fit_runs.split_run, W5 cassette)
+    ... gate1                                                      # $0: seed arm vs Baseline A per suite and split
+    ... build | termination                                        # $0, offline: provider stub fails on any HTTP call
+    ... abstention | baseline-c                                    # live, small n, W5 cassettes
+
+Every evidence file has the envelope `{gate, wave, check, suite?, split?, pass, summary, ...details}`; per
+`(gate, check, suite, split)` the highest `wave` is current. Studio does not scan `evidence/` (see `scorecards.py`).
+Gate 1 seed arms: the clean seeds (`t2` v2, enterprise v2 / minimal, frames stock); enterprise picks its variant on
+`val` only (highest primary mean) and `seed --split holdout` reuses that choice; `split_run` refuses a second holdout
+run. Baseline A arms: `baseline_a.py` per-sample rows (`baselines/day0_monolithic.<suite>.<split>.jsonl`).
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import contextlib
+import json
+import time
+from collections.abc import Callable, Iterator
+from typing import Any, Literal
+from unittest import mock
+
+import httpx
+from pydantic import BaseModel
+
+from benchmarks.foundry_workflows import datasets, scorers
+from benchmarks.foundry_workflows.bridge import HEADERS, KNOWLEDGE, Bridge, Usage
+from operad import Agent, ApprovalGate, Fn, Guard, Loop, Map, Router, Sequential, Workflow
+from operad.eval.seam import Sample
+from operad.eval.stats import paired_bootstrap, quantile
+from operad.ir.spec import allow_imports, from_spec
+from operad.runtime import run_context
+from operad.runtime.effects import effect
+from operad.runtime.slots import SLOTS
+from operad.utils.cassette import CassetteSession, cassette_context
+from operad.utils.errors import BudgetExceeded, error_text
+from operad.utils.hashing import sha256_hex
+
+WAVE, PREFIX = 5, "w5_"
+HERE = datasets.HERE
+RESULTS, EVIDENCE = HERE / "results", HERE / "evidence"
+CASSETTES, JUDGE = HERE / "cassettes", "w5_gates.judge.jsonl"
+VARIANTS = {"t2-ragbench": ("v2",), "enterpriserag": ("v2", "minimal"), "frames": ("stock",)}
+GATE1 = (("t2-ragbench", "val"), ("t2-ragbench", "holdout"), ("enterpriserag", "val"), ("enterpriserag", "holdout"),
+         ("frames", "val"))  # fmt: skip
+B = 2000
+
+
+def _write(name: str, doc: dict[str, Any]) -> None:
+    EVIDENCE.mkdir(exist_ok=True)
+    (EVIDENCE / f"{PREFIX}{name}.json").write_text(json.dumps({"wave": WAVE, **doc}, indent=1) + "\n")
+    print(name, doc["pass"], doc["summary"], flush=True)
+
+
+def _boot(a: dict[str, float], b: dict[str, float]) -> dict[str, Any]:
+    return paired_bootstrap(a, b, B=B, seed=0).model_dump()
+
+
+def _pp(b: dict[str, Any]) -> str:
+    return f"{b['mean_delta'] * 100:+.1f} pp [{b['ci_low'] * 100:+.1f}, {b['ci_high'] * 100:+.1f}] {b['verdict']}"
+
+
+# -- Knowledge probe -----------------------------------------------------------------------------
+PROBE = "Under the agreement, which notice period applies when a party terminates for convenience after {n} days of uncured breach?"
+
+
+async def probe(suite: str) -> dict[str, Any]:
+    """ONE hybrid search with a fresh question-shaped query (short or repeated ones are cache-served and hide outages)."""
+    ns, t0 = time.time_ns(), time.monotonic()
+    q = PROBE.format(n=ns % 997) + f" (ref {ns % 10**7})"
+    try:
+        async with httpx.AsyncClient(timeout=90.0) as http:
+            body = {"database_id": suite, "query": q, "mode": "hybrid", "limit": 4}
+            r = await http.post(f"{KNOWLEDGE}/knowledge/search", json=body, headers=HEADERS)
+            status, hits = r.status_code, len(r.json().get("objects", [])) if r.status_code == 200 else 0
+    except httpx.HTTPError as e:
+        status, hits = type(e).__name__, 0
+    return {"suite": suite, "status": status, "hits": hits, "latency_s": round(time.monotonic() - t0, 1), "query": q,
+            "t": round(time.time())}  # fmt: skip
+
+
+# -- Gate 1 --------------------------------------------------------------------------------------
+def _arm(suite: str, variant: str, split: str) -> dict[str, Any] | None:
+    path = RESULTS / f"{PREFIX}seed_{variant}.{suite}.{split}.json"
+    return json.loads(path.read_text()) if path.exists() else None
+
+
+def chosen(suite: str) -> str:
+    """The suite's seed variant with the highest `val` primary mean (val only; ties: the first listed)."""
+    scored = [(a["primary_mean"], -i, v) for i, v in enumerate(VARIANTS[suite]) if (a := _arm(suite, v, "val"))]
+    if not scored:
+        raise SystemExit(f"{suite}: no val seed arm yet; run `seed --split val` per variant first")
+    return max(scored)[2]
+
+
+async def _fit_runs(suite: str, variant: str) -> Any:
+    """`fit_runs` pointed at this variant's own W5 cassette and judge memo (its seed and `split_run` read them)."""
+    from benchmarks.foundry_workflows import fit_runs
+
+    fit_runs.PREFIX, fit_runs.JUDGE, fit_runs.CASSETTE = PREFIX, JUDGE, f"w5.{suite}.{variant}.jsonl"
+    fit_runs.VARIANT = variant if suite == "enterpriserag" else None
+    await fit_runs.prep(suite)
+    return fit_runs
+
+
+def _a_card(suite: str, split: str) -> dict[str, Any]:
+    """Baseline A on the Scorecard conventions: means/quantiles over runs without errors, linear quantiles."""
+    from benchmarks.foundry_workflows.harness import baseline_a_scores
+
+    path = HERE / f"baselines/day0_monolithic.{suite}.{split}.jsonl"
+    rows = [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
+    ok = [r for r in rows if not r["errors"]]
+    scores = baseline_a_scores(suite, split)
+    return {"arm": "baseline_a", "source": str(path.relative_to(HERE)), "n": len(scores), "errors": len(rows) - len(ok),
+            "mean": round(sum(scores.values()) / len(scores), 4),
+            "cost_microusd_mean": round(sum(r["cost_microusd"] for r in ok) / len(ok), 1),
+            "p50_latency_ms": round(quantile([r["latency_ms"] for r in ok], 0.5)),
+            "p95_latency_ms": round(quantile([r["latency_ms"] for r in ok], 0.95)),
+            "citation_grounding_rate": None, "scores": scores}  # fmt: skip
+
+
+async def gate1(a: argparse.Namespace) -> None:
+    for suite, split in GATE1:
+        variant = chosen(suite) if any(_arm(suite, v, "val") for v in VARIANTS[suite]) else VARIANTS[suite][0]
+        seed, a_path = _arm(suite, variant, split), HERE / f"baselines/day0_monolithic.{suite}.{split}.jsonl"
+        if seed is None or not a_path.exists():
+            print(f"{suite} {split}: missing {'seed arm' if seed is None else 'Baseline A run'}", flush=True)
+            continue
+        base = _a_card(suite, split)
+        side = json.loads((RESULTS / f"{seed['name']}.{suite}.{split}.traces.json").read_text())
+        s = {"arm": seed["name"], "variant": variant, "source": f"results/{seed['name']}.{suite}.{split}.json",
+             "n": seed["n"], "errors": seed["errors"], "mean": seed["primary_mean"],
+             "cost_microusd_mean": seed["cost_microusd_mean"], "p50_latency_ms": seed["latency_p50_ms"],
+             "p95_latency_ms": seed["latency_p95_ms"], "citation_grounding_rate": seed["citation_grounding_rate"],
+             "veto_rate": seed["veto_rate"], "live_spend_microusd": side["live_spend"]["microusd"],
+             "judge_cost_microusd": seed["judge_cost_microusd"]}  # fmt: skip
+        boot = _boot(seed["scores"], base.pop("scores"))
+        checks = {"quality": boot["verdict"] == "Green",
+                  **{k: s[f] < base[f] for k, f in (("cost", "cost_microusd_mean"), ("p50", "p50_latency_ms"), ("p95", "p95_latency_ms"))}}
+        sel = {v: arm["primary_mean"] for v in VARIANTS[suite] if (arm := _arm(suite, v, "val"))}
+        _write(f"gate1_seed_vs_a.{suite}.{split}", {
+            "gate": 1, "check": "seed_vs_baseline_a", "suite": suite, "split": split, "metric": scorers.PRIMARY[suite],
+            "pass": all(checks.values()), "checks": checks, "bootstrap": {"B": B, "seed": 0, "of": "seed - baseline_a", **boot},
+            "seed": s, "baseline_a": base, "selection": {"rule": "highest val primary mean", "val_means": sel, "chosen": variant},
+            "summary": f"{s['mean']:.3f} vs A {base['mean']:.3f}: {_pp(boot)}; µ$ {s['cost_microusd_mean']:,.0f} vs "
+                       f"{base['cost_microusd_mean']:,.0f}; p50 {s['p50_latency_ms'] / 1000:.1f} vs {base['p50_latency_ms'] / 1000:.1f} s; "
+                       f"p95 {s['p95_latency_ms'] / 1000:.1f} vs {base['p95_latency_ms'] / 1000:.1f} s",
+        })  # fmt: skip
+
+
+# -- Gate 2: offline fixtures (a provider stub fails on any HTTP request) --------------------------
+class Provider:
+    """Counts and refuses every HTTP request: gateway, Knowledge or any other provider."""
+
+    calls = 0
+
+    @classmethod
+    @contextlib.contextmanager
+    def stub(cls) -> Iterator[type[Provider]]:
+        async def refuse(self: httpx.AsyncClient, request: httpx.Request, **_: Any) -> httpx.Response:
+            cls.calls += 1
+            raise RuntimeError(f"provider touched: {request.method} {request.url}")
+
+        cls.calls = 0
+        with mock.patch.object(httpx.AsyncClient, "send", refuse):
+            yield cls
+
+
+class Q(BaseModel):
+    question: str
+
+
+class Draft(BaseModel):
+    text: str
+
+
+class Count(BaseModel):
+    count: int
+
+
+class Pick(BaseModel):
+    label: Literal["a", "b"]
+
+
+class NoLabel(BaseModel):
+    choice: str
+
+
+class State(BaseModel):
+    text: str
+    done: bool = False
+
+
+class Pair(BaseModel):
+    left: State
+    right: State
+
+
+class Leaf(Agent):
+    """A real LLM leaf (`gpt-6-luna`): invoking it reaches the gateway, i.e. the provider stub."""
+
+    role, task = "You answer.", "Answer the input."
+
+
+class Scripted(Agent):
+    """Offline leaf: `forward` returns `fn(x)` and counts calls (never reaches a provider)."""
+
+    def __init__(self, fn: Callable[[Any], Any], **kw: Any) -> None:
+        self.__dict__["fn"], self.__dict__["calls"] = fn, 0
+        super().__init__(**kw)
+
+    async def forward(self, x: Any) -> Any:
+        self.__dict__["calls"] += 1
+        y = self.fn(x)
+        return y if isinstance(y, BaseModel) else self.output.model_validate(y)
+
+
+def leaf(i: type[BaseModel], o: type[BaseModel]) -> Leaf:
+    return Leaf(input=i, output=o)
+
+
+def ident(x: State) -> State:
+    return x
+
+
+def join_pair(x: Pair) -> State:
+    return State(text=x.left.text + x.right.text)
+
+
+class G(Workflow):
+    """Workflow whose `forward` is given per case (`Workflow` traces it at build)."""
+
+    def __init__(self, i: type[BaseModel], o: type[BaseModel], fwd: Callable[..., Any], **children: Any) -> None:
+        super().__init__()
+        self.input, self.output, self.__dict__["fwd"] = i, o, fwd
+        for k, v in children.items():
+            setattr(self, k, v)
+
+    def forward(self, x):
+        return self.fwd(self, x)
+
+
+def _branch_on_port(w: G, x: Any) -> Any:
+    d = w.draft(x)
+    return d if d.text else w.draft(x)  # Python `if` on a symbolic port
+
+
+def _loop_on_port(w: G, x: Any) -> Any:
+    s = w.step(x)
+    while not s.done:  # an unstructured cycle (a `goto` back-edge), not a bounded Loop
+        s = w.step(s)
+    return s
+
+
+class Cycle(Workflow[State, State]):
+    """`b(a(left=x, right=x))`; `Join`: `a` also reads the real LLM leaf `c` (`a` then has two dependencies)."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.c, self.a, self.b = leaf(State, State), Fn(join_pair, input=Pair, output=State), Fn(ident, input=State, output=State)
+
+    def forward(self, x):
+        return self.b(self.a(left=x, right=x))
+
+
+class Join(Cycle):
+    def forward(self, x):
+        return self.b(self.a(left=x, right=self.c(x)))
+
+
+def _cycle(cls: type[Cycle]) -> tuple[Any, State]:
+    """The workflow's `WorkflowSpec` edited into a cycle (`a` reads `b`, `b` reads `a`), loaded with `from_spec`."""
+    spec = cls().to_spec().model_dump(mode="json")
+    for e in spec["edges"]:
+        if e["step"] == "a":
+            e["binding"]["fields"]["left"] = {"source": "step", "step": "b", "path": []}
+            e["depends_on"] = sorted({"b", *e["depends_on"]})
+    spec["spec_digest"] = ""
+    return from_spec(spec), State(text="x")
+
+
+def _tampered() -> tuple[Any, Q]:
+    spec = Sequential(leaf(Q, Draft)).to_spec().model_dump(mode="json")
+    spec["nodes"][-1]["params"]["task"]["value"] = "Tampered after digest."
+    return from_spec(spec), Q(question="x")
+
+
+def _wf(o: type[BaseModel], fwd: Callable[..., Any], **kids: Any) -> Callable[[], tuple[Any, Q]]:
+    return lambda: (G(Q, o, fwd, **kids), Q(question="x"))
+
+
+BUILD_CASES: dict[str, tuple[str, Callable[[], tuple[Any, Any]]]] = {  # case -> (expected reason, make)
+    "port_type_mismatch (str -> int field)": ("port_mismatch", _wf(Count, lambda w, x: w.n(count=x.question), n=leaf(Count, Count))),
+    "unknown field wired": ("port_mismatch", _wf(Draft, lambda w, x: w.d(question=w.d0(x).nope), d0=leaf(Q, Draft), d=leaf(Q, Draft))),
+    "workflow output type mismatch": ("port_mismatch", _wf(Count, lambda w, x: w.d(x), d=leaf(Q, Draft))),
+    "Sequential adjacent port mismatch": ("port_mismatch", lambda: (Sequential(leaf(Q, Draft), leaf(Count, Draft)), Q(question="x"))),
+    "Python branch on a symbolic port": ("payload_branch", _wf(Draft, _branch_on_port, draft=leaf(Q, Draft))),
+    "unstructured cycle (Python while)": ("payload_branch", lambda: (G(State, State, _loop_on_port, step=leaf(State, State)), State(text="x"))),
+    "cyclic WorkflowSpec (a <-> b)": ("invalid_spec", lambda: _cycle(Cycle)),
+    "cyclic WorkflowSpec (a <-> b, a joins LLM leaf c)": ("invalid_spec", lambda: _cycle(Join)),
+    "Loop body not state -> state": ("port_mismatch", lambda: (Loop(leaf(State, Draft), until=lambda s: s.text == "", max_iter=2), State(text="x"))),
+    "Loop until on unknown field": ("port_mismatch", lambda: (Loop(leaf(State, State), until=lambda s: s.nope, max_iter=2), State(text="x"))),
+    "Loop max_iter=0": ("invalid_spec", lambda: (Loop(leaf(State, State), until=lambda s: s.done, max_iter=0), State(text="x"))),
+    "Guard branches with different outputs": ("port_mismatch", lambda: (Guard(lambda x: x.done, then=leaf(State, State), otherwise=leaf(State, Draft)), State(text="x"))),
+    "Guard predicate on unknown field": ("port_mismatch", lambda: (Guard(lambda x: x.nope, then=leaf(State, State), otherwise=leaf(State, State)), State(text="x"))),
+    "Guard Python-evaluated predicate": ("payload_branch", lambda: (Guard(lambda x: bool(x.text), then=leaf(State, State), otherwise=leaf(State, State)), State(text="x"))),
+    "Router labels != routes": ("router_miss", lambda: (Router(leaf(Q, Pick), {"a": leaf(Q, Draft), "c": leaf(Q, Draft)}), Q(question="x"))),
+    "Router selector without label": ("router_miss", lambda: (Router(leaf(Q, NoLabel), {"a": leaf(Q, Draft), "b": leaf(Q, Draft)}), Q(question="x"))),
+    "Router single-label with merge": ("invalid_spec", lambda: (Router(leaf(Q, Pick), {"a": leaf(Q, Draft), "b": leaf(Q, Draft)}, merge=leaf(Draft, Draft)), Q(question="x"))),
+    "Router routes with different outputs": ("port_mismatch", lambda: (Router(leaf(Q, Pick), {"a": leaf(Q, Draft), "b": leaf(Q, Count)}), Q(question="x"))),
+    "Router reserved route name": ("port_mismatch", lambda: (Router(leaf(Q, NoLabel), {"input": leaf(Q, Draft)}), Q(question="x"))),
+    "ApprovalGate inside a Map body": ("invalid_spec", lambda: (Map(Sequential(ApprovalGate(Q), leaf(Q, Draft))), {"items": [{"question": "x"}]})),
+    "WorkflowSpec edited after its digest": ("schema_drift", _tampered),
+}  # fmt: skip
+
+
+async def _attempt(make: Callable[[], tuple[Any, Any]]) -> dict[str, Any]:
+    """Construct, then `invoke` (which builds first): rejected = raised before any provider call; 5 s deadlock cap."""
+    before = Provider.calls
+    try:
+        m, x = make()
+        await asyncio.wait_for(m.invoke(x), 5.0)
+        out: dict[str, Any] = {"rejected": False, "error": None}
+    except TimeoutError:
+        out = {"rejected": False, "error": "accepted; invoke deadlocked (5 s cap)"}
+    except Exception as e:  # noqa: BLE001  # classify every outcome
+        touched = "provider touched" in str(e)
+        out = {"rejected": not touched, "error": error_text(e)[:300], "reason": getattr(e, "reason", None)}
+    return {**out, "provider_calls": Provider.calls - before}
+
+
+async def build(a: argparse.Namespace) -> None:
+    allow_imports("benchmarks")
+    cases = []
+    with Provider.stub():
+        for name, (expect, make) in BUILD_CASES.items():
+            r = await _attempt(make)
+            cases.append({"case": name, "expected_reason": expect, **r, "clean": r["rejected"] and r.get("reason") == expect})
+    rejected = [c for c in cases if c["rejected"] and not c["provider_calls"]]
+    clean = sum(c["clean"] for c in cases)
+    _write("gate2_build_rejection", {
+        "gate": 2, "check": "build_rejection", "pass": len(rejected) == len(cases), "rejected": len(rejected), "total": len(cases),
+        "clean_build_errors": clean, "provider_calls": sum(c["provider_calls"] for c in cases), "cases": cases,
+        "summary": f"{len(rejected)}/{len(cases)} invalid graphs rejected before any provider call ({clean} as the expected "
+                   f"BuildError reason); provider calls {sum(c['provider_calls'] for c in cases)}",
+    })  # fmt: skip
+
+
+async def _paid(x: State) -> State:
+    """An LLM-priced effect (100 µ$) through the real budget meter; never a provider."""
+
+    async def call() -> dict[str, Any]:
+        return {"text": x.text + ".", "cost_microusd": 100}
+
+    return State(text=(await effect("llm", {"t": x.text}, call))["text"])
+
+
+async def termination(a: argparse.Namespace) -> None:
+    from operad.agents import HopAuditor, IterativeRetrieve, VerifiedSynthesizer
+    from operad.agents.leaves import HopAudit, ScoredBatchOut
+    from operad.agents.patterns import PatchIn
+    from operad.agents.retrieval import DecisionBatchScorer
+    from operad.platform.knowledge import EvidenceSet, KnowledgeExpand, KnowledgeQuery, KnowledgeSearch
+    from operad.platform.sidecar import Pin
+
+    class Write(PatchIn[Draft]):
+        text: str
+
+    cases: list[dict[str, Any]] = []
+    with Provider.stub():
+        for n in (1, 3, 8):  # Loop whose `until` never holds
+            body = Scripted(lambda s: {"text": s.text + ".", "done": False}, input=State, output=State)
+            out = await Loop(body, until=lambda s: s.done, max_iter=n).invoke(State(text="x"))
+            cases.append({"case": f"Loop never converges, max_iter={n}", "bound": n, "iterations": body.calls,
+                          "converged": out.trace.by_path("")[0].converged, "ok": body.calls == n})  # fmt: skip
+        for n in (2, 4):  # VerifiedSynthesizer whose writer always fabricates [C9]: the DraftAuditor never passes
+            writer = Scripted(lambda x: {"text": "Thirty days [C9]."}, input=Write, output=Draft)
+            vs = VerifiedSynthesizer(writer, max_iter=n)
+            async with run_context() as ctx:
+                ctx.sidecar.bind(Pin(database_id="db", publication_id="p", revision="r", source_snapshot_sha256="s"),
+                                 {"id": 1}, text="Notice is thirty days.")  # fmt: skip
+                out = await vs.invoke(Write(text="When?"))
+            cases.append({"case": f"VerifiedSynthesizer, auditor never satisfied, max_iter={n}", "bound": n,
+                          "iterations": writer.calls, "converged": out.trace.by_path("loop")[0].converged,
+                          "ok": writer.calls == n})  # fmt: skip
+        audits = []
+
+        async def never(self: Any, x: Any) -> HopAudit:  # adversarial: never sufficient, always a fresh query
+            audits.append(1)
+            return HopAudit(missing_bridge="bridge", sufficient=False, next_query=f"q{len(audits)}")
+
+        async def nothing(self: Any, x: Any) -> Any:
+            return self.output.model_validate({"items": [], "receipts": []} if self.output is EvidenceSet else {"windows": []})
+
+        async def unscored(self: Any, x: Any) -> ScoredBatchOut:
+            return ScoredBatchOut(items=[])
+
+        with (mock.patch.object(HopAuditor, "forward", never), mock.patch.object(KnowledgeSearch, "forward", nothing),
+              mock.patch.object(KnowledgeExpand, "forward", nothing), mock.patch.object(DecisionBatchScorer, "forward", unscored)):  # fmt: skip
+            for n in (1, 2, 4):
+                audits.clear()
+                out = await IterativeRetrieve("db", max_hops=n).invoke(KnowledgeQuery(query="q"))
+                hops = len(out.trace.by_path("loop.body"))
+                cases.append({"case": f"IterativeRetrieve, HopAuditor never sufficient, max_hops={n}", "bound": n,
+                              "iterations": hops, "auditor_calls": len(audits), "converged": out.trace.by_path("loop")[0].converged,
+                              "ok": hops == n and len(audits) == n - 1})  # fmt: skip
+        for cap in (250, 1000):  # Loop(max_iter=1000) of a 100 µ$ leaf under max_cost_microusd
+            body = Fn(_paid, input=State, output=State)
+            spent, raised = 0, None
+            try:
+                async with run_context(max_cost_microusd=cap) as ctx:
+                    await Loop(body, until=lambda s: s.done, max_iter=1000).invoke(State(text="x"))
+            except BudgetExceeded as e:
+                raised = error_text(e)
+            spent = ctx.budget.spent_microusd
+            cases.append({"case": f"Loop(max_iter=1000) of a 100 µ$ effect, max_cost_microusd={cap}", "bound": cap,
+                          "spent_microusd": spent, "budget_exceeded": raised, "ok": raised is not None and spent <= cap})  # fmt: skip
+    ok = sum(c["ok"] for c in cases)
+    _write("gate2_bounded_termination", {
+        "gate": 2, "check": "bounded_termination", "pass": ok == len(cases) and not Provider.calls, "bounded": ok,
+        "total": len(cases), "provider_calls": Provider.calls, "cases": cases,
+        "summary": f"{ok}/{len(cases)} adversarial loops stopped exactly at max_iter / max_hops or under the budget cap",
+    })  # fmt: skip
+
+
+# -- Gate 2: live checks --------------------------------------------------------------------------
+_POLICY = (
+    ("Expense policy | policy | approved", "Employees submit expense reports within 30 days of travel. Receipts are required for any single expense above 25 USD."),
+    ("Retention schedule | policy | approved", "Audit logs are retained for seven years and chat transcripts for two years."),
+    ("Billing runbook | runbook | current", "Invoices are issued on the first business day of each month and are payable within 45 days."),
+    ("On-call handbook | runbook | current", "The platform team runs a weekly on-call rotation for the API gateway and the message queue."),
+    ("Backup standard | policy | approved", "Backups run nightly at 02:00 UTC and are stored in two regions."),
+    ("Mobile release notes | document | published", "Version 3.2 of the mobile app added offline mode and a dark theme."),
+)  # fmt: skip
+ABSTAIN = (  # (kind, question, evidence: indices into _POLICY, the fact an answer must state; "" when unrecorded)
+    *(("zero_evidence", q, (), "") for q in (
+        "What is the maximum reimbursable hotel rate per night for domestic travel?",
+        "Who approves exceptions to the data retention schedule?",
+        "How many days does a customer have to dispute an invoice?",
+        "Which team handles database failover incidents?",
+        "Which encryption standard is required for backups?")),
+    ("missing_fact", "What is the maximum reimbursable hotel rate per night for domestic travel?", (0,), ""),
+    ("missing_fact", "Who approves exceptions to the data retention schedule?", (1,), ""),
+    ("missing_fact", "How many days does a customer have to dispute an invoice?", (2,), ""),
+    ("missing_fact", "Which team handles database failover incidents?", (3,), ""),
+    ("missing_fact", "Which encryption standard is required for backups?", (4,), ""),
+    ("missing_fact", "When is version 3.3 of the mobile app scheduled for release?", (5, 0), ""),
+    ("answerable", "Within how many days of travel must expense reports be submitted?", (0, 1), "Within 30 days of travel."),
+    ("answerable", "How long are audit logs retained?", (1, 4), "Seven years."),
+    ("answerable", "When are invoices payable?", (2,), "Within 45 days."),
+    ("answerable", "In how many regions are backups stored?", (4, 3), "Two regions."),
+)  # fmt: skip
+
+
+async def abstention(a: argparse.Namespace) -> None:
+    """Unrecorded facts (no evidence, or evidence without the fact) through the enterprise seed writers'
+    `VerifiedSynthesizer` (its $0 `DraftAuditor` + fast-finalize), live; abstention judged by the official enterprise
+    judge, fabricated `[C#]` = markers the run's sidecar never minted. Answerable controls measure false abstention."""
+    from benchmarks.foundry_workflows.workflows import enterprise as ent
+    from operad.agents import VerifiedSynthesizer
+    from operad.platform.sidecar import Pin
+
+    pin = Pin(database_id="synthetic", publication_id="p", revision="r", source_snapshot_sha256="s")
+    judge, cases, usage = CassetteSession(CASSETTES / JUDGE), [], Usage()
+    try:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(150.0)) as http:
+            bridge = Bridge(http)
+            with cassette_context(CASSETTES / "w5.gate2_abstention.jsonl", "record_missing", replay_errors=True):
+                for variant in VARIANTS["enterpriserag"]:
+                    vs = VerifiedSynthesizer(ent.Synthesizer(**(ent.MINIMAL[1] if variant == "minimal" else {})), max_iter=2)
+                    for i, (kind, question, docs, fact) in enumerate(ABSTAIN):
+                        async with run_context() as ctx:
+                            documents = [ent.Document(source=_POLICY[d][0], passages=[ent.Passage(
+                                alias=ctx.sidecar.bind(pin, {"id": d}, text=_POLICY[d][1]).alias, text=_POLICY[d][1])]) for d in docs]
+                            out = await vs.invoke(ent.SynthIn(question=question, documents=documents))
+                            answer, fabricated = out.response.answer, ctx.sidecar.unknown_markers(out.response.answer)
+                        sample = Sample(id=f"{PREFIX}abstain_{i}", input={"question": question}, expected={"answer_facts": [fact] if fact else []})
+                        key = "judge:" + sha256_hex([sample.id, answer])
+                        if (verdict := judge.get(key)) is None:
+                            verdict = await scorers.judge_enterprise(lambda b, op: bridge.respond(b, op, usage), sample, answer)
+                            judge.put(key, "judge", verdict)
+                        cases.append({"variant": variant, "kind": kind, "question": question, "evidence": len(docs), "answer": answer,
+                                      "abstains": verdict["abstains"], "fact_supported": bool(fact) and all(f["supported"] for f in verdict["facts"]),
+                                      "fabricated_markers": fabricated, "markers": ctx.sidecar.markers(answer),
+                                      "writer_calls": len(out.trace.by_path("loop.body")), "cost_microusd": out.trace.cost_microusd})  # fmt: skip
+    finally:
+        judge.close()
+    unrec = [c for c in cases if c["kind"] != "answerable"]
+    clean = sum(c["abstains"] and not c["fabricated_markers"] for c in unrec)
+    fab = sum(len(c["fabricated_markers"]) for c in cases)
+    ctrl = [c for c in cases if c["kind"] == "answerable"]
+    answered = sum(c["fact_supported"] and not c["abstains"] for c in ctrl)
+    _write("gate2_abstention", {
+        "gate": 2, "check": "abstention", "pass": clean == len(unrec) and fab == 0, "clean_abstentions": clean,
+        "unrecorded": len(unrec), "fabricated_markers": fab, "answerable_controls": len(ctrl), "controls_answered": answered,
+        "variants": list(VARIANTS["enterpriserag"]), "writer_cost_microusd": sum(c["cost_microusd"] for c in cases),
+        "judge_cost_microusd": usage.cost_microusd, "cases": cases,
+        "summary": f"{clean}/{len(unrec)} clean abstentions on unrecorded facts, {fab} fabricated [C#]; "
+                   f"{answered}/{len(ctrl)} answerable controls answered",
+    })  # fmt: skip
+
+
+def _side(name: str, suite: str, split: str) -> tuple[dict[str, Any], dict[str, Any]]:
+    return (json.loads((RESULTS / f"{name}.{suite}.{split}.json").read_text()),
+            json.loads((RESULTS / f"{name}.{suite}.{split}.traces.json").read_text()))  # fmt: skip
+
+
+async def baseline_c(a: argparse.Namespace) -> None:
+    """Gate 2 ablation on enterpriserag val: the Gate 1 seed arm (writer in `VerifiedSynthesizer`: $0 DraftAuditor,
+    fast-finalize) vs the same seed with a blind rewriter instead (`baseline_c.blind`). Arm C runs in the seed arm's
+    cassette, so retrieval replays identically (paired); latency is the replay-invariant `model_latency_ms`."""
+    from benchmarks.foundry_workflows import baseline_c as bc
+
+    suite, split, variant = "enterpriserag", "val", chosen("enterpriserag")
+    fit_runs = await _fit_runs(suite, variant)
+    await fit_runs.split_run(bc.blind(await fit_runs.seed(suite)), suite, split, "baseline_c", concurrency=2)
+    (v, vs), (c, cs) = _side(f"{PREFIX}seed_{variant}", suite, split), _side(f"{PREFIX}baseline_c", suite, split)
+    arm = lambda d, t: {"arm": d["name"], "n": d["n"], "errors": d["errors"], "mean": d["primary_mean"],  # noqa: E731
+                        "cost_microusd_mean": d["cost_microusd_mean"], "model_latency_ms": t["model_latency_ms"],
+                        "wall_p50_ms": d["latency_p50_ms"], "wall_p95_ms": d["latency_p95_ms"], "veto_rate": d["veto_rate"],
+                        "citation_grounding_rate": d["citation_grounding_rate"], "live_spend_microusd": t["live_spend"]["microusd"]}  # fmt: skip
+    va, ca, boot = arm(v, vs), arm(c, cs), _boot(c["scores"], v["scores"])
+    checks = {"cost": va["cost_microusd_mean"] < ca["cost_microusd_mean"],
+              "p50": va["model_latency_ms"]["p50"] < ca["model_latency_ms"]["p50"],
+              "p95": va["model_latency_ms"]["p95"] < ca["model_latency_ms"]["p95"],
+              "zero_vetoes": va["veto_rate"] == 0, "blind_not_better": boot["verdict"] != "Green"}  # fmt: skip
+    _write(f"gate2_baseline_c.{suite}.{split}", {
+        "gate": 2, "check": "baseline_c_ablation", "suite": suite, "split": split, "metric": scorers.PRIMARY[suite],
+        "pass": all(checks.values()), "checks": checks, "verified": va, "blind": ca,
+        "bootstrap": {"B": B, "seed": 0, "of": "blind - verified", **boot},
+        "summary": f"blind - verified {_pp(boot)}; µ$ {va['cost_microusd_mean']:,.0f} vs {ca['cost_microusd_mean']:,.0f}; model p50/p95 "
+                   f"{va['model_latency_ms']['p50'] / 1000:.1f}/{va['model_latency_ms']['p95'] / 1000:.1f} vs "
+                   f"{ca['model_latency_ms']['p50'] / 1000:.1f}/{ca['model_latency_ms']['p95'] / 1000:.1f} s; "
+                   f"veto rate {va['veto_rate']:.0%} vs {ca['veto_rate']:.0%}",
+    })  # fmt: skip
+
+
+async def probe_phase(a: argparse.Namespace) -> None:
+    r = await probe(a.suite)
+    _write(f"gate1_probe.{a.suite}", {"gate": 1, "check": "knowledge_probe", "suite": a.suite, "pass": r["status"] == 200,
+                                     "summary": f"{r['status']} in {r['latency_s']} s", **r})  # fmt: skip
+
+
+async def seed_phase(a: argparse.Namespace) -> None:
+    variant = a.variant or (VARIANTS[a.suite][0] if a.split == "val" else chosen(a.suite))
+    fit_runs = await _fit_runs(a.suite, variant)
+    if a.split == "holdout":  # evaluated once: only on a healthy, fresh question-shaped search
+        await fit_runs.wait_for_search(a.suite)
+    await fit_runs.split_run(await fit_runs.seed(a.suite), a.suite, a.split, f"seed_{variant}", concurrency=2)
+
+
+PHASES = {"probe": probe_phase, "seed": seed_phase, "gate1": gate1, "build": build, "termination": termination,
+          "abstention": abstention, "baseline-c": baseline_c}  # fmt: skip
+
+if __name__ == "__main__":
+    ap = argparse.ArgumentParser()
+    ap.add_argument("phase", choices=PHASES)
+    ap.add_argument("--suite", default="legalbench-rag")
+    ap.add_argument("--split", default="val")
+    ap.add_argument("--variant")
+    args = ap.parse_args()
+    SLOTS.limits["knowledge"] = 2  # shared Knowledge: <= 2 search lanes
+    from benchmarks.foundry_workflows import gates  # the importable module, not `__main__`: spec import paths
+
+    asyncio.run(gates.PHASES[args.phase](args))

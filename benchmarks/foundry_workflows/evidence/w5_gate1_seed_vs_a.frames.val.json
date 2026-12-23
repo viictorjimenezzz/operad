@@ -1,0 +1,60 @@
+{
+ "wave": 5,
+ "gate": 1,
+ "check": "seed_vs_baseline_a",
+ "suite": "frames",
+ "split": "val",
+ "metric": "judge_correct",
+ "pass": false,
+ "checks": {
+  "quality": false,
+  "cost": true,
+  "p50": false,
+  "p95": false
+ },
+ "bootstrap": {
+  "B": 2000,
+  "seed": 0,
+  "of": "seed - baseline_a",
+  "mean_delta": -0.2,
+  "ci_low": -0.45,
+  "ci_high": 0.05,
+  "p_ge_zero": 0.0665,
+  "n": 20,
+  "verdict": "Red"
+ },
+ "seed": {
+  "arm": "w5_seed_stock",
+  "variant": "stock",
+  "source": "results/w5_seed_stock.frames.val.json",
+  "n": 20,
+  "errors": 3,
+  "mean": 0.65,
+  "cost_microusd_mean": 1148.1,
+  "p50_latency_ms": 87567,
+  "p95_latency_ms": 170310,
+  "citation_grounding_rate": 1.0,
+  "veto_rate": 0.0,
+  "live_spend_microusd": 19799,
+  "judge_cost_microusd": 0
+ },
+ "baseline_a": {
+  "arm": "baseline_a",
+  "source": "baselines/day0_monolithic.frames.val.jsonl",
+  "n": 20,
+  "errors": 1,
+  "mean": 0.85,
+  "cost_microusd_mean": 1853.7,
+  "p50_latency_ms": 72394,
+  "p95_latency_ms": 96818,
+  "citation_grounding_rate": null
+ },
+ "selection": {
+  "rule": "highest val primary mean",
+  "val_means": {
+   "stock": 0.65
+  },
+  "chosen": "stock"
+ },
+ "summary": "0.650 vs A 0.850: -20.0 pp [-45.0, +5.0] Red; \u00b5$ 1,148 vs 1,854; p50 87.6 vs 72.4 s; p95 170.3 vs 96.8 s"
+}
