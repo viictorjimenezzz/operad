@@ -254,7 +254,7 @@ class Module(Generic[In, Out]):
                 if outer is not None:  # nested: the enclosing run pauses too
                     raise error
                 return
-            out = None if error else task.result()
+            out = getattr(error, "partial", None) if error else task.result()  # failed: the run so far
             msg = None if error is None else error_text(error)
             yield {"type": "run_end", "run_id": run_id, "status": "error" if error else "ok", "output": out, "error": msg}
             if error is not None:
@@ -278,8 +278,8 @@ class Module(Generic[In, Out]):
         with trace_sink() as frames:  # this invoke's own frames, even when sharing a run with others
             try:
                 y = await self._run(x, "")
-            except WorkflowPaused as p:  # the outermost invoke's view wins
-                p.partial = self._output(ctx, frames, None, t0)
+            except (Exception, WorkflowPaused) as e:  # a pause or failure keeps the run so far; the outermost invoke wins
+                e.partial = self._output(ctx, frames, None, t0)  # type: ignore[union-attr]
                 raise
         return self._output(ctx, frames, y, t0)
 

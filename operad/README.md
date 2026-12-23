@@ -10,7 +10,7 @@ Terms: a **module** is a `Module[In, Out]` instance; a **node** is one module in
 | Member | Behavior |
 | --- | --- |
 | `build() -> Self` | Recursive and idempotent. Does zero-token checks: port types, router labels, strict output schemas, reasoning effort. A `Workflow` traces its `forward` here. |
-| `await invoke(x)` | Calls `build()`, validates `x` (model or dict), runs in the current `run_context` (else opens one). Returns `WorkflowOutput`. |
+| `await invoke(x)` | Calls `build()`, validates `x` (model or dict), runs in the current `run_context` (else opens one). Returns `WorkflowOutput`. A failure re-raises the exception with `.partial`: the run so far, as `WorkflowPaused.partial`. |
 | `async for ev in m.stream(x, **ctx_kw)` | `invoke(x)` in its own `run_context(**ctx_kw)`; yields events as nodes run. See section 12. |
 | `await m(x)` / `await m(**fields)` | Outside a trace: same as `invoke`. Inside `Workflow.forward`: records a step and returns a `PortProxy`. |
 | `to_spec()` / `spec_digest` | Pure-JSON `WorkflowSpec`, SHA-256 `spec_digest`. Cached per change version. |
@@ -450,7 +450,7 @@ slots=None, approvals=None, tenant=None, caller_scope=None, caller=None, tracepa
 | --- | --- |
 | `node_start` | `type`, `run_id`, `node_path`, `node_kind`, `composite_kind`, `iteration_or_item_index`, `status`, `latency_ms`, `cost_microusd` |
 | `node_end` | The `node_start` fields + `model`, `error` |
-| `run_end` (last) | `type`, `run_id`, `status` (`ok` or `error`), `output` (`WorkflowOutput`, else `None`), `error` (`"Type: message"`, else `None`) |
+| `run_end` (last) | `type`, `run_id`, `status` (`ok` or `error`), `output` (`WorkflowOutput`; on `error` the partial one; `None` if no node started), `error` (`"Type: message"`, else `None`) |
 | `run_paused` (last, instead of `run_end`) | `type`, `run_id`, `status="paused"`, `output` (partial `WorkflowOutput`), `checkpoint` (`checkpoint_id`, `node_path`, `prompt`, `payload`) |
 
 `stream(x, **ctx_kw)` passes `ctx_kw` (`run_id`, `observers`, `max_cost_microusd`, ...) to `run_context`. A bad keyword raises `TypeError` before the run starts. Inside an active run, with no budget keyword, the stream shares the outer `BudgetMeter`. The stream run never adds frames to the outer trace. Events are copies.
@@ -640,7 +640,7 @@ Example (no network): `operad openapi --out workflows-v1.json`.
 | `import_bundle(bundle, name, tenant)` | Publish `draft` in the tenant's namespace -> `(name, digest)`. |
 | `new_run(digest, x, cap, cassette, tenant, run_id=None, *, namespace=, **context)` | `(run_id, execute)`. `ValueError` before any run exists: input or `approvals` override rejected. Loads (registry, spec, `from_spec`, validation) run off the event loop. `run_id` set: resume that paused run, budget = its cap less its live spend; no longer paused: `409`. |
 | `spawn(coro)`, `events(run_id, after)` | Start a task tracked for shutdown; replay then follow the SSE log. |
-| `run(id)` | `{summary, ...}`. Summary: `status`, `digest`, `tenant`, `caller_scope`, `budget_cap_microusd`, `cassette`, `approvals`, `checkpoint` (while paused), `last_seq`. |
+| `run(id)` | `{summary, output, ...}`. `output`: `WorkflowOutput` JSON (paused, `error`, `rejected`: the run so far); `None` while running or `cancelled`. Summary: `status`, `digest`, `tenant`, `caller_scope`, `budget_cap_microusd`, `cassette`, `approvals`, `checkpoint` (while paused), `last_seq`. |
 | `async erase(tenant)`, `erasure(erasure_id)` | Erase a tenant -> its receipt dict; read a receipt (`KeyError` if unknown). See "Tenant erasure". |
 
 ### Tenant erasure
@@ -656,7 +656,7 @@ Example (no network): `operad openapi --out workflows-v1.json`.
 
 | Rule | Detail |
 | --- | --- |
-| Auto OTLP | Studio `Store`: with `OPERAD_OTLP_AUTO_EXPORT=1` and an OTLP endpoint env var (section 12), each finished run with an output (`ok`; `error`, `rejected` and `cancelled` runs have no trace, as `/otel`) fires `trace.export_otlp()` in a tracked background task. Collector errors are swallowed; the run never waits. Default off. |
+| Auto OTLP | Studio `Store`: with `OPERAD_OTLP_AUTO_EXPORT=1` and an OTLP endpoint env var (section 12), each finished run with an output (`ok`, `error`, `rejected`: the partial trace; a `cancelled` run has no trace, as `/otel`) fires `trace.export_otlp()` in a tracked background task. Collector errors are swallowed; the run never waits. Default off. |
 | Lifespan | Studio and `--service-only` (FastAPI lifespan): cancel run and job tasks, await them, then pending auto OTLP exports (cancelled past the bound), up to `DRAIN_S = 10 s` in all; persist still-live runs as `cancelled` (`error` "server shutdown"), so a `202` run id answers after a restart; close pooled HTTP clients (`operad.platform._http.aclose_all()`). Open SSE streams never end on their own: the launcher sets uvicorn `timeout_graceful_shutdown=GRACE_S` (5 s), so connections are cut and the drain runs (worst case about 15 s). A Foundry host that runs its own ASGI server must set the same bound. |
 | Bounded caches | Cassette locks: `WeakValueDictionary`. Studio specs: LRU 512. Run index: LRU 4,096. Knowledge clients: bounded memo (releases LRU 1,024). Studio `OPERAD_MAX_RUNS`: see the Studio README. |
 

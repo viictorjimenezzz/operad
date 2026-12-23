@@ -213,7 +213,8 @@ class Store:
 
     def run(self, run_id: str) -> dict[str, Any]:
         """Persisted `{summary, spec_digest, output, input}` (`input`: the raw request input of a Studio run, None
-        when ingested); in-flight runs have `output: None` (KeyError if unknown)."""
+        when ingested; `output`: a paused, `error` or `rejected` run's is the run so far, `response` None); in-flight
+        and `cancelled` runs have `output: None` (KeyError if unknown)."""
         if (live := self.live.get(run_id)) is not None:
             return {"summary": dict(live), "spec_digest": live["digest"], "output": None}
         try:
@@ -375,7 +376,8 @@ class Store:
 
     def _export(self, summary: dict[str, Any], out: WorkflowOutput | None) -> None:
         """`AUTO_EXPORT_ENV`: push a finished run's trace (`export_otlp`, never raises) in a tracked background task. Only
-        a run with an output has a trace: `ok` ones (`error` / `rejected` / `cancelled` runs have none, as `/otel`)."""
+        a run with an output has a trace: `ok`, `error` and `rejected` ones (the partial `run_end` output; a `cancelled`
+        run has none, as `/otel`)."""
         endpoint = os.environ.get("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT") or os.environ.get("OTEL_EXPORTER_OTLP_ENDPOINT")
         if out is not None and summary["status"] in TERMINAL and endpoint and os.environ.get(AUTO_EXPORT_ENV) == "1":
             task = asyncio.create_task(out.trace.export_otlp())

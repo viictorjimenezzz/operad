@@ -96,7 +96,7 @@ A gate passes only when all its checks pass. It fails when one check fails. Othe
 | GET | `/api/runs[?tenant=T][&scoped=true]` | Run summaries, newest first. `tenant`: only runs stored under `T`. `scoped=true`: only runs of the request `X-Uthereal-Tenant` (no header: runs started without one). |
 | GET | `/api/runs/{run_id}` | Summary + `output` (the response). |
 | GET | `/api/runs/{run_id}/trace` | `{run_id, digest, status, totals, frames, graph, citations, grounding_audit, pinned_snapshots}`. |
-| GET | `/api/runs/{run_id}/otel` | OTLP/JSON `ExportTraceServiceRequest` of the run trace (`WorkflowTrace.to_otlp`). `404` unknown run; `409` run has no output yet (running, or failed without output). |
+| GET | `/api/runs/{run_id}/otel` | OTLP/JSON `ExportTraceServiceRequest` of the run trace (`WorkflowTrace.to_otlp`). `404` unknown run; `409` run has no output (running or cancelled). A failed or rejected run has its partial trace. |
 | GET | `/api/runs/{run_id}/frames/{index}/prompt` | `{full_prompt}` of one frame. |
 | GET | `/api/runs/{run_id}/events` | SSE: `node_start`, `node_end`, `run_end`. |
 | POST | `/api/runs/{run_id}/blame` | `RepairBody` -> blame verdict JSON. |
@@ -160,7 +160,7 @@ The envelope has `has_checkpoints` (an `ApprovalGate`). A paused run has `status
 | `/api/*` | Developer view of every namespace. Import, publish and promote write to the shared namespace. |
 | Plan roots | `PlannedWorkflow` (`from_intent`) imports as `planned_<12 hex of spec digest>` without `?name=`: no `409`; the same bundle is idempotent. |
 | Erasure | `POST /workflows/v1/erasures` (tenant required) deletes the tenant's runs and `tenants/<sha256(tenant)>/`; receipts under `<data-dir>/erasures/`. |
-| Auto OTLP | `OPERAD_OTLP_AUTO_EXPORT=1` + an OTLP endpoint env var: each `ok` run's trace is pushed in the background (default off). |
+| Auto OTLP | `OPERAD_OTLP_AUTO_EXPORT=1` + an OTLP endpoint env var: each `ok`, `error` and `rejected` run's trace is pushed in the background (default off). |
 | Shutdown | Lifespan (Studio and `--service-only`): cancel and await run and job tasks, then pending OTLP exports, up to `DRAIN_S = 10 s`; persist live runs as `cancelled` ("server shutdown"); close pooled HTTP clients. The launcher cuts open connections (SSE) after `GRACE_S = 5 s` so the drain always runs. |
 | Bounds | Spec cache LRU 512; run index LRU 4,096. |
 

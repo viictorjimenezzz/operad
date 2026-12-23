@@ -26,6 +26,7 @@ from operad.platform import _http, gateways, knowledge
 from operad.platform.knowledge import EvidenceSet, KnowledgeSearch
 from operad.runtime.context import current_context
 from operad.runtime.effects import effect
+from operad.utils.errors import GatewayError
 
 allow_imports(__name__)
 V1 = "/workflows/v1"
@@ -297,6 +298,8 @@ async def test_pause_resume_replays_prefix_at_zero_rejects_and_is_idempotent(app
         r = await c.post(f"{V1}/runs/{again['run_id']}/resume", json={"approved": False, "comment": "no"}, headers=t)
         assert (r.json()["status"], r.json()["error"], len(WRITES)) == ("rejected", "ApprovalRejected: gate rejected: no", 1)
         assert (r.json()["cost_microusd"], r.json()["replayed_cost_microusd"], r.headers["x-uth-cost-microusd"]) == (7, 7, "0")
+        spans = (await c.get(f"{V1}/runs/{again['run_id']}/otel", headers=t)).json()["resourceSpans"][0]["scopeSpans"][0]["spans"]
+        assert [(s["name"], s["status"]["code"]) for s in spans] == [("Gated", 2), ("search", 1), ("draft", 1), ("gate", 2)]
 
 
 DRIFT = [0]
@@ -576,3 +579,47 @@ async def test_auto_otlp_export_pushes_finished_runs_in_the_background_and_drain
             assert len(app.state.store._exports) == 2 and not pushed  # pending, never awaited by the run
         assert not app.state.store._exports and [r.json()["status"] for r in (off, *runs)] == ["ok"] * 3
     assert [p["resourceSpans"][0]["scopeSpans"][0]["spans"][0]["traceId"] for p in pushed] == [r.json()["run_id"] for r in runs]
+
+
+def _check(n: Note) -> Note:
+    if n.text.startswith("down"):
+        raise GatewayError(503, "down")
+    current_context().budget.check()
+    return n
+
+
+class Capped(Workflow[Note, Note]):  # a priced effect, then a budget check (or a 503)
+    def __init__(self) -> None:
+        super().__init__()
+        self.pay, self.check = Fn(_pay, input=Note, output=Note), Fn(_check, input=Note, output=Note)
+
+    def forward(self, x):
+        return self.check(self.pay(x))
+
+
+async def test_failed_runs_keep_their_partial_trace_for_otel_studio_and_auto_export(tmp_path, monkeypatch):
+    url, pushed, tp, t = "http://otel:4318/v1/traces", [], "00-" + "a" * 32 + "-" + "b" * 16 + "-01", {"X-Uthereal-Tenant": "t-a"}
+    monkeypatch.delenv("OTEL_EXPORTER_OTLP_ENDPOINT", raising=False)
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", url)
+    monkeypatch.setenv("OPERAD_OTLP_AUTO_EXPORT", "1")
+    app = create_app(tmp_path / "data")
+    with respx.mock(assert_all_called=False) as mock:
+        mock.post(url).mock(side_effect=lambda r: pushed.append(json.loads(r.content)) or httpx.Response(200))
+        async with app.router.lifespan_context(app):
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://localhost") as c:
+                digest = await imported(c, Capped())
+                go = lambda text, **h: c.post(f"{V1}/{digest}/invoke", json={"input": {"text": text}, "max_cost_microusd": 5}, headers={**t, **h})
+                capped, down = await go("x", traceparent=tp), await go("down")
+                ids = [r.json()["details"]["run_id"] for r in (capped, down)]
+                otel = [(await c.get(f"{V1}/runs/{i}/otel", headers=t)).json() for i in ids]
+                studio = (await c.get(f"/api/runs/{ids[0]}/trace")).json()
+    assert (capped.status_code, down.status_code, capped.headers["x-uth-cost-microusd"]) == (402, 502, "7")
+    assert [f["status"] for f in studio["frames"]] == ["error", "ok", "error"] and studio["totals"]["cost_microusd"] == 7
+    spans = [o["resourceSpans"][0]["scopeSpans"][0]["spans"] for o in otel]
+    attrs = [{a["key"]: next(iter(a["value"].values())) for a in s["attributes"]} for s in spans[0]]
+    assert [(s["name"], a["uthereal.outcome"], a.get("uthereal.error.code")) for s, a in zip(spans[0], attrs)] == [
+        ("Capped", "error", "budget_exceeded"), ("pay", "ok", None), ("check", "error", "budget_exceeded")]  # fmt: skip
+    assert {s["traceId"] for s in spans[0]} == {"a" * 32} and spans[0][0]["parentSpanId"] == "b" * 16
+    assert attrs[0]["uthereal.account"] == "t-a" and attrs[1]["operad.cost_microusd"] == "7"
+    assert next(a["value"]["stringValue"] for a in spans[1][0]["attributes"] if a["key"] == "uthereal.error.code") == "upstream_unavailable"
+    assert sorted(map(json.dumps, pushed)) == sorted(map(json.dumps, otel))  # auto OTLP: both failed runs

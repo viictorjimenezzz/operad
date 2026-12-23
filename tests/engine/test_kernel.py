@@ -686,7 +686,8 @@ async def test_stream_yields_node_events_then_run_end_and_failures_reraise():
     with pytest.raises(ZeroDivisionError):
         async for e in Sequential(Upper(), Bump(fn=lambda x: 1 / 0)).stream(Q(text="x")):
             seen.append(e)
-    assert seen[-1]["type"] == "run_end" and seen[-1]["output"] is None and seen[-1]["error"].startswith("ZeroDivisionError")
+    assert seen[-1]["type"] == "run_end" and seen[-1]["error"].startswith("ZeroDivisionError")
+    assert seen[-1]["output"].response is None and [f.status for f in seen[-1]["output"].trace.frames] == ["error", "ok", "error"]
 
 
 async def test_stream_closed_early_cancels_and_awaits_the_run():
