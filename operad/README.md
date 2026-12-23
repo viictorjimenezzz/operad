@@ -211,6 +211,7 @@ Write a sync `def forward(self, x)`. `build()` calls it once with a `PortProxy`.
 | Control flow | `if`, `for`, `len`, `str`, `in` on a proxy raise `payload_branch`. Use `Router`, `Guard`, `Map` or `Loop`. |
 | Predicates | `==`, `<`, `>=` ... on proxies build `PredicateExpr`; combine with `&`, `\|`, `~`. |
 | Reuse | A second call of one child is step `name#2`. |
+| Graph check | `from_spec` and `build` reject a graph whose steps form a cycle, name an unknown step, repeat a step, or whose `depends_on` differs from its bindings (or names a later step): `BuildError("invalid_spec", path=<step>)`, before any provider call. `Loop` back-edges are legal. |
 | Execution | Independent steps run concurrently; a step with one producer that feeds only it runs in the same task. |
 
 `BuildError.reason` values: `payload_branch`, `port_mismatch`, `router_miss`, `not_serializable`,
@@ -245,7 +246,7 @@ Import every name from `operad.agents`. Retrieval patterns, `QueryPlanner`, `SQL
 | `VerifiedSynthesizer` | `(draft_agent, patch_agent=None, *, max_iter=2)` | Loop(write -> `DraftAuditor`) until `audit.ok`. The writer input subclasses `PatchIn[Out]` (`draft`, `audit`). |
 | `DraftAuditor` | `()` | $0. Errors: unknown `[C#]`/`[T#]`, no citation while evidence exists, quote (>= 20 chars) not verbatim. Warnings: typed conflicts. |
 | `Debate` | `(proposers, critic, synthesizer, *, rounds=1)` | Loop(Parallel proposers -> critic) -> synthesizer. Proposer input declares `feedback: str`. |
-| `ReAct` | `(reasoner, tools, *, max_steps=4)` | Reasoner output: `label: Literal[<tools>, "finish"]`, `args_json: str`. Returns the last decision. A reasoner input that subclasses `Scratchpad` (default `steps`) sends turn 1's exact prompt + one trailing `<update>` with the steps, so turns 2..N reuse turn 1's cached prefix (live 3-turn: turns 2-3 cached 97.6% / 95.9%, 1,188 -> 543 µ$). |
+| `ReAct` | `(reasoner, tools, *, max_steps=4)` | Reasoner output: `label: Literal[<tools>, "finish"]`, `args_json: str`. Returns the last decision. A reasoner input that subclasses `Scratchpad` (`from operad import Scratchpad`; also `operad.agents`; default field `steps`) sends turn 1's exact prompt + one trailing `<update>` with the steps, so turns 2..N reuse turn 1's cached prefix (live 3-turn: turns 2-3 cached 97.6% / 95.9%, 1,188 -> 543 µ$). |
 | `SearchScreenRead` | `(database, *, top_k=16, keep_k=8, exceptions=False, expand=False, deep=False, reasoning=False, source=None, kinds=None, primary_axis=None, straggler_grace_s=None, per_source=None, min_keep=0)` | Search -> 1 `DecisionBatchScorer` screen -> approve <= `keep_k` -> read. See flags below. |
 | `HybridTabularRetrieve` | `(database, *, catalog="", tabular_mode="always")` | `KnowledgeRetrieve` windows `[C#]` + `SQLPlanner` -> `KnowledgeTabular` rows `[T#]`. Output `HybridEvidence{evidence, table}`. |
 | `IterativeRetrieve` | `(database, *, max_hops=3, top_k=8, per_hop_keep=4, tabular=None, tabular_mode="fallback", straggler_grace_s=None, dual_search=False, per_source=None)` | Loop(search -> drop seen -> screen -> `KnowledgeExpand` -> merge -> `HopAuditor`) until sufficient or a repeated query. The final hop (`max_hops`) skips the digest and the `HopAuditor` call (the loop exits there regardless): `max_hops` hops cost `max_hops - 1` audits. Output `HybridEvidence`. |
@@ -385,7 +386,7 @@ Foundry mesh nodes (`from operad import PredictNode, SolveNode`; `OfficeNode` fr
 
 | Client | Timeouts and retries | Sharing and caches |
 | --- | --- | --- |
-| `knowledge_client()` | Lanes: `knowledge` (search), `knowledge-hedge`, `knowledge-read` (read, harness), `knowledge-local` (head, tabular); limits in section 12 (Slots). Search `KNOWLEDGE_TIMEOUT_S`, read 30 s, head/tabular 15 s. A 503 retries after 2, 5, 10, 10 ... s, for <= 60 s. Hybrid/dense: `OPERAD_HYBRID_DEADLINE_S`; a lexical hedge starts after `OPERAD_HEDGE_AFTER_S`. A lexical answer sets `fallback_mode="lexical"`. | Identical concurrent requests share one call. Pinned answers: LRU (256); disk cache with `OPERAD_KNOWLEDGE_CACHE_DIR`. |
+| `knowledge_client()` | Lanes: `knowledge` (search), `knowledge-hedge`, `knowledge-read` (read, harness), `knowledge-local` (head, tabular); limits in section 12 (Slots). Search `KNOWLEDGE_TIMEOUT_S`, read 30 s, head/tabular 15 s. A 503 retries after 2, 5, 10, 10 ... s, for <= 60 s. Hybrid/dense: `OPERAD_HYBRID_DEADLINE_S`; a lexical hedge starts after `OPERAD_HEDGE_AFTER_S`. A lexical answer sets `fallback_mode="lexical"`. | Identical concurrent requests share one call. Pinned answers: LRU (256); release memo (`_releases`): LRU (1,024); disk cache with `OPERAD_KNOWLEDGE_CACHE_DIR`. |
 | `client_for(config)` (GatewaysAI) | `timeout_s`; 429, 5xx and connect errors retry after 0.5 s and 1 s (3 attempts). `GATEWAYS_AI_TOKEN` goes only to the env/default gateway; any other `config.host` gets the local placeholder token. A reported cost below 0 counts as 0. | One client per (host, api, timeout, tenant, token fingerprint), at most 1024; at most 32 pooled base URLs per event loop. |
 
 ## 10. `ArtifactSidecar` (per-run evidence ledger)
@@ -482,7 +483,13 @@ slots=None, approvals=None, tenant=None, caller_scope=None, caller=None, tracepa
 | `account` | `WorkflowTrace.tenant` (set when the run has a tenant) |
 
 A `None` value drops the attribute. `to_otlp()` wraps the spans in an `ExportTraceServiceRequest`
-(`service.name="operad"`). Send it with `POST <collector>/v1/traces`.
+(`service.name="operad"`). `await trace.export_otlp(endpoint=None, *, headers=None, timeout_s=5.0) -> bool` posts it.
+
+| `export_otlp` rule | Detail |
+| --- | --- |
+| Endpoint | The `endpoint` argument, else `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`, else `OTEL_EXPORTER_OTLP_ENDPOINT` + `/v1/traces`. |
+| Result | `True` on a 2xx. `False` with no endpoint or on any failure; it never raises. |
+| Headers | Only `headers`. No platform token is sent. |
 
 ```python
 import asyncio
@@ -635,7 +642,7 @@ Example (no network): `operad openapi --out workflows-v1.json`.
 | Rule | Detail |
 | --- | --- |
 | Lifespan | Studio and `--service-only` (FastAPI lifespan): cancel run and job tasks, await them up to `DRAIN_S = 10 s`; persist still-live runs as `cancelled` (`error` "server shutdown"), so a `202` run id answers after a restart; close pooled HTTP clients (`operad.platform._http.aclose_all()`). Open SSE streams never end on their own: the launcher sets uvicorn `timeout_graceful_shutdown=GRACE_S` (5 s), so connections are cut and the drain runs (worst case about 15 s). A Foundry host that runs its own ASGI server must set the same bound. |
-| Bounded caches | Cassette locks: `WeakValueDictionary`. Studio specs: LRU 512. Run index: LRU 4,096. Knowledge clients: bounded memo. |
+| Bounded caches | Cassette locks: `WeakValueDictionary`. Studio specs: LRU 512. Run index: LRU 4,096. Knowledge clients: bounded memo (releases LRU 1,024). Studio `OPERAD_MAX_RUNS`: see the Studio README. |
 
 ### Pause and resume
 
@@ -683,3 +690,55 @@ A failed run answers `ErrorResponse` with `details.run_id`.
 | Async | `Prefer: respond-async`: `202 {run_id, status: "running"}` + `Location`. Poll `runs_get` or stream the events. |
 | SSE frames | `id: <seq>\nevent: node_start\|node_end\|run_paused\|run_resumed\|run_end\ndata: <json>\n\n`. `seq` starts at 1. |
 | SSE resume | Only events with `seq > max(?after, Last-Event-ID)`. `: keepalive` every 15 s while quiet. The stream ends after `run_end` or `run_paused`. A finished or paused run with the cursor at or past its last `seq`: `204` (stops `EventSource` reconnects). A retired run whose log is gone: only `run_end`, with its original `seq`. |
+
+### Client (`WorkflowClient`)
+
+`from operad import WorkflowClient, FoundryServiceError` (also `operad.platform`). Async; one method per route above. It returns the service models (`Status`, `WorkflowInfo`, `Imported`, `RunResult`, `Accepted`).
+
+`WorkflowClient(base_url, *, token=None, transport=None)`. `token` becomes `Authorization: Bearer`. `transport` (an `httpx.AsyncBaseTransport`) gives the client its own connection pool; tests use it. Without `transport`, it uses the loop's pooled client. No timeout, except on event streams.
+
+| Method | Route | Returns |
+| --- | --- | --- |
+| `healthz()`, `readyz()` | `GET /healthz`, `/readyz` | `Status` |
+| `list_workflows(**who)` | `GET /workflows/v1` | `list[WorkflowInfo]` |
+| `import_bundle(bundle, *, name=None, **who)` | `POST /workflows/v1/import` | `Imported` |
+| `invoke(digest, input, *, max_cost_microusd=None, async_=False, **who)` | `POST /workflows/v1/{digest}/invoke` | `RunResult`; `Accepted` with `async_` |
+| `resume(run_id, *, approved, comment=None, override=None, async_=False, **who)` | `POST /workflows/v1/runs/{run_id}/resume` | `RunResult`; `Accepted` with `async_` |
+| `get_run(run_id, **who)` | `GET /workflows/v1/runs/{run_id}` | `RunResult` |
+| `get_otel(run_id, **who)` | `GET /workflows/v1/runs/{run_id}/otel` | OTLP/JSON `dict` |
+| `stream_events(run_id, *, after=0, reconnect=True, **who)` | `GET /workflows/v1/runs/{run_id}/events/stream` | async iterator of `(seq, event, data)` |
+
+| `**who` keyword | Header |
+| --- | --- |
+| `tenant` | `X-Uthereal-Tenant` |
+| `caller_scope` | `X-Uthereal-Caller-Scope` |
+| `caller` | `x-uthereal-caller` |
+| `traceparent`, `tracestate` | same name |
+| `idempotency_key` | `Idempotency-Key` |
+
+A `None` value sends no header. `healthz` and `readyz` take no `**who`.
+
+| Rule | Detail |
+| --- | --- |
+| `stream_events` end | Stops after `run_end` or `run_paused`, or on `204`. |
+| `stream_events` reconnect | A read error, remote protocol error or read timeout (30 s: two keepalives) re-opens the stream with `Last-Event-ID` = the last `seq`. `reconnect=False` stops instead. A connect error raises. |
+| Error | A non-2xx answer raises `FoundryServiceError(status, code, message, details)`. A body that is not an `ErrorResponse` gives the status's code and the first 500 characters of the body. |
+
+```python
+import asyncio
+import httpx
+from operad import FoundryServiceError, WorkflowClient
+from operad_dashboard.app import create_app  # needs operad[dashboard]
+
+async def main():
+    app = create_app("data", studio=False)  # service routes only, no network
+    client = WorkflowClient("http://foundry", transport=httpx.ASGITransport(app=app))
+    print((await client.healthz()).status)  # ok
+    print(await client.list_workflows(tenant="acme"))  # []
+    try:
+        await client.get_run("missing", tenant="acme")
+    except FoundryServiceError as e:
+        print(e.status, e.code)  # 404 not_found
+
+asyncio.run(main())
+```

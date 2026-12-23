@@ -76,8 +76,9 @@ print(wf.summary())  # Markdown table: path, class, kind, model, trainable, pinn
 | Platform nodes | `KnowledgeSearch`, `KnowledgeRetrieve`, `KnowledgeRead`, `KnowledgeTabular`, `KnowledgeAsk`, `ToolNode`, `PredictNode`, `SolveNode`, `OfficeNode` | Knowledge, tool and Foundry mesh calls as typed nodes; citations bind in `ArtifactSidecar` (`[C#]`, `[T#]`); tables travel to Predict, Solve and Office by `KnowledgeTableRef`. |
 | Patterns | `SelfRefine`, `BestOfN`, `VerifiedSynthesizer`, `Debate`, `ReAct`, `SearchScreenRead`, `HybridTabularRetrieve`, `IterativeRetrieve`, `ConfidenceCascade`, `rrf_fuse` | Higher-order graphs made of operators and leaves; `ConfidenceCascade` runs a cheap model first, optionally scores it with one s1-decision `verify` call, and escalates on weak grounding or low confidence; `rrf_fuse` is the $0 rank-fusion function. |
 | Spec | `WorkflowSpec`, `WorkflowBundle`, `WorkflowRegistry`, `from_spec`, `load` | JSON IR, SHA-256 `spec_digest`, bundles, `@alias` registry. |
+| Client | `WorkflowClient`, `FoundryServiceError` | Typed async client of `/workflows/v1`: one method per route, resumable event stream. |
 | Intent | `Workflow.from_intent(goal, knowledge=..., straggler_grace_s=None)` | Goal -> 1 architect call -> $0 lint + compile -> built workflow. `straggler_grace_s` is a caller latency policy. |
-| Runtime | `run_context` (`approvals=`), `cassette_context`, `WorkflowTrace`, `BudgetExceeded`, `CassetteMiss`, `WorkflowPaused`, `ApprovalRejected` | Run scope, spend cap, record/replay, per-node trace frames. `Module.stream` yields live node events; `WorkflowTrace.to_otlp` exports OTLP/JSON spans. |
+| Runtime | `run_context` (`approvals=`), `cassette_context`, `WorkflowTrace`, `BudgetExceeded`, `CassetteMiss`, `WorkflowPaused`, `ApprovalRejected` | Run scope, spend cap, record/replay, per-node trace frames. `Module.stream` yields live node events; `WorkflowTrace.to_otlp` builds OTLP/JSON spans; `await trace.export_otlp()` posts them (False on failure, never raises). |
 
 ## CLI
 
@@ -95,7 +96,7 @@ Bundles with classes outside `operad.` need `--trust PREFIX` or `OPERAD_TRUSTED_
 The Studio mounts `/healthz`, `/readyz` and `/workflows/v1/*` (list, import, invoke, runs, resume, resumable SSE events, otel) beside its `/api/*`. Foundry deploys `operad studio --service-only`: only the service routes, no `/api/*`.
 A run that reaches an `ApprovalGate` answers `status: "paused"`; `POST /workflows/v1/runs/{run_id}/resume` decides it (same `run_id`, prefix replayed at $0).
 Each route has an `operation_id` (`workflows_<noun>_<verb>`); each error is `ErrorResponse{code, message, details}`.
-Routes, headers, error codes and idempotency rules: [`operad/README.md` section 16](operad/README.md#16-foundry-service-operadplatformservice).
+Routes, headers, error codes, idempotency rules and `WorkflowClient`: [`operad/README.md` section 16](operad/README.md#16-foundry-service-operadplatformservice).
 A run sends `X-Uthereal-Tenant`, `X-Uthereal-Caller-Scope`, `x-uthereal-caller`, `traceparent` and `tracestate` to
 GatewaysAI and Knowledge when `run_context` sets them. Spans carry `uthereal.*` attributes.
 
@@ -128,7 +129,7 @@ GatewaysAI and Knowledge when `run_context` sets them. Spans carry `uthereal.*` 
 | `operad/core` | `Module`, `Agent`, parameters, `Configuration` + tiers, `Workflow` + `PortProxy`, operators, prompt rendering |
 | `operad/ir` | `RefExpr`/`FieldMap`/`PredicateExpr`, `WorkflowSpec`/`WorkflowBundle`, views (`to_mermaid`, `to_io_graph`), `from_intent` |
 | `operad/runtime` | `run_context`, `BudgetMeter`, effects, `WorkflowTrace`, model-lane slots |
-| `operad/platform` | `GatewaysAI`, Knowledge client + nodes, `ArtifactSidecar`, `WorkflowRegistry`, Foundry service router (`service.py`) |
+| `operad/platform` | `GatewaysAI`, Knowledge client + nodes, `ArtifactSidecar`, `WorkflowRegistry`, Foundry service router (`service.py`), `WorkflowClient` (`client.py`) |
 | `operad/agents` | Leaves (`leaves.py`), patterns (`patterns.py`), retrieval patterns (`retrieval.py`) |
 | `operad/tools` | `Tool`, `@tool`, `ToolNode`, `calc.calculate` |
 | `operad/utils` | Cassettes, errors, hashing, atomic files, `lazy_exports` (lazy package re-exports) |
