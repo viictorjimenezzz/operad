@@ -15,10 +15,11 @@ from typing import Any, ClassVar, Generic, Self, TypeVar
 
 from pydantic import BaseModel
 
+from operad.agents.leaves import DecisionOut, _decision, _DecisionLeaf
 from operad.core.build import PortProxy, Workflow, _strip_optional, field_type
 from operad.core.module import Module
 from operad.core.operators import Fn, Guard, Loop, Map, MapIn, MapOut, Parallel, Router, Select, _same_port, dynamic_model
-from operad.core.parameters import HyperParameter, NumericConstraint, ParamField, hyper
+from operad.core.parameters import floating, hyper, rules
 from operad.ir.expr import Const, PredicateExpr, RefExpr
 from operad.ir.spec import NodeSpec, import_path
 from operad.platform.sidecar import ArtifactSidecar, matches_quote
@@ -343,9 +344,9 @@ _ELLIPSIS = re.compile(r"\s*(?:\.\.\.|…)\s*")
 _MARKER = re.compile(r"\s*\[[CT]\d+(?:\s*,\s*[CT]\d+)*\]")
 
 
-def _grounding(draft: Any) -> tuple[ArtifactSidecar, list[str], list[str], list[str], list[Any]]:
-    """$0 check of every string in `draft` against `ctx.sidecar`: (sidecar, unknown markers, valid markers, quotes
-    (>= 20 chars, `...` splits) verbatim in no cited source, bound citations)."""
+def _grounding(draft: Any) -> tuple[bool, list[str], list[str], list[str], list[Any]]:
+    """$0 check of every string in `draft` against `ctx.sidecar`: (uncited: evidence exists but no valid marker,
+    unknown markers, valid markers, quotes (>= 20 chars, `...` splits) verbatim in no cited source, bound citations)."""
     sc: ArtifactSidecar = current_context().sidecar  # type: ignore[union-attr]  # always inside invoke()
     text = "\n".join(extract_strings(draft))
     unknown, bound = sc.unknown_markers(text), sc.resolve_markers(text)
@@ -355,7 +356,8 @@ def _grounding(draft: Any) -> tuple[ArtifactSidecar, list[str], list[str], list[
         q for q in _QUOTE.findall(text)
         if sources and not all(any(matches_quote(f, s) for s in sources) for f in _ELLIPSIS.split(_MARKER.sub("", q)) if len(f) >= 12)
     ]  # fmt: skip
-    return sc, unknown, [m for m in sc.markers(text) if m not in unknown], misquoted, bound
+    valid = [m for m in sc.markers(text) if m not in unknown]
+    return not valid and bool(sc.citations() or sc.tables()), unknown, valid, misquoted, bound
 
 
 class DraftAuditor(Module):
@@ -365,9 +367,9 @@ class DraftAuditor(Module):
     input, output = DraftIn, Audit
 
     async def forward(self, x: DraftIn) -> Audit:
-        sc, unknown, cited, misquoted, bound = _grounding(x.draft)
+        uncited, unknown, cited, misquoted, bound = _grounding(x.draft)
         errors = [f"unknown citation {m}: cite only aliases present in the evidence" for m in unknown]
-        if not cited and (sc.citations() or sc.tables()):
+        if uncited:
             errors.append("no [C#]/[T#] citation: cite the evidence behind every claim")
         errors += [f'quote not verbatim in the cited evidence: "{q[:120]}"' for q in misquoted]
         warnings = [f"[{b.alias}] {b.conflict}" for b in bound if b.conflict]
@@ -418,31 +420,79 @@ class VerifiedSynthesizer(_Pattern):
         return cls(*((w.otherwise, w.then) if isinstance(w, Guard) else (w,)), max_iter=loop.max_iter)
 
 
-# -- ConfidenceCascade ($0 escalation gate) ----------------------------------------------------
+# -- ConfidenceCascade (escalation gate: $0 grounding + self-confidence or a 1-call s1-decision verifier) ---------
 class Grounding(BaseModel):
-    """`$0` check of the fast answer: fabricated markers, non-verbatim quotes, number of valid markers, and its
-    `confidence` (-1.0 when absent, None or not finite: below every threshold)."""
+    """`$0` check of the fast answer (`uncited`: evidence exists, none cited); `_SelfConfidence` also sets `confidence`
+    (-1.0 when absent, None or not finite) and `needs_escalation = confidence < confidence_threshold`."""
 
     unknown: list[str] = []
     misquoted: list[str] = []
     cited: int = 0
+    uncited: bool = False
     confidence: float = -1.0
+    needs_escalation: bool = False
 
 
 class _Ground(Module):
     input, output = DraftIn, Grounding
 
     async def forward(self, x: DraftIn) -> Grounding:
-        _, unknown, cited, misquoted, _ = _grounding(x.draft)
+        uncited, unknown, cited, misquoted, _ = _grounding(x.draft)
+        return Grounding(unknown=unknown, misquoted=misquoted, cited=len(cited), uncited=uncited)
+
+
+class _SelfConfidence(_Ground):
+    """`_Ground` + the draft's self-reported `confidence` gate (uncalibrated; its frames are not decision-shaped, so
+    `fit(mode="pareto")` cannot sweep it: use `verify_criteria`)."""
+
+    confidence_threshold = floating(0.8, min=0.0, max=1.0)
+
+    async def forward(self, x: DraftIn) -> Grounding:
         c = getattr(x.draft, "confidence", None)
         c = float(c) if isinstance(c, int | float) and math.isfinite(c) else -1.0
-        return Grounding(unknown=unknown, misquoted=misquoted, cited=len(cited), confidence=c)
+        g = await super().forward(x)
+        return g.model_copy(update={"confidence": c, "needs_escalation": c < self.confidence_threshold})
 
 
-class Cascade(BaseModel, Generic[I, O]):
+class Answered(BaseModel, Generic[I, O]):
     question: I
     answer: O
+
+
+class Cascade(Answered[I, O], Generic[I, O]):
     grounding: Grounding
+    verify: DecisionOut | None = None
+
+
+VERIFY_SOURCES, VERIFY_CHARS = 8, 1200  # evidence bound: the first 8 valid cited markers, <= 1200 chars each
+_PASS_FAIL = {"pass": "The answer meets the criterion.", "fail": "It violates the criterion, or `evidence` cannot confirm it."}
+
+
+class _Verify(_DecisionLeaf[Answered, DecisionOut]):
+    """One `/v1/decisions` call, a pass/fail choice per `criteria` item, over `{question, answer, evidence}`
+    (`evidence`: `{alias: verbatim window | table rows}` of the answer's valid cited markers). `confidence` = min
+    over criteria of P(pass), so `confidence_threshold` gates on the weakest criterion."""
+
+    output = DecisionOut
+    criteria = rules(())
+
+    async def forward(self, x: BaseModel) -> DecisionOut:
+        sc, text = current_context().sidecar, "\n".join(extract_strings(x.answer))  # type: ignore[union-attr]
+        evidence = {}
+        for a in _grounding(x.answer)[2][:VERIFY_SOURCES]:
+            if a[0] == "T":
+                t = sc.table(a)
+                evidence[a] = "\n".join(" | ".join(map(str, r)) for r in [t.columns, *t.rows])[:VERIFY_CHARS]
+            else:
+                evidence[a] = sc.window(a, text, VERIFY_CHARS).text
+        ask = "Judge `answer` to `question` against `evidence` (the sources it cites). Criterion: "
+        qs = {f"c{i}": {"type": "choice", "instructions": ask + c, "criteria": _PASS_FAIL} for i, c in enumerate(self.criteria)}
+        self._show("\n".join(q["instructions"] for q in qs.values()), "evidence", evidence)
+        answers = (await self._decide({**x.model_dump(mode="json"), "evidence": evidence}, qs)).answers
+        ds = [_decision(answers[q], 0.0) for q in qs]
+        p = min(d.probabilities.get("pass", d.confidence if d.choice == "pass" else 1 - d.confidence) for d in ds)
+        return _decision({"choice": "pass" if p >= 0.5 else "fail", "confidence": p, "probabilities": {"pass": p, "fail": 1 - p}},
+                         self.confidence_threshold)  # fmt: skip
 
 
 class _Escalate(_Graph):
@@ -451,46 +501,45 @@ class _Escalate(_Graph):
 
 
 class ConfidenceCascade(_Pattern):
-    """fast -> $0 `check` -> Guard `escalate` (then: frontier on the original input | otherwise: fast's answer).
+    """fast -> [`verify`] -> $0 `check` -> Guard `escalate` (then: frontier on the original input | otherwise: fast's answer).
 
-    `escalate`'s traced predicate (spec / Studio DAG) is an OR of: `audit_grounding` and `check` found an unknown
-    [C#]/[T#] marker or a non-verbatim quote; `check.confidence < threshold` (only when `Out` has a `float` or
-    `float | None` `confidence`: None/NaN escalate; an `int` one is a BuildError); `check.cited < min_citations`
-    (only when > 0). The fast path costs 1 call: `frontier` sits under the unfired branch (`trace.unfired == {"escalate": ["escalate.then"]}`). Paths: `fast`, `check`, `escalate`,
-    `escalate.then.frontier`. Trainable: `threshold` (hyper in [0, 1], `mark_trainable("threshold")`; writes rewire
-    the predicate), plus each side's own params (e.g. `fast.config`, `escalate.then.frontier.config`).
+    `escalate`'s traced predicate (spec / Studio DAG) ORs: an unknown marker or non-verbatim quote (`audit_grounding`);
+    `check.uncited` (`require_citation_when_evidence`); `check.cited < min_citations` (> 0); the confidence gate, whose
+    node owns `confidence_threshold`: `verify.needs_escalation` with `verify_criteria` (confidence = min P(pass), a
+    decision frame `fit(mode="pareto")` calibrates), else `check.needs_escalation` when `Out.confidence` is `float` /
+    `float | None` (None/NaN escalate; `int` is a BuildError; not calibratable). The fast path runs no frontier
+    (`trace.unfired == {"escalate": ["escalate.then"]}`).
     """
 
-    threshold = ParamField(HyperParameter, 0.8, NumericConstraint(min=0.0, max=1.0))
-
     def __init__(
-        self, fast: Module, frontier: Module, *, threshold: float = 0.8, audit_grounding: bool = True, min_citations: int = 0
-    ) -> None:
-        super().__init__(threshold=threshold)
+        self, fast: Module, frontier: Module, *, confidence_threshold: float = 0.8, verify_criteria: Sequence[str] = (),
+        audit_grounding: bool = True, require_citation_when_evidence: bool = False, min_citations: int = 0,
+    ) -> None:  # fmt: skip
+        super().__init__()
         self.audit_grounding, self.min_citations = audit_grounding, min_citations
+        self.require_citation_when_evidence = require_citation_when_evidence
         self.input, self.output = fast.input, fast.output
-        S = Cascade[fast.input, fast.output]  # type: ignore[name-defined]
-        self.fast, self.check = fast, _Ground()
-        answer = Select(S, fast.output, **{f: f"answer.{f}" for f in fast.output.model_fields})
-        self.escalate = Guard(self._rule(), then=_Escalate(S, fast.output, frontier=frontier), otherwise=answer)
-
-    def _rule(self) -> PredicateExpr:
-        def at(*path: str) -> RefExpr:
-            return RefExpr(source="input", path=path)
-
-        conf = self.output.model_fields.get("confidence")
+        conf = fast.output.model_fields.get("confidence")
         conf = conf and _strip_optional(conf.annotation)
-        if conf is int:
+        if conf is int and not verify_criteria:
             raise BuildError("invalid_spec", "ConfidenceCascade: `confidence` must be a float in [0, 1], not int")
-        rules = [PredicateExpr(op="truthy", args=[at("grounding", k)]) for k in ("unknown", "misquoted") if self.audit_grounding]
-        if conf is float:
-            rules.append(PredicateExpr(op="lt", args=[at("grounding", "confidence"), Const(value=self.threshold)]))
-        if self.min_citations > 0:
-            rules.append(PredicateExpr(op="lt", args=[at("grounding", "cited"), Const(value=self.min_citations)]))
-        return PredicateExpr(op="or", args=rules) if rules else _NEVER  # type: ignore[arg-type]
+        self.fast, t, gate = fast, confidence_threshold, "verify" if verify_criteria else "grounding" if conf is float else None
+        if verify_criteria:
+            self.verify = _Verify(input=Answered[fast.input, fast.output], criteria=verify_criteria, confidence_threshold=t)  # type: ignore[name-defined]
+        self.check = _SelfConfidence(confidence_threshold=t) if gate == "grounding" else _Ground()
 
-    def _on_param_write(self, name: str) -> None:
-        self.escalate._predicate = self._rule()
+        def flag(*path: str) -> PredicateExpr:
+            return PredicateExpr(op="truthy", args=[RefExpr(source="input", path=path)])
+
+        ors = [flag("grounding", k) for k in ("unknown", "misquoted") if audit_grounding]
+        ors += [flag("grounding", "uncited")] if require_citation_when_evidence else []
+        if min_citations > 0:
+            ors.append(PredicateExpr(op="lt", args=[RefExpr(source="input", path=("grounding", "cited")), Const(value=min_citations)]))
+        ors += [flag(gate, "needs_escalation")] if gate else []
+        S = Cascade[fast.input, fast.output]  # type: ignore[name-defined]
+        answer = Select(S, fast.output, **{f: f"answer.{f}" for f in fast.output.model_fields})
+        rule = PredicateExpr(op="or", args=ors) if ors else _NEVER  # type: ignore[arg-type]
+        self.escalate = Guard(rule, then=_Escalate(S, fast.output, frontier=frontier), otherwise=answer)
 
     def _build(self) -> None:
         _same_port(self.fast, self.escalate.then.frontier, "escalate.then.frontier")
@@ -498,14 +547,20 @@ class ConfidenceCascade(_Pattern):
 
     def forward(self, x):
         a = self.fast(x)
-        return self.escalate(question=x, answer=a, grounding=self.check(draft=a))
+        v = {"verify": self.verify(question=x, answer=a)} if "verify" in self._children else {}
+        return self.escalate(question=x, answer=a, grounding=self.check(draft=a), **v)
 
     def _spec_attrs(self) -> dict[str, Any]:
-        return {"audit_grounding": self.audit_grounding, "min_citations": self.min_citations}
+        return {"audit_grounding": self.audit_grounding, "require_citation_when_evidence": self.require_citation_when_evidence,
+                "min_citations": self.min_citations}  # fmt: skip
 
     @classmethod
     def _from_spec(cls, node: NodeSpec, children: dict[str, Module]) -> Self:
-        return cls(children["fast"], children["escalate"].then.frontier, **node.attrs)
+        v = children.get("verify")
+        m = cls(children["fast"], children["escalate"].then.frontier, verify_criteria=v.criteria if v else (), **node.attrs)
+        for k, c in children.items():  # the loaded nodes (params, requires_grad), in spec order
+            setattr(m, k, c)
+        return m
 
 
 def __getattr__(name: str) -> Any:

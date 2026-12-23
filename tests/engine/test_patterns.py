@@ -27,12 +27,14 @@ from operad.core import Configuration, Guard, Router, Workflow
 from operad.core.agent import Agent
 from operad.core.llm import LLMResponse
 from operad.core.render import user_message
+from operad.optim.bootstrap import decisions
 from operad.platform import knowledge
 from operad.platform.gateways import GatewaysAI
 from operad.platform.knowledge import Evidence, KnowledgeExpand, KnowledgeQuery, KnowledgeRead, KnowledgeRetrieve
 from operad.platform.sidecar import Pin
 from operad.runtime.context import run_context
 from operad.tools import tool
+from operad.train.pareto import calibrate
 from operad.utils.cassette import cassette_context
 from operad.utils.errors import BuildError
 from tests.engine.conftest import FakeLeaf
@@ -289,6 +291,8 @@ class Frontier(FakeLeaf):
     ('It says "upon ninety days written notice" [C1].', "", {}, True),
     ("Terminable [C1].", "", {"min_citations": 2}, True),
     ("Terminable [C1] [T1].", "", {"min_citations": 2}, False),
+    ("Terminable on notice.", "", {}, False),
+    ("Terminable on notice.", "", {"require_citation_when_evidence": True}, True),
 ])  # fmt: skip
 async def test_confidence_cascade_escalates_only_when_needed(text, conf, kw, escalated):
     cc = ConfidenceCascade(fast := Fast(), frontier := Frontier(), **kw)
@@ -321,17 +325,58 @@ async def test_confidence_cascade_escalates_on_missing_or_nan_confidence(conf):
         ConfidenceCascade(FakeLeaf(input=Q, output=IntConf), FakeLeaf(input=Q, output=IntConf))
 
 
-async def test_confidence_cascade_threshold_is_trainable_and_round_trips(tmp_path):
-    cc = ConfidenceCascade(Fast(), Frontier(), threshold=0.6).mark_trainable("threshold")
-    cc.threshold = 0.95  # rewires the traced predicate: 0.9 now escalates
-    assert [n for n, p in cc.named_parameters() if p.requires_grad] == ["threshold"]
+@pytest.mark.parametrize("gate", ["check", "verify"])
+async def test_confidence_threshold_lives_on_the_gate_node_and_round_trips(gate, tmp_path):
+    kw = {"verify_criteria": ("Correct.",)} if gate == "verify" else {}
+    cc = ConfidenceCascade(Fast(), Frontier(), confidence_threshold=0.6, **kw).mark_trainable("*confidence_threshold")
+    path = f"{gate}.confidence_threshold"  # pareto calibrates `confidence_threshold` from frames at its owner node
+    assert [n for n, p in cc.named_parameters() if p.requires_grad] == [path]
+    getattr(cc, gate).confidence_threshold = 0.95  # `check`: 0.9 self-confidence now escalates
     for back in (Workflow.load(cc.save(tmp_path / "cc.json")), Workflow.from_spec(cc.to_spec().model_dump_json())):
-        assert back.threshold == 0.95 and back._params["threshold"].requires_grad and back.spec_digest == cc.spec_digest
-        assert (await back(Q(text="t"))).response.text == "frontier:t"
+        p = dict(back.named_parameters())[path]
+        assert (p.value, p.requires_grad, back.spec_digest) == (0.95, True, cc.spec_digest)
+        assert gate == "verify" or (await back(Q(text="t"))).response.text == "frontier:t"
+    assert gate == "check" or back.verify.criteria == ("Correct.",)
     with pytest.raises(ValueError, match="outside"):
-        cc.threshold = 1.5
+        getattr(cc, gate).confidence_threshold = 1.5
     with pytest.raises(BuildError):
-        ConfidenceCascade(Fast(), FakeLeaf(input=Q, output=A)).build()
+        ConfidenceCascade(Fast(), FakeLeaf(input=Q, output=A), **kw).build()
+
+
+@respx.mock(base_url=GW)
+async def test_confidence_cascade_verifier_gates_on_min_p_pass_calibrates_and_replays(respx_mock, tmp_path):
+    p_pass = {"ok": (0.95, 0.84), "bad": (0.9, 0.3)}  # per criterion; "bad"'s fail label is 0.7 confident
+
+    def reply(request):
+        body = json.loads(request.content)
+        assert list(body["state"]["evidence"]) == ["C1"] and list(body["questions"]) == ["c0", "c1"]
+        ps = p_pass[body["state"]["question"]["text"].split(":")[0]]
+        answers = {q: {"type": "choice", "choice": "pass" if p >= 0.5 else "fail", "confidence": max(p, 1 - p),
+                       "probabilities": {"pass": p, "fail": 1 - p}} for q, p in zip(body["questions"], ps)}  # fmt: skip
+        return httpx.Response(200, json={"model": "s1-decision", "answers": answers})
+
+    route = respx_mock.post("/v1/decisions").mock(side_effect=reply)
+    cc = ConfidenceCascade(Fast(), Frontier(), verify_criteria=("Correct.", "Supported."), confidence_threshold=0.75)
+    cc.verify.__dict__["_client"] = GatewaysAI(GW)
+    runs: dict[str, list[Any]] = {}
+    for mode in ("record", "replay"):
+        for k in p_pass:
+            with cassette_context(tmp_path / f"{k}.jsonl", mode):
+                async with run_context() as ctx:
+                    _bind(ctx)
+                    runs.setdefault(k, []).append(await cc(Q(text=f"{k}: terminable [C1].")))
+    assert route.call_count == 2  # replay: $0, no network
+    for k, (rec, rep) in runs.items():
+        dump = [(o.response.model_dump_json(), [(f.node_path, f.output_dump) for f in o.trace.frames]) for o in (rec, rep)]
+        assert dump[0] == dump[1]
+        (v,) = rec.trace.by_path("verify")
+        assert v.model == "s1-decision" and [d["confidence"] for d in decisions(v.output_dump)] == [min(p_pass[k])]
+        escalated = k == "bad"
+        assert v.output_dump["needs_escalation"] is escalated and len(rec.trace.by_path("escalate.then.frontier")) == escalated
+        assert rec.response.text == ("frontier:" if escalated else "") + f"{k}: terminable [C1]."
+    ok, bad = runs["ok"][0].trace, runs["bad"][0].trace
+    assert calibrate("verify", [(ok, True), (bad, False)]) == 0.55
+    assert calibrate("verify", [(ok, False), (bad, False)]) == 0.85  # $0 sweep: catch "ok" too -> t > 0.84
 
 
 @respx.mock(base_url=GW)
