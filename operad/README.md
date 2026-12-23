@@ -202,9 +202,10 @@ Import every name from `operad.agents`. Retrieval patterns, `QueryPlanner`, `SQL
 | `DraftAuditor` | `()` | $0. Errors: unknown `[C#]`/`[T#]`, no citation while evidence exists, quote (>= 20 chars) not verbatim. Warnings: typed conflicts. |
 | `Debate` | `(proposers, critic, synthesizer, *, rounds=1)` | Loop(Parallel proposers -> critic) -> synthesizer. Proposer input declares `feedback: str`. |
 | `ReAct` | `(reasoner, tools, *, max_steps=4)` | Reasoner output: `label: Literal[<tools>, "finish"]`, `args_json: str`. Returns the last decision. |
-| `SearchScreenRead` | `(database, *, top_k=16, keep_k=8, exceptions=False, expand=False, deep=False, reasoning=False, source=None, kinds=None, primary_axis=None)` | Search -> 1 `DecisionBatchScorer` screen -> approve <= `keep_k` -> read. See flags below. |
+| `SearchScreenRead` | `(database, *, top_k=16, keep_k=8, exceptions=False, expand=False, deep=False, reasoning=False, source=None, kinds=None, primary_axis=None, straggler_grace_s=None)` | Search -> 1 `DecisionBatchScorer` screen -> approve <= `keep_k` -> read. See flags below. |
 | `HybridTabularRetrieve` | `(database, *, catalog="", tabular_mode="always")` | `KnowledgeRetrieve` windows `[C#]` + `SQLPlanner` -> `KnowledgeTabular` rows `[T#]`. Output `HybridEvidence{evidence, table}`. |
-| `IterativeRetrieve` | `(database, *, max_hops=3, top_k=8, per_hop_keep=4, tabular=None, tabular_mode="fallback")` | Loop(search -> drop seen -> screen -> `KnowledgeExpand` -> merge -> `HopAuditor`) until sufficient or a repeated query. The final hop (`max_hops`) skips the digest and the `HopAuditor` call (the loop exits there regardless): `max_hops` hops cost `max_hops - 1` audits. Output `HybridEvidence`. |
+| `IterativeRetrieve` | `(database, *, max_hops=3, top_k=8, per_hop_keep=4, tabular=None, tabular_mode="fallback", straggler_grace_s=None)` | Loop(search -> drop seen -> screen -> `KnowledgeExpand` -> merge -> `HopAuditor`) until sufficient or a repeated query. The final hop (`max_hops`) skips the digest and the `HopAuditor` call (the loop exits there regardless): `max_hops` hops cost `max_hops - 1` audits. Output `HybridEvidence`. |
+| `ConfidenceCascade` | `(fast, frontier, *, threshold=0.8, audit_grounding=True, min_citations=0)` | `fast` -> $0 `check` -> `Guard` `escalate`. Escalates to `frontier` (on the original input) or keeps `fast`'s answer. See the cascade table below. |
 | `QueryPlanner` | `(*, reasoning=False)` | `fast` model. `Queries{lexical, conceptual}`; with `reasoning`: `MechanismQueries{mechanisms, lexical}` on `luna`/`low`. |
 | `SQLPlanner` | `()` | One DuckDB `SELECT` over the catalog in `context`. |
 
@@ -215,6 +216,7 @@ Import every name from `operad.agents`. Retrieval patterns, `QueryPlanner`, `SQL
 | `reasoning` | Implies `expand`. Mechanism queries; screens on `transferable_mechanism`. |
 | `merge.screen_k` | Knob (`hyper`, default 16; choices 8, 12, 16, 24, 32). With `expand`: the screen reads only the top `screen_k` fused hits. |
 | `deep` | Reads with `KnowledgeExpand` around approved hits; approval ranks source documents (`approve.min_docs`). |
+| `straggler_grace_s` | See "Straggler grace" below. `None` (default): no trim. |
 
 | `tabular_mode` | SQL branch runs when |
 | --- | --- |
@@ -229,6 +231,51 @@ Import every name from `operad.agents`. Retrieval patterns, `QueryPlanner`, `SQL
 | Score | `sum(1 / (k + rank))` over the lists that rank the item. `rank` starts at 1. |
 | Duplicates | `key` identifies an item; the first occurrence stays. A repeat inside one list counts once. |
 | Order | Descending score. A tie keeps first-appearance order, read rank by rank across the lists. |
+
+| `ConfidenceCascade` item | Rule |
+| --- | --- |
+| Paths | `fast`, `check`, `escalate`, `escalate.then.frontier`. `fast` and `frontier` need the same ports (`BuildError` otherwise). |
+| Escalate when | Any of: `check` finds an unknown `[C#]`/`[T#]` marker or a non-verbatim quote (`audit_grounding`); `confidence < threshold`; cited markers < `min_citations` (only when > 0). |
+| `confidence` field | `float` or `float \| None` on `Out`: `None` and NaN escalate. `int`: `BuildError`. No field: no confidence rule. |
+| `threshold` | Hyper in [0, 1], root path `threshold`. Find it with `named_parameters()`; train it with `mark_trainable("threshold")`. A write rewires the predicate. |
+| Cost | Fast path: 1 call. `trace.unfired == {"escalate": ["escalate.then"]}` shows the bypassed `frontier`. |
+| Pitfall | A fast answer with no citation passes the grounding rule. Set `min_citations=1` for cited outputs. |
+
+```python
+import asyncio
+from pydantic import BaseModel
+from operad import ConfidenceCascade, Fn
+
+
+class Q(BaseModel):
+    text: str
+
+
+class A(BaseModel):
+    text: str
+    confidence: float
+
+
+fast = Fn(lambda q: {"text": q.text, "confidence": 0.5 if "?" in q.text else 0.9}, input=Q, output=A)
+frontier = Fn(lambda q: {"text": "frontier answer", "confidence": 1.0}, input=Q, output=A)
+cc = ConfidenceCascade(fast, frontier, threshold=0.8).mark_trainable("threshold").build()
+for text in ("sure", "unsure?"):
+    out = asyncio.run(cc.invoke(Q(text=text)))
+    print(out.response.text, out.trace.unfired)  # sure {'escalate': ['escalate.then']} / frontier answer {'escalate': ['escalate.otherwise']}
+```
+
+### Straggler grace
+
+`straggler_grace_s` bounds a fan-out (`operad.runtime.fanout.grace` / `bounded`). Default `None`: no trim.
+
+| Rule | Detail |
+| --- | --- |
+| Trim | A call still running `s` seconds after the first hit of a sibling that ran alongside it is cancelled and adds no hits. A hit before the call started never counts. |
+| `SearchScreenRead` | Trims the question search and planned searches (with `expand`). `deep` reads use `read.grace_s` in their own scope. |
+| `IterativeRetrieve` | Sets `KnowledgeExpand(grace_s=)` on each hop's document reads (`loop.body.read.grace_s`). A hop's single search has no sibling. |
+| Trace | The enclosing frame keeps `status="ok"` and gets `error="external_service: trimmed stragglers: N"`. |
+| Cassette | A recording keeps a tombstone per trimmed effect. Replay trims exactly those calls (`Trimmed`); any other miss raises `CassetteMiss`. |
+| Live (6 enterpriserag questions, `straggler_grace_s=5.0`) | Wall p50 32.5 -> 13.9 s, p95 37.7 -> 32.4 s; retrieved recall 1.000 -> 0.972; 7 searches trimmed. |
 
 Trainable knob paths (examples): `search.top_k`, `approve.keep_k`, `max_hops`, `loop.body.read.max_docs`, `loop.body.audit.otherwise.auditor` (the `HopAuditor`; `audit.then` is the final-hop pass-through).
 Use `named_parameters()` for the full list.
@@ -248,6 +295,30 @@ pin once.
 | `KnowledgeExpand` | `ReadRequest` -> `VerbatimSet` | `per_doc` (12), `max_docs` (6), `window_chars` (2400) | Import from `operad.platform.knowledge`. One source-scoped search per document. |
 | `KnowledgeTabular` | `TabularQuery{sql}` -> `TableOut{alias, columns, rows, truncated, error}` | `max_rows` (200; 50/200/1000) | Rejected SQL (4xx) returns `error`, not an exception. |
 | `KnowledgeAsk` | `AskQuery{question}` -> `AskOut{text, aliases}` | `depth` (`quick`; `standard`) | Harness answer; markers remap to `[C#]`. |
+
+`KnowledgeSearch` / `KnowledgeRetrieve` read a `per_source` answer too: `objects`, then each `groups[].hits` entry not already in `objects` (same `reference`) whose `excerpt_complete` is true and `excerpt` is set. Its `excerpt` is the verbatim `content`. A partial or missing excerpt never binds.
+
+Foundry mesh nodes (`from operad import PredictNode, SolveNode`; `OfficeNode` from `operad.platform`). `node_kind="platform"`. Each call is one priced effect (`predict` / `solve` / `office`).
+
+| Node | Ports | Endpoint | Notes |
+| --- | --- | --- | --- |
+| `PredictNode(endpoint_id, *, fail_soft=False)` | `PredictIn{inputs, table_ref}` -> `PredictOut{predictions, model_version, cost_microusd, error}` | `POST /predict/endpoints/{endpoint_id}/predict` | `table_ref`: optional. |
+| `SolveNode(snapshot_id, *, fail_soft=False)` | `SolveIn{payload, table_refs}` -> `SolveOut{status, objective, solution, run_id, cost_microusd, error}` | `POST /solve/snapshots/{snapshot_id}/runs` | Sync run; timeout 300 s. |
+| `OfficeNode(*, fail_soft=False)` | `OfficeIn{title, kind, sections, citations, table_refs}` -> `OfficeOut{deliverable_id, download_url, citation_count, cost_microusd, error}` | `POST /office/v1/deliverables` | `kind`: `docx`, `pptx`, `xlsx`, `pdf`. |
+
+| Foundry rule | Detail |
+| --- | --- |
+| Base URL | `FOUNDRY_URL`, else `GATEWAYS_AI_URL`, else the gateway default. |
+| Token | `FOUNDRY_TOKEN`. Unset: `GATEWAYS_AI_TOKEN` only when the base is the gateway's; else the local placeholder. Never another service's secret. |
+| Cost | `x-uth-cost-microusd` (a non-negative integer) is charged to the frame and `BudgetMeter`. Missing: no cost reported. A cassette replays it at $0. |
+| Keys | Route + body hash (+ tenant when set). Never the token or caller/trace headers. |
+| Idempotency | Each POST sends `Idempotency-Key: <effect digest>`. |
+| Retry | 3 attempts (0.5 s, 1 s), only unsent requests: connect error, 429. |
+| `fail_soft` | As Knowledge nodes: a terminal error (not a client 4xx other than 408/429) sets `error="external_service: ..."` and returns the empty output. |
+| Table refs | A `KnowledgeTableRef` (must equal the bound one) or a `[T#]` alias / handle, verified against the sidecar. Unknown or changed: `ValueError` before any call. |
+| Office citations | `citations=None`: the `[C#]` markers in `sections`. A list: bound aliases or handles. Unbound: `ValueError`. The request carries the full bindings. |
+
+`KnowledgeTableRef` (`operad.platform.sidecar`): `handle`, `alias`, `pin`, `sql`, `columns`, `rows`, `source_mode` (`verified_tabular` or `ko_projection`), `snapshot_sha256` (carried from the tabular answer; `None` when absent). `ArtifactSidecar.is_bound(alias_or_handle)` tests a citation.
 
 | Client | Timeouts and retries | Sharing and caches |
 | --- | --- | --- |
@@ -296,10 +367,10 @@ slots=None, tenant=None, caller_scope=None, caller=None, traceparent=None, trace
 
 | Concept | Detail |
 | --- | --- |
-| Effects | `effect(kind, request, call, key=)` is the only side-effect boundary. Kinds: `llm`, `decision`, `knowledge_query`, `knowledge_ask`, `tool`. Key: `sha256(sha256({kind, **key}) + ":" + n)`; `n` counts earlier identical effects in the run. |
+| Effects | `effect(kind, request, call, key=)` is the only side-effect boundary. Kinds: `llm`, `decision`, `knowledge_query`, `knowledge_ask`, `tool`, `predict`, `solve`, `office`. Key: `sha256(sha256({kind, **key}) + ":" + n)`; `n` counts earlier identical effects in the run. |
 | Tenant | `tenant` (`ctx.tenant`): the Uthereal tenant of this run. `GatewaysAI` and the Knowledge client send `X-Uthereal-Tenant: <t>` and `x-uth-attribution: tenant=<t>;operation=<op>`. `None`: the client's `tenant=` / `UTHEREAL_TENANT` / default. A nested `run_context` without `tenant` inherits the outer one. Knowledge coalescing, LRU and disk-cache keys hold the effective tenant; `knowledge_*` effect keys hold it only when `ctx.tenant` is set; `llm` keys never do. |
 | Caller context | `caller_scope`, `caller`, `traceparent`, `tracestate` (all `None` by default; control characters: `ValueError`; a nested run inherits them). Clients send them as `X-Uthereal-Caller-Scope`, `x-uthereal-caller`, `traceparent`, `tracestate` (`outbound_headers()`), only when set. They never enter effect or cassette keys. `caller_scope` keys the in-process Knowledge caches (coalescing, LRU, disk): two scopes never share an answer. |
-| Budget | `BudgetMeter` reserves before a priced call (`llm`, `decision`) and settles after. Over the cap: `BudgetExceeded`. A priced call without a reported cost under a cap fails closed. |
+| Budget | `BudgetMeter` reserves before a priced call (`operad.runtime.effects.PRICED`: `llm`, `decision`, `predict`, `solve`, `office`) and settles after. Over the cap: `BudgetExceeded`. A priced call without a reported cost under a cap fails closed. |
 | Cassettes | `cassette_context(path, mode)`, JSONL `{key, kind, response}`. See the mode table. |
 | Trace | `WorkflowTrace{run_id, spec_digest, tenant, frames, edges, prompt_registry}`. `full_prompt(frame)` = registered prefix + `"\n\n"` + `rendered_prompt`. Also `by_path`, `unfired`, cost and token totals. |
 | `TraceFrame` | `node_path`, `node_kind`, `iteration_or_item_index`, `input_dump`, `output_dump`, `model`, `tool_calls`, `minted_citations`, `effect_keys`, usage, `status`, `error`, `fired_branches`, `converged`, `seq`, `parent_seq`. `seq` is the start order of the frame in its run. `parent_seq` is the `seq` of the enclosing frame (`None` at the root); it is exact for concurrent `Map` items and `Loop` iterations. |
@@ -421,7 +492,7 @@ with cassette_context("calc.jsonl", mode="replay"):
 
 | Command | Behavior | Exit codes |
 | --- | --- | --- |
-| `operad inspect BUNDLE [--mermaid] [--trust PREFIX]` | Summary, `spec_digest`, pinned-rules SHA-256, optional Mermaid graph. | 0; 1 `BuildError`; 2 file or JSON error |
+| `operad inspect BUNDLE [--mermaid] [--trust PREFIX]` | Summary, `spec_digest`, pinned-rules SHA-256, `envelope` (JSON), optional Mermaid graph. | 0; 1 `BuildError`; 2 file or JSON error |
 | `operad replay BUNDLE CASSETTE --input JSON [--json] [--trust PREFIX]` | $0 replay in `replay` mode. Prints response, digest, recorded cost, `replayed_cost_microusd` (the share served at $0), latency, tokens. | 0; 1 cassette miss or `BuildError`; 2 file or input error |
 | `operad studio [--host] [--port] [--data-dir]` | Starts the Studio. Needs `operad[dashboard]`. | 2 when Studio is not installed |
 | `operad openapi [--out FILE]` | Prints the OpenAPI 3.1 JSON of the `/workflows/v1` router (sorted keys; no network, no provider). Needs `operad[dashboard]`. | 0; 2 FastAPI missing |
@@ -442,6 +513,27 @@ Example (no network): `operad openapi --out workflows-v1.json`.
 | GET | `/workflows/v1/runs/{run_id}` | `workflows_runs_get` | `RunResult` (`output: null` while running). |
 | GET | `/workflows/v1/runs/{run_id}/events/stream` | `workflows_runs_events_stream` | Resumable SSE. |
 | GET | `/workflows/v1/runs/{run_id}/otel` | `workflows_runs_otel` | `WorkflowTrace.to_otlp()`. |
+
+`GET /workflows/v1` rows and the import response carry `envelope` (`operad.ir.views.Envelope`, from `execution_envelope(spec)`). A replayed import (same `Idempotency-Key`) returns the same envelope.
+
+| `Envelope` field | Meaning |
+| --- | --- |
+| `node_count` | Nodes in the spec. |
+| `max_llm_calls`, `max_knowledge_calls`, `max_service_calls` | Upper bounds of effects per run. Hard bounds when `per_item` is empty. |
+| `max_hops` | Most times a loop body can run (nested bounds multiply; 0 without loops). |
+| `per_item` | Paths whose cost repeats per input item: each `Map` with a costed body, each `DecisionBatchScorer`. The counts include them once. |
+| `models`, `bound_databases` | Sorted model names; sorted knowledge databases. |
+| `has_tools`, `has_images`, `has_loops`, `has_cascades` | Booleans from the spec. |
+| `pinned_rules_digest` | Equals `pinned_rules_digest()` of the loaded module. |
+
+| Counting rule | Calls |
+| --- | --- |
+| Cognitive leaf | 1 LLM; + `max_tool_rounds` with tools; x 2 when `config` sets `max_output_tokens`. |
+| `DecisionBatchScorer` | `ceil(axes / 64)` LLM requests per item. |
+| Knowledge node | 1; a `kinds` search: 1 per kind; `KnowledgeExpand`: 2 x `max_docs`; `KnowledgeAsk`: 2; `KnowledgeRead`: 0. Plus 1 head pin per database (once per run). |
+| `PredictNode`, `SolveNode`, `OfficeNode` | 1 service call. |
+| `Loop` | init + `max_iter` x body + finalize. |
+| `Guard`, single-label `Router` | Selector + costliest branch. A multi-label `Router`: all routes. |
 
 `RunResult`: `{run_id, digest, status, output, citations, tables, cost_microusd, duration_ms, error}`.
 

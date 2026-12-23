@@ -110,6 +110,8 @@ Full contract (headers, `ErrorResponse` codes, idempotency, SSE resume): [`opera
 | GET | `/workflows/v1/runs/{run_id}/events/stream` | `workflows_runs_events_stream` |
 | GET | `/workflows/v1/runs/{run_id}/otel` | `workflows_runs_otel` |
 
+`GET /workflows/v1` rows and the import response carry `envelope`: the static bounds of one run (`max_llm_calls`, `max_knowledge_calls`, `max_service_calls`, `max_hops`, `per_item`, `models`, `bound_databases`, `has_*` flags, `pinned_rules_digest`). Fields: [`operad/README.md` section 16](../../operad/README.md#16-foundry-service-operadplatformservice).
+
 `operad openapi [--out FILE]` prints the OpenAPI 3.1 JSON of these routes.
 
 Repair and fit jobs call `operad.train`. Each job has a spend cap: `max_cost_microusd`, else $2
