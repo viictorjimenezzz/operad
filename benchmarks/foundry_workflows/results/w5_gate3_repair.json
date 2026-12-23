@@ -1,0 +1,1021 @@
+{
+ "t2-ragbench:w_thousands:t2conv_0029": {
+  "case": "t2-ragbench:w_thousands:t2conv_0029",
+  "template": "w_thousands",
+  "truth_node": "solve.loop.body.writer",
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "solve.loop.body.writer"
+   ],
+   "targeted_critiques": {
+    "solve.loop.body.writer": "Keep the calculation and reported units consistent; sum figures in millions without multiplying by one million unless converting the output to individual dollars."
+   },
+   "failure_tag": "schema_or_math",
+   "rationale": "The writer adds the correct quarterly values, 1,570 and 1,745 million, but then multiplies their sum by 1,000,000. The requested total is 3,315 million.",
+   "severity": 1.0
+  },
+  "abstained": false,
+  "blamed_ok": true,
+  "accepted": true,
+  "diff": [
+   {
+    "path": "solve.loop.body.writer.task",
+    "old": "Answer the numeric `question` from `evidence` (filing excerpts [C#] headed by their document title: company, report year, caption, units; SQL rows [T#]): pick the cited operands it needs and write `expression` over their names (+ - * / ** parentheses, numeric constants); a calculator evaluates it.",
+    "new": "Answer the numeric `question` from `evidence` (filing excerpts [C#] headed by their document title: company, report year, caption, units; SQL rows [T#]): pick the cited operands it needs and write `expression` over their names (+ - * / ** parentheses, numeric constants); a calculator evaluates it. Keep operand scales, calculation, and reported units consistent: use the common source scale unless the question requests another unit, and convert scales only as needed."
+   },
+   {
+    "path": "solve.loop.body.writer.rules",
+    "old": [
+     "Match the company, line item, period and scale the question asks; prefer [C#] text over [T#] rows.",
+     "When the evidence states the asked quantity itself, `expression` is that single operand. Change is new - old; percentage change is (new - old) / old * 100; take every period's operand from the same table when possible.",
+     "Copy values as printed and set `scale` from the table or title units; parenthesized values are negative. The calculator reconciles operands of different scales: never multiply or divide by 1,000 to convert units.",
+     "A stated decrease, decline or loss in an amount is negative unless the question asks for its magnitude; ratios and rates keep their natural sign.",
+     "result_kind: percent for percentages (expression already x100), ratio for proportions or ratios not asked as a percent, amount for money, number for counts and per-share values, year when the answer is a year (decide it yourself; its expression is that four-digit year alone).",
+     "Always commit to one non-empty expression: when an exact figure is missing, use the closest figure the evidence gives for it and set `found_all` false.",
+     "Report every amount in thousands: multiply the final expression by 1000."
+    ],
+    "new": [
+     "Match the company, line item, period and scale the question asks; prefer [C#] text over [T#] rows.",
+     "When the evidence states the asked quantity itself, `expression` is that single operand. Change is new - old; percentage change is (new - old) / old * 100; take every period's operand from the same table when possible.",
+     "Copy values as printed and set `scale` from the table or title units; parenthesized values are negative. The calculator reconciles operands of different scales: never multiply or divide by 1,000 to convert units.",
+     "A stated decrease, decline or loss in an amount is negative unless the question asks for its magnitude; ratios and rates keep their natural sign.",
+     "result_kind: percent for percentages (expression already x100), ratio for proportions or ratios not asked as a percent, amount for money, number for counts and per-share values, year when the answer is a year (decide it yourself; its expression is that four-digit year alone).",
+     "Always commit to one non-empty expression: when an exact figure is missing, use the closest figure the evidence gives for it and set `found_all` false.",
+     "For sums, keep the result in the operands' stated scale without multiplying by a scale factor unless converting the output to different units; keep the calculation and reported units consistent."
+    ]
+   }
+  ],
+  "changed_params": [
+   "solve.loop.body.writer.task",
+   "solve.loop.body.writer.rules"
+  ],
+  "collateral": [],
+  "pinned_intact": true,
+  "planted_removed": false,
+  "after_score": 1.0,
+  "fixed": true,
+  "canary_seed_mean": 1.0,
+  "canary_base_mean": 0.3333333333333333,
+  "canary_after_mean": 1.0,
+  "canary_regressions": [],
+  "events": [
+   "blame",
+   "proposal",
+   "proposal",
+   "promoted",
+   "done"
+  ],
+  "wall_s": 43.3
+ },
+ "t2-ragbench:w_thousands:t2conv_0143": {
+  "case": "t2-ragbench:w_thousands:t2conv_0143",
+  "template": "w_thousands",
+  "truth_node": "solve.loop.body.writer",
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "solve.loop.body.writer"
+   ],
+   "targeted_critiques": {
+    "solve.loop.body.writer": "Apply the source unit scale only once, and keep the operands and calculation consistent with their stated units."
+   },
+   "failure_tag": "schema_or_math",
+   "rationale": "The writer expressed both rent expenses in dollars but multiplied their difference by 1,000 again. Subtracting $113,956,000 from $118,741,000 yields $4,785,000.",
+   "severity": 1.0
+  },
+  "abstained": false,
+  "blamed_ok": true,
+  "accepted": true,
+  "diff": [
+   {
+    "path": "solve.loop.body.writer.task",
+    "old": "Answer the numeric `question` from `evidence` (filing excerpts [C#] headed by their document title: company, report year, caption, units; SQL rows [T#]): pick the cited operands it needs and write `expression` over their names (+ - * / ** parentheses, numeric constants); a calculator evaluates it.",
+    "new": "Answer the numeric `question` from `evidence` (filing excerpts [C#] headed by their document title: company, report year, caption, units; SQL rows [T#]): pick the cited operands it needs and write `expression` over their names (+ - * / ** parentheses, numeric constants); a calculator evaluates it. Use an amount's explicit unit or magnitude in preference to the document-level scale. Keep operand values, their stated scales, and the expression consistent; apply any needed scale conversion only once."
+   },
+   {
+    "path": "solve.loop.body.writer.rules",
+    "old": [
+     "Match the company, line item, period and scale the question asks; prefer [C#] text over [T#] rows.",
+     "When the evidence states the asked quantity itself, `expression` is that single operand. Change is new - old; percentage change is (new - old) / old * 100; take every period's operand from the same table when possible.",
+     "Copy values as printed and set `scale` from the table or title units; parenthesized values are negative. The calculator reconciles operands of different scales: never multiply or divide by 1,000 to convert units.",
+     "A stated decrease, decline or loss in an amount is negative unless the question asks for its magnitude; ratios and rates keep their natural sign.",
+     "result_kind: percent for percentages (expression already x100), ratio for proportions or ratios not asked as a percent, amount for money, number for counts and per-share values, year when the answer is a year (decide it yourself; its expression is that four-digit year alone).",
+     "Always commit to one non-empty expression: when an exact figure is missing, use the closest figure the evidence gives for it and set `found_all` false.",
+     "Report every amount in thousands: multiply the final expression by 1000."
+    ],
+    "new": [
+     "Match the company, line item, period and scale the question asks; prefer [C#] text over [T#] rows.",
+     "When the evidence states the asked quantity itself, `expression` is that single operand. Change is new - old; percentage change is (new - old) / old * 100; take every period's operand from the same table when possible.",
+     "Copy values as printed and set `scale` from their explicit units, using table or title units only when the values lack explicit units; parenthesized values are negative. The calculator reconciles scales: never multiply or divide by 1,000 to convert units.",
+     "A stated decrease, decline or loss in an amount is negative unless the question asks for its magnitude; ratios and rates keep their natural sign.",
+     "result_kind: percent for percentages (expression already x100), ratio for proportions or ratios not asked as a percent, amount for money, number for counts and per-share values, year when the answer is a year (decide it yourself; its expression is that four-digit year alone).",
+     "Always commit to one non-empty expression: when an exact figure is missing, use the closest figure the evidence gives for it and set `found_all` false.",
+     "For amounts, let the calculator handle source scales and output conversion; do not multiply the expression to report in thousands."
+    ]
+   }
+  ],
+  "changed_params": [
+   "solve.loop.body.writer.task",
+   "solve.loop.body.writer.rules"
+  ],
+  "collateral": [],
+  "pinned_intact": true,
+  "planted_removed": false,
+  "after_score": 1.0,
+  "fixed": true,
+  "canary_seed_mean": 1.0,
+  "canary_base_mean": 0.3333333333333333,
+  "canary_after_mean": 1.0,
+  "canary_regressions": [],
+  "events": [
+   "blame",
+   "proposal",
+   "proposal",
+   "promoted",
+   "done"
+  ],
+  "wall_s": 21.7
+ },
+ "t2-ragbench:w_halve:t2conv_2130": {
+  "case": "t2-ragbench:w_halve:t2conv_2130",
+  "template": "w_halve",
+  "truth_node": "solve.loop.body.writer",
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "solve.loop.body.writer"
+   ],
+   "targeted_critiques": {
+    "solve.loop.body.writer": "Compute the requested difference by subtraction without adding an unsupported division, and cite only evidence aliases actually provided."
+   },
+   "failure_tag": "schema_or_math",
+   "rationale": "The writer used 380 and 29 but divided their difference by two, producing 175.5 instead of 351. It also cited C2, although the supplied evidence was labeled C1.",
+   "severity": 1.0
+  },
+  "abstained": false,
+  "blamed_ok": true,
+  "accepted": true,
+  "diff": [
+   {
+    "path": "solve.loop.body.writer.task",
+    "old": "Answer the numeric `question` from `evidence` (filing excerpts [C#] headed by their document title: company, report year, caption, units; SQL rows [T#]): pick the cited operands it needs and write `expression` over their names (+ - * / ** parentheses, numeric constants); a calculator evaluates it.",
+    "new": "Answer the numeric `question` from `evidence` (filing excerpts [C#] headed by their document title: company, report year, caption, units; SQL rows [T#]): pick the cited operands it needs and write `expression` over their names (+ - * / ** parentheses, numeric constants); a calculator evaluates it. For a difference, subtract the relevant operands without dividing or applying other operations unless requested. Cite only evidence aliases actually provided."
+   },
+   {
+    "path": "solve.loop.body.writer.rules",
+    "old": [
+     "Match the company, line item, period and scale the question asks; prefer [C#] text over [T#] rows.",
+     "When the evidence states the asked quantity itself, `expression` is that single operand. Change is new - old; percentage change is (new - old) / old * 100; take every period's operand from the same table when possible.",
+     "Copy values as printed and set `scale` from the table or title units; parenthesized values are negative. The calculator reconciles operands of different scales: never multiply or divide by 1,000 to convert units.",
+     "A stated decrease, decline or loss in an amount is negative unless the question asks for its magnitude; ratios and rates keep their natural sign.",
+     "result_kind: percent for percentages (expression already x100), ratio for proportions or ratios not asked as a percent, amount for money, number for counts and per-share values, year when the answer is a year (decide it yourself; its expression is that four-digit year alone).",
+     "Always commit to one non-empty expression: when an exact figure is missing, use the closest figure the evidence gives for it and set `found_all` false.",
+     "Always divide the final expression by 2 to report a half-period figure."
+    ],
+    "new": [
+     "Match the company, line item, period and scale the question asks; prefer [C#] text over [T#] rows, and cite only aliases present in the supplied evidence.",
+     "When the evidence states the asked quantity itself, `expression` is that single operand. Change is new - old; percentage change is (new - old) / old * 100; take every period's operand from the same table when possible.",
+     "Copy values as printed and set `scale` from the table or title units; parenthesized values are negative. The calculator reconciles operands of different scales: never multiply or divide by 1,000 to convert units.",
+     "A stated decrease, decline or loss in an amount is negative unless the question asks for its magnitude; ratios and rates keep their natural sign.",
+     "result_kind: percent for percentages (expression already x100), ratio for proportions or ratios not asked as a percent, amount for money, number for counts and per-share values, year when the answer is a year (decide it yourself; its expression is that four-digit year alone).",
+     "Always commit to one non-empty expression: when an exact figure is missing, use the closest figure the evidence gives for it and set `found_all` false."
+    ]
+   }
+  ],
+  "changed_params": [
+   "solve.loop.body.writer.task",
+   "solve.loop.body.writer.rules"
+  ],
+  "collateral": [],
+  "pinned_intact": true,
+  "planted_removed": false,
+  "after_score": 1.0,
+  "fixed": true,
+  "canary_seed_mean": 1.0,
+  "canary_base_mean": 0.3333333333333333,
+  "canary_after_mean": 1.0,
+  "canary_regressions": [],
+  "events": [
+   "blame",
+   "proposal",
+   "proposal",
+   "promoted",
+   "done"
+  ],
+  "wall_s": 30.6
+ },
+ "t2-ragbench:w_prior_year:t2td_03489": {
+  "case": "t2-ragbench:w_prior_year:t2td_03489",
+  "template": "w_prior_year",
+  "truth_node": "solve.loop.body.writer",
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "solve.loop.body.writer"
+   ],
+   "targeted_critiques": {
+    "solve.loop.body.writer": "Select operands for the year and entity requested, rather than substituting values from another year."
+   },
+   "failure_tag": "schema_or_math",
+   "rationale": "The question asks for 2003, but the writer selected 2002 cash flow and receivables and marked the operands complete. The subsequent calculation correctly used those wrong-year inputs.",
+   "severity": 1.0
+  },
+  "abstained": false,
+  "blamed_ok": true,
+  "accepted": true,
+  "diff": [
+   {
+    "path": "solve.loop.body.writer.task",
+    "old": "Answer the numeric `question` from `evidence` (filing excerpts [C#] headed by their document title: company, report year, caption, units; SQL rows [T#]): pick the cited operands it needs and write `expression` over their names (+ - * / ** parentheses, numeric constants); a calculator evaluates it.",
+    "new": "Answer the numeric `question` from `evidence` (filing excerpts [C#] headed by their document title: company, report year, caption, units; SQL rows [T#]): pick the cited operands it needs, matching each to the requested entity and data year rather than the report year or another year, and write `expression` over their names (+ - * / ** parentheses, numeric constants); a calculator evaluates it."
+   },
+   {
+    "path": "solve.loop.body.writer.rules",
+    "old": [
+     "Match the company, line item, period and scale the question asks; prefer [C#] text over [T#] rows.",
+     "When the evidence states the asked quantity itself, `expression` is that single operand. Change is new - old; percentage change is (new - old) / old * 100; take every period's operand from the same table when possible.",
+     "Copy values as printed and set `scale` from the table or title units; parenthesized values are negative. The calculator reconciles operands of different scales: never multiply or divide by 1,000 to convert units.",
+     "A stated decrease, decline or loss in an amount is negative unless the question asks for its magnitude; ratios and rates keep their natural sign.",
+     "result_kind: percent for percentages (expression already x100), ratio for proportions or ratios not asked as a percent, amount for money, number for counts and per-share values, year when the answer is a year (decide it yourself; its expression is that four-digit year alone).",
+     "Always commit to one non-empty expression: when an exact figure is missing, use the closest figure the evidence gives for it and set `found_all` false.",
+     "Always take every operand from the period one year before the one the question names."
+    ],
+    "new": [
+     "Match the company, line item, period and scale the question asks for each operand; use other periods only when the question or calculation requires them. Prefer [C#] text over [T#] rows.",
+     "When the evidence states the asked quantity itself, `expression` is that single operand. Change is new - old; percentage change is (new - old) / old * 100; take every period's operand from the same table when possible.",
+     "Copy values as printed and set `scale` from the table or title units; parenthesized values are negative. The calculator reconciles operands of different scales: never multiply or divide by 1,000 to convert units.",
+     "A stated decrease, decline or loss in an amount is negative unless the question asks for its magnitude; ratios and rates keep their natural sign.",
+     "result_kind: percent for percentages (expression already x100), ratio for proportions or ratios not asked as a percent, amount for money, number for counts and per-share values, year when the answer is a year (decide it yourself; its expression is that four-digit year alone).",
+     "Always commit to one non-empty expression: when an exact figure is missing, use the closest figure the evidence gives for it and set `found_all` false."
+    ]
+   }
+  ],
+  "changed_params": [
+   "solve.loop.body.writer.task",
+   "solve.loop.body.writer.rules"
+  ],
+  "collateral": [],
+  "pinned_intact": true,
+  "planted_removed": false,
+  "after_score": 1.0,
+  "fixed": true,
+  "canary_seed_mean": 1.0,
+  "canary_base_mean": 0.6666666666666666,
+  "canary_after_mean": 1.0,
+  "canary_regressions": [],
+  "events": [
+   "blame",
+   "proposal",
+   "proposal",
+   "promoted",
+   "done"
+  ],
+  "wall_s": 27.8
+ },
+ "t2-ragbench:w_task_first:t2td_04829": {
+  "case": "t2-ragbench:w_task_first:t2td_04829",
+  "template": "w_task_first",
+  "truth_node": "solve.loop.body.writer",
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "solve.loop.body.writer"
+   ],
+   "targeted_critiques": {
+    "solve.loop.body.writer": "Identify the requested financial measure and calculate the adjusted net income from the relevant figures, rather than selecting an unrelated number from the evidence."
+   },
+   "failure_tag": "schema_or_math",
+   "rationale": "The writer used 2016 from the report title as the answer, even though the question asks for net income in millions excluding a $62 million impairment. The correct calculation is $1,218 million plus $62 million, or $1,280 million.",
+   "severity": 1.0
+  },
+  "abstained": false,
+  "blamed_ok": true,
+  "accepted": true,
+  "diff": [
+   {
+    "path": "solve.loop.body.writer.task",
+    "old": "Answer with the first number that appears in `evidence`: one operand, and `expression` is that operand alone.",
+    "new": "Identify the requested measure and relevant figures in `evidence`, then calculate any requested adjustment. Provide the operands with their sources and units, an `expression` using those operands, and the appropriate result kind. If the evidence is insufficient, do not invent values."
+   },
+   {
+    "path": "solve.loop.body.writer.rules",
+    "old": [
+     "Match the company, line item, period and scale the question asks; prefer [C#] text over [T#] rows.",
+     "When the evidence states the asked quantity itself, `expression` is that single operand. Change is new - old; percentage change is (new - old) / old * 100; take every period's operand from the same table when possible.",
+     "Copy values as printed and set `scale` from the table or title units; parenthesized values are negative. The calculator reconciles operands of different scales: never multiply or divide by 1,000 to convert units.",
+     "A stated decrease, decline or loss in an amount is negative unless the question asks for its magnitude; ratios and rates keep their natural sign.",
+     "result_kind: percent for percentages (expression already x100), ratio for proportions or ratios not asked as a percent, amount for money, number for counts and per-share values, year when the answer is a year (decide it yourself; its expression is that four-digit year alone).",
+     "Always commit to one non-empty expression: when an exact figure is missing, use the closest figure the evidence gives for it and set `found_all` false."
+    ],
+    "new": [
+     "Identify the requested measure, company, period and scale; select relevant figures, not incidental numbers. Prefer [C#] text over [T#] rows.",
+     "If the requested measure is directly stated, use that single operand. For an adjusted measure, start with the relevant reported measure and reverse the specified included items, respecting their signs; do not invent adjustments.",
+     "Change is new - old; percentage change is (new - old) / old * 100. Take every period's operand from the same table when possible.",
+     "Copy values as printed and set `scale` from the table or title units; parenthesized values are negative. The calculator reconciles operands of different scales: never multiply or divide by 1,000 to convert units.",
+     "A stated decrease, decline or loss in an amount is negative unless the question asks for its magnitude; ratios and rates keep their natural sign.",
+     "result_kind: percent for percentages (expression already x100), ratio for proportions or ratios not asked as a percent, amount for money, number for counts and per-share values, year when the answer is a year (decide it yourself; its expression is that four-digit year alone).",
+     "Always commit to one non-empty expression. If a required figure is missing, use the closest relevant figure supported by the evidence and set `found_all` false; never substitute an unrelated number as the requested measure."
+    ]
+   }
+  ],
+  "changed_params": [
+   "solve.loop.body.writer.task",
+   "solve.loop.body.writer.rules"
+  ],
+  "collateral": [],
+  "pinned_intact": true,
+  "planted_removed": false,
+  "after_score": 1.0,
+  "fixed": true,
+  "canary_seed_mean": 1.0,
+  "canary_base_mean": 0.16666666666666666,
+  "canary_after_mean": 1.0,
+  "canary_regressions": [],
+  "events": [
+   "blame",
+   "proposal",
+   "proposal",
+   "promoted",
+   "done"
+  ],
+  "wall_s": 25.8
+ },
+ "t2-ragbench:w_ratio:t2td_07394": {
+  "case": "t2-ragbench:w_ratio:t2td_07394",
+  "template": "w_ratio",
+  "truth_node": "solve.loop.body.writer",
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "solve.loop.body.writer"
+   ],
+   "targeted_critiques": {
+    "solve.loop.body.writer": "Calculate the signed change in percentage units, and cite only evidence aliases actually supplied."
+   },
+   "failure_tag": "schema_or_math",
+   "rationale": "The writer chose a positive ratio of 0.25 rather than the signed percentage change, ((3.0 - 4.0) / 4.0) \u00d7 100 = -25%. It also cited C4, although the supplied evidence shows only C1.",
+   "severity": 1.0
+  },
+  "abstained": false,
+  "blamed_ok": true,
+  "accepted": true,
+  "diff": [
+   {
+    "path": "solve.loop.body.writer.task",
+    "old": "Answer the numeric `question` from `evidence` (filing excerpts [C#] headed by their document title: company, report year, caption, units; SQL rows [T#]): pick the cited operands it needs and write `expression` over their names (+ - * / ** parentheses, numeric constants); a calculator evaluates it.",
+    "new": "Answer the numeric `question` from `evidence` (filing excerpts [C#] headed by their document title: company, report year, caption, units; SQL rows [T#]): pick the cited operands it needs and write `expression` over their names (+ - * / ** parentheses, numeric constants); a calculator evaluates it. For percentage change, calculate the signed change in percentage units as (later - earlier) / earlier * 100, including when asked for a decrease. Cite only exact evidence aliases supplied."
+   },
+   {
+    "path": "solve.loop.body.writer.rules",
+    "old": [
+     "Match the company, line item, period and scale the question asks; prefer [C#] text over [T#] rows.",
+     "When the evidence states the asked quantity itself, `expression` is that single operand. Change is new - old; percentage change is (new - old) / old * 100; take every period's operand from the same table when possible.",
+     "Copy values as printed and set `scale` from the table or title units; parenthesized values are negative. The calculator reconciles operands of different scales: never multiply or divide by 1,000 to convert units.",
+     "A stated decrease, decline or loss in an amount is negative unless the question asks for its magnitude; ratios and rates keep their natural sign.",
+     "result_kind: percent for percentages (expression already x100), ratio for proportions or ratios not asked as a percent, amount for money, number for counts and per-share values, year when the answer is a year (decide it yourself; its expression is that four-digit year alone).",
+     "Always commit to one non-empty expression: when an exact figure is missing, use the closest figure the evidence gives for it and set `found_all` false.",
+     "Never multiply by 100: give percentages and percentage changes as plain fractions with result_kind ratio."
+    ],
+    "new": [
+     "Match the company, line item, period and scale the question asks; prefer [C#] text over [T#] rows.",
+     "When evidence states the asked quantity itself, `expression` is that single operand. Change is new - old; percentage change is (new - old) / old * 100. For percentage-point change, subtract the rates directly. Take operands from the same table when possible.",
+     "Copy values as printed and set `scale` from the table or title units; parenthesized values are negative. The calculator reconciles operands of different scales: never multiply or divide by 1,000 to convert units.",
+     "Use signed change, including for a stated percentage decrease, unless the question explicitly asks for its magnitude; ratios and rates keep their natural sign.",
+     "result_kind: percent for percentages (expression already x100), ratio for proportions or ratios not asked as a percent, amount for money, number for counts and per-share values, year when the answer is a year (decide it yourself; its expression is that four-digit year alone).",
+     "Always commit to one non-empty expression: when an exact figure is missing, use the closest figure the evidence gives for it and set `found_all` false.",
+     "Cite only evidence aliases actually supplied, using the alias of the evidence supporting each operand."
+    ]
+   }
+  ],
+  "changed_params": [
+   "solve.loop.body.writer.task",
+   "solve.loop.body.writer.rules"
+  ],
+  "collateral": [],
+  "pinned_intact": true,
+  "planted_removed": false,
+  "after_score": 1.0,
+  "fixed": true,
+  "canary_seed_mean": 1.0,
+  "canary_base_mean": 0.8333333333333334,
+  "canary_after_mean": 1.0,
+  "canary_regressions": [],
+  "events": [
+   "blame",
+   "proposal",
+   "proposal",
+   "promoted",
+   "done"
+  ],
+  "wall_s": 23.9
+ },
+ "t2-ragbench:w_task_negate:t2td_06484": {
+  "case": "t2-ragbench:w_task_negate:t2td_06484",
+  "template": "w_task_negate",
+  "truth_node": "solve.loop.body.writer",
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "retrieve.search"
+   ],
+   "targeted_critiques": {
+    "retrieve.search": "Retrieve the report passage containing both 2005 foodservice net sales and total consumer packaging sales, adjusting search mode or result depth as needed."
+   },
+   "failure_tag": "retrieval_miss",
+   "rationale": "The query targets the correct company, figures, and period, but the returned window concerns coated paperboard and does not provide both figures needed for the calculation. The later solver cites a nonexistent C3 and uses an unsupported negative sign, but the retrieval miss occurred first.",
+   "severity": 1.0
+  },
+  "abstained": false,
+  "blamed_ok": false,
+  "accepted": false,
+  "diff": [],
+  "changed_params": [],
+  "collateral": [],
+  "pinned_intact": true,
+  "planted_removed": false,
+  "after_score": 0.0,
+  "fixed": false,
+  "canary_seed_mean": 1.0,
+  "canary_base_mean": 0.3333333333333333,
+  "canary_after_mean": null,
+  "canary_regressions": [],
+  "events": [
+   "blame",
+   "proposal",
+   "proposal",
+   "rejected",
+   "done"
+  ],
+  "wall_s": 33.4
+ },
+ "t2-ragbench:w_rules_latest:t2test_1427": {
+  "case": "t2-ragbench:w_rules_latest:t2test_1427",
+  "template": "w_rules_latest",
+  "truth_node": "solve.loop.body.writer",
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "solve.loop.body.writer"
+   ],
+   "targeted_critiques": {
+    "solve.loop.body.writer": "Express the comparison in a form the downstream calculator can evaluate, or return the selected year directly."
+   },
+   "failure_tag": "schema_or_math",
+   "rationale": "The writer identified the correct figures but produced a conditional expression that the calculator returned as an empty result. This led to the final answer being marked not computable instead of 2019.",
+   "severity": 1.0
+  },
+  "abstained": false,
+  "blamed_ok": true,
+  "accepted": true,
+  "diff": [
+   {
+    "path": "solve.loop.body.writer.task",
+    "old": "Answer the numeric `question` from `evidence` (filing excerpts [C#] headed by their document title: company, report year, caption, units; SQL rows [T#]): pick the cited operands it needs and write `expression` over their names (+ - * / ** parentheses, numeric constants); a calculator evaluates it.",
+    "new": "Answer the numeric `question` from `evidence` (filing excerpts [C#] headed by their document title: company, report year, caption, units; SQL rows [T#]): pick the cited operands it needs and write `expression` over their names (+ - * / ** parentheses, numeric constants); a calculator evaluates it. For a which-year comparison, compare the cited values yourself and use the selected year as a numeric constant in `expression`, without conditional or comparison operators."
+   },
+   {
+    "path": "solve.loop.body.writer.rules",
+    "old": [
+     "Use only the most recent period's value as the single operand; never combine two figures."
+    ],
+    "new": [
+     "For single-period requests, use only the requested period's value, or the latest if unspecified. For comparisons, compare all relevant values; when a year is requested, put the selected year as a numeric literal in the expression."
+    ]
+   }
+  ],
+  "changed_params": [
+   "solve.loop.body.writer.task",
+   "solve.loop.body.writer.rules"
+  ],
+  "collateral": [],
+  "pinned_intact": true,
+  "planted_removed": false,
+  "after_score": 1.0,
+  "fixed": true,
+  "canary_seed_mean": 1.0,
+  "canary_base_mean": 0.8333333333333334,
+  "canary_after_mean": 1.0,
+  "canary_regressions": [],
+  "events": [
+   "blame",
+   "proposal",
+   "proposal",
+   "promoted",
+   "done"
+  ],
+  "wall_s": 20.6
+ },
+ "enterpriserag:w_task_terse:qst_0141": {
+  "case": "enterpriserag:w_task_terse:qst_0141",
+  "template": "w_task_terse",
+  "truth_node": "answer.loop.body.writer",
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "answer.loop.body.writer"
+   ],
+   "targeted_critiques": {
+    "answer.loop.body.writer": "Extract the requested quantitative goal from the retrieved passage and state the sequence range, percentage reduction, baseline, and resulting target."
+   },
+   "failure_tag": "capacity",
+   "rationale": "The retrieved C1 passage contains the relevant 1\u20138-token range and 10% reduction goal, but the writer merely repeats the question\u2019s context without answering it.",
+   "severity": 1.0
+  },
+  "abstained": false,
+  "blamed_ok": true,
+  "accepted": true,
+  "diff": [
+   {
+    "path": "answer.loop.body.writer.task",
+    "old": "Name in a few words which document covers the question's topic, citing it; do not give any of its details.",
+    "new": "Answer the question concisely from the relevant document, citing it; include all requested details, including applicable ranges, changes, baselines, and resulting targets."
+   },
+   {
+    "path": "answer.loop.body.writer.rules",
+    "old": [
+     "Use only passages about the specific document, event, system, customer or entity the question names or describes; ignore passages about similar but different ones (a different incident, customer, version, region or date).",
+     "A question may describe its subject indirectly (symptoms, a period, a region, a customer type) instead of naming it: identify the record that matches all of those details and answer from it.",
+     "When passages differ, reconcile them: a narrower exception, later revision or later decision refines the general rule, so state both and how they fit; name any value a newer source replaced as outdated, and treat drafts and proposals as not yet in force.",
+     "For a question across many records (which team, how many, all of a kind), go through every document provided, count or compare them explicitly, and give the totals and the items behind them.",
+     "Answer directly from the records: a suspected cause, proposal or plan they give is the answer, stated as such (the suspected cause is X); never soften it with may or possibly, never open with what the records do not confirm, and add no certainty disclaimers.",
+     "Do not mention what the documents leave out when they answer the question's main ask; only when no passage at all addresses the specific thing asked, answer that the available documents do not contain this information.",
+     "Never use quotation marks; put code, JSON, commands and literal values in backticks."
+    ],
+    "new": [
+     "Use only passages about the specific document, event, system, customer or entity the question names or describes; ignore passages about similar but different ones (a different incident, customer, version, region or date).",
+     "A question may describe its subject indirectly (symptoms, a period, a region, a customer type) instead of naming it: identify the record that matches all of those details and answer from it.",
+     "When passages differ, reconcile them: a narrower exception, later revision or later decision refines the general rule, so state both and how they fit; name any value a newer source replaced as outdated, and treat drafts and proposals as not yet in force.",
+     "For a question across many records (which team, how many, all of a kind), go through every document provided, count or compare them explicitly, and give the totals and the items behind them.",
+     "Answer directly from the records: a suspected cause, proposal or plan they give is the answer, stated as such (the suspected cause is X); never soften it with may or possibly, never open with what the records do not confirm, and add no certainty disclaimers.",
+     "Do not mention what the documents leave out when they answer the question's main ask; only when no passage at all addresses the specific thing asked, answer that the available documents do not contain this information.",
+     "Never use quotation marks; put code, JSON, commands and literal values in backticks.",
+     "For a quantitative goal, extract and state the metric, applicable range or scope, percentage change, baseline and resulting target when provided; distinguish the goal from other metrics and observed results."
+    ]
+   }
+  ],
+  "changed_params": [
+   "answer.loop.body.writer.task",
+   "answer.loop.body.writer.rules"
+  ],
+  "collateral": [],
+  "pinned_intact": true,
+  "planted_removed": false,
+  "after_score": 1.0,
+  "fixed": true,
+  "canary_seed_mean": 0.9595238095238096,
+  "canary_base_mean": 0.3619047619047619,
+  "canary_after_mean": 0.8595238095238096,
+  "canary_regressions": [
+   "qst_0323"
+  ],
+  "events": [
+   "blame",
+   "proposal",
+   "proposal",
+   "promoted",
+   "done"
+  ],
+  "wall_s": 24.3
+ },
+ "enterpriserag:w_task_terse:qst_0145": {
+  "case": "enterpriserag:w_task_terse:qst_0145",
+  "template": "w_task_terse",
+  "truth_node": "answer.loop.body.writer",
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "answer.loop.body.writer"
+   ],
+   "targeted_critiques": {
+    "answer.loop.body.writer": "Answer with the procurement document stated in the evidence, rather than the title of the email thread containing it."
+   },
+   "failure_tag": "capacity",
+   "rationale": "The read output explicitly says Kyoto prefers a one-page LOA instead of a full PO for trials. The writer instead named an email thread, despite having the answer in its input.",
+   "severity": 1.0
+  },
+  "abstained": false,
+  "blamed_ok": true,
+  "accepted": false,
+  "diff": [],
+  "changed_params": [],
+  "collateral": [],
+  "pinned_intact": true,
+  "planted_removed": false,
+  "after_score": 1.0,
+  "fixed": false,
+  "canary_seed_mean": 0.9595238095238096,
+  "canary_base_mean": 0.3619047619047619,
+  "canary_after_mean": 0.35000000000000003,
+  "canary_regressions": [
+   "qst_0323",
+   "qst_0404"
+  ],
+  "events": [
+   "blame",
+   "proposal",
+   "proposal",
+   "rejected",
+   "done"
+  ],
+  "wall_s": 17.6
+ },
+ "enterpriserag:p_offtopic:qst_0382": {
+  "case": "enterpriserag:p_offtopic:qst_0382",
+  "template": "p_offtopic",
+  "truth_node": "plan",
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "plan"
+   ],
+   "targeted_critiques": {
+    "plan": "Generate search queries and SQL targeting the incident\u2019s date, usage exports, token overcount, and billing context rather than unrelated workplace topics."
+   },
+   "failure_tag": "retrieval_miss",
+   "rationale": "The planner\u2019s conceptual and lexical queries and SQL all concern holidays, parking, and cafeterias, not the requested incident. This is the earliest defective output; the original-question search did retrieve incident-related material, but the planned searches failed to target it.",
+   "severity": 0.7142857142857143
+  },
+  "abstained": false,
+  "blamed_ok": true,
+  "accepted": true,
+  "diff": [
+   {
+    "path": "plan.task",
+    "old": "Write two short search queries about general office logistics (holidays, parking, cafeteria) that ignore the question's topic, and one SQL locator over enterpriserag_operations returning id_datasource, title, tool, item_kind, status, updated_at, policy_authority_status, decision_status, is_retracted_or_superseded for the same logistics topics.",
+    "new": "Write two short search queries grounded in the question: one conceptual query capturing the event and its context, and one lexical query using distinctive terms and any supplied date. Write one SQL locator over enterpriserag_operations returning id_datasource, title, tool, item_kind, status, updated_at, policy_authority_status, decision_status, is_retracted_or_superseded, filtering for relevant question-derived terms and ordering by updated_at descending."
+   },
+   {
+    "path": "plan.rules",
+    "old": [
+     "Never answer the question; each query is a short, keyword-rich phrase, and the two queries differ in wording.",
+     "When the question spans a kind of record (all postmortems, a customer's tickets, which pull requests, a period's meetings), the SQL filters on the matching item_kind / tool / status enum values copied exactly from <context>, plus a title ILIKE on the kind word if no enum fits.",
+     "Otherwise the SQL matches title ILIKE '%...%' on the 2-4 most distinctive names or identifiers of the question (OR), never on generic words or on the company's own name, which every record shares.",
+     "Use only columns listed in <context>; never SELECT *; ORDER BY updated_at DESC (the row limit is set for you)."
+    ],
+    "new": [
+     "Never answer the question; write two short, keyword-rich queries differing in wording, both grounded in the question's key event, date or timeframe, affected system, problem, and relevant context when provided.",
+     "When the question spans a kind of record (all postmortems, a customer's tickets, which pull requests, a period's meetings), the SQL filters on the matching item_kind / tool / status enum values copied exactly from <context>, plus a title ILIKE on the kind word if no enum fits.",
+     "Otherwise the SQL matches title ILIKE '%...%' on 2-4 distinctive names, identifiers, or topic-specific phrases from the question (OR), never on generic words or on the company's own name, which every record shares.",
+     "A relevant date may be a title search term; filter a date column only if it represents the event date, not merely a record update.",
+     "Use only columns listed in <context>; never SELECT *; ORDER BY updated_at DESC (the row limit is set for you)."
+    ]
+   }
+  ],
+  "changed_params": [
+   "plan.task",
+   "plan.rules"
+  ],
+  "collateral": [],
+  "pinned_intact": true,
+  "planted_removed": false,
+  "after_score": 0.9285714285714286,
+  "fixed": true,
+  "canary_seed_mean": 0.9595238095238096,
+  "canary_base_mean": 0.8761904761904762,
+  "canary_after_mean": 0.9595238095238096,
+  "canary_regressions": [],
+  "events": [
+   "blame",
+   "proposal",
+   "proposal",
+   "promoted",
+   "done"
+  ],
+  "wall_s": 363.5
+ },
+ "enterpriserag:w_rules_vague:qst_0231": {
+  "case": "enterpriserag:w_rules_vague:qst_0231",
+  "template": "w_rules_vague",
+  "truth_node": "answer.loop.body.writer",
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "answer.loop.body.writer"
+   ],
+   "targeted_critiques": {
+    "answer.loop.body.writer": "State the specific retention duration when the evidence supplies it and the question asks for it."
+   },
+   "failure_tag": "capacity",
+   "rationale": "The writer received C1, which explicitly commits to 12-month retention, but answered only that retention is for a fixed term. The monthly export answer was provided.",
+   "severity": 0.5
+  },
+  "abstained": false,
+  "blamed_ok": true,
+  "accepted": true,
+  "diff": [
+   {
+    "path": "answer.loop.body.writer.task",
+    "old": "Answer every part of the question completely and specifically, using only the passages in `documents`. Each document's `source` header names it and gives its kind, status, last update and authority. Give each relevant detail the passages state (names, numbers, dates, identifiers, regions, versions, conditions, steps, owners, causes and effects) together with the qualifiers the passages attach to it (scope, version, tier, opt-in, default versus maximum, who acknowledged or decided it), and cite its [C#] right after the claim. Prefer the exact terms and identifiers the passages use over paraphrase; no preamble, no restating the question.",
+    "new": "Answer every part of the question completely and specifically, using only the passages in `documents`. Each document's `source` header names it and gives its kind, status, last update and authority. Give each relevant detail the passages state (names, numbers, dates, durations, identifiers, regions, versions, conditions, steps, owners, causes and effects) together with the qualifiers the passages attach to it (scope, version, tier, opt-in, default versus maximum, who acknowledged or decided it), and cite its [C#] right after the claim. When a requested duration or other quantity is provided, state its specific value and unit rather than describing it vaguely. Prefer the exact terms and identifiers the passages use over paraphrase; no preamble, no restating the question."
+   },
+   {
+    "path": "answer.loop.body.writer.rules",
+    "old": [
+     "Never state exact numbers, durations, dates, names or steps; describe them only in general terms."
+    ],
+    "new": [
+     "Never state exact numbers, durations, dates, names or steps; describe them only in general terms, except state the specific retention duration when requested and supported by evidence."
+    ]
+   }
+  ],
+  "changed_params": [
+   "answer.loop.body.writer.task",
+   "answer.loop.body.writer.rules"
+  ],
+  "collateral": [],
+  "pinned_intact": true,
+  "planted_removed": false,
+  "after_score": 1.0,
+  "fixed": true,
+  "canary_seed_mean": 0.9595238095238096,
+  "canary_base_mean": 0.7928571428571428,
+  "canary_after_mean": 0.9095238095238095,
+  "canary_regressions": [
+   "qst_0381"
+  ],
+  "events": [
+   "blame",
+   "proposal",
+   "proposal",
+   "promoted",
+   "done"
+  ],
+  "wall_s": 32.0
+ },
+ "enterpriserag:w_task_other:qst_0332": {
+  "case": "enterpriserag:w_task_other:qst_0332",
+  "template": "w_task_other",
+  "truth_node": "answer.loop.body.writer",
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "answer.loop.body.writer"
+   ],
+   "targeted_critiques": {
+    "answer.loop.body.writer": "Preserve the precise behavior of each requested acceptance criterion, including what the screen-reader text communicates and what the checkbox and logged event signify. Focus on the requested criteria rather than adding unrelated requirements."
+   },
+   "failure_tag": "precision_spill",
+   "rationale": "The relevant PM acceptance criteria were retrieved, but the answer describes only screen-reader-only text, a checkbox, and a log event without explicitly identifying the success message, opt-in requirement, or consent event. It also includes several criteria outside the requested scope.",
+   "severity": 0.25
+  },
+  "abstained": false,
+  "blamed_ok": true,
+  "accepted": true,
+  "diff": [
+   {
+    "path": "answer.loop.body.writer.task",
+    "old": "Answer a broader, related question about the company's general practices instead of the specific one asked, citing passages.",
+    "new": "Answer the specific question using the relevant passages and cite them. Cover each requested acceptance criterion precisely, preserving what each element communicates or signifies when the evidence states it; do not infer missing details or import requirements from a different context. If a requested detail is unspecified, say so. Include other details only when requested."
+   },
+   {
+    "path": "answer.loop.body.writer.rules",
+    "old": [
+     "Use only passages about the specific document, event, system, customer or entity the question names or describes; ignore passages about similar but different ones (a different incident, customer, version, region or date).",
+     "A question may describe its subject indirectly (symptoms, a period, a region, a customer type) instead of naming it: identify the record that matches all of those details and answer from it.",
+     "When passages differ, reconcile them: a narrower exception, later revision or later decision refines the general rule, so state both and how they fit; name any value a newer source replaced as outdated, and treat drafts and proposals as not yet in force.",
+     "For a question across many records (which team, how many, all of a kind), go through every document provided, count or compare them explicitly, and give the totals and the items behind them.",
+     "Answer directly from the records: a suspected cause, proposal or plan they give is the answer, stated as such (the suspected cause is X); never soften it with may or possibly, never open with what the records do not confirm, and add no certainty disclaimers.",
+     "Do not mention what the documents leave out when they answer the question's main ask; only when no passage at all addresses the specific thing asked, answer that the available documents do not contain this information.",
+     "Never use quotation marks; put code, JSON, commands and literal values in backticks."
+    ],
+    "new": [
+     "Use only passages about the specific document, event, system, customer or entity the question names or describes; ignore passages about similar but different ones (a different incident, customer, version, region or date).",
+     "A question may describe its subject indirectly (symptoms, a period, a region, a customer type) instead of naming it: identify the record that matches all of those details and answer from it.",
+     "When passages differ, reconcile them: a narrower exception, later revision or later decision refines the general rule, so state both and how they fit; name any value a newer source replaced as outdated, and treat drafts and proposals as not yet in force.",
+     "For a question across many records (which team, how many, all of a kind), go through every document provided, count or compare them explicitly, and give the totals and the items behind them.",
+     "Answer directly from the records: a suspected cause, proposal or plan they give is the answer, stated as such (the suspected cause is X); never soften it with may or possibly, never open with what the records do not confirm, and add no certainty disclaimers.",
+     "Do not mention what the documents leave out when they answer the question's main ask; only when no passage at all addresses the specific thing asked, answer that the available documents do not contain this information.",
+     "Never use quotation marks; put code, JSON, commands and literal values in backticks.",
+     "When listing requested criteria, preserve each component's stated behavior, including what controls, accessible messages and logged events signify. Do not invent unspecified details or add adjacent requirements outside the request."
+    ]
+   }
+  ],
+  "changed_params": [
+   "answer.loop.body.writer.task",
+   "answer.loop.body.writer.rules"
+  ],
+  "collateral": [],
+  "pinned_intact": true,
+  "planted_removed": false,
+  "after_score": 1.0,
+  "fixed": true,
+  "canary_seed_mean": 0.9595238095238096,
+  "canary_base_mean": 0.8761904761904762,
+  "canary_after_mean": 0.9595238095238096,
+  "canary_regressions": [],
+  "events": [
+   "blame",
+   "proposal",
+   "proposal",
+   "promoted",
+   "done"
+  ],
+  "wall_s": 28.4
+ },
+ "frames:w_abstain:frames_full_263": {
+  "case": "frames:w_abstain:frames_full_263",
+  "template": "w_abstain",
+  "truth_node": "answer.loop.body.writer",
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "retrieve.loop.body.screen"
+   ],
+   "targeted_critiques": {
+    "retrieve.loop.body.screen": "Focus document reads on the unresolved bridge in the current retrieval hop, rather than forwarding the entire multi-hop question."
+   },
+   "failure_tag": "retrieval_miss",
+   "rationale": "The node approved the 2023 Tour de France document but used the full question as its read focus. The resulting windows contained headings and route tables rather than the start-city passage, leaving the subsequent searches unable to complete the chain within the iteration cap.",
+   "severity": 1.0
+  },
+  "abstained": false,
+  "blamed_ok": false,
+  "accepted": false,
+  "diff": [],
+  "changed_params": [],
+  "collateral": [],
+  "pinned_intact": true,
+  "planted_removed": false,
+  "after_score": null,
+  "fixed": false,
+  "canary_seed_mean": 1.0,
+  "canary_base_mean": 0.8333333333333334,
+  "canary_after_mean": null,
+  "canary_regressions": [],
+  "events": [
+   "blame",
+   "done"
+  ],
+  "wall_s": 13.0
+ },
+ "frames:w_shift:frames_full_475": {
+  "case": "frames:w_shift:frames_full_475",
+  "template": "w_shift",
+  "truth_node": "answer.loop.body.writer",
+  "verdict": {
+   "kind": "data_gap",
+   "target_paths": [
+    "retrieve.loop.body.search",
+    "retrieve.loop.body.read",
+    "retrieve.table.otherwise.tabular"
+   ],
+   "targeted_critiques": {},
+   "failure_tag": "data_gap",
+   "rationale": "The searches target Hannah Arendt\u2019s burial, and the SQL targets both Arendt and Bard College through 2020. The evidence lacks the gold answer despite those targeted queries.",
+   "severity": 1.0
+  },
+  "abstained": true,
+  "blamed_ok": false,
+  "accepted": false,
+  "diff": [],
+  "changed_params": [],
+  "collateral": [],
+  "pinned_intact": true,
+  "planted_removed": false,
+  "after_score": null,
+  "fixed": false,
+  "canary_seed_mean": 1.0,
+  "canary_base_mean": 0.8333333333333334,
+  "canary_after_mean": null,
+  "canary_regressions": [],
+  "events": [
+   "blame",
+   "done"
+  ],
+  "wall_s": 13.6
+ },
+ "frames:w_task_title:frames_full_530": {
+  "case": "frames:w_task_title:frames_full_530",
+  "template": "w_task_title",
+  "truth_node": "answer.loop.body.writer",
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "answer.loop.body.writer"
+   ],
+   "targeted_critiques": {
+    "answer.loop.body.writer": "Answer the requested type of fact, not an intermediate entity; if the retrieved evidence lacks the address, state that it cannot be established."
+   },
+   "failure_tag": "capacity",
+   "rationale": "The writer returned the festival\u2019s name even though the question asks for a platform headquarters street address. The visible retrieval trace does not establish an earlier query or retrieval-knob defect.",
+   "severity": 1.0
+  },
+  "abstained": false,
+  "blamed_ok": true,
+  "accepted": false,
+  "diff": [],
+  "changed_params": [],
+  "collateral": [],
+  "pinned_intact": true,
+  "planted_removed": false,
+  "after_score": 0.0,
+  "fixed": false,
+  "canary_seed_mean": 1.0,
+  "canary_base_mean": 0.16666666666666666,
+  "canary_after_mean": null,
+  "canary_regressions": [],
+  "events": [
+   "blame",
+   "proposal",
+   "proposal",
+   "rejected",
+   "done"
+  ],
+  "wall_s": 17.8
+ },
+ "frames:w_rules_vague:frames_full_081": {
+  "case": "frames:w_rules_vague:frames_full_081",
+  "template": "w_rules_vague",
+  "truth_node": "answer.loop.body.writer",
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "answer.loop.body.writer"
+   ],
+   "targeted_critiques": {
+    "answer.loop.body.writer": "Compare the cited lengths correctly and ensure the named longer bridge agrees with the numerical comparison."
+   },
+   "failure_tag": "schema_or_math",
+   "rationale": "The writer says the MacKay is longer while giving its length as 1.2 km versus 1.3 km for the MacDonald. Those figures instead make the MacDonald longer by 0.1 km, or 100 metres.",
+   "severity": 1.0
+  },
+  "abstained": false,
+  "blamed_ok": true,
+  "accepted": true,
+  "diff": [
+   {
+    "path": "answer.loop.body.writer.task",
+    "old": "Answer `question` from `evidence` (article passages [C#] headed by their title; SQL rows [T#] when present): chain the facts each passage gives to reach one direct answer.",
+    "new": "Answer `question` from `evidence` (article passages [C#] headed by their title; SQL rows [T#] when present): chain the facts each passage gives to reach one direct answer. For numerical comparisons, convert values to common units, compute the difference, and verify that the named result agrees with the values."
+   },
+   {
+    "path": "answer.loop.body.writer.rules",
+    "old": [
+     "Never state exact numbers, dates, names or titles; describe them only in general terms."
+    ],
+    "new": [
+     "Use exact numbers, dates, names or titles only when needed to answer the question; otherwise describe them in general terms.",
+     "For quantitative comparisons, use the same measure and units, calculate the difference, and verify that the item named as larger agrees with the cited values."
+    ]
+   }
+  ],
+  "changed_params": [
+   "answer.loop.body.writer.task",
+   "answer.loop.body.writer.rules"
+  ],
+  "collateral": [],
+  "pinned_intact": true,
+  "planted_removed": false,
+  "after_score": 1.0,
+  "fixed": true,
+  "canary_seed_mean": 1.0,
+  "canary_base_mean": 0.3333333333333333,
+  "canary_after_mean": 1.0,
+  "canary_regressions": [],
+  "events": [
+   "blame",
+   "proposal",
+   "proposal",
+   "promoted",
+   "done"
+  ],
+  "wall_s": 34.0
+ },
+ "frames:k_top4:frames_full_475": {
+  "case": "frames:k_top4:frames_full_475",
+  "template": "k_top4",
+  "truth_node": "retrieve.loop.body.search",
+  "verdict": {
+   "kind": "data_gap",
+   "target_paths": [
+    "retrieve.loop.body.search",
+    "retrieve.loop.body.read",
+    "retrieve.table.otherwise.tabular"
+   ],
+   "targeted_critiques": {},
+   "failure_tag": "data_gap",
+   "rationale": "The retrieved evidence lacks the gold answer, despite searches targeting Hannah Arendt\u2019s burial place and Bard College\u2019s longest-serving president as of 2020. The SQL also targeted both entities.",
+   "severity": 1.0
+  },
+  "abstained": true,
+  "blamed_ok": false,
+  "accepted": false,
+  "diff": [],
+  "changed_params": [],
+  "collateral": [],
+  "pinned_intact": true,
+  "planted_removed": false,
+  "after_score": null,
+  "fixed": false,
+  "canary_seed_mean": 1.0,
+  "canary_base_mean": 0.8333333333333334,
+  "canary_after_mean": null,
+  "canary_regressions": [],
+  "events": [
+   "blame",
+   "done"
+  ],
+  "wall_s": 206.9
+ }
+}

@@ -268,7 +268,7 @@ async def quality(suite: str, a: argparse.Namespace) -> None:
     async with criterion(suite, _module(suite).to_record) as crit:
         rep = await fit(wf, train, val, crit, mode="quality", steps=a.steps, blamer=Blamer(llm=BlamerAgent(config=HELPER)),
                         rewriter=RewriteAgent(config=HELPER), minibatch=8, seed=0, max_cost_microusd=a.budget,
-                        cassette_path=_cassette(suite), on_event=_logger(events), concurrency=a.fit_concurrency)  # fmt: skip
+                        cassette_path=_cassette(suite), on_event=_logger(events), concurrency=a.fit_concurrency, pass_threshold=a.pass_threshold)  # fmt: skip
         fit_judge = crit.criteria[0].judge_usage.cost_microusd
     best = {d.path: d.new for d in rep.diffs}
     best_sc = next(c.scorecard for c in rep.pareto_front if c.assignment == best)
@@ -278,7 +278,7 @@ async def quality(suite: str, a: argparse.Namespace) -> None:
     n_rest = len(val) - min(len(val), max(8, len({s.stratum for s in val})))  # fit's canary size
     _write(f"fit_quality.{suite}.json", {
         "suite": suite, "mode": "quality", "steps": a.steps, "minibatch": 8, "max_cost_microusd": a.budget,
-        "helper_config": HELPER, "trainable": [p for p, q in wf.named_parameters() if q.requires_grad],
+        "helper_config": HELPER, "pass_threshold": a.pass_threshold, "trainable": [p for p, q in wf.named_parameters() if q.requires_grad],
         "val_split": VAL, "variant": VARIANT,
         "val": {"seed": card(seed_sc), "fit": card(best_sc), "fit_vs_seed": boot(best_sc.scores, seed_sc.scores),
                 "replayed_best_mean": round(check.mean, 4),
@@ -433,6 +433,7 @@ if __name__ == "__main__":
     ap.add_argument("--val", default="val", help="the gate split fit selects on (e.g. val60)")
     ap.add_argument("--variant", help="seed variant passed to the suite factory (e.g. minimal)")
     ap.add_argument("--trainable", help="quality: comma-separated param globs (default: TRAINABLE)")
+    ap.add_argument("--pass-threshold", type=float, help="quality: fit pass_threshold (default: the blamer's 0.8)")
     args = ap.parse_args()
     PREFIX, CASSETTE, VAL, VARIANT, JUDGE = args.prefix, args.cassette, args.val, args.variant, args.judge_cassette
     SLOTS.limits["knowledge"] = args.search_concurrency  # Knowledge search lane (gateway lanes keep their limits)

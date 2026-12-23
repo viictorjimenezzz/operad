@@ -1,0 +1,78 @@
+{
+ "suite": "frames",
+ "n": 40,
+ "seed": {
+  "n": 40,
+  "mean": 0.775,
+  "per_stratum": {
+   "multiple_constraints": 0.7647,
+   "numerical": 0.8333,
+   "postprocessing": 1.0,
+   "tabular": 0.625,
+   "temporal": 0.8571
+  },
+  "cost_microusd_mean": 944.4,
+  "latency_p50_ms": 28026,
+  "latency_p95_ms": 70536,
+  "grounding_vetoes": 0,
+  "errors": 0
+ },
+ "fit_quality": {
+  "n": 40,
+  "mean": 0.65,
+  "per_stratum": {
+   "multiple_constraints": 0.5882,
+   "numerical": 0.8333,
+   "postprocessing": 1.0,
+   "tabular": 0.5,
+   "temporal": 0.7143
+  },
+  "cost_microusd_mean": 978.6,
+  "latency_p50_ms": 53639,
+  "latency_p95_ms": 108151,
+  "grounding_vetoes": 0,
+  "errors": 1
+ },
+ "fit_vs_seed": {
+  "mean_delta": -0.125,
+  "ci_low": -0.225,
+  "ci_high": -0.025,
+  "p_ge_zero": 0.00175,
+  "n": 40,
+  "verdict": "Red"
+ },
+ "live_spend": {
+  "seed": {
+   "microusd": 25502,
+   "new_effects": {
+    "decision": 104,
+    "llm": 105,
+    "knowledge_query": 103
+   },
+   "search_lexical_fallbacks": 16
+  },
+  "fit": {
+   "microusd": 25921,
+   "new_effects": {
+    "llm": 114,
+    "knowledge_query": 153,
+    "decision": 70
+   },
+   "search_lexical_fallbacks": 40
+  }
+ },
+ "judge_cost_microusd": {
+  "seed": 0,
+  "fit": 0
+ },
+ "model_latency_ms": {
+  "seed": {
+   "p50": 9387,
+   "p95": 21281
+  },
+  "fit": {
+   "p50": 9727,
+   "p95": 20983
+  }
+ }
+}

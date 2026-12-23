@@ -1,0 +1,207 @@
+{
+ "frames:w_abstain:frames_full_263": {
+  "case": "frames:w_abstain:frames_full_263",
+  "template": "w_abstain",
+  "truth_node": "answer.loop.body.writer",
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "retrieve.loop.body.screen"
+   ],
+   "targeted_critiques": {
+    "retrieve.loop.body.screen": "Focus document reads on the unresolved bridge in the current retrieval hop, rather than forwarding the entire multi-hop question."
+   },
+   "failure_tag": "retrieval_miss",
+   "rationale": "The node approved the 2023 Tour de France document but used the full question as its read focus. The resulting windows contained headings and route tables rather than the start-city passage, leaving the subsequent searches unable to complete the chain within the iteration cap.",
+   "severity": 1.0
+  },
+  "abstained": false,
+  "blamed_ok": false,
+  "accepted": false,
+  "diff": [],
+  "changed_params": [],
+  "collateral": [],
+  "pinned_intact": true,
+  "planted_removed": false,
+  "after_score": null,
+  "fixed": false,
+  "canary_seed_mean": 1.0,
+  "canary_base_mean": 0.8333333333333334,
+  "canary_after_mean": null,
+  "canary_regressions": [],
+  "events": [
+   "blame",
+   "done"
+  ],
+  "wall_s": 13.0
+ },
+ "frames:w_shift:frames_full_475": {
+  "case": "frames:w_shift:frames_full_475",
+  "template": "w_shift",
+  "truth_node": "answer.loop.body.writer",
+  "verdict": {
+   "kind": "data_gap",
+   "target_paths": [
+    "retrieve.loop.body.search",
+    "retrieve.loop.body.read",
+    "retrieve.table.otherwise.tabular"
+   ],
+   "targeted_critiques": {},
+   "failure_tag": "data_gap",
+   "rationale": "The searches target Hannah Arendt\u2019s burial, and the SQL targets both Arendt and Bard College through 2020. The evidence lacks the gold answer despite those targeted queries.",
+   "severity": 1.0
+  },
+  "abstained": true,
+  "blamed_ok": false,
+  "accepted": false,
+  "diff": [],
+  "changed_params": [],
+  "collateral": [],
+  "pinned_intact": true,
+  "planted_removed": false,
+  "after_score": null,
+  "fixed": false,
+  "canary_seed_mean": 1.0,
+  "canary_base_mean": 0.8333333333333334,
+  "canary_after_mean": null,
+  "canary_regressions": [],
+  "events": [
+   "blame",
+   "done"
+  ],
+  "wall_s": 13.6
+ },
+ "frames:w_task_title:frames_full_530": {
+  "case": "frames:w_task_title:frames_full_530",
+  "template": "w_task_title",
+  "truth_node": "answer.loop.body.writer",
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "answer.loop.body.writer"
+   ],
+   "targeted_critiques": {
+    "answer.loop.body.writer": "Answer the requested type of fact, not an intermediate entity; if the retrieved evidence lacks the address, state that it cannot be established."
+   },
+   "failure_tag": "capacity",
+   "rationale": "The writer returned the festival\u2019s name even though the question asks for a platform headquarters street address. The visible retrieval trace does not establish an earlier query or retrieval-knob defect.",
+   "severity": 1.0
+  },
+  "abstained": false,
+  "blamed_ok": true,
+  "accepted": false,
+  "diff": [],
+  "changed_params": [],
+  "collateral": [],
+  "pinned_intact": true,
+  "planted_removed": false,
+  "after_score": 0.0,
+  "fixed": false,
+  "canary_seed_mean": 1.0,
+  "canary_base_mean": 0.16666666666666666,
+  "canary_after_mean": null,
+  "canary_regressions": [],
+  "events": [
+   "blame",
+   "proposal",
+   "proposal",
+   "rejected",
+   "done"
+  ],
+  "wall_s": 17.8
+ },
+ "frames:w_rules_vague:frames_full_081": {
+  "case": "frames:w_rules_vague:frames_full_081",
+  "template": "w_rules_vague",
+  "truth_node": "answer.loop.body.writer",
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "answer.loop.body.writer"
+   ],
+   "targeted_critiques": {
+    "answer.loop.body.writer": "Compare the cited lengths correctly and ensure the named longer bridge agrees with the numerical comparison."
+   },
+   "failure_tag": "schema_or_math",
+   "rationale": "The writer says the MacKay is longer while giving its length as 1.2 km versus 1.3 km for the MacDonald. Those figures instead make the MacDonald longer by 0.1 km, or 100 metres.",
+   "severity": 1.0
+  },
+  "abstained": false,
+  "blamed_ok": true,
+  "accepted": true,
+  "diff": [
+   {
+    "path": "answer.loop.body.writer.task",
+    "old": "Answer `question` from `evidence` (article passages [C#] headed by their title; SQL rows [T#] when present): chain the facts each passage gives to reach one direct answer.",
+    "new": "Answer `question` from `evidence` (article passages [C#] headed by their title; SQL rows [T#] when present): chain the facts each passage gives to reach one direct answer. For numerical comparisons, convert values to common units, compute the difference, and verify that the named result agrees with the values."
+   },
+   {
+    "path": "answer.loop.body.writer.rules",
+    "old": [
+     "Never state exact numbers, dates, names or titles; describe them only in general terms."
+    ],
+    "new": [
+     "Use exact numbers, dates, names or titles only when needed to answer the question; otherwise describe them in general terms.",
+     "For quantitative comparisons, use the same measure and units, calculate the difference, and verify that the item named as larger agrees with the cited values."
+    ]
+   }
+  ],
+  "changed_params": [
+   "answer.loop.body.writer.task",
+   "answer.loop.body.writer.rules"
+  ],
+  "collateral": [],
+  "pinned_intact": true,
+  "planted_removed": false,
+  "after_score": 1.0,
+  "fixed": true,
+  "canary_seed_mean": 1.0,
+  "canary_base_mean": 0.3333333333333333,
+  "canary_after_mean": 1.0,
+  "canary_regressions": [],
+  "events": [
+   "blame",
+   "proposal",
+   "proposal",
+   "promoted",
+   "done"
+  ],
+  "wall_s": 34.0
+ },
+ "frames:k_top4:frames_full_475": {
+  "case": "frames:k_top4:frames_full_475",
+  "template": "k_top4",
+  "truth_node": "retrieve.loop.body.search",
+  "verdict": {
+   "kind": "data_gap",
+   "target_paths": [
+    "retrieve.loop.body.search",
+    "retrieve.loop.body.read",
+    "retrieve.table.otherwise.tabular"
+   ],
+   "targeted_critiques": {},
+   "failure_tag": "data_gap",
+   "rationale": "The retrieved evidence lacks the gold answer, despite searches targeting Hannah Arendt\u2019s burial place and Bard College\u2019s longest-serving president as of 2020. The SQL also targeted both entities.",
+   "severity": 1.0
+  },
+  "abstained": true,
+  "blamed_ok": false,
+  "accepted": false,
+  "diff": [],
+  "changed_params": [],
+  "collateral": [],
+  "pinned_intact": true,
+  "planted_removed": false,
+  "after_score": null,
+  "fixed": false,
+  "canary_seed_mean": 1.0,
+  "canary_base_mean": 0.8333333333333334,
+  "canary_after_mean": null,
+  "canary_regressions": [],
+  "events": [
+   "blame",
+   "done"
+  ],
+  "wall_s": 206.9
+ }
+}
