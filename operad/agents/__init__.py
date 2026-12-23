@@ -46,6 +46,7 @@ from operad.agents.patterns import (
     SQLPlanner,
     Step,
     VerifiedSynthesizer,
+    rrf_fuse,
 )
 
 __all__ = [
@@ -66,6 +67,7 @@ __all__ = [
     "SelfRefine",
     "Step",
     "VerifiedSynthesizer",
+    "rrf_fuse",
     "Axis",
     "BatchIn",
     "Classifier",

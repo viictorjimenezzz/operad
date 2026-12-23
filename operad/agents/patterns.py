@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import re
 from collections import Counter
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Hashable, Iterator, Mapping, Sequence
 from contextvars import ContextVar
 from itertools import zip_longest
 from operator import attrgetter
@@ -57,12 +57,13 @@ from operad.utils.errors import BuildError
 __all__ = [
     "Audit", "BestOfN", "Debate", "DraftAuditor", "HopState", "HybridTabularRetrieve", "IterativeRetrieve", "PatchIn",
     "MechanismQueries", "QueryPlanner", "ReAct", "SQLPlanner", "SCREEN_AXES", "SearchScreenRead", "SelfRefine", "Step",
-    "VerifiedSynthesizer",
+    "VerifiedSynthesizer", "rrf_fuse",
 ]  # fmt: skip
 
 I = TypeVar("I")  # noqa: E741
 O = TypeVar("O")  # noqa: E741
 D = TypeVar("D")
+T = TypeVar("T")
 
 
 # -- state / IO models ----------------------------------------------------------------------
@@ -674,17 +675,43 @@ def fan_out(x: Expansion) -> dict[str, Any]:
     return {"items": [{"query": q} for q in qs.values()]}
 
 
-def merge_hits(m: MapOut) -> EvidenceSet:
-    """$0: union of the hit lists, first occurrence wins (bindings already dedupe by handle -> alias)."""
-    items = list({e.alias: e for s in m.items for e in s.items}.values())
-    return EvidenceSet(items=items, receipts=[e.receipt for e in items])
+def rrf_fuse(ranked_lists: Sequence[Sequence[T]], *, k: int = 60, key: Callable[[T], Hashable] = lambda x: x) -> list[T]:
+    """$0 Reciprocal Rank Fusion: unique items (by `key`, first occurrence kept) by descending sum of 1/(k + rank)
+    over the lists ranking them (rank 1-based; a repeat within one list counts once). Ties keep first-appearance
+    order, read rank by rank across the lists (best rank first, then list order)."""
+    score: dict[Hashable, float] = {}
+    first: dict[Hashable, T] = {}
+    seen: list[set[Hashable]] = [set() for _ in ranked_lists]
+    for rank, row in enumerate(zip_longest(*ranked_lists, fillvalue=_GAP), 1):  # rank-major: tied sums add alike
+        for s, x in zip(seen, row, strict=True):
+            if x is not _GAP and (kx := key(x)) not in s:
+                s.add(kx)
+                first.setdefault(kx, x)
+                score[kx] = score.get(kx, 0.0) + 1 / (k + rank)
+    return [first[kx] for kx in sorted(first, key=score.__getitem__, reverse=True)]
+
+
+_GAP = object()  # `rrf_fuse` padding past a list's end
+
+
+class _Fuse(Module):
+    """$0 transform `MapOut[EvidenceSet] -> EvidenceSet`: the per-query hit lists RRF-fused (`rrf_fuse`, deduped by
+    handle), capped to the top `screen_k` candidates (the screen's input size)."""
+
+    input, output = MapOut[EvidenceSet], EvidenceSet
+    screen_k = hyper(16, (8, 12, 16, 24, 32))
+
+    async def forward(self, m: MapOut) -> EvidenceSet:
+        items = rrf_fuse([s.items for s in m.items], key=attrgetter("handle"))[: self.screen_k]
+        return EvidenceSet(items=items, receipts=[e.receipt for e in items])
 
 
 class SearchScreenRead(_Pattern):
     """top_k Tier-1 receipts -> one s1-decision screen (relevance [+ authority_or_exception]) -> keep_k focused windows.
 
     `exceptions=True` adds the authority axis (policy/legal/conflict goals). `expand=True` (multi-part/policy goals)
-    searches the question plus 2 `QueryPlanner` queries (lexical + conceptual) concurrently and screens the merged hits.
+    searches the question plus 2 `QueryPlanner` queries (lexical + conceptual) concurrently and screens the top
+    `merge.screen_k` of their RRF-fused hits (`rrf_fuse`).
     `reasoning=True` (reasoning-intensive goals; implies `expand`) searches 2-3 mechanism-abstracted queries + 1 lexical
     one and screens on `transferable_mechanism` (explains the solving mechanism vs restates the surface question) in place
     of `relevance`. `deep=True` (document/policy/procedure goals) reads around the approved hits (`KnowledgeExpand`: one
@@ -692,8 +719,8 @@ class SearchScreenRead(_Pattern):
     (`KnowledgeRead`); it reads as many documents as pass the screen, clamped to [`approve.min_docs`, `read.max_docs`].
     Search keeps `KnowledgeSearch`'s mode (`hybrid`, lexical fallback on timeout/503); windows are token-density
     focused on the query. The knobs live once, on the children: `search.top_k` (`search.body.top_k` when
-    expanded) and `approve.keep_k` (the constructor args set them). `source` / `kinds` restrict the search to one
-    source document / object kinds (`KnowledgeSearch` filters); `primary_axis` is the screen axis `approve` ranks on
+    expanded) and `approve.keep_k` (the constructor args set them), and `merge.screen_k` when expanded. `source` /
+    `kinds` restrict the search to one source document / object kinds (`KnowledgeSearch` filters); `primary_axis` is the screen axis `approve` ranks on
     (default: `transferable_mechanism` when screened, else `relevance`; checked against `screen.axes` at build).
     """
 
@@ -721,7 +748,7 @@ class SearchScreenRead(_Pattern):
         if expand:
             self.planner = QueryPlanner(reasoning=reasoning)
             self.fanout = Fn(fan_out, input=Expansion, output=MapIn[KnowledgeQuery])
-            self.merge = Fn(merge_hits, input=MapOut[EvidenceSet], output=EvidenceSet)
+            self.merge = _Fuse()
         self.search = Map(search) if expand else search
         axes = ("transferable_mechanism" if reasoning else "relevance", *("authority_or_exception",) * exceptions)
         self.screen = DecisionBatchScorer(axes={a: SCREEN_AXES[a] for a in axes})
