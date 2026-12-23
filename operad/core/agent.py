@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import json
 from collections.abc import Sequence
-from typing import TYPE_CHECKING, Any, Self
+from importlib import import_module
+from typing import TYPE_CHECKING, Any, ClassVar, Self
 
 from pydantic import BaseModel
 
 from operad.core.config import Configuration, check_reasoning, resolve_model
-from operad.core.llm import ImagePart, LLMRequest, LLMResponse
+from operad.core.llm import LLMRequest, LLMResponse
 from operad.core.module import In, Module, Out
 from operad.core.parameters import config, examples, rules, text
 from operad.core.render import has_image, image_fields, static_prefix, user_parts
@@ -21,23 +22,22 @@ from operad.utils.errors import BuildError, OutputTruncated
 if TYPE_CHECKING:
     from operad.tools import Tool
 
-def _content(text: str, images: list[ImagePart]) -> str | list[dict[str, Any]]:
-    """Neutral user content (`LLMRequest`): the text alone, or text + image blocks."""
-    if not images:
-        return text
-    return [{"type": "text", "text": text}, *({"type": "image", "url": i.src, "detail": i.detail} for i in images)]
-
-
 class Leaf(Module[In, Out]):
     """Shared cognitive-leaf shape: `pinned_rules` copied onto the instance as an immutable tuple at init; a lazily
     bound model client, dropped when `config` is written."""
 
     node_kind = "cognitive"
     pinned_rules: tuple[str, ...] = ()
+    _static: ClassVar[tuple[str, ...]] = ("input",)  # constructor kwargs that override class attributes
+    _spec_paths = ("input", "output")
 
-    def __init__(self, *, pinned_rules: Sequence[str] | None = None, **params: Any) -> None:
+    def __init__(self, *, pinned_rules: Sequence[str] | None = None, **kw: Any) -> None:
+        """`_static` kwargs set instance attributes, the others override parameter defaults; None keeps the default."""
+        for k in self._static:
+            if (v := kw.pop(k, None)) is not None:
+                setattr(self, k, v)
         self.pinned_rules = type(self).pinned_rules if pinned_rules is None else pinned_rules
-        super().__init__(**params)
+        super().__init__(**{k: v for k, v in kw.items() if v is not None})
         self.__dict__["_client"] = None
         self.__dict__["_sealed"] = True
 
@@ -52,20 +52,26 @@ class Leaf(Module[In, Out]):
         if name == "config":
             self.__dict__["_client"] = None
 
+    def _spec_attrs(self) -> dict[str, Any]:
+        """+ the ports set on the instance (class-level ports are code)."""
+        own = {k: import_path(self.__dict__[k]) for k in ("input", "output") if k in self.__dict__}
+        return {**super()._spec_attrs(), **own}
+
     @classmethod
     def _from_spec(cls, node: NodeSpec, children: dict[str, Module]) -> Self:
         return super()._from_spec(node.model_copy(update={"attrs": {**node.attrs, "pinned_rules": node.pinned_rules}}), children)
 
     @property
     def _model_client(self) -> Any:
-        if self._client is None:
-            from operad.platform.gateways import client_for
-
-            self.__dict__["_client"] = client_for(self.config)
+        if self._client is None:  # platform gateways import lazily (httpx)
+            self.__dict__["_client"] = import_module("operad.platform.gateways").client_for(self.config)
         return self._client
 
 
 class Agent(Leaf[In, Out]):
+    """Kwargs: `input` / `output` / `role` / `style` / `context` / `tools` / `max_tool_rounds` (instance attributes),
+    `pinned_rules`, and the parameters `task` / `rules` / `examples` / `config`; None keeps the class default."""
+
     role: str = ""
     style: str = ""
     context: str = ""
@@ -75,35 +81,10 @@ class Agent(Leaf[In, Out]):
     config = config(None)
     tools: Sequence[Tool] = ()
     max_tool_rounds: int = 4
+    _static = ("input", "output", "role", "style", "context", "tools", "max_tool_rounds")
     _spec_paths = ("input", "output", "tools")
 
-    def __init__(
-        self,
-        *,
-        input: type[BaseModel] | None = None,
-        output: type[BaseModel] | None = None,
-        role: str | None = None,
-        style: str | None = None,
-        context: str | None = None,
-        pinned_rules: Sequence[str] | None = None,
-        task: str | None = None,
-        rules: Sequence[str] | None = None,
-        examples: Sequence[Any] | None = None,
-        config: Configuration | dict[str, Any] | None = None,
-        tools: Sequence[Tool] | None = None,
-        max_tool_rounds: int | None = None,
-    ) -> None:
-        static = dict(input=input, output=output, role=role, style=style, context=context, tools=tools,
-                      max_tool_rounds=max_tool_rounds)  # fmt: skip
-        for k, v in static.items():
-            if v is not None:
-                setattr(self, k, v)
-        params = dict(task=task, rules=rules, examples=examples, config=config)
-        super().__init__(pinned_rules=pinned_rules, **{k: v for k, v in params.items() if v is not None})
-
     def _build(self) -> None:
-        from operad.platform.gateways import strict_violation
-
         try:  # also catches `model_copy` configs
             check_reasoning(self.config.model, self.config.reasoning_effort)
         except ValueError as exc:
@@ -111,7 +92,7 @@ class Agent(Leaf[In, Out]):
         image_fields(self.input)  # BuildError on an image shape the renderer would leak into the text
         if has_image(self.output):
             raise BuildError("port_mismatch", f"{self.output.__name__}: ImagePart is input-only")
-        bad = strict_violation(type_spec(self.output).json_schema)
+        bad = import_module("operad.platform.gateways").strict_violation(type_spec(self.output).json_schema)
         if bad is not None:
             raise BuildError("port_mismatch", f"strict structured output cannot express {self.output.__name__}.{bad}; use list of pairs")
 
@@ -119,6 +100,8 @@ class Agent(Leaf[In, Out]):
         """Render `x` into a provider-neutral request; stamps the prompt onto the current frame."""
         prefix, key = static_prefix(self)
         user, images = user_parts(self, x)
+        blocks = ({"type": "image", "url": i.src, "detail": i.detail} for i in images)  # neutral `LLMRequest` content
+        content = [{"type": "text", "text": user}, *blocks] if images else user
         cfg: Configuration = self.config
         model = resolve_model(cfg.model)
         frame, ctx = current_frame(), current_context()
@@ -130,7 +113,7 @@ class Agent(Leaf[In, Out]):
         # model_construct: no re-validation, and the cached schema dict keeps its identity (gateway memo keys)
         return LLMRequest.model_construct(
             model=model,
-            messages=[{"role": "system", "content": prefix}, {"role": "user", "content": _content(user, images)}],
+            messages=[{"role": "system", "content": prefix}, {"role": "user", "content": content}],
             json_schema=type_spec(self.output).json_schema,
             schema_name=self.output.__name__,
             tools=[],  # explicit: model_construct resolving a default_factory costs an inspect.signature call
@@ -188,8 +171,7 @@ class Agent(Leaf[In, Out]):
         return resp
 
     def _spec_attrs(self) -> dict[str, Any]:
-        attrs: dict[str, Any] = {"role": self.role, "style": self.style, "context": self.context}
-        attrs |= {k: import_path(self.__dict__[k]) for k in ("input", "output") if k in self.__dict__}
+        attrs = {**super()._spec_attrs(), "role": self.role, "style": self.style, "context": self.context}
         if self.tools:
             attrs |= {"tools": [import_path(t) for t in self.tools], "max_tool_rounds": self.max_tool_rounds}
         return attrs

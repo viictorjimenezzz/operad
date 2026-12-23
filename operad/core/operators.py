@@ -16,9 +16,9 @@ from operad.core.agent import Agent
 from operad.core.build import TraceGraph, _require, check_fieldmap, coerce, compatible, field_type, trace_predicate
 from operad.core.config import resolve_model
 from operad.core.module import Module
-from operad.core.render import prompt_cache_key
+from operad.core.render import static_prefix
 from operad.ir.expr import PredicateExpr, RefExpr, evaluate, resolve
-from operad.ir.spec import NodeSpec, import_path, join, load
+from operad.ir.spec import NodeSpec, join
 from operad.runtime.context import current_context, current_frame
 from operad.runtime.fanout import gather
 from operad.runtime.trace import trace_dump
@@ -50,8 +50,7 @@ def _same_port(a: Module, b: Module, where: str) -> None:
 
 
 def _record_branches(fired: list[str], all_names: tuple[str, ...]) -> None:
-    frame = current_frame()
-    if frame is not None:
+    if (frame := current_frame()) is not None:
         frame.fired_branches = fired
         frame.unfired_branches = [n for n in all_names if n not in fired]
 
@@ -99,6 +98,8 @@ async def _merged(m: Any, outs: dict[str, Any], path: str) -> Any:
 class Select(Module):
     """Zero-LLM projection: `Select(QA, SearchIn, query="question")` (dotted paths into the input)."""
 
+    _spec_fields = _spec_paths = ("input", "output")
+
     def __init__(self, input: type[BaseModel], output: type[BaseModel], **paths: str) -> None:
         super().__init__()
         self.input, self.output, self.paths = input, output, paths
@@ -113,18 +114,13 @@ class Select(Module):
         return self.output.model_validate({k: resolve(r, env) for k, r in self._refs.items()})
 
     def _spec_attrs(self) -> dict[str, Any]:
-        return {"input": import_path(self.input), "output": import_path(self.output), "paths": self.paths}
-
-    @classmethod
-    def _from_spec(cls, node: NodeSpec, children: dict[str, Module]) -> Self:
-        a = node.attrs
-        return cls(load(a["input"]), load(a["output"]), **a["paths"])
+        return {**super()._spec_attrs(), **self.paths}
 
 
 class Fn(Module):
     """Deterministic transform; `func` (sync or async) is serialized by import path."""
 
-    _spec_paths = ("func", "input", "output")
+    _spec_fields = _spec_paths = ("func", "input", "output")
 
     def __init__(self, func: Callable[[Any], Any], *, input: type[BaseModel], output: type[BaseModel]) -> None:
         super().__init__()
@@ -137,9 +133,6 @@ class Fn(Module):
             y = await y
         return coerce(self.output, y)
 
-    def _spec_attrs(self) -> dict[str, Any]:
-        return {"func": import_path(self.func), "input": import_path(self.input), "output": import_path(self.output)}
-
 
 class ApprovalGate(Module):
     """Human checkpoint, `In -> In`: its decision is `run_context(approvals={node_path: decision})`. None (or one
@@ -149,7 +142,7 @@ class ApprovalGate(Module):
     Resume: invoke the same workflow on the same input under the paused run's cassette (`record_missing`) with the
     decision: the prefix replays at $0 and rebinds the same [C#] / [T#]; only the nodes after the gate run live."""
 
-    _spec_paths = ("input",)
+    _spec_fields, _spec_paths = ("input", "prompt"), ("input",)
 
     def __init__(self, input: type[BaseModel], *, prompt: str = "Approve to continue.") -> None:
         super().__init__()
@@ -165,9 +158,6 @@ class ApprovalGate(Module):
         if d.get("approved") is not True:
             raise ApprovalRejected(path, d.get("comment"))
         return self.input.model_validate({**x.model_dump(), **d["override"]}) if d.get("override") else x
-
-    def _spec_attrs(self) -> dict[str, Any]:
-        return {"input": import_path(self.input), "prompt": self.prompt}
 
 
 def _no_gate(body: Module) -> None:
@@ -304,8 +294,7 @@ class Router(Module):
 
     @classmethod
     def _from_spec(cls, node: NodeSpec, children: dict[str, Module]) -> Self:
-        selector, merge = children.pop("selector"), children.pop("merge", None)
-        return cls(selector, children, merge=merge)
+        return cls(children.pop("selector"), children, merge=children.pop("merge", None))
 
 
 class Guard(Module):
@@ -313,6 +302,7 @@ class Guard(Module):
 
     node_kind = "composite"
     composite_kind = "router"
+    _spec_predicate = "when"
 
     def __init__(self, when: Callable[[Any], Any] | PredicateExpr, then: Module, otherwise: Module) -> None:
         super().__init__()
@@ -331,10 +321,6 @@ class Guard(Module):
     def _trace_graph(self, path: str = "") -> TraceGraph:
         return _side(self._children[k]._trace_graph(join(path, k)) for k in ("then", "otherwise"))
 
-    @classmethod
-    def _from_spec(cls, node: NodeSpec, children: dict[str, Module]) -> Self:
-        return cls(node.predicate, children["then"], children["otherwise"])  # type: ignore[arg-type]
-
 
 class MapIn(BaseModel, Generic[I]):
     items: list[I]
@@ -352,6 +338,7 @@ class Map(Module):
 
     node_kind = "composite"
     composite_kind = "map"
+    _spec_fields = ("concurrency",)
 
     def __init__(self, body: Module, *, concurrency: int | None = None) -> None:
         super().__init__()
@@ -362,7 +349,7 @@ class Map(Module):
         _no_gate(self.body)
 
     def _cold_keys(self) -> set[tuple[str, str]]:
-        keys = {(resolve_model(m.config.model), prompt_cache_key(m)) for _, m in self.body.named_modules() if isinstance(m, Agent)}
+        keys = {(resolve_model(m.config.model), static_prefix(m)[1]) for _, m in self.body.named_modules() if isinstance(m, Agent)}
         return keys - _WARM
 
     async def _item(self, i: int, item: Any, path: str, sem: asyncio.Semaphore | None, lead: asyncio.Event | None, ms: int) -> Any:
@@ -390,13 +377,6 @@ class Map(Module):
     def _trace_graph(self, path: str = "") -> TraceGraph:
         return self.body._trace_graph(join(path, "body"))
 
-    def _spec_attrs(self) -> dict[str, Any]:
-        return {"concurrency": self.concurrency}
-
-    @classmethod
-    def _from_spec(cls, node: NodeSpec, children: dict[str, Module]) -> Self:
-        return cls(children["body"], **node.attrs)
-
 
 class Loop(Module):
     """Do-while over `body: Module[S, S]` until the traced `until(state)` holds, at most `max_iter` times."""
@@ -404,55 +384,30 @@ class Loop(Module):
     node_kind = "composite"
     composite_kind = "loop"
     _back_edges = ("body",)
+    _spec_fields, _spec_predicate = ("max_iter",), "until"
 
-    def __init__(
-        self,
-        body: Module,
-        *,
-        until: Callable[[Any], Any] | PredicateExpr,
-        max_iter: int,
-        init: Module | None = None,
-        finalize: Module | None = None,
-    ) -> None:
+    def __init__(self, body: Module, *, until: Callable[[Any], Any] | PredicateExpr, max_iter: int) -> None:
         if max_iter < 1:
             raise ValueError("max_iter must be >= 1")
         super().__init__()
-        self.init, self.body, self.finalize, self.max_iter = init, body, finalize, max_iter
-        self.input = init.input if init is not None else body.input
-        self.output = finalize.output if finalize is not None else body.output
+        self.body, self.max_iter = body, max_iter
+        self.input, self.output = body.input, body.output
         self._predicate = trace_predicate(until, "state", body.output)
 
     def _build(self) -> None:
-        body = self.body
-        _no_gate(body)
-        _require(compatible(body.output, body.input), "body must map state -> state", "body")
-        if self.init is not None:
-            _require(compatible(self.init.output, body.input), "init output -> body input", "init")
-        if self.finalize is not None:
-            _require(compatible(body.output, self.finalize.input), "body output -> finalize input", "finalize")
+        _no_gate(self.body)
+        _require(compatible(self.body.output, self.body.input), "body must map state -> state", "body")
 
     async def _forward(self, x: Any, path: str) -> Any:
-        body, init, fin = self.body, self.init, self.finalize
-        s = x if init is None else await init._run(x, join(path, "init"))
+        s = x
         for i in range(self.max_iter):
-            s = await body._run(coerce(body.input, s), join(path, "body"), i)
+            s = await self.body._run(coerce(self.body.input, s), join(path, "body"), i)
             if evaluate(self._predicate, {"state": s}):
                 break
         else:
             if (frame := current_frame()) is not None:
                 frame.converged = False
-        return s if fin is None else await fin._run(coerce(fin.input, s), join(path, "finalize"))
+        return s
 
     def _trace_graph(self, path: str = "") -> TraceGraph:
-        stages = (("init", self.init), ("body", self.body), ("finalize", self.finalize))
-        return _chain(((n, m) for n, m in stages if m is not None), path)
-
-    def _spec_attrs(self) -> dict[str, Any]:
-        return {"max_iter": self.max_iter}
-
-    @classmethod
-    def _from_spec(cls, node: NodeSpec, children: dict[str, Module]) -> Self:
-        return cls(
-            children["body"], until=node.predicate, max_iter=node.attrs["max_iter"],  # type: ignore[arg-type]
-            init=children.get("init"), finalize=children.get("finalize"),
-        )  # fmt: skip
+        return self.body._trace_graph(join(path, "body"))

@@ -162,26 +162,23 @@ class PlannedAgent(Agent):
         "Use only the given inputs; cite every claim with the [C#]/[T#] aliases of its evidence, never invented ones.",
         'Put quoted evidence in double quotes, copied verbatim; never paraphrase inside quotes.',
     )
+    _spec_fields = ("inputs", "outputs", "verified")
 
     def __init__(
         self, *, inputs: Sequence[Sequence[str]], outputs: Sequence[Sequence[str]], verified: bool = False, **kw: Any
     ) -> None:
-        self._inputs, self._outputs, self._verified = _decls(inputs), _decls(outputs), verified
+        self.inputs, self.outputs, self.verified = _decls(inputs), _decls(outputs), verified
         if verified and kw.get("pinned_rules") is None:
             kw["pinned_rules"] = (*type(self).pinned_rules, PATCH_RULE)
         super().__init__(**kw)
 
     @property
     def input(self) -> type[BaseModel]:  # type: ignore[override]
-        return _model("AgentIn", self._inputs, PatchIn[self.output] if self._verified else BaseModel)
+        return _model("AgentIn", self.inputs, PatchIn[self.output] if self.verified else BaseModel)
 
     @property
     def output(self) -> type[BaseModel]:  # type: ignore[override]
-        return _model("AgentOut", self._outputs)
-
-    def _spec_attrs(self) -> dict[str, Any]:
-        decls = {"inputs": [list(f) for f in self._inputs], "outputs": [list(f) for f in self._outputs]}
-        return {**super()._spec_attrs(), **decls, "verified": self._verified}
+        return _model("AgentOut", self.outputs)
 
 
 def _source(env: dict[str, Any], src: str, where: str) -> Any:
@@ -197,32 +194,28 @@ def _source(env: dict[str, Any], src: str, where: str) -> Any:
 class PlannedWorkflow(Workflow):
     """Graph composite whose forward replays a JSON step plan; `build()` traces and verifies it as usual."""
 
+    input_fields, steps, output_step = (), (), ""  # class-level: reserved names, never step ids
+    _spec_fields = ("input_fields", "steps", "output_step")
+
     def __init__(self, *, input_fields: Sequence[Sequence[str]], steps: Sequence[Sequence[Any]], output_step: str) -> None:
-        self._input_fields = _decls(input_fields)
-        self._steps = tuple((sid, dict(binds)) for sid, binds in steps)
-        self._output_step = output_step
+        self.input_fields = _decls(input_fields)
+        self.steps = tuple((sid, dict(binds)) for sid, binds in steps)
+        self.output_step = output_step
         super().__init__()
 
     @property
     def input(self) -> type[BaseModel]:  # type: ignore[override]
-        return _model("IntentIn", self._input_fields)
+        return _model("IntentIn", self.input_fields)
 
     @property
     def output(self) -> type[BaseModel]:  # type: ignore[override]
-        return self._children[self._output_step].output
+        return self._children[self.output_step].output
 
     def forward(self, x: Any) -> Any:
         env = {"input": x}
-        for sid, binds in self._steps:
+        for sid, binds in self.steps:
             env[sid] = self._children[sid](**{f: _source(env, src, sid) for f, src in binds.items()})
-        return env[self._output_step]
-
-    def _spec_attrs(self) -> dict[str, Any]:
-        return {
-            "input_fields": [list(f) for f in self._input_fields],
-            "steps": [[sid, binds] for sid, binds in self._steps],
-            "output_step": self._output_step,
-        }
+        return env[self.output_step]
 
 
 # -- stage 2: $0 compiler -----------------------------------------------------------------------
@@ -263,14 +256,10 @@ def _node(
     return getattr(kn, s.archetype)(s.database)
 
 
-def _plan_text(plan: WorkflowPlanSpec, goal: str) -> str:
-    fields = (f.description for s in plan.steps for f in s.output_fields)
-    return " ".join((goal, plan.rationale, *(s.task or "" for s in plan.steps), *fields))
-
-
 def needs_calc(plan: WorkflowPlanSpec, goal: str = "") -> bool:
     """$0: the plan flag, or calculation/percentage/ratio/aggregation/comparison wording in goal + plan."""
-    text = _plan_text(plan, goal)
+    fields = (f.description for s in plan.steps for f in s.output_fields)
+    text = " ".join((goal, plan.rationale, *(s.task or "" for s in plan.steps), *fields))
     return plan.needs_calc or "%" in text or bool(_CALC.search(text))
 
 

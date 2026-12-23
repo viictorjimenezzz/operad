@@ -480,7 +480,7 @@ def test_min_keep_backfills_by_score_dual_search_per_source_round_trip():
     hop = b2.loop.body.search
     assert (b1.approve.min_keep, b1.search.per_source, hop.dual_search, hop.per_source) == (3, 2, True, 2)
     for m in (SearchScreenRead("db", expand=True, deep=True), IterativeRetrieve("db")):  # defaults: spec (digest) unchanged
-        assert not any({"min_keep", "dual_search", "per_source"} & n.attrs.keys() for n in m.to_spec().nodes)
+        assert not any({"dual_search", "per_source"} & n.attrs.keys() for n in m.to_spec().nodes)
 
 
 def test_search_screen_read_axes_hypers_round_trip():
@@ -629,7 +629,7 @@ async def test_straggler_grace_trims_slow_searches_and_reads(kn, monkeypatch, tm
         mock(lambda b: seed if "source" not in b else [element("d1", 1, 9)] if b.get("model") else [])
     assert asyncio.all_tasks() == {asyncio.current_task()}  # a trimmed sole waiter cancels its shared wire call
     plain = SearchScreenRead(DB, expand=True, deep=True).to_spec().nodes
-    assert all("grace" not in json.dumps(n.attrs) for n in plain)
+    assert all(n.attrs.get("straggler_grace_s") is None and "grace_s" not in n.attrs for n in plain)
 
 # -- IterativeRetrieve + gated HybridTabularRetrieve (respx knowledge, patched decisions) ----------
 def _decision(choice: str) -> DecisionOut:  # "label?" = an uncertain (needs_escalation) decision

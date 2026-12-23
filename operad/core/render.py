@@ -57,10 +57,6 @@ def static_prefix(agent: Agent) -> tuple[str, str]:
     return prefix, key
 
 
-def prompt_cache_key(agent: Agent) -> str:
-    return static_prefix(agent)[1]
-
-
 def _is_image(t: Any) -> bool:
     return isinstance(t, type) and issubclass(t, ImagePart)
 

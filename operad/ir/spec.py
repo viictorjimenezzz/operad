@@ -126,11 +126,6 @@ def allow_imports(*prefixes: str) -> None:
     _TRUSTED.update(p.rstrip(".") for p in prefixes)
 
 
-def _trusted(mod: str) -> bool:
-    env = os.environ.get(TRUSTED_IMPORTS_ENV, "").split(",")
-    return any(f"{mod}.".startswith(f"{p}.") for p in (*_TRUSTED, *(e.strip().rstrip(".") for e in env)) if p)
-
-
 def load(path: str, *, check: bool = True) -> Any:
     """`module:Qualname` (or generic `origin[arg,...]`) -> object; BuildError("invalid_spec") before importing
     or resolving anything outside the trusted prefixes (`allow_imports` / OPERAD_TRUSTED_IMPORTS), or when the
@@ -145,7 +140,8 @@ def load(path: str, *, check: bool = True) -> Any:
                 start = i + 1
         return load(head, check=check)[tuple(load(a, check=check) for a in [*parts, args[start:-1]])]
     mod, _, qual = path.partition(":")
-    if check and not _trusted(mod):
+    trusted = (*_TRUSTED, *(e.strip().rstrip(".") for e in os.environ.get(TRUSTED_IMPORTS_ENV, "").split(",")))
+    if check and not any(f"{mod}.".startswith(f"{p}.") for p in trusted if p):
         raise BuildError(
             "invalid_spec", f"untrusted import path {path!r}: register its package with allow_imports() or {TRUSTED_IMPORTS_ENV}"
         )
@@ -195,11 +191,12 @@ def to_spec(module: Module) -> WorkflowSpec:
 
     def visit(m: Module, path: str, parent: str | None, name: str, back: bool) -> None:
         attrs = m._spec_attrs()
-        if type(m)._from_spec.__func__ is Module._from_spec.__func__:  # default: cls(**attrs) must be able to work
+        if type(m)._from_spec.__func__ is Module._from_spec.__func__:  # the default constructor call must work
+            kw = type(m)._spec_kwargs(attrs, m._children, m._predicate)
             try:
-                inspect.signature(type(m)).bind(**attrs)
+                inspect.signature(type(m)).bind(**kw)
             except TypeError:
-                msg = f"{type(m).__qualname__} needs _spec_attrs/_from_spec overrides (its __init__ cannot take {sorted(attrs)})"
+                msg = f"{type(m).__qualname__} needs _spec_fields/_from_spec (its __init__ cannot take {sorted(kw)})"
                 raise BuildError("not_serializable", msg, path=path) from None
         nodes.append(
             NodeSpec(

@@ -189,9 +189,8 @@ def _typed_edges(spec: WorkflowSpec, kids: dict[str, dict[str, NodeSpec]]) -> It
                 yield from ((at(k), at("merge"), "data", []) for k in routes)
         elif n.composite_kind == "parallel" and "merge" in names:
             yield from ((at(k), at("merge"), "data", []) for k in names if k != "merge")
-        elif n.composite_kind in ("sequential", "loop"):
-            order = [k for k in ("init", "body", "finalize") if k in names] if n.composite_kind == "loop" else names
-            yield from ((at(a), at(b), "data", []) for a, b in pairwise(order))
+        elif n.composite_kind == "sequential":
+            yield from ((at(a), at(b), "data", []) for a, b in pairwise(names))
     for e in spec.edges:
         dst = e.parent if e.step == OUTPUT_STEP else join(e.parent, e.step.split("#")[0])
         by_src: dict[str, list[dict[str, str]]] = {}
@@ -215,17 +214,9 @@ def to_io_graph(spec: WorkflowSpec, trace: WorkflowTrace | None = None) -> dict[
     ran: dict[str, list[TraceFrame]] = {}
     for f in trace.frames if trace is not None else ():
         ran.setdefault(f.node_path, []).append(f)
-    composite = {n.path: n.composite_kind for n in spec.nodes}
-
-    def in_body(path: str) -> bool:  # inside some Loop's `body` subtree
-        child, p = path, parent.get(path)
-        while p is not None:
-            if composite[p] == "loop" and child == join(p, "body"):
-                return True
-            child, p = p, parent.get(p)
-        return False
-
-    nodes = [_node(spec, n, kids[n.path], ran, in_body(n.path)) for n in spec.nodes]
+    bodies = tuple(join(n.path, "body") for n in spec.nodes if n.composite_kind == "loop")
+    in_body = {n.path for n in spec.nodes if any(n.path == b or n.path.startswith(f"{b}.") for b in bodies)}
+    nodes = [_node(spec, n, kids[n.path], ran, n.path in in_body) for n in spec.nodes]
     edges: dict[str, dict[str, Any]] = {}  # by id: duplicates keep the first
     for s, d, kind, maps in _typed_edges(spec, kids):
         eid = f"{kind}:{s}->{d}"
@@ -279,8 +270,8 @@ def execution_envelope(spec: WorkflowSpec) -> Envelope:
     item (<= 64 questions each), path in `per_item["llm"]`. An `operad.platform.knowledge` node: 1 knowledge call, except
     a search with `kinds` (one per kind), `KnowledgeExpand` (2 x `max_docs`), `KnowledgeAsk` (2), `KnowledgeRead` (0);
     + 1 head pin per database a knowledge node pins (once per run). A Foundry `PredictNode` / `SolveNode` /
-    `OfficeNode`: 1 service call. A Loop: init + `max_iter` x body + finalize. A Guard or single-label Router:
-    selector + its costliest branch; a multi-label Router: all routes. A graph: each child once per traced step; Sequential / Parallel: each child once.
+    `OfficeNode`: 1 service call. A Loop: `max_iter` x body. A Guard or single-label Router: selector + its costliest
+    branch; a multi-label Router: all routes. A graph: each child once per traced step; Sequential / Parallel: once.
     A Map's item count is input-dependent: its body counts once (per item) and its path is in `per_item[kind]` for
     each call kind (`llm` / `knowledge` / `service`) its body makes; a `max_<kind>_calls` without `per_item[kind]` is
     a hard upper bound. `max_hops`: the most times a loop body can run (nested bounds multiply; 0 without loops).

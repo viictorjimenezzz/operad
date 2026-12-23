@@ -4,17 +4,21 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import inspect
 import time
 import uuid
 from collections.abc import AsyncIterator, Iterator
 from contextvars import ContextVar
 from fnmatch import fnmatch
+from functools import partialmethod
+from importlib import import_module
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar, Generic, Self, TypeVar, get_args, get_origin
 from weakref import WeakSet
 
 from pydantic import BaseModel, Field
 
+import operad.ir.spec as ir_spec
 from operad.core.parameters import Parameter, ParamField
 from operad.ir.expr import PredicateExpr
 from operad.runtime.context import current_context, node_frame, run_context, trace_sink
@@ -75,7 +79,9 @@ class Module(Generic[In, Out]):
     composite_kind: ClassVar[CompositeKind | None] = None
     _param_fields: ClassVar[dict[str, ParamField]] = {}
     _back_edges: ClassVar[tuple[str, ...]] = ()
-    _spec_paths: ClassVar[tuple[str, ...]] = ()  # `_spec_attrs` keys holding import paths (or lists of them): loaded
+    _spec_fields: ClassVar[tuple[str, ...]] = ()  # attributes stored as spec `attrs` (constructor kwargs of that name)
+    _spec_paths: ClassVar[tuple[str, ...]] = ()  # `attrs` keys holding import paths (or lists of them)
+    _spec_predicate: ClassVar[str] = ""  # the constructor kwarg taking the traced predicate (Loop `until`)
     _predicate: PredicateExpr | None = None
 
     def __init_subclass__(cls, **kw: Any) -> None:
@@ -85,7 +91,7 @@ class Module(Generic[In, Out]):
             if isinstance(v, ParamField):
                 inherited[name] = v
             elif name in inherited:  # plain `task = "..."` overriding a declared ParamField
-                f = inherited[name].with_default(v)
+                f = ParamField(inherited[name].cls, v, inherited[name].constraint)
                 f.__set_name__(cls, name)
                 setattr(cls, name, f)
                 inherited[name] = f
@@ -151,9 +157,6 @@ class Module(Generic[In, Out]):
             return children[name]
         raise AttributeError(f"{type(self).__name__!r} has no attribute {name!r}")
 
-    def named_children(self) -> Iterator[tuple[str, Module]]:
-        yield from self._children.items()
-
     def named_modules(self, prefix: str = "") -> Iterator[tuple[str, Module]]:
         yield prefix, self
         for n, c in self._children.items():
@@ -174,17 +177,15 @@ class Module(Generic[In, Out]):
         """SHA-256 of `all_pinned_rules()` (canonical JSON): one fingerprint proving no pinned rule moved."""
         return sha256_hex(self.all_pinned_rules())
 
-    def mark_trainable(self, *patterns: str) -> Self:
-        return self._set_grad(True, patterns)
-
-    def freeze_parameters(self, *patterns: str) -> Self:
-        return self._set_grad(False, patterns)
-
-    def _set_grad(self, flag: bool, patterns: tuple[str, ...]) -> Self:
+    def _set_grad(self, flag: bool, *patterns: str) -> Self:
+        """`requires_grad = flag` on the parameters whose path matches a glob pattern (all without patterns)."""
         for path, p in self.named_parameters():
             if not patterns or any(fnmatch(path, pat) for pat in patterns):
                 p.requires_grad = flag
         return self
+
+    mark_trainable = partialmethod(_set_grad, True)
+    freeze_parameters = partialmethod(_set_grad, False)
 
     def _touch(self) -> None:
         """Invalidate cached prefix/spec of this module and every registered ancestor (never siblings)."""
@@ -332,10 +333,8 @@ class Module(Generic[In, Out]):
         """Cached per `_version` (covers descendants); a `not_serializable` failure is cached (and re-raised) too."""
         version, cached = self._spec_cache or (None, None)
         if version != self._version:
-            from operad.ir.spec import to_spec
-
             try:
-                cached = to_spec(self)
+                cached = ir_spec.to_spec(self)
             except BuildError as e:
                 if e.reason != "not_serializable":
                     raise
@@ -347,9 +346,7 @@ class Module(Generic[In, Out]):
 
     def envelope(self) -> Envelope:
         """Static $0 worst-case bounds of one run (`operad.ir.views.execution_envelope` of `to_spec()`)."""
-        from operad.ir.views import execution_envelope
-
-        return execution_envelope(self.to_spec())
+        return import_module("operad.ir.views").execution_envelope(self.to_spec())  # views import lazily
 
     @property
     def spec_digest(self) -> str:
@@ -365,14 +362,10 @@ class Module(Generic[In, Out]):
             return ""
 
     def to_mermaid(self) -> str:
-        from operad.ir.views import to_mermaid
-
-        return to_mermaid(self.to_spec())
+        return import_module("operad.ir.views").to_mermaid(self.to_spec())
 
     def to_io_graph(self) -> dict[str, Any]:
-        from operad.ir.views import to_io_graph
-
-        return to_io_graph(self.to_spec())
+        return import_module("operad.ir.views").to_io_graph(self.to_spec())
 
     def summary(self) -> str:
         """Markdown table, one row per node: kind, resolved model, trainable/total params, pinned rules."""
@@ -389,23 +382,23 @@ class Module(Generic[In, Out]):
 
     def save(self, path: str | Path, **metadata: Any) -> Path:
         """Write a zero-pickle `WorkflowBundle.stamped` JSON atomically."""
-        from operad.ir.spec import WorkflowBundle
-
-        return WorkflowBundle.stamped(self.to_spec(), **metadata).save(path)
+        return ir_spec.WorkflowBundle.stamped(self.to_spec(), **metadata).save(path)
 
     @staticmethod
     def load(path: str | Path) -> Module:
         """Rebuild a `save`d bundle; BuildError("schema_drift") unless its spec_digest matches the content."""
-        from operad.ir.spec import WorkflowBundle, from_spec
-
-        spec = WorkflowBundle.load(path).spec
+        spec = ir_spec.WorkflowBundle.load(path).spec
         if not spec.spec_digest:  # `from_spec` checks a present digest; a bundle must carry one
             raise BuildError("schema_drift", f"{path}: bundle has no spec_digest")
-        return from_spec(spec)
+        return ir_spec.from_spec(spec)
 
     def _spec_attrs(self) -> dict[str, Any]:
-        """JSON constructor state (not params, not children)."""
-        return {}
+        """JSON constructor state (not params, not children): the `_spec_fields`, `_spec_paths` ones as import paths."""
+        attrs = {k: getattr(self, k) for k in self._spec_fields}
+        for k in self._spec_paths:
+            if (v := attrs.get(k)) is not None:
+                attrs[k] = [*map(ir_spec.import_path, v)] if isinstance(v, list | tuple) else ir_spec.import_path(v)
+        return attrs
 
     def _spec_edges(self, path: str) -> list[EdgeSpec]:
         return []
@@ -414,32 +407,31 @@ class Module(Generic[In, Out]):
         raise BuildError("invalid_spec", f"{type(self).__name__} has no graph edges")
 
     @classmethod
-    def _from_spec(cls, node: NodeSpec, children: dict[str, Module]) -> Self:
-        from operad.ir.spec import load
+    def _spec_kwargs(cls, attrs: dict[str, Any], children: dict[str, Module], predicate: Any) -> dict[str, Any]:
+        """Default `_from_spec` constructor kwargs: the children `__init__` names, `attrs`, the predicate."""
+        params = inspect.signature(cls).parameters
+        kw = {**{n: c for n, c in children.items() if n in params}, **attrs}
+        return kw | {cls._spec_predicate: predicate} if cls._spec_predicate else kw
 
-        paths = cls._spec_paths
-        m = cls(**{k: ([*map(load, v)] if isinstance(v, list) else load(v)) if k in paths else v for k, v in node.attrs.items()})
+    @classmethod
+    def _from_spec(cls, node: NodeSpec, children: dict[str, Module]) -> Self:
+        """`cls(**_spec_kwargs(...))` (`_spec_paths` attrs loaded), then every loaded child set by name."""
+        load, paths = ir_spec.load, cls._spec_paths
+        attrs = {k: ([*map(load, v)] if isinstance(v, list) else load(v)) if k in paths else v for k, v in node.attrs.items()}
+        m = cls(**cls._spec_kwargs(attrs, children, node.predicate))
         for n, c in children.items():
             setattr(m, n, c)
         return m
 
     def __rshift__(self, other: Module) -> Module:
-        from operad.core.operators import Sequential
-
-        return Sequential(self, other)
+        return import_module("operad.core.operators").Sequential(self, other)  # operators import this module
 
     # -- optimizer seam: resolved lazily, never imported at module import time ---------
     async def evaluate(self, *a: Any, **kw: Any) -> Any:
-        from operad.eval import evaluate
-
-        return await evaluate(self, *a, **kw)
+        return await import_module("operad.eval").evaluate(self, *a, **kw)
 
     async def repair(self, *a: Any, **kw: Any) -> Any:
-        from operad.train import repair
-
-        return await repair(self, *a, **kw)
+        return await import_module("operad.train").repair(self, *a, **kw)
 
     async def fit(self, *a: Any, **kw: Any) -> Any:
-        from operad.train import fit
-
-        return await fit(self, *a, **kw)
+        return await import_module("operad.train").fit(self, *a, **kw)

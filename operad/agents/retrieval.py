@@ -77,14 +77,9 @@ PAD_P = 0.3  # min relevance of a document's best hit for it to pad up to `min_d
 
 
 def approve(
-    x: Screened,
-    keep_k: int = 8,
-    docs: Mapping[str, Any] | None = None,
-    min_docs: int = 1,
-    fallback: bool = True,
-    axis: str | None = None,
-    min_keep: int = 0,
-) -> ReadRequest:
+    x: Screened, keep_k: int = 8, docs: Mapping[str, Any] | None = None, min_docs: int = 1, fallback: bool = True,
+    axis: str | None = None, min_keep: int = 0,
+) -> ReadRequest:  # fmt: skip
     """$0: relevant aliases, most probable first (<= keep_k; the top 2 when none passes, if `fallback`; the best rest
     backfill up to `min_keep`).
 
@@ -139,27 +134,21 @@ def approve(
 
 
 class _Approve(Module):
-    """$0 transform `Screened -> ReadRequest` (`approve`) with a trainable `keep_k`, ranking on `primary_axis`."""
+    """$0 transform `Screened -> ReadRequest` (`approve`) with a trainable `keep_k`, ranking on `primary_axis`;
+    without `fallback`, nothing is read when nothing passes the screen."""
 
     input, output = Screened, ReadRequest
     keep_k = hyper(8, (4, 8, 12, 16))
-    fallback = True
+    _spec_fields = ("primary_axis", "min_keep", "fallback")
 
-    def __init__(self, *, primary_axis: str | None = None, min_keep: int = 0, **hypers: Any) -> None:
+    def __init__(
+        self, *, primary_axis: str | None = None, min_keep: int = 0, fallback: bool = True, **hypers: Any
+    ) -> None:
         super().__init__(**hypers)
-        self.primary_axis, self.min_keep = primary_axis, min_keep
+        self.primary_axis, self.min_keep, self.fallback = primary_axis, min_keep, fallback
 
     async def forward(self, x: Screened) -> ReadRequest:
         return approve(x, self.keep_k, fallback=self.fallback, axis=self.primary_axis, min_keep=self.min_keep)
-
-    def _spec_attrs(self) -> dict[str, Any]:
-        return {**({"primary_axis": a} if (a := self.primary_axis) else {}), **({"min_keep": n} if (n := self.min_keep) else {})}
-
-
-class _ApproveRelevant(_Approve):
-    """`_Approve` without the top-2 fallback: when nothing passes the screen, nothing is read."""
-
-    fallback = False
 
 
 class _ApproveDocuments(_Approve):
@@ -207,15 +196,13 @@ class QueryPlanner(Agent):
             "the documents' likely wording: synonym, formal, policy or procedural terms.")
     pinned_rules = ("Never answer the question; each query is a short, keyword-rich phrase.",)
     config = Configuration(model="fast")
+    _spec_fields = ("reasoning",)
 
     def __init__(self, *, reasoning: bool = False, **kw: Any) -> None:
         self.reasoning = reasoning
         if reasoning:
             kw = {"output": MechanismQueries, "task": MECHANISM_TASK, "config": MECHANISM_CONFIG, **kw}
         super().__init__(**kw)
-
-    def _spec_attrs(self) -> dict[str, Any]:
-        return {**super()._spec_attrs(), "reasoning": self.reasoning}
 
 
 class Expansion(BaseModel):
@@ -280,24 +267,14 @@ class SearchScreenRead(_Pattern):
     """
 
     input, output = KnowledgeQuery, VerbatimSet
+    _spec_fields = ("database", "exceptions", "expand", "deep", "reasoning", "straggler_grace_s")
 
     def __init__(
-        self,
-        database: str,
-        *,
-        top_k: int = 16,
-        keep_k: int = 8,
-        exceptions: bool = False,
-        expand: bool = False,
-        deep: bool = False,
-        reasoning: bool = False,
-        source: tuple[str, str] | None = None,
-        kinds: tuple[str, ...] | None = None,
-        primary_axis: str | None = None,
-        straggler_grace_s: float | None = None,
-        per_source: int | None = None,
-        min_keep: int = 0,
-    ) -> None:
+        self, database: str, *, top_k: int = 16, keep_k: int = 8, exceptions: bool = False, expand: bool = False,
+        deep: bool = False, reasoning: bool = False, source: tuple[str, str] | None = None,
+        kinds: tuple[str, ...] | None = None, primary_axis: str | None = None, straggler_grace_s: float | None = None,
+        per_source: int | None = None, min_keep: int = 0,
+    ) -> None:  # fmt: skip
         super().__init__()
         expand = expand or reasoning
         self.database, self.exceptions, self.expand, self.deep = database, exceptions, expand, deep
@@ -342,10 +319,6 @@ class SearchScreenRead(_Pattern):
             hits = self.search(x)
         scores = self.screen(items=hits.receipts, context=x.query)
         return self.read(self.approve(query=x.query, evidence=hits.items, scores=scores.items))
-
-    def _spec_attrs(self) -> dict[str, Any]:
-        return {"database": self.database, "exceptions": self.exceptions, "expand": self.expand, "deep": self.deep,
-                "reasoning": self.reasoning, **({"straggler_grace_s": g} if (g := self.straggler_grace_s) is not None else {})}
 
 
 class SQLPlan(BaseModel):
@@ -476,6 +449,7 @@ class HybridTabularRetrieve(_Pattern):
     """
 
     input, output = KnowledgeQuery, HybridEvidence
+    _spec_fields = ("database", "tabular_mode")
 
     def __init__(self, database: str, *, catalog: str = "", tabular_mode: TabularMode = "always") -> None:
         super().__init__()
@@ -493,9 +467,6 @@ class HybridTabularRetrieve(_Pattern):
             scores = self.screen(self.texts(query=x.query, evidence=evidence))
             return {"evidence": evidence, "table": self.table(self.verdict(query=x.query, scores=scores.items))}
         return {"evidence": evidence, "table": self.table(x)}
-
-    def _spec_attrs(self) -> dict[str, Any]:
-        return {"database": self.database, "tabular_mode": self.tabular_mode}
 
 
 # -- IterativeRetrieve: bounded multi-hop ------------------------------------------------------
@@ -709,20 +680,13 @@ class IterativeRetrieve(_Pattern):
 
     input, output = KnowledgeQuery, HybridEvidence
     max_hops = hyper(3, (1, 2, 3, 4))
+    _spec_fields = ("database", "tabular_mode")
 
     def __init__(
-        self,
-        database: str,
-        *,
-        max_hops: int = 3,
-        top_k: int = 8,
-        per_hop_keep: int = 4,
-        tabular: str | None = None,
-        tabular_mode: TabularMode = "fallback",
-        straggler_grace_s: float | None = None,
-        dual_search: bool = False,
+        self, database: str, *, max_hops: int = 3, top_k: int = 8, per_hop_keep: int = 4, tabular: str | None = None,
+        tabular_mode: TabularMode = "fallback", straggler_grace_s: float | None = None, dual_search: bool = False,
         per_source: int | None = None,
-    ) -> None:
+    ) -> None:  # fmt: skip
         super().__init__(max_hops=max_hops)
         self.database, self.tabular_mode = database, tabular_mode
         hop = _Hop(
@@ -730,7 +694,7 @@ class IterativeRetrieve(_Pattern):
             search=KnowledgeSearch(database, top_k=top_k, dual_search=dual_search, per_source=per_source),
             fresh=Fn(fresh_hits, input=_Found, output=EvidenceSet),
             screen=DecisionBatchScorer(),
-            approve=_ApproveRelevant(keep_k=per_hop_keep),
+            approve=_Approve(keep_k=per_hop_keep, fallback=False),
             read=KnowledgeExpand(database, per_doc=6, max_docs=3, window_chars=2400, grace_s=straggler_grace_s),
             merge=Fn(merge_read, input=_Read, output=_Merged),
             audit=Guard(lambda h: h.merged.final, then=Fn(last_hop, input=_Hopped, output=HopState),
@@ -746,6 +710,3 @@ class IterativeRetrieve(_Pattern):
         if self.tabular_mode == "fallback":  # static (constructor) choice: the traced graph has one shape
             return {"evidence": self.evidence(s), "table": self.table(query=x.query, relevant=s.relevant)}
         return {"evidence": self.evidence(s), "table": self.table(x)}
-
-    def _spec_attrs(self) -> dict[str, Any]:
-        return {"database": self.database, "tabular_mode": self.tabular_mode}

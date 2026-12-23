@@ -208,9 +208,6 @@ class ParamField:
     def __set__(self, obj: Any, value: Any) -> None:
         obj._params[self.name].set(value)
 
-    def with_default(self, default: Any) -> ParamField:
-        return ParamField(self.cls, default, self.constraint)
-
     def make(self, owner: Any, value: Any = _MISSING) -> Parameter:
         v = copy.deepcopy(self.default) if value is _MISSING else value
         return self.cls(self.name, v, constraint=self.constraint, owner=owner)

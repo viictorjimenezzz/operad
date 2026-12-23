@@ -21,7 +21,7 @@ from operad.core.module import Module
 from operad.core.operators import Fn, Guard, Loop, Map, MapIn, MapOut, Parallel, Router, Select, _same_port, dynamic_model
 from operad.core.parameters import floating, hyper, rules
 from operad.ir.expr import Const, PredicateExpr, RefExpr, as_predicate
-from operad.ir.spec import NodeSpec, import_path
+from operad.ir.spec import NodeSpec, load, type_key
 from operad.platform.gateways import MAX_QUESTIONS
 from operad.platform.sidecar import ArtifactSidecar, matches_quote
 from operad.runtime.context import current_context
@@ -82,7 +82,7 @@ class Turn(Scratchpad[I, D], Generic[I, D]):
 class _Graph(Workflow):
     """A pattern's internal traced step: explicit port types plus named children."""
 
-    _spec_paths = ("input", "output")
+    _spec_fields = _spec_paths = ("input", "output")
 
     def __init__(self, input: type[BaseModel], output: type[BaseModel], **children: Module) -> None:
         super().__init__()
@@ -90,12 +90,21 @@ class _Graph(Workflow):
         for k, c in children.items():
             setattr(self, k, c)
 
-    def _spec_attrs(self) -> dict[str, Any]:
-        return {"input": import_path(self.input), "output": import_path(self.output)}
-
 
 class _Pattern(Workflow):
     composite_kind = "pattern"
+
+    @classmethod
+    def _from_spec(cls, node: NodeSpec, children: dict[str, Module]) -> Self:
+        """Restored, not re-constructed: a pattern is its loaded `attrs`, children, params and edges; its ports are
+        types of its descendants (else imported)."""
+        m = cls.__new__(cls)
+        Module.__init__(m)
+        known = {type_key(t): t for c in children.values() for _, d in c.named_modules() for t in (d.input, d.output)}
+        m.input, m.output = (known.get(k) or load(k) for k in (node.input_type, node.output_type))
+        for k, v in {**node.attrs, **children}.items():
+            setattr(m, k, v)
+        return m
 
 
 def _identity(tp: type[BaseModel]) -> Select:
@@ -154,27 +163,19 @@ class SelfRefine(_Pattern):
     def forward(self, x):
         return self.refine(question=x, candidate=self.generator(x)).candidate
 
-    @classmethod
-    def _from_spec(cls, node: NodeSpec, children: dict[str, Module]) -> Self:
-        loop = children["refine"]
-        return cls(children["generator"], loop.body.critic, loop.body.gate.otherwise.refiner, max_iter=loop.max_iter)
-
 
 # -- BestOfN --------------------------------------------------------------------------------
 class _Repeat(Module):
     """Transform `x -> MapIn(items=[x] * n)`: the BestOfN fan-out."""
 
-    _spec_paths = ("item",)
+    _spec_fields, _spec_paths = ("input", "n"), ("input",)
 
-    def __init__(self, item: type[BaseModel], n: int) -> None:
+    def __init__(self, input: type[BaseModel], n: int) -> None:
         super().__init__()
-        self.input, self.output, self.n = item, MapIn[item], n  # type: ignore[valid-type]
+        self.input, self.output, self.n = input, MapIn[input], n  # type: ignore[valid-type]
 
     async def forward(self, x: BaseModel) -> BaseModel:
         return self.output(items=[x] * self.n)
-
-    def _spec_attrs(self) -> dict[str, Any]:
-        return {"item": import_path(self.input), "n": self.n}
 
 
 class _Sample(_Graph):
@@ -202,17 +203,12 @@ class BestOfN(_Pattern):
     def forward(self, x):
         return self.pick(self.samples(self.fanout(x)))
 
-    @classmethod
-    def _from_spec(cls, node: NodeSpec, children: dict[str, Module]) -> Self:
-        body = children["samples"].body
-        return cls(body.generator, body.judge)
-
 
 # -- Debate ---------------------------------------------------------------------------------
 class _Collect(Module):
     """Transform Parallel's `{name: proposal}` into `Proposals{proposals: dict[str, O]}`."""
 
-    _spec_paths = ("proposal",)
+    _spec_fields, _spec_paths = ("names", "proposal"), ("proposal",)
 
     def __init__(self, names: Sequence[str], proposal: type[BaseModel]) -> None:
         super().__init__()
@@ -222,9 +218,6 @@ class _Collect(Module):
 
     async def forward(self, x: BaseModel) -> BaseModel:
         return self.output(proposals=dict(x))
-
-    def _spec_attrs(self) -> dict[str, Any]:
-        return {"names": list(self.names), "proposal": import_path(self.proposal)}
 
 
 class _Round(_Graph):
@@ -251,28 +244,19 @@ class Debate(_Pattern):
         s = self.debate(question=x)
         return self.synthesizer(question=x, proposals=s.proposals, critique=s.critique)
 
-    @classmethod
-    def _from_spec(cls, node: NodeSpec, children: dict[str, Module]) -> Self:
-        loop = children["debate"]
-        props = {k: m for k, m in loop.body.panel.named_children() if k != "merge"}
-        return cls(props, loop.body.critic, children["synthesizer"], rounds=loop.max_iter)
-
 
 # -- ReAct ----------------------------------------------------------------------------------
 class _ToolArgs(Module):
     """Transform `Turn -> <tool>.args`: parses the decision's `args_json` (strict structured output has no `Any`)."""
 
-    _spec_paths = ("turn", "tool")
+    _spec_fields = _spec_paths = ("input", "tool")
 
-    def __init__(self, turn: type[BaseModel], tool: Tool) -> None:
+    def __init__(self, input: type[BaseModel], tool: Tool) -> None:
         super().__init__()
-        self.tool, self.input, self.output = tool, turn, tool.args
+        self.tool, self.input, self.output = tool, input, tool.args
 
     async def forward(self, t: BaseModel) -> BaseModel:
         return self.output.model_validate_json(t.decision.args_json or "{}")  # type: ignore[attr-defined]
-
-    def _spec_attrs(self) -> dict[str, Any]:
-        return {"turn": import_path(self.input), "tool": import_path(self.tool)}
 
 
 class _Call(_Graph):
@@ -307,12 +291,6 @@ class ReAct(_Pattern):
 
     def forward(self, x):
         return self.loop(question=x).steps[-1].decision
-
-    @classmethod
-    def _from_spec(cls, node: NodeSpec, children: dict[str, Module]) -> Self:
-        loop = children["loop"]
-        act = loop.body.act
-        return cls(loop.body.reasoner, [act._children[k].tool.tool for k in act._routes if k != "finish"], max_steps=loop.max_iter)
 
 
 # -- VerifiedSynthesizer ($0 DraftAuditor + fast-finalize) -----------------------------------
@@ -393,10 +371,6 @@ class _Attempt(Workflow):
         d = self.writer(**_rerun(self.writer.input, s.question, draft=s.draft, audit=s.audit))
         return {"question": s.question, "draft": d, "audit": self.auditor(draft=d)}
 
-    @classmethod
-    def _from_spec(cls, node: NodeSpec, children: dict[str, Module]) -> Self:
-        return cls(children["writer"], children["auditor"])
-
 
 class VerifiedSynthesizer(_Pattern):
     """Loop[max_iter](write -> $0 DraftAuditor) until clean: 1 LLM call on a clean first draft. On errors the same
@@ -411,12 +385,6 @@ class VerifiedSynthesizer(_Pattern):
     def forward(self, x):
         s = self.loop(question=x)
         return {f: s.draft[f] for f in self.output.model_fields}
-
-    @classmethod
-    def _from_spec(cls, node: NodeSpec, children: dict[str, Module]) -> Self:
-        loop = children["loop"]
-        w = loop.body.writer
-        return cls(*((w.otherwise, w.then) if isinstance(w, Guard) else (w,)), max_iter=loop.max_iter)
 
 
 # -- ConfidenceCascade (escalation gate: $0 grounding + self-confidence or a 1-call s1-decision verifier) ---------
@@ -525,6 +493,8 @@ class ConfidenceCascade(_Pattern):
     (`trace.unfired == {"escalate": ["escalate.then"]}`).
     """
 
+    _spec_fields = ("audit_grounding", "require_citation_when_evidence", "min_citations")
+
     def __init__(
         self, fast: Module, frontier: Module, *, confidence_threshold: float = 0.8, verify_criteria: Sequence[str] = (),
         audit_grounding: bool = True, require_citation_when_evidence: bool = False, min_citations: int = 0,
@@ -559,18 +529,6 @@ class ConfidenceCascade(_Pattern):
         a = self.fast(x)
         v = {"verify": self.verify(question=x, answer=a)} if "verify" in self._children else {}
         return self.escalate(question=x, answer=a, grounding=self.check(draft=a), **v)
-
-    def _spec_attrs(self) -> dict[str, Any]:
-        return {"audit_grounding": self.audit_grounding, "require_citation_when_evidence": self.require_citation_when_evidence,
-                "min_citations": self.min_citations}  # fmt: skip
-
-    @classmethod
-    def _from_spec(cls, node: NodeSpec, children: dict[str, Module]) -> Self:
-        v = children.get("verify")
-        m = cls(children["fast"], children["escalate"].then.frontier, verify_criteria=v.criteria if v else (), **node.attrs)
-        for k, c in children.items():  # the loaded nodes (params, requires_grad), in spec order
-            setattr(m, k, c)
-        return m
 
 
 def __getattr__(name: str) -> Any:

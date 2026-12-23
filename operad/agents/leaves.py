@@ -17,7 +17,6 @@ from operad.core.llm import DecisionResponse
 from operad.core.module import In, Out
 from operad.core.operators import dynamic_model
 from operad.core.parameters import CriteriaParameter, ParamField, config, criteria, floating, rules, text
-from operad.ir.spec import import_path
 from operad.platform.gateways import MAX_QUESTIONS
 from operad.runtime.context import current_frame
 from operad.runtime.fanout import gather
@@ -112,6 +111,7 @@ class Classifier(Agent):
     role = "You are a careful classifier."
     task = "Assign the input to exactly one label."
     pinned_rules = ("Name the deciding evidence in `rationale` before choosing `label`.",)
+    _spec_fields = ("labels",)
 
     def __init__(self, labels: Sequence[str], **kw: Any) -> None:
         self.labels = tuple(labels)
@@ -121,23 +121,17 @@ class Classifier(Agent):
     def output(self) -> type[BaseModel]:  # type: ignore[override]
         return dynamic_model("Classification", (("rationale", str), ("label", Literal[self.labels])))
 
-    def _spec_attrs(self) -> dict[str, Any]:
-        return {**super()._spec_attrs(), "labels": list(self.labels)}
-
 
 class RouteClassifier(Classifier):
     """Router selector: `label` is a Literal over `routes`, so `Router` exhaustiveness checks it."""
 
     role = "You route each request to the handler best suited to it."
     task = "Pick the route that should handle the input."
+    _spec_fields = ("routes",)
 
     def __init__(self, routes: Sequence[str], **kw: Any) -> None:
+        self.routes = tuple(routes)
         super().__init__(routes, **kw)
-
-    def _spec_attrs(self) -> dict[str, Any]:
-        attrs = super()._spec_attrs()
-        attrs["routes"] = attrs.pop("labels")
-        return attrs
 
 
 class FactFilter(Agent):
@@ -221,12 +215,6 @@ class _DecisionLeaf(Leaf[In, Out]):
 
     confidence_threshold = floating(0.70, min=0.0, max=1.0)
     config = config(Configuration(model="decision"))
-    _spec_paths = ("input",)
-
-    def __init__(self, *, input: type[BaseModel] | None = None, **params: Any) -> None:
-        if input is not None:
-            self.input = input
-        super().__init__(**params)
 
     async def _decide(self, state: dict[str, Any], questions: dict[str, Any]) -> DecisionResponse:
         resp = await self._model_client.decide(state, questions, model=resolve_model(self.config.model))
@@ -242,9 +230,6 @@ class _DecisionLeaf(Leaf[In, Out]):
             if isinstance(frame.input_dump, dict):
                 frame.input_dump = {**frame.input_dump, key: dict(value)}
 
-    def _spec_attrs(self) -> dict[str, Any]:
-        return {"input": import_path(self.__dict__["input"])} if "input" in self.__dict__ else {}
-
 
 class DecisionAgent(_DecisionLeaf[In, Out]):
     """One `/v1/decisions` choice over the input state; `criteria` maps label -> description."""
@@ -254,11 +239,8 @@ class DecisionAgent(_DecisionLeaf[In, Out]):
     rules = rules(())
     criteria = criteria({"yes": "The statement holds for the state.", "no": "It does not hold."})
 
-    def instructions(self) -> str:
-        return "\n".join([self.task, *(f"- {r}" for r in (*self.pinned_rules, *self.rules))])
-
     async def forward(self, x: BaseModel) -> DecisionOut:
-        instructions = self.instructions()
+        instructions = "\n".join([self.task, *(f"- {r}" for r in (*self.pinned_rules, *self.rules))])
         self._show(instructions, "criteria", self.criteria)
         question = {"type": "choice", "instructions": instructions, "criteria": self.criteria}
         resp = await self._decide(x.model_dump(mode="json"), {"decision": question})

@@ -173,9 +173,7 @@ def _binding(target: type[BaseModel], x: Any, fields: dict[str, Any], where: str
     return FieldMap(fields={k: v._ref if isinstance(v, PortProxy) else _const(v, ann[k].annotation, where) for k, v in fields.items()})
 
 
-@functools.cache
-def _adapter(tp: Any) -> TypeAdapter[Any]:
-    return TypeAdapter(tp)
+_adapter = functools.cache(TypeAdapter)  # one TypeAdapter per constant type
 
 
 def _const(v: Any, tp: Any, where: str) -> Const:
@@ -228,22 +226,21 @@ def _task_chains(steps: list[Step]) -> tuple[tuple[Step, ...], ...]:
     return tuple(map(tuple, chains))
 
 
-async def _from_intent(goal: str, **kw: Any) -> Module:
-    """Lazy seam: `operad.ir.intent` imports agents and platform nodes."""
-    from operad.ir.intent import from_intent
-
-    return await from_intent(goal, **kw)
-
-
 class Workflow(Module[In, Out]):
     """Graph composite: write a sync `def forward(self, x)` over children; it is traced once at build."""
 
     node_kind = "composite"
     composite_kind = "graph"
     from_spec = staticmethod(from_spec)
-    from_intent = staticmethod(_from_intent)
     _graph: tuple[Step, ...] = ()
     _chains: tuple[tuple[Step, ...], ...] = ()  # `_graph` steps (minus the output) grouped by `_task_chains`
+
+    @staticmethod
+    async def from_intent(goal: str, **kw: Any) -> Module:
+        """Lazy seam: `operad.ir.intent` imports agents and platform nodes."""
+        from operad.ir.intent import from_intent
+
+        return await from_intent(goal, **kw)
 
     def _build(self) -> None:
         tracer = _Tracer(self)
