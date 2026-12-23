@@ -27,9 +27,9 @@ class Fetch(FakeLeaf):
 
     async def forward(self, x):
         async def call():
-            return {"text": x.text.upper(), "cost_microusd": 0}
+            return {"text": x.text.upper(), "cost_microusd": 7}
 
-        return A(text=(await effect("tool", {"q": x.text}, call))["text"])
+        return A(text=(await effect("llm", {"q": x.text}, call))["text"])
 
 
 def test_inspect_and_tamper(tmp_path, capsys):
@@ -52,6 +52,7 @@ def test_replay_and_miss(tmp_path, capsys):
     assert main(["replay", str(path), str(cas), "--input", '{"text": "hi"}', "--json"]) == 0
     got = json.loads(capsys.readouterr().out)
     assert got["response"] == {"text": "HI"} and got["spec_digest"] == wf.spec_digest
+    assert got["replayed_cost_microusd"] == 7  # the recorded spend, served at $0
     assert main(["replay", str(path), str(cas), "--input", '{"text": "other"}']) == 1
     assert "cassette miss" in capsys.readouterr().err
 

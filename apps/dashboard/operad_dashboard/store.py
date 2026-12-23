@@ -293,5 +293,5 @@ class Store:
 
     def job(self, job_id: str) -> dict[str, Any]:
         """The job with `events`: its log's payloads before `job_end` (KeyError if unknown or retired)."""
-        return {**self.jobs[job_id], "events": [e["data"] for e in self._events[job_id] if e["event"] != "job_end"]}
+        return {**self.jobs[job_id], "events": [e["data"] for e in self._events.get(job_id, ()) if e["event"] != "job_end"]}
 

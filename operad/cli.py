@@ -46,6 +46,7 @@ def _replay(a: argparse.Namespace) -> int:
         print(f"operad: cassette miss: no recorded {e.args[0]}", file=sys.stderr)
         return 1
     stats = {k: getattr(out, k) for k in ("spec_digest", "cost_microusd", "latency_ms", "input_tokens", "cached_input_tokens")}
+    stats["replayed_cost_microusd"] = out.trace.replayed_cost_microusd  # recorded cost served at $0 live spend
     print(json.dumps({"response": out.response.model_dump(mode="json"), **stats}, indent=None if a.json else 2))
     return 0
 
