@@ -144,6 +144,14 @@ function FitLine({ f }: { f: BenchFit }) {
       )}
       {f.chosen !== undefined && <Pill tone={f.chosen ? "accent" : "warn"}>chosen {f.chosen ?? "none"}</Pill>}
       {f.diffs && <span className="text-muted">{f.diffs.length} param diff(s)</span>}
+      {f.abstained && (
+        <>
+          <Pill tone="warn" data-testid="fit-abstained">
+            abstained
+          </Pill>
+          <span className="text-muted">{f.abstain_reason}</span>
+        </>
+      )}
       {Object.entries(f.vs).map(([k, b]) => (
         <span key={k} className="font-mono">
           vs {k}: {boot(b)}

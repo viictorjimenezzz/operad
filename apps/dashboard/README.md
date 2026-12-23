@@ -54,13 +54,15 @@ The engine variables (tokens, tenant, timeouts, caches) are in the [root README]
 
 | Rule | Detail |
 | --- | --- |
-| Wave prefix | `w<N>_`, `w<N>b_`, and run variants of one or more segments (`w4b_axes_`, `w4b_axes_v2_`). The latest wave wins: `w4_` < `w4b_` < `w5_`. Gate evidence: one file per kind, suite and split; of one wave's files (run variants, one name in `results/` and `evidence/`), the one in `evidence/`, then the newest. |
+| Wave prefix | `w<N>_`, `w<N>b_`, and run variants of one or more segments (`w4b_axes_`, `w4b_axes_v2_`). The latest wave wins: `w4_` < `w4b_` < `w5_`. One latest-wave rule ranks the file name prefix and keeps only the newest wave: Gate 1 `gate1_seed_vs_a` files per suite, Gate 2 grounding arms per suite and split, Gate 4 fit runs per suite. Gate evidence: one file per kind, suite and split; of one wave's files (run variants, one name in `results/` and `evidence/`), the one in `evidence/`, then the newest. |
 | Directories | `baselines/`, `results/` and `evidence/`. Each rule applies in all three. |
 | Skipped | `*_probe.json` and `*_probe.<suite>.json` service probes (no result), e.g. `w5_gate1_probe.legalbench-rag.json`. `*.traces.json` sidecars, `replay_*` replayed scorecards and `gate3_*` Gate 3 inputs other than `gate3_report`, e.g. `w6_gate3_clip_ab.json` (a clip A/B, not a Gate 3 report). |
 | Blocked fit | `*.blocked.json` lists on its suite as a fit with a `blocked` pill and its reason (`status`, e.g. `0 proposals in 8 steps`); never gate evidence. |
-| Fit run | Attaches to `split` or `val_split` (e.g. `val60`). |
+| Fit run | Attaches to `split` or `val_split` (e.g. `val60`). A quality fit row keeps `abstained` and `abstain_reason`. The Benchmarks table shows an `abstained` pill and the reason. |
 | Gates 4, 5 | Pair the fit run / replays of the same prefix. |
-| Live check | 438 real merged JSON files (Wave 6): 0 parse errors. Gate 1 fail (3 W6 suites beat A on cost, p50 and p95; quality Yellow; frames has W5 evidence only); Gate 2 fail (citation grounding 0.9875 on `w6_seed_v2.enterpriserag.holdout_fresh`); Gate 3 pass (`w5_gate3_report`, n=76); Gate 4 fail; Gate 5 PASS (`t2-ragbench` w4: cost -77.1%, `ci_low` 0.0, model p95 -16.1%, 66/66 cross-seed replays). |
+| Gate 4 supersession | Per suite: if the latest-wave `fit_quality` runs are from a newer wave than the latest `holdout_gate4`, and each run ended on the seed (`diffs` is `[]` or `abstained` is true: no holdout spent), one neutral row (`ok` null) per run replaces the holdout rows: `<suite> fit (<prefix>)` with `no change shipped (0 promotions; holdout preserved)` or `abstained: <abstain_reason>`. Otherwise the suite keeps its latest holdout rows. Gate 2 grounding vetoes still count the latest holdout run. |
+| Gate 4 status | Fail when a row fails. Pass when one suite has holdout `fit_vs_seed` Green, 0 grounding vetoes and 0 leaks. Otherwise pending. The blind-rewrite and canary rows are shown but do not stop a pass. |
+| Live check | 473 real merged JSON files (Wave 7): 0 parse errors. Gate 1 fail (3 W6 suites beat A on cost, p50 and p95; quality Yellow; pooled n=183 +1.2 pp Yellow; frames has W5 evidence only); Gate 2 fail (latest-wave grounding 0.97 on `w7_fit_quality_best.enterpriserag.val100`, 0.9875 on `w6_seed_v2.enterpriserag.holdout_fresh`); Gate 3 pass (`w5_gate3_report`, n=76); Gate 4 fail (`t2-ragbench` w7 holdout +48.5 pp Green; `enterpriserag` and `graphrag-medical` w7 no change shipped; `frames` w5 holdout -12.5 pp Red); Gate 5 PASS (`t2-ragbench` w4: cost -77.1%, `ci_low` 0.0, model p95 -16.1%, 66/66 cross-seed replays). |
 
 ### Gate 1 / Gate 2 evidence contract
 
@@ -69,16 +71,16 @@ orch-optim `benchmarks/foundry_workflows/gates.py` writes these files to `eviden
 | Gate | File | Required fields | PASS rule |
 | --- | --- | --- | --- |
 | 1 | `gate1_seed_vs_a.<suite>.<split>.json` | `suite`, `split`, `metric`; `seed{arm, n, errors, mean, cost_microusd_mean, p50_latency_ms, p95_latency_ms}`; `baseline_a{n, mean, cost_microusd_mean, p50_latency_ms, p95_latency_ms}`; `bootstrap{mean_delta, ci_low, ci_high, n, verdict}` (seed - A) | Quality: `bootstrap.verdict` is `Green`. Cost, p50 and p95: seed < A. Pending if `seed.errors` > 0 or `bootstrap.n` != `baseline_a.n` (each sample that A scored must be paired). |
-| 1 | `gate1_meta_bootstrap.json` (optional, one row) | `suites[{suite, split, n}]`; `bootstrap{mean_delta, ci_low, ci_high, n, verdict}` (seed - A, stratified, pooled); `cost_cut`, `wall_p50_cut`, `wall_p95_cut`, `model_latency_p50_cut`, `model_latency_p95_cut` (fractions: 0.6 = -60%) | `bootstrap.verdict` is `Green` and the cost, wall p50 and wall p95 cuts are > 0. Studio shows the model cuts but does not check them. |
+| 1 | `gate1_meta_bootstrap.json` (`gates.py meta`; optional, one row) | `pooled.n_weighted{mean_delta, ci_low, ci_high, p_ge_zero, n, verdict}` (seed - A, stratified by suite); `pooled_cuts{cost, wall_p50_n_weighted_mean_of_suite_cuts, wall_p95_n_weighted_mean_of_suite_cuts, model_p50, model_p95}` (fractions: 0.6 = -60%); `suites[{suite, split, n_paired}]` | As a per-suite row: `verdict` is `Green` (Yellow fails) and the cost, wall p50 and wall p95 cuts are > 0. Studio shows the model cuts but does not check them. The row does not replace the per-suite rows. |
 | 1 | no `gate1_seed_vs_a` file for that suite, but a `baseline_a` arm on a suite and split | the newest `b<N>_seed` arm | Quality is pending (point means, no paired bootstrap). Cost, p50 and p95: seed < A. |
 | 2 | `gate2_build_rejection.json` | `rejected`, `total`, `provider_calls` | `rejected` = `total` > 0 and `provider_calls` = 0. |
-| 2 | arms in `results/` | `citation_grounding_rate` of each val/holdout workflow arm | The minimum is 1.0. |
+| 2 | arms in `results/` | `citation_grounding_rate` of each val/holdout workflow arm of the latest wave of its suite and split | The minimum is 1.0. The row shows the minimum and its file. |
 | 2 | `holdout_gate4/5.<suite>.json` | `grounding_vetoes` of each run | The sum is 0. |
 | 2 | `gate2_abstention.json` | `clean_abstentions`, `unrecorded`, `fabricated_markers`, `answerable_controls`, `controls_answered` | `clean_abstentions` = `unrecorded` > 0. A second check: `controls_answered` = `answerable_controls` (pending when `answerable_controls` is 0), so an always-abstaining workflow fails. A third check: `fabricated_markers` = 0. |
 | 2 | `gate2_bounded_termination.json` | `bounded`, `total`, `provider_calls` | `bounded` = `total` > 0 and `provider_calls` = 0. |
 | 2 | `gate2_baseline_c.<suite>.<split>.json` | `verified` and `blind`, each `{mean, cost_microusd_mean, model_latency_ms{p50, p95}, veto_rate}`; `bootstrap{..., verdict}` (blind - verified) | Verified < blind on cost, model p50 and model p95. Verified `veto_rate` = 0. `bootstrap.verdict` is not `Green`. |
 
-A gate passes only when all its checks pass. It fails when one check fails. Otherwise it is pending.
+A gate passes only when all its checks pass. It fails when one check fails. Otherwise it is pending. Gate 4: see "Gate 4 status". Gate 5 passes when one suite passes all its checks.
 
 ## API
 

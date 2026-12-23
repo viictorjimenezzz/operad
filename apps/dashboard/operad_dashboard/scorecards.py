@@ -8,11 +8,12 @@ Optimizer runs: `fit_quality.<suite>.json` / `pareto_fit.<suite>.json` (on their
 chosen arm's lexicographically first holdout/val split, e.g. `val60`, else `val`). Gate evidence: `gate3_report[.after_fix].json`,
 `holdout_gate4.<suite>.json`, `holdout_gate5.<suite>.json`, `replay_parity.*.json` (Gate 5: cross-seed replays of the
 `holdout_pareto_candidate` run), Gate 1/2 envelopes `gate1_seed_vs_a.<suite>.<split>.json` (of a suite, only its latest
-wave's splits), `gate1_meta_bootstrap.json` (one pooled row), `gate2_build_rejection.json`,
+wave's splits), `gate1_meta_bootstrap.json` (`gates.py meta`: one pooled row), `gate2_build_rejection.json`,
 `gate2_abstention.json`, `gate2_bounded_termination.json`, `gate2_baseline_c.<suite>.<split>.json` (orch-optim
 `gates.py`; Studio re-derives each criterion from the fields, never from `pass`). Sidecars (`*.traces.json`, other `gate3_*` Gate 3 inputs, other `replay_*` replayed
 scorecards) and `*_probe[.<suite>].json` service probes are skipped; a `*.blocked.json` fit run (no result) lists as a
-`blocked` fit with its reason, never gate evidence; anything else -> `errors`.
+`blocked` fit with its reason, never gate evidence; anything else -> `errors`. One latest-wave rule (`_top`) keeps only
+the newest wave's Gate 1 envelopes per suite, Gate 2 grounding arms per (suite, split) and Gate 4 fit runs per suite.
 """
 
 from __future__ import annotations
@@ -110,7 +111,8 @@ def _fit(doc: dict[str, Any], source: str) -> dict[str, Any]:
         prefix = _stem(Path(source).name)[0]
         vs, extra = {"teacher": doc.get("chosen_vs_teacher_val")}, {"chosen": None if i is None else f"{prefix}pareto_front{i}"}
     else:
-        vs, extra = {"seed": doc["val"].get("fit_vs_seed"), "baseline_a": doc["val"].get("fit_vs_a")}, {"diffs": [d["path"] for d in doc["diffs"]]}
+        vs = {"seed": doc["val"].get("fit_vs_seed"), "baseline_a": doc["val"].get("fit_vs_a")}
+        extra = {"diffs": [d["path"] for d in doc["diffs"]], "abstained": doc.get("abstained"), "abstain_reason": doc.get("abstain_reason")}
     leaks = doc.get("leak_check_edited", doc.get("leak_check"))  # Wave 3+: the edited values only (not the seed's own)
     return {
         "mode": doc["mode"], "split": doc.get("split") or doc.get("val_split"), "steps": doc.get("steps"), "source": source, "val_history": doc.get("val_history", []), "vs": vs,
@@ -156,14 +158,17 @@ def _seed_vs_a(d: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 def _meta(d: dict[str, Any]) -> list[dict[str, Any]]:
-    """`gate1_meta_bootstrap`: one stratified paired bootstrap of seed - A pooled over `suites` [{suite, split, n}], with
-    the pooled cuts (0.6 = -60%) of mean cost, wall p50 / p95 and model p50 / p95: Green and every cost / wall cut > 0."""
-    b, ss, cut = d["bootstrap"], d["suites"], lambda *ks: " / ".join(_chg(d[k]) for k in ks)  # noqa: E731
-    at = ", ".join(f"{s['suite']} {s['split']} n {s['n']}" for s in ss)
-    return [_check(f"pooled meta-bootstrap ({len(ss)} suites) vs A", f"{_boot(b)}, n {b['n']} ({at}); cost {cut('cost_cut')}, p50 / p95 "
-                   f"{cut('wall_p50_cut', 'wall_p95_cut')} (model {cut('model_latency_p50_cut', 'model_latency_p95_cut')})",
-                   b["verdict"] == "Green" and min(d["cost_cut"], d["wall_p50_cut"], d["wall_p95_cut"]) > 0,
-                   f"{_GREEN}, cost / p50 / p95 cut > 0", (d.get("_file"),))]  # fmt: skip
+    """`gate1_meta_bootstrap` (`gates.py meta`): the n-weighted paired bootstrap of seed - A pooled over `suites`
+    [{suite, split, n_paired}] (`pooled.n_weighted`) and `pooled_cuts` (0.6 = -60%) of mean cost, wall p50 / p95 (n-weighted
+    means of the suite cuts) and model p50 / p95. As a per-suite row: Green (Yellow fails) and every cost / wall cut > 0."""
+    b, c, ss = d["pooled"]["n_weighted"], d["pooled_cuts"], d["suites"]
+    cut = lambda *ks: " / ".join(_chg(c[k]) for k in ks)  # noqa: E731
+    wall = ("wall_p50_n_weighted_mean_of_suite_cuts", "wall_p95_n_weighted_mean_of_suite_cuts")
+    at = ", ".join(f"{s['suite']} {s['split']} n {s['n_paired']}" for s in ss)
+    return [_check(f"pooled meta-bootstrap ({len(ss)} suites, n-weighted) vs A", f"{_boot(b)}, n {b['n']} ({at}); cost {cut('cost')}, "
+                   f"wall p50 / p95 {cut(*wall)} (model {cut('model_p50', 'model_p95')})",
+                   b["verdict"] == "Green" and min(c["cost"], *(c[k] for k in wall)) > 0,
+                   f"{_GREEN}, cost / wall p50 / p95 cut > 0", (d.get("_file"),))]  # fmt: skip
 
 
 def _gate1(suites: list[dict[str, Any]], seed_vs_a: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -241,16 +246,17 @@ _G2 = {  # Gate 2 evidence kind -> (its criterion while unmeasured, its checks, 
 
 
 def _gate2(suites: list[dict[str, Any]], runs: list[dict[str, Any]], ev: dict[str, list[dict[str, Any]]]) -> list[dict[str, Any]]:
-    """Citation grounding of every val/holdout workflow arm, grounding vetoes of the holdout gate runs, and the latest
-    `gate2_*` evidence files; a criterion without its file is pending."""
-    arms = [a for s in suites if s["split"] != "train" for a in s["arms"]
+    """Citation grounding of the latest-wave val/holdout workflow arms per (suite, split), grounding vetoes of the holdout
+    gate runs, and the latest `gate2_*` evidence files; a criterion without its file is pending."""
+    rows = [(s, a) for s in suites if s["split"] != "train" for a in s["arms"]
             if not _stem(a["arm"])[1].startswith("baseline") and a["citation_grounding_rate"] is not None]  # fmt: skip
+    arms = [a for _, a in _top(rows, lambda r: (r[0]["suite"], r[0]["split"]), lambda r: _src_wave(r[1]))]
     rates, low = [a["citation_grounding_rate"] for a in arms], min(arms, key=lambda a: a["citation_grounding_rate"], default=None)
     vetoes = [r["grounding_vetoes"] for r in runs]
     of = lambda k: [c for d in ev[k] for c in _G2[k][1](d)] or [_check(_G2[k][0], "not measured", None, _G2[k][2])]  # noqa: E731
     return [
         *of("gate2_build_rejection"),
-        _check(f"citation grounding rate (min of {len(rates)} val/holdout arms)", min(rates, default=None),
+        _check(f"citation grounding rate (min of {len(rates)} latest-wave val/holdout arms)", min(rates, default=None),
                min(rates) == 1.0 if rates else None, "1.0", (low and low["source"],)),
         _check(f"grounding vetoes ({len(vetoes)} holdout gate runs)", sum(vetoes), sum(vetoes) == 0 if vetoes else None, "0",
                tuple(sorted({r["_file"] for r in runs if r["_file"]}))),
@@ -284,7 +290,8 @@ def _gate3(r: dict[str, Any]) -> list[dict[str, Any]]:
 
 def _gate4(d: dict[str, Any], fit: dict[str, Any] | None) -> list[dict[str, Any]]:
     """`holdout_gate4.<suite>` (seed vs fit(quality) on the locked holdout) + that wave's `fit_quality` run (val
-    verdict as evidence text, edited-value leaks, canary rejections). No holdout baseline_c run yet: pending."""
+    verdict as evidence text, edited-value leaks, canary rejections). No holdout baseline_c run yet: pending.
+    Rows 0, 2, 3 (holdout Green, 0 vetoes, 0 leaks) decide a passing suite."""
     s, b, run, val = d["suite"], d["fit_vs_seed"], d["fit_quality"], (fit or {}).get("vs", {}).get("seed")
     leaks, canary = (fit or {}).get("leaks"), (fit or {}).get("canary_rejections")
     ev, fev = (d.get("_file"),), (d.get("_file"), (fit or {}).get("source"))
@@ -295,6 +302,12 @@ def _gate4(d: dict[str, Any], fit: dict[str, Any] | None) -> list[dict[str, Any]
         _check(f"{s} leaks (edited values)", leaks, None if leaks is None else leaks == 0, "0", fev[1:]),
         _check(f"{s} canary-regressing candidates rejected", "no fit run" if canary is None else f"{canary} rejected; regressing total not recorded", None, "all", fev[1:]),
     ]  # fmt: skip
+
+
+def _seed_end(suite: str, f: dict[str, Any]) -> dict[str, Any]:
+    """A newer wave's `fit_quality` run that ended on the seed (no promoted diff, or abstained): no holdout spent, neutral."""
+    why = f"abstained: {f['abstain_reason']}" if f["abstained"] else "no change shipped (0 promotions; holdout preserved)"
+    return _check(f"{suite} fit ({_stem(Path(f['source']).name)[0].rstrip('_')})", why, None, None, (f["source"],))
 
 
 def _parity(r: dict[str, Any]) -> tuple[int, int, bool]:
@@ -332,6 +345,20 @@ def _latest(items: list[Ev], key: Any = lambda d: d["suite"]) -> list[tuple[str,
     return [(pre, d) for _, pre, d in best.values()]
 
 
+def _src_wave(x: dict[str, Any]) -> tuple[int, str]:
+    """The wave of an arm or fit run, from its source file name."""
+    return _wave(Path(x["source"]).name)
+
+
+def _top(items: list[Any], key: Any, wave: Any) -> list[Any]:
+    """The items of each `key`'s latest `wave` (a `_wave` rank): Gate 1 envelopes per suite, Gate 2 grounding arms per
+    (suite, split), Gate 4 fit runs per suite."""
+    top: dict[Any, tuple[int, str]] = {}
+    for x in items:
+        top[key(x)] = max(top.get(key(x), (-1, "")), wave(x))
+    return [x for x in items if wave(x) == top[key(x)]]
+
+
 def _status(checks: list[dict[str, Any]]) -> str:
     oks = [c["ok"] for c in checks]
     return "fail" if False in oks else "pass" if oks and all(oks) else "pending"
@@ -339,22 +366,25 @@ def _status(checks: list[dict[str, Any]]) -> str:
 
 def gates(suites: list[dict[str, Any]], fits: dict[str, list[dict[str, Any]]], ev: dict[str, list[Any]]) -> list[dict[str, Any]]:
     """Gates 1/2 from the latest envelope per kind, suite and split (Gate 1: of the suite's latest wave only, + the latest
-    pooled meta-bootstrap); Gate 3 from the latest (after-fix) report; Gates 4/5
-    per suite from its latest holdout gate + replay parity files. Gate 5 passes when one suite meets all its criteria; an evaluation error makes a gate pending, never a 500."""
+    pooled meta-bootstrap); Gate 3 from the latest (after-fix) report; Gates 4/5 per suite from its latest holdout gate +
+    replay parity files. Gate 4: a suite whose latest-wave `fit_quality` runs are newer than its holdout and all ended on
+    the seed shows one neutral row per run instead; it passes with no failing row and one suite's holdout Green at 0
+    vetoes and 0 leaks. Gate 5 passes when one suite meets all its criteria; an evaluation error makes a gate pending, never a 500."""
     g3, meta = (max(ev.get(k, []), key=lambda e: e[0], default=None) for k in ("gate3_report", "gate1_meta_bootstrap"))
-    g1 = ev.get("gate1_seed_vs_a", [])
-    top = {d["suite"]: max(k[0] for k, e in g1 if e["suite"] == d["suite"]) for _, d in g1}  # Gate 1: a suite's latest wave
-    ev = {**ev, "gate1_seed_vs_a": [(k, d) for k, d in g1 if k[0] == top[d["suite"]]]}
+    ev = {**ev, "gate1_seed_vs_a": _top(ev.get("gate1_seed_vs_a", []), lambda e: e[1]["suite"], lambda e: e[0][0])}
     g4, g5 = _latest(ev.get("holdout_gate4", [])), _latest(ev.get("holdout_gate5", []))
     g12 = {k: [d for _, d in _latest(ev.get(k, []), lambda d: (d.get("suite"), d.get("split")))] for k in ("gate1_seed_vs_a", *GATE2)}
     replays = [(k[2], d) for k, d in ev.get("replay_parity", []) if d.get("name") == CANDIDATE]
     quality = lambda s, pre: next((f for f in reversed(fits.get(s, [])) if f["mode"] == "quality" and not f.get("blocked") and _stem(Path(f["source"]).name)[0] == pre), None)  # noqa: E731
+    fit4 = _top([(s, f) for s, fs in fits.items() for f in fs if f["mode"] == "quality" and not f.get("blocked")], lambda x: x[0], lambda x: _src_wave(x[1]))
+    newer = lambda s, pre: [f for k, f in fit4 if k == s and _src_wave(f) > _wave(pre)]  # noqa: E731
+    on_seed = lambda fs: bool(fs) and all(f["abstained"] or not f["diffs"] for f in fs)  # noqa: E731
     runs = lambda: [{**v, "_file": d.get("_file")} for _, d in (*g4, *g5) for v in d.values() if isinstance(v, dict) and "grounding_vetoes" in v]  # noqa: E731
     groups = {  # gate -> its checks, grouped per suite for Gate 5
         1: lambda: [_gate1(suites, g12["gate1_seed_vs_a"]) + (_meta(meta[1]) if meta else [])],
         2: lambda: [_gate2(suites, runs(), g12)],
         3: lambda: [_gate3(g3[1]) if g3 else []],
-        4: lambda: [[c for pre, d in g4 for c in _gate4(d, quality(d["suite"], pre))]],
+        4: lambda: [[_seed_end(d["suite"], f) for f in fs] if on_seed(fs := newer(d["suite"], pre)) else _gate4(d, quality(d["suite"], pre)) for pre, d in g4],
         5: lambda: [_gate5(d, [r for p, r in replays if r["suite"] == d["suite"] and p == pre]) for pre, d in g5],
     }
     out = []
@@ -364,7 +394,13 @@ def gates(suites: list[dict[str, Any]], fits: dict[str, list[dict[str, Any]]], e
         except (TypeError, ValueError, KeyError, AttributeError, ZeroDivisionError) as e:
             per = [[_check("evaluation error", error_text(e), None)]]
         st = [_status(c) for c in per]
-        status = ("pass" if "pass" in st else "fail" if st and set(st) == {"fail"} else "pending") if g == 5 else st[0]
+        if g == 5:
+            status = "pass" if "pass" in st else "fail" if st and set(st) == {"fail"} else "pending"
+        elif g == 4:
+            green = any(len(c) == 5 and c[0]["ok"] and c[2]["ok"] and c[3]["ok"] for c in per)
+            status = "fail" if "fail" in st else "pass" if green else "pending"
+        else:
+            status = st[0]
         out.append({"gate": g, "target": target, "status": status, "checks": [c for grp in per for c in grp]})
     return out
 
