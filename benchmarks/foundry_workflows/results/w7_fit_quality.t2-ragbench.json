@@ -1,0 +1,664 @@
+{
+ "suite": "t2-ragbench",
+ "mode": "quality",
+ "steps": 10,
+ "minibatch": 8,
+ "max_cost_microusd": 1500000,
+ "helper_config": {
+  "backend": "gateways_ai",
+  "model": "gpt-6.1-terra",
+  "host": null,
+  "api": "responses",
+  "reasoning_effort": "medium",
+  "temperature": null,
+  "max_output_tokens": null,
+  "timeout_s": 120.0
+ },
+ "pass_threshold": null,
+ "trainable": [
+  "solve.loop.body.writer.task",
+  "solve.loop.body.writer.rules",
+  "solve.loop.body.writer.examples",
+  "deepen.otherwise.solve.loop.body.writer.task",
+  "deepen.otherwise.solve.loop.body.writer.rules",
+  "deepen.otherwise.solve.loop.body.writer.examples"
+ ],
+ "val_split": "val",
+ "variant": "generic",
+ "judge_votes": 1,
+ "train_canary": null,
+ "val": {
+  "seed": {
+   "n": 24,
+   "mean": 0.4583,
+   "per_stratum": {
+    "ConvFinQA": 0.2857,
+    "FinQA": 0.7778,
+    "TAT-DQA": 0.25
+   },
+   "cost_microusd_mean": 463.8,
+   "latency_p50_ms": 3,
+   "latency_p95_ms": 6,
+   "grounding_vetoes": 0,
+   "errors": 0
+  },
+  "fit": {
+   "n": 24,
+   "mean": 0.9167,
+   "per_stratum": {
+    "ConvFinQA": 0.8571,
+    "FinQA": 1.0,
+    "TAT-DQA": 0.875
+   },
+   "cost_microusd_mean": 356.0,
+   "latency_p50_ms": 12,
+   "latency_p95_ms": 16,
+   "grounding_vetoes": 0,
+   "errors": 0
+  },
+  "fit_vs_seed": {
+   "mean_delta": 0.4583333333333333,
+   "ci_low": 0.25,
+   "ci_high": 0.6666666666666666,
+   "p_ge_zero": 1.0,
+   "n": 24,
+   "verdict": "Green"
+  },
+  "baseline_a_mean": 0.9565,
+  "fit_vs_a": {
+   "mean_delta": -0.043478260869565216,
+   "ci_low": -0.17391304347826086,
+   "ci_high": 0.08695652173913043,
+   "p_ge_zero": 0.29475,
+   "n": 23,
+   "verdict": "Yellow"
+  },
+  "seed_vs_a": {
+   "mean_delta": -0.5217391304347826,
+   "ci_low": -0.7391304347826086,
+   "ci_high": -0.30434782608695654,
+   "p_ge_zero": 0.0,
+   "n": 23,
+   "verdict": "Red"
+  }
+ },
+ "val_history": [
+  0.4583333333333333,
+  0.9166666666666666,
+  1.0,
+  0.9583333333333334
+ ],
+ "event_counts": {
+  "blame": 9,
+  "rejected": 8,
+  "proposal": 10,
+  "candidate:train": 9,
+  "candidate:canary": 3,
+  "candidate:val": 3,
+  "promoted": 1,
+  "skipped:blame": 1,
+  "rejected:train": 6,
+  "done": 1
+ },
+ "canary_rejections": 0,
+ "train_canary_rejections": 0,
+ "diffs": [
+  {
+   "path": "solve.loop.body.writer.examples",
+   "old": [],
+   "new": [
+    {
+     "sample_id": "t2test_0002",
+     "input": {
+      "draft": null,
+      "audit": null,
+      "question": "As of December 26, 2015, what percentage of Intel's total facilities, measured in square feet, were leased?",
+      "evidence": "[C1] Intel \u2014 2015 Financial Report | item 1b (2013\u20132062; in millions)\n| ( square feet in millions ) | unitedstates | othercountries | total | \n| --- | --- | --- | --- | \n| owned facilities1 | 30.7 | 17.2 | 47.9 | \n| leased facilities2 | 2.1 | 6 | 8.1 | \n| total facilities | 32.8 | 23.2 | 56 |"
+     },
+     "output": {
+      "reasoning": "The leased area was 8.1 million square feet and total area was 56 million square feet, so divide leased by total and multiply by 100.",
+      "operands": [
+       {
+        "name": "leased_area",
+        "label": "Leased facilities area, 2015",
+        "value": "8.1",
+        "scale": "millions",
+        "source": "[C1]"
+       },
+       {
+        "name": "total_area",
+        "label": "Total facilities area, 2015",
+        "value": "56",
+        "scale": "millions",
+        "source": "[C1]"
+       }
+      ],
+      "expression": "(leased_area / total_area) * 100",
+      "result_kind": "percent",
+      "found_all": true
+     },
+     "tags": [
+      "t2-ragbench",
+      "train"
+     ]
+    },
+    {
+     "sample_id": "t2conv_0029",
+     "input": {
+      "draft": null,
+      "audit": null,
+      "question": "What is the combined sales and service revenue for the first two quarters of 2015 for Huntington Ingalls Industries?",
+      "evidence": "[C1] Huntington Ingalls Industries \u2014 2015 Financial Report | of exercise for stock options exercised or at period end (2013\u20132015; in millions)\n| ( $ in millions except per share amounts ) | year ended december 31 2015 1st qtr | year ended december 31 2015 2nd qtr ( 1 ) | year ended december 31 2015 3rd qtr | year ended december 31 2015 4th qtr ( 2 ) | \n| --- | --- | --- | --- | --- | \n| sales and service revenues | $ 1570 | $ 1745 | $ 1800 | $ 1905 | \n| operating income ( loss ) | 156 | 269 | 200 | 144 | \n| earnings ( loss ) before income taxes | 133 | 244 | 175 | 80 | \n| net earnings ( loss ) | 87 | 156 | 111 | 50 | \n| dividends declared per share | $ 0.40 | $ 0.40 | $ 0.40 | $ 0.50 | \n| basic earnings ( loss ) per share | $ 1.80 | $ 3.22 | $ 2.31 | $ 1.07 | \n| diluted earnings ( loss ) per share | $ 1.79 | $ 3.20 | $ 2.29 | $ 1.06 |"
+     },
+     "output": {
+      "reasoning": "The first- and second-quarter 2015 sales and service revenues are $1,570 million and $1,745 million, respectively; adding them gives the combined revenue.",
+      "operands": [
+       {
+        "name": "q1_2015_revenue",
+        "label": "Sales and service revenues, first quarter 2015",
+        "value": "1570",
+        "scale": "millions",
+        "source": "[C1]"
+       },
+       {
+        "name": "q2_2015_revenue",
+        "label": "Sales and service revenues, second quarter 2015",
+        "value": "1745",
+        "scale": "millions",
+        "source": "[C1]"
+       }
+      ],
+      "expression": "1570 + 1745",
+      "result_kind": "amount",
+      "found_all": true
+     },
+     "tags": [
+      "t2-ragbench",
+      "train"
+     ]
+    }
+   ]
+  }
+ ],
+ "final_values": {
+  "solve.loop.body.writer.examples": [
+   {
+    "sample_id": "t2test_0002",
+    "input": {
+     "draft": null,
+     "audit": null,
+     "question": "As of December 26, 2015, what percentage of Intel's total facilities, measured in square feet, were leased?",
+     "evidence": "[C1] Intel \u2014 2015 Financial Report | item 1b (2013\u20132062; in millions)\n| ( square feet in millions ) | unitedstates | othercountries | total | \n| --- | --- | --- | --- | \n| owned facilities1 | 30.7 | 17.2 | 47.9 | \n| leased facilities2 | 2.1 | 6 | 8.1 | \n| total facilities | 32.8 | 23.2 | 56 |"
+    },
+    "output": {
+     "reasoning": "The leased area was 8.1 million square feet and total area was 56 million square feet, so divide leased by total and multiply by 100.",
+     "operands": [
+      {
+       "name": "leased_area",
+       "label": "Leased facilities area, 2015",
+       "value": "8.1",
+       "scale": "millions",
+       "source": "[C1]"
+      },
+      {
+       "name": "total_area",
+       "label": "Total facilities area, 2015",
+       "value": "56",
+       "scale": "millions",
+       "source": "[C1]"
+      }
+     ],
+     "expression": "(leased_area / total_area) * 100",
+     "result_kind": "percent",
+     "found_all": true
+    },
+    "tags": [
+     "t2-ragbench",
+     "train"
+    ]
+   },
+   {
+    "sample_id": "t2conv_0029",
+    "input": {
+     "draft": null,
+     "audit": null,
+     "question": "What is the combined sales and service revenue for the first two quarters of 2015 for Huntington Ingalls Industries?",
+     "evidence": "[C1] Huntington Ingalls Industries \u2014 2015 Financial Report | of exercise for stock options exercised or at period end (2013\u20132015; in millions)\n| ( $ in millions except per share amounts ) | year ended december 31 2015 1st qtr | year ended december 31 2015 2nd qtr ( 1 ) | year ended december 31 2015 3rd qtr | year ended december 31 2015 4th qtr ( 2 ) | \n| --- | --- | --- | --- | --- | \n| sales and service revenues | $ 1570 | $ 1745 | $ 1800 | $ 1905 | \n| operating income ( loss ) | 156 | 269 | 200 | 144 | \n| earnings ( loss ) before income taxes | 133 | 244 | 175 | 80 | \n| net earnings ( loss ) | 87 | 156 | 111 | 50 | \n| dividends declared per share | $ 0.40 | $ 0.40 | $ 0.40 | $ 0.50 | \n| basic earnings ( loss ) per share | $ 1.80 | $ 3.22 | $ 2.31 | $ 1.07 | \n| diluted earnings ( loss ) per share | $ 1.79 | $ 3.20 | $ 2.29 | $ 1.06 |"
+    },
+    "output": {
+     "reasoning": "The first- and second-quarter 2015 sales and service revenues are $1,570 million and $1,745 million, respectively; adding them gives the combined revenue.",
+     "operands": [
+      {
+       "name": "q1_2015_revenue",
+       "label": "Sales and service revenues, first quarter 2015",
+       "value": "1570",
+       "scale": "millions",
+       "source": "[C1]"
+      },
+      {
+       "name": "q2_2015_revenue",
+       "label": "Sales and service revenues, second quarter 2015",
+       "value": "1745",
+       "scale": "millions",
+       "source": "[C1]"
+      }
+     ],
+     "expression": "1570 + 1745",
+     "result_kind": "amount",
+     "found_all": true
+    },
+    "tags": [
+     "t2-ragbench",
+     "train"
+    ]
+   }
+  ]
+ },
+ "bootstrapped_examples_count": 2,
+ "data_gaps": [
+  "t2td_07632"
+ ],
+ "val_verdict": "Green",
+ "abstained": false,
+ "abstain_reason": null,
+ "fit_spent_microusd": 550663,
+ "live_spend": {
+  "microusd": 550663,
+  "new_effects": {
+   "llm": 319,
+   "tool": 103,
+   "knowledge_query": 2
+  },
+  "search_lexical_fallbacks": 0
+ },
+ "fit_judge_cost_microusd": 0,
+ "leak_check": {
+  "retrieve.table.selector.decide.task": [],
+  "retrieve.table.selector.decide.rules": [],
+  "retrieve.table.selector.decide.criteria": [],
+  "retrieve.table.tabular.planner.task": [],
+  "retrieve.table.tabular.planner.rules": [],
+  "retrieve.table.tabular.planner.examples": [],
+  "solve.loop.body.writer.task": [],
+  "solve.loop.body.writer.rules": [],
+  "solve.loop.body.writer.examples": [],
+  "deepen.otherwise.solve.loop.body.writer.task": [],
+  "deepen.otherwise.solve.loop.body.writer.rules": [],
+  "deepen.otherwise.solve.loop.body.writer.examples": []
+ },
+ "spec_digest": "e91cfb723e5f73eeac3b2c80b238be8d4685a11a6915544a3373b8e6e8f46964",
+ "leak_check_edited": {
+  "solve.loop.body.writer.examples": []
+ },
+ "archive": [
+  {
+   "paths": [
+    "solve.loop.body.writer.examples",
+    "solve.loop.body.writer.rules"
+   ],
+   "n": 24,
+   "mean": 1.0,
+   "per_stratum": {
+    "ConvFinQA": 1.0,
+    "FinQA": 1.0,
+    "TAT-DQA": 1.0
+   },
+   "cost_microusd_mean": 352.8,
+   "latency_p50_ms": 2172,
+   "latency_p95_ms": 3654,
+   "grounding_vetoes": 0,
+   "errors": 0
+  },
+  {
+   "paths": [
+    "solve.loop.body.writer.examples"
+   ],
+   "n": 24,
+   "mean": 0.9167,
+   "per_stratum": {
+    "ConvFinQA": 0.8571,
+    "FinQA": 1.0,
+    "TAT-DQA": 0.875
+   },
+   "cost_microusd_mean": 356.0,
+   "latency_p50_ms": 2201,
+   "latency_p95_ms": 3454,
+   "grounding_vetoes": 0,
+   "errors": 0
+  }
+ ],
+ "events": [
+  {
+   "type": "blame",
+   "node": "solve.loop.body.writer",
+   "tag": "schema_or_math",
+   "failing": 6,
+   "blamed": 6,
+   "data_gaps": 0
+  },
+  {
+   "type": "rejected",
+   "reason": "rewrite",
+   "path": "solve.loop.body.writer.rules",
+   "error": "solve.loop.body.writer.rules: prompt growth: 281 characters, over the cap of 280"
+  },
+  {
+   "type": "proposal",
+   "path": "solve.loop.body.writer.examples"
+  },
+  {
+   "type": "candidate",
+   "stage": "train",
+   "delta": 0.25,
+   "cluster_fix_rate": 0.6666666666666666,
+   "strata": 3
+  },
+  {
+   "type": "candidate",
+   "stage": "canary",
+   "mean": 0.875,
+   "delta": 0.375
+  },
+  {
+   "type": "candidate",
+   "stage": "val",
+   "mean": 0.9166666666666666,
+   "delta": 0.4583333333333333,
+   "verdict": "Green"
+  },
+  {
+   "type": "promoted",
+   "mean": 0.9166666666666666,
+   "verdict": "Green",
+   "paths": [
+    "solve.loop.body.writer.examples"
+   ]
+  },
+  {
+   "type": "blame",
+   "node": "solve.loop.body.writer",
+   "tag": "schema_or_math",
+   "failing": 4,
+   "blamed": 7,
+   "data_gaps": 0
+  },
+  {
+   "type": "proposal",
+   "path": "solve.loop.body.writer.rules"
+  },
+  {
+   "type": "proposal",
+   "path": "solve.loop.body.writer.examples"
+  },
+  {
+   "type": "candidate",
+   "stage": "train",
+   "delta": 0.08333333333333333,
+   "cluster_fix_rate": 0.5714285714285714,
+   "strata": 3
+  },
+  {
+   "type": "candidate",
+   "stage": "canary",
+   "mean": 1.0,
+   "delta": 0.125
+  },
+  {
+   "type": "candidate",
+   "stage": "val",
+   "mean": 1.0,
+   "delta": 0.08333333333333333,
+   "verdict": "Green"
+  },
+  {
+   "type": "candidate",
+   "stage": "train",
+   "delta": 0.08333333333333333,
+   "cluster_fix_rate": 0.5714285714285714,
+   "strata": 3
+  },
+  {
+   "type": "candidate",
+   "stage": "canary",
+   "mean": 0.875,
+   "delta": 0.0
+  },
+  {
+   "type": "candidate",
+   "stage": "val",
+   "mean": 0.9583333333333334,
+   "delta": 0.041666666666666664,
+   "verdict": "Yellow"
+  },
+  {
+   "type": "skipped",
+   "stage": "blame",
+   "reason": "min_blamed",
+   "failing": 3
+  },
+  {
+   "type": "blame",
+   "node": "solve.loop.body.writer",
+   "tag": "schema_or_math",
+   "failing": 3,
+   "blamed": 3,
+   "data_gaps": 1
+  },
+  {
+   "type": "rejected",
+   "reason": "rewrite",
+   "path": "solve.loop.body.writer.rules",
+   "error": "solve.loop.body.writer.rules: prompt growth: 357 characters, over the cap of 280"
+  },
+  {
+   "type": "proposal",
+   "path": "solve.loop.body.writer.examples"
+  },
+  {
+   "type": "candidate",
+   "stage": "train",
+   "delta": 0.0,
+   "cluster_fix_rate": 0.3333333333333333,
+   "strata": 3
+  },
+  {
+   "type": "rejected",
+   "stage": "train",
+   "reason": "cluster_fix_rate",
+   "delta": 0.0,
+   "cluster_fix_rate": 0.3333333333333333
+  },
+  {
+   "type": "blame",
+   "node": "solve.loop.body.writer",
+   "tag": "schema_or_math",
+   "failing": 3,
+   "blamed": 5,
+   "data_gaps": 1
+  },
+  {
+   "type": "rejected",
+   "reason": "rewrite",
+   "path": "solve.loop.body.writer.rules",
+   "error": "solve.loop.body.writer.rules: prompt growth: 305 characters, over the cap of 280"
+  },
+  {
+   "type": "proposal",
+   "path": "solve.loop.body.writer.examples"
+  },
+  {
+   "type": "candidate",
+   "stage": "train",
+   "delta": 0.0,
+   "cluster_fix_rate": 0.2,
+   "strata": 3
+  },
+  {
+   "type": "rejected",
+   "stage": "train",
+   "reason": "cluster_fix_rate",
+   "delta": 0.0,
+   "cluster_fix_rate": 0.2
+  },
+  {
+   "type": "blame",
+   "node": "solve.loop.body.writer",
+   "tag": "schema_or_math",
+   "failing": 2,
+   "blamed": 6,
+   "data_gaps": 1
+  },
+  {
+   "type": "rejected",
+   "reason": "rewrite",
+   "path": "solve.loop.body.writer.rules",
+   "error": "solve.loop.body.writer.rules: prompt growth: 299 characters, over the cap of 280"
+  },
+  {
+   "type": "proposal",
+   "path": "solve.loop.body.writer.examples"
+  },
+  {
+   "type": "candidate",
+   "stage": "train",
+   "delta": 0.08333333333333333,
+   "cluster_fix_rate": 0.3333333333333333,
+   "strata": 3
+  },
+  {
+   "type": "rejected",
+   "stage": "train",
+   "reason": "cluster_fix_rate",
+   "delta": 0.08333333333333333,
+   "cluster_fix_rate": 0.3333333333333333
+  },
+  {
+   "type": "blame",
+   "node": "solve.loop.body.writer",
+   "tag": "schema_or_math",
+   "failing": 3,
+   "blamed": 6,
+   "data_gaps": 1
+  },
+  {
+   "type": "rejected",
+   "reason": "rewrite",
+   "path": "solve.loop.body.writer.rules",
+   "error": "solve.loop.body.writer.rules: prompt growth: 291 characters, over the cap of 280"
+  },
+  {
+   "type": "proposal",
+   "path": "solve.loop.body.writer.examples"
+  },
+  {
+   "type": "blame",
+   "node": "solve.loop.body.writer",
+   "tag": "schema_or_math",
+   "failing": 3,
+   "blamed": 7,
+   "data_gaps": 1
+  },
+  {
+   "type": "rejected",
+   "reason": "rewrite",
+   "path": "solve.loop.body.writer.rules",
+   "error": "solve.loop.body.writer.rules: prompt growth: 300 characters, over the cap of 280"
+  },
+  {
+   "type": "proposal",
+   "path": "solve.loop.body.writer.examples"
+  },
+  {
+   "type": "candidate",
+   "stage": "train",
+   "delta": 0.0,
+   "cluster_fix_rate": 0.42857142857142855,
+   "strata": 3
+  },
+  {
+   "type": "rejected",
+   "stage": "train",
+   "reason": "cluster_fix_rate",
+   "delta": 0.0,
+   "cluster_fix_rate": 0.42857142857142855
+  },
+  {
+   "type": "blame",
+   "node": "solve.loop.body.writer",
+   "tag": "schema_or_math",
+   "failing": 2,
+   "blamed": 7,
+   "data_gaps": 1
+  },
+  {
+   "type": "rejected",
+   "reason": "rewrite",
+   "path": "solve.loop.body.writer.rules",
+   "error": "solve.loop.body.writer.rules: prompt growth: 322 characters, over the cap of 280"
+  },
+  {
+   "type": "proposal",
+   "path": "solve.loop.body.writer.examples"
+  },
+  {
+   "type": "candidate",
+   "stage": "train",
+   "delta": -0.08333333333333333,
+   "cluster_fix_rate": 0.14285714285714285,
+   "strata": 3
+  },
+  {
+   "type": "rejected",
+   "stage": "train",
+   "reason": "cluster_fix_rate",
+   "delta": -0.08333333333333333,
+   "cluster_fix_rate": 0.14285714285714285
+  },
+  {
+   "type": "blame",
+   "node": "solve.loop.body.writer",
+   "tag": "schema_or_math",
+   "failing": 2,
+   "blamed": 7,
+   "data_gaps": 1
+  },
+  {
+   "type": "rejected",
+   "reason": "rewrite",
+   "path": "solve.loop.body.writer.rules",
+   "error": "solve.loop.body.writer.rules: prompt growth: 582 characters, over the cap of 557"
+  },
+  {
+   "type": "proposal",
+   "path": "solve.loop.body.writer.examples"
+  },
+  {
+   "type": "candidate",
+   "stage": "train",
+   "delta": 0.0,
+   "cluster_fix_rate": 0.42857142857142855,
+   "strata": 3
+  },
+  {
+   "type": "rejected",
+   "stage": "train",
+   "reason": "cluster_fix_rate",
+   "delta": 0.0,
+   "cluster_fix_rate": 0.42857142857142855
+  },
+  {
+   "type": "done",
+   "val_history": [
+    0.4583333333333333,
+    0.9166666666666666,
+    1.0,
+    0.9583333333333334
+   ],
+   "spent_microusd": 550663,
+   "diffs": [
+    "solve.loop.body.writer.examples"
+   ],
+   "abstained": false
+  }
+ ]
+}
