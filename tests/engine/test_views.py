@@ -192,25 +192,25 @@ def double(n: int) -> int:
 def test_envelope_bounds_loops_routers_maps_and_tools():
     two = lambda: Sequential(Echo(), Echo())
     body = Sequential(Echo(), Guard(lambda x: x.text == "", then=Echo(), otherwise=two()))
-    cases = [(Loop(body, until=lambda s: s.text == "done", max_iter=3), 9, 3),  # 3 x (1 + max(1, 2))
-             (Router(Pick(), {"a": Echo(), "b": two()}), 3, 0),  # selector + costliest route
-             (Router(PickA(), {"a": Echo(), "b": two()}, merge=Fn(first, input=Joined, output=Q)), 4, 0)]  # multi-label: all
+    cases = [(Loop(body, until=lambda s: s.text == "done", max_iter=3), 18, 3),  # 3 x (1 + max(1, 2)) x (draft + repair)
+             (Router(Pick(), {"a": Echo(), "b": two()}), 6, 0),  # selector + costliest route
+             (Router(PickA(), {"a": Echo(), "b": two()}, merge=Fn(first, input=Joined, output=Q)), 8, 0)]  # multi-label: all
     for wf, llm, hops in cases:
         e = execution_envelope(wf.to_spec())
         assert (e.max_llm_calls, e.max_hops, e.has_loops, e.per_item) == (llm, hops, hops > 0, {})
     e = Map(Echo()).envelope()
-    assert (e.max_llm_calls, e.per_item, e.models) == (1, {"llm": [""]}, ["gpt-6-luna"])  # input-dependent item count
+    assert (e.max_llm_calls, e.per_item, e.models) == (2, {"llm": [""]}, ["gpt-6-luna"])  # input-dependent item count
     e = execution_envelope(Echo(tools=[double], max_tool_rounds=2).to_spec())
-    assert (e.max_llm_calls, e.has_tools, e.has_images, e.max_knowledge_calls) == (3, True, False, 0)
-    capped = Echo(config=Configuration(model="gpt-6-luna", max_output_tokens=64))  # each call may retry on truncation
-    assert execution_envelope(capped.to_spec()).max_llm_calls == 2
+    assert (e.max_llm_calls, e.has_tools, e.has_images, e.max_knowledge_calls) == (6, True, False, 0)  # 2 tool loops
+    capped = Echo(config=Configuration(model="gpt-6-luna", max_output_tokens=64))  # one truncation retry per invocation
+    assert execution_envelope(capped.to_spec()).max_llm_calls == 3
 
 
 def test_envelope_platform_nodes_cascades_and_pinned_rules_digest():
     spec = IterativeRetrieve("kb", max_hops=3).to_spec()
     e = execution_envelope(spec)
-    # 3 hops x (1 search + 2 x 3 document reads) + 1 head pin; a scorer's requests grow with its items
-    assert (e.max_llm_calls, e.max_knowledge_calls, e.max_service_calls, e.max_hops) == (6, 22, 0, 3)
+    # 3 hops x (1 search + 2 x 3 document reads) + 1 head pin; a scorer's requests grow with its items; 3 x (2 + 1) LLM
+    assert (e.max_llm_calls, e.max_knowledge_calls, e.max_service_calls, e.max_hops) == (9, 22, 0, 3)
     assert e.per_item == {"llm": ["loop.body.screen"]}  # knowledge calls stay hard bounds
     assert execution_envelope(SearchScreenRead("kb", expand=True).to_spec()).per_item == {"knowledge": ["search"], "llm": ["screen"]}
     dual = KnowledgeSearch("kb", kinds=["a", "b"], dual_search=True)  # a search per kind x mode

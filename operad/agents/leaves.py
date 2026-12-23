@@ -17,6 +17,7 @@ from operad.core.parameters import CriteriaParameter, ParamField, config, criter
 from operad.platform.gateways import MAX_QUESTIONS
 from operad.runtime.context import current_frame
 from operad.runtime.fanout import gather
+from operad.utils.errors import OutputTruncated
 
 
 # -- I/O models -------------------------------------------------------------------------------
@@ -183,13 +184,13 @@ class HopAuditor(Agent):
     config = Configuration(model="luna", reasoning_effort="none")  # a yes/no + one query: no reasoning tokens needed
 
     async def forward(self, x: HopAuditIn) -> HopAudit:
-        """A reply still unparsable after the repair turn stops the loop (`sufficient`: the evidence so far is kept),
-        stamped as an external-service note on the frame (its status stays ok)."""
+        """A reply still unparsable after the repair turn, or truncated, stops the loop (`sufficient`: the evidence so
+        far is kept), noted on the frame (status ok; not `external_service:`, so blame can fault this node)."""
         try:
             return await super().forward(x)
-        except ValidationError:
+        except (ValidationError, OutputTruncated):
             if (frame := current_frame()) is not None:
-                frame.error = "external_service: hop audit unparsable"
+                frame.error = "hop audit unparsable (fallback: stop)"
             return HopAudit(missing_bridge="", sufficient=True, next_query="")
 
 

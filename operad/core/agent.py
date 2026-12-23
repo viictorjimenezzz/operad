@@ -125,29 +125,30 @@ class Agent(Leaf[In, Out]):
         )
 
     async def forward(self, x: In) -> Out:
-        """An unparsable reply gets one repair turn (its validation errors; a new effect key, charged), then raises."""
-        req = self.request(x)
-        resp = await self._generate(req)
+        """An unparsable reply gets one repair turn (its validation error types; a new effect key, charged) through
+        `_generate`, on the request last sent (tool history, tools, a raised cap), then raises."""
+        req, resp = await self._generate(self.request(x))
         if (frame := current_frame()) is not None:
             frame.model = resp.model
         try:
             return self._parse(resp.text)
         except ValidationError as exc:
-            why = "; ".join(f"{'.'.join(map(str, e['loc'])) or 'reply'}: {e['msg']}" for e in exc.errors())
+            why = "; ".join(f"{'.'.join(map(str, e['loc'])) or 'reply'}: {e['type']}" for e in exc.errors())
             fix = f"That reply is not a valid {self.output.__name__} ({why}). Reply with the corrected JSON object only."
             turns = [*req.messages, {"role": "assistant", "content": resp.text}, {"role": "user", "content": fix}]
-            return self._parse((await self._complete(req.model_copy(update={"messages": turns}))).text)
+            return self._parse((await self._generate(req.model_copy(update={"messages": turns})))[1].text)
 
     def _parse(self, text: str) -> Out:
-        """The first JSON object from the first `{`: markdown fences, preamble and trailing text are ignored."""
-        with contextlib.suppress(ValueError):
-            start = text.index("{")
-            text = text[start : json.JSONDecoder().raw_decode(text, start)[1]]
+        """The first JSON object (from the first `{` that decodes): fences, preamble and trailing text are ignored."""
+        for start in (i for i, c in enumerate(text) if c == "{"):
+            with contextlib.suppress(ValueError):
+                text = text[start : json.JSONDecoder().raw_decode(text, start)[1]]
+                break
         return self.output.model_validate_json(text)
 
-    async def _generate(self, req: LLMRequest) -> LLMResponse:
-        """Single provider hook. With `tools`: <= `max_tool_rounds` concurrent tool rounds, then one tool-free call;
-        tool failures come back to the model as `{"error": "<Type>: <msg>"}` outputs."""
+    async def _generate(self, req: LLMRequest) -> tuple[LLMRequest, LLMResponse]:
+        """Single provider hook -> (the last request sent, its response). With `tools`: <= `max_tool_rounds`
+        concurrent tool rounds, then one tool-free call; tool failures come back as `{"error": "<Type>: <msg>"}`."""
         if not self.tools:
             return await self._complete(req)
         by_name, frame = {t.name: t for t in self.tools}, current_frame()
@@ -162,7 +163,7 @@ class Agent(Leaf[In, Out]):
         for i in range(self.max_tool_rounds + 1):
             if i == self.max_tool_rounds:
                 req = req.model_copy(update={"tools": []})
-            resp = await self._complete(req)
+            req, resp = await self._complete(req)
             if not resp.tool_calls or not req.tools:
                 break
             calls = resp.tool_calls
@@ -173,18 +174,19 @@ class Agent(Leaf[In, Out]):
             req = req.model_copy(update={"messages": [*req.messages, turn, *results]})
             if frame is not None:
                 frame.tool_calls += [{"name": c.name, "arguments": c.arguments, "output": o} for c, o in zip(calls, outs)]
-        return resp
+        return req, resp
 
-    async def _complete(self, req: LLMRequest) -> LLMResponse:
-        """One provider call; a truncated output retries once at 2x `max_output_tokens` (a new effect key), then
-        raises `OutputTruncated`. The truncated call is still charged."""
+    async def _complete(self, req: LLMRequest) -> tuple[LLMRequest, LLMResponse]:
+        """One provider call -> (request sent, response). A truncated output at the config's `max_output_tokens`
+        retries at 2x (a new effect key; later calls of the invocation keep that cap), then raises `OutputTruncated`.
+        The truncated call is still charged."""
         resp = await self._model_client.generate(req)
-        if resp.truncated and req.max_output_tokens:
-            req = req.model_copy(update={"max_output_tokens": 2 * req.max_output_tokens})
+        if resp.truncated and (cap := self.config.max_output_tokens) and req.max_output_tokens == cap:
+            req = req.model_copy(update={"max_output_tokens": 2 * cap})
             resp = await self._model_client.generate(req)
         if resp.truncated:
             raise OutputTruncated(self.output.__name__, req.max_output_tokens, resp.output_tokens)
-        return resp
+        return req, resp
 
     def _spec_attrs(self) -> dict[str, Any]:
         attrs = {**super()._spec_attrs(), "role": self.role, "style": self.style, "context": self.context}

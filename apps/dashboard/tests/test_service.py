@@ -98,7 +98,7 @@ async def test_import_is_idempotent_per_key(app, monkeypatch):
     bad = await c.post(f"{V1}/import", json=bundle, headers={"Idempotency-Key": "k", "X-Uthereal-Tenant": "a;b"})
     assert blank.json() == first.json() and (bad.status_code, len(calls)) == (422, 1)  # "" is no tenant: the same slot
     envelope = execution_envelope(Who().to_spec()).model_dump(mode="json")
-    assert first.json()["envelope"] == (await c.get(V1)).json()[0]["envelope"] == envelope and envelope["max_llm_calls"] == 1
+    assert first.json()["envelope"] == (await c.get(V1)).json()[0]["envelope"] == envelope and envelope["max_llm_calls"] == 2
     store._specs.clear()  # a spec the envelope cannot bound: that row has no envelope, the listing never 500s
     monkeypatch.setattr("operad_dashboard.store.execution_envelope", lambda spec: 1 / 0)
     assert [w["envelope"] for w in (await c.get(V1)).json()] == [None]

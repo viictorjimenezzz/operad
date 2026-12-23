@@ -389,8 +389,9 @@ def test_benchmarks_wave4_val60_beats_wave3_and_gate5_passes(tmp_path):
 
 def test_benchmarks_wave4b_variant_prefix_val_split_and_skipped_records(tmp_path):
     """Real-shaped orch-optim W4/W4b names: `w4b_axes_` evidence pairs with its own fit run, `val_split` attaches the
-    fit to `val60`, a `.blocked.json` fit record and a `_probe.json` service log are skipped (not errors)."""
-    from operad_dashboard.scorecards import benchmarks
+    fit to `val60`, a `.blocked.json` fit record and a `_probe.json` service log are skipped (not errors); a multi-segment
+    run variant parses, and `w4b_` ranks after `w4_`."""
+    from operad_dashboard.scorecards import _stem, _wave, benchmarks
 
     (tmp_path / "results").mkdir()
     put = lambda name, doc: (tmp_path / "results" / name).write_text(json.dumps(doc))  # noqa: E731
@@ -412,6 +413,8 @@ def test_benchmarks_wave4b_variant_prefix_val_split_and_skipped_records(tmp_path
     assert (row["split"], [f["source"] for f in row["fits"]]) == ("val60", ["results/w4_fit_quality.enterpriserag.json"])
     (frames,) = [c for c in b["gates"][3]["checks"] if c["label"] == "frames holdout fit vs Day-0 seed"]
     assert "(val +10.0 pp" in frames["value"]
+    assert _stem("w4b_axes_v2_holdout_gate4.frames.json")[0] == "w4b_axes_v2_"
+    assert _wave("w4_holdout_gate4.x.json") < _wave("w4b_holdout_gate4.x.json") == _wave("w4b_axes_holdout_gate4.x.json")
 
 FIX = "Cite only provided markers."
 

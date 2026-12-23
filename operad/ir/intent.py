@@ -450,8 +450,9 @@ async def catalog_digest(databases: Sequence[str]) -> str:
 async def from_intent(
     goal: str, *, knowledge: Sequence[str] = (), config: Configuration | None = None, straggler_grace_s: float | None = None
 ) -> Module:
-    """Goal -> built workflow: catalog digest, 1 architect call, $0 lint + compile, <= 1 repair (README section 11);
-    `straggler_grace_s` goes to `compile_plan` (a caller latency policy, never planned by the architect)."""
+    """Goal -> built workflow: catalog digest, 1 architect call, $0 lint + compile, <= 1 plan repair (README section 11;
+    each architect invocation may add its own parse repair, section 2). `straggler_grace_s` goes to `compile_plan` (a
+    caller latency policy, never planned by the architect)."""
     opts = {"goal": goal, "straggler_grace_s": straggler_grace_s}
     catalog = await _catalog(list(knowledge))
     tables = {db: t for db, (_, t) in catalog.items()}

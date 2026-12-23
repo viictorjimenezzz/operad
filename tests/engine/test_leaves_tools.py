@@ -20,7 +20,7 @@ from operad.agents import (
     RouteClassifier,
     Safeguard,
 )
-from operad.core import Agent, Router
+from operad.core import Agent, Configuration, Router
 from operad.core.llm import DecisionResponse, LLMResponse, ToolCall
 from operad.ir.spec import from_spec
 from operad.runtime.effects import effect
@@ -111,6 +111,18 @@ async def test_tool_loop_two_rounds_then_answer():
     assert frame.tool_calls[0] == {"name": "add", "arguments": {"a": 1, "b": 2}, "output": {"result": 3}}
     assert (frame.input_tokens, frame.output_tokens) == (30, 7) and out.input_tokens == 30
     assert len(frame.effect_keys) == 6  # 3 llm + one `tool` effect per call
+
+
+async def test_repair_turn_keeps_tool_history_tools_and_the_raised_cap():
+    bad, ok = LLMResponse(text='{"answer": "x"}', model="m"), LLMResponse(text='{"answer": 3}', model="m")
+    client = FakeClient(LLMResponse(model="m", truncated=True), _calls((1, 2)), bad, ok)
+    agent = Agent(input=Q, output=A, tools=[add], max_tool_rounds=1, config=Configuration(max_output_tokens=64))
+    agent.__dict__["_client"] = client
+    assert (await agent.invoke(Q(text="go"))).response.answer == 3
+    assert [r.max_output_tokens for r in client.requests] == [64, 128, 128, 128]  # one 2x retry per invocation
+    repair = client.requests[-1]  # through `_generate`: tools offered again, on the tool history
+    assert repair.tools == [add.schema] and repair.messages[:-2] == client.requests[2].messages
+    assert repair.messages[-1]["content"] == "That reply is not a valid A (answer: int_parsing). Reply with the corrected JSON object only."
 
 
 @tool

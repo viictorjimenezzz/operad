@@ -266,9 +266,9 @@ def execution_envelope(spec: WorkflowSpec) -> Envelope:
         if n.class_path == "operad.agents.leaves:DecisionBatchScorer":
             per_item.setdefault("llm", set()).add(n.path)
             return Counter(llm=-(-len(_value(n, "axes")) // MAX_QUESTIONS))
-        if n.node_kind == "cognitive":
-            retry = 2 if (_value(n, "config") or {}).get("max_output_tokens") else 1
-            return Counter(llm=(1 + n.attrs.get("max_tool_rounds", 0)) * retry)
+        if n.node_kind == "cognitive":  # an `Agent` (attr `role`): draft + repair tool loops, <= 1 truncation retry
+            rounds = (1 + n.attrs.get("max_tool_rounds", 0)) * (2 if "role" in n.attrs else 1)
+            return Counter(llm=rounds + bool((_value(n, "config") or {}).get("max_output_tokens")))
         if n.class_path.startswith(_KNOWLEDGE):
             modes = len({_value(n, "mode"), "lexical"}) if n.attrs.get("dual_search") else 1  # one search per kind x mode
             searches = 2 * _value(n, "max_docs") if name == "KnowledgeExpand" else (len(n.attrs.get("kinds") or ()) or 1) * modes

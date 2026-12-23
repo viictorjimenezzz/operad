@@ -510,7 +510,7 @@ async def test_search_screen_read_expand_searches_planned_queries_concurrently(m
     async def plan(self, req):  # the question is searched beside the planner, once; case/whitespace duplicates drop
         await asyncio.wait_for(base.wait(), 1)  # a sequential baseline would time out here
         queries = {"lexical": " Q ", "conceptual": "Notice  period"}
-        return LLMResponse(text=json.dumps(queries), model="f")
+        return req, LLMResponse(text=json.dumps(queries), model="f")
 
     async def screen(self, x):
         ok = DecisionOut(choice="relevant", confidence=0.9, probabilities={"relevant": 0.9}, entropy=0.0, needs_escalation=False)
@@ -559,7 +559,7 @@ async def test_search_screen_read_expand_screens_top_screen_k_fused(kn, monkeypa
     screened: list[list[int]] = []
 
     async def plan(self, req):
-        return LLMResponse(text=json.dumps({"lexical": "L", "conceptual": ""}), model="f")
+        return req, LLMResponse(text=json.dumps({"lexical": "L", "conceptual": ""}), model="f")
 
     async def screen(self, x):
         screened.append([int(re.search(r"Clause (\d+)", r)[1]) for r in x.items])
@@ -600,7 +600,7 @@ async def test_screen_decision_key_is_alias_free(kn):
 
 async def test_straggler_grace_trims_slow_searches_and_reads(kn, monkeypatch, tmp_path):
     async def plan(self, req):
-        return LLMResponse(text=json.dumps({"lexical": "L", "conceptual": "C"}), model="f")
+        return req, LLMResponse(text=json.dumps({"lexical": "L", "conceptual": "C"}), model="f")
 
     def mock(answer):  # `answer(body) -> objects`; the "slow" question and d2 reads straggle
         async def search(r):
@@ -749,7 +749,7 @@ async def test_search_screen_read_reasoning_searches_mechanisms_screens_transfer
     async def plan(self, req):
         assert req.schema_name == "MechanismQueries"
         planned = {"mechanisms": ["dynamic programming", "Bellman equation"], "lexical": "Q"}
-        return LLMResponse(text=json.dumps(planned), model="f")
+        return req, LLMResponse(text=json.dumps(planned), model="f")
 
     async def screen(self, x):  # no `relevance` axis: approve ranks on `transferable_mechanism`
         return ScoredBatchOut(items=[ScoredItem(index=i, scores={"transferable_mechanism": _decision("relevant")})
@@ -786,7 +786,7 @@ async def test_hybrid_tabular_modes_gate_the_sql_branch(kn, monkeypatch, mode, l
 
     async def plan(self, req):
         plans.append(req)
-        return LLMResponse(text=json.dumps({"rationale": "", "sql": "SELECT a FROM t"}), model="f")
+        return req, LLMResponse(text=json.dumps({"rationale": "", "sql": "SELECT a FROM t"}), model="f")
 
     async def decide(self, x):
         return _decision(label)
@@ -859,7 +859,7 @@ async def test_iterative_retrieve_runs_sql_only_when_hop_1_finds_no_relevant_tex
 
     async def plan(self, req):
         plans.append(req)
-        return LLMResponse(text=json.dumps({"rationale": "", "sql": "SELECT a FROM t"}), model="f")
+        return req, LLMResponse(text=json.dumps({"rationale": "", "sql": "SELECT a FROM t"}), model="f")
 
     async def audit(self, x):
         done = len(x.searched) >= len(per_hop)

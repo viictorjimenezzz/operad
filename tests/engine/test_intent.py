@@ -205,8 +205,8 @@ async def test_from_intent_repairs_once_and_runs_verified(kn, monkeypatch):
             plan = _plan(_step("retrieve", "KnowledgeRetrieve", [("query", "input.question")], database=DB),
                          _step("answer", "Agent", [("question", source), ("evidence", "retrieve.windows")],
                                task="Answer with [C#] citations.", outputs=["answer"]))  # fmt: skip
-            return LLMResponse(text=plan.model_dump_json(), model="fake")
-        return LLMResponse(text=json.dumps({"answer": "60 days [C1]."}), model="fake")
+            return req, LLMResponse(text=plan.model_dump_json(), model="fake")
+        return req, LLMResponse(text=json.dumps({"answer": "60 days [C1]."}), model="fake")
 
     monkeypatch.setattr(Agent, "_generate", fake_generate)
     wf = await Workflow.from_intent("Answer contract questions with citations", knowledge=[DB])
@@ -228,7 +228,7 @@ async def test_from_intent_lint_errors_get_exactly_one_repair(kn, monkeypatch, f
         task = "Answer [C#]." if len(requests) == 1 else fix
         plan = _plan(_step("retrieve", "KnowledgeRetrieve", [("query", "input.question")], database=DB),
                      _step("answer", "Agent", [("evidence", "retrieve.windows")], task=task, outputs=["answer"]))
-        return LLMResponse(text=plan.model_dump_json(), model="fake")  # fmt: skip
+        return req, LLMResponse(text=plan.model_dump_json(), model="fake")  # fmt: skip
 
     monkeypatch.setattr(Agent, "_generate", fake_generate)
     wf = await Workflow.from_intent("Compare the notice periods across both contracts", knowledge=[DB])

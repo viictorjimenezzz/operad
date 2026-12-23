@@ -1,7 +1,7 @@
 """`GET /api/benchmarks`: result JSONs under `{baselines,results}/` as suite x arm rows, optimizer runs, Vision Gates.
 
-A file name may carry a wave prefix (`w3_`, `w4b_`, or with a run variant `w4b_axes_`): arm names keep it; per
-(evidence kind, suite) the latest wave wins. Gate 4 pairs with the `fit_quality` run of its prefix, Gate 5 with the
+A file name may carry a wave prefix (`w3_`, `w4b_`, or with a run variant `w4b_axes_`, `w4b_axes_v2_`): arm names keep
+it; per (evidence kind, suite) the latest wave wins (`w4_` < `w4b_`; run variants of one wave tie). Gate 4 pairs with the `fit_quality` run of its prefix, Gate 5 with the
 replays of its prefix. Arm files: Baseline A per-suite summaries (`day0_monolithic.json` -> `baseline_a`), harness summaries
 (`<name>.<suite>.<split>[.limitN].json`: `b_seed`, `baseline_c`, `pareto_front0`, ...) and raw `Scorecard` dumps.
 Optimizer runs: `fit_quality.<suite>.json` / `pareto_fit.<suite>.json` (on their declared `split` / `val_split`, else the
@@ -39,7 +39,7 @@ _FIELDS = {
 GATE_METRIC = {"t2-ragbench": "verified_acc"}  # 09-WAVE3-FORENSICS §1: t2 accuracy gate; raw primary shown alongside
 SKIP = ("*.traces.json", "gate3_*", "replay_*", "*.blocked.json", "*_probe.json")  # matched on the name without its wave prefix
 _KIND = r"(?:fit|holdout|pareto|replay|gate3)_"
-PREFIX = re.compile(rf"w\d+[a-z]?_(?:(?!{_KIND})[a-z0-9]+_(?={_KIND}))?")  # `w3_`, `w4b_`, `w4b_axes_` (a run variant)
+PREFIX = re.compile(rf"w\d+[a-z]?_(?:(?:(?!{_KIND})[a-z0-9]+_)+(?={_KIND}))?")  # `w3_`, `w4b_`, run variants `w4b_axes_v2_`
 EVIDENCE = ("gate3_report", "holdout_gate4", "holdout_gate5", "replay_parity")
 CANDIDATE = "holdout_pareto_candidate"  # `fit_runs.py`: the Gate 5 candidate's holdout run; its replays are the parity evidence
 B_ARM = re.compile(r"b(\d*)_seed")  # protocol arm B (seed workflows); fit/pareto arms re-score from cassettes (replay latency)
@@ -60,11 +60,13 @@ def _stem(name: str) -> tuple[str, str]:
     return (m[0], name[m.end() :]) if m else ("", name)
 
 
-def _wave(name: str) -> int:
-    return int(re.match(r"w?(\d*)", _stem(name)[0])[1] or 0)  # `w4b_axes_` -> 4
+def _wave(name: str) -> tuple[int, str]:
+    """`w4_` < `w4b_` = `w4b_axes_`: a lettered wave ranks after its number; run variants of one wave tie."""
+    m = re.match(r"w(\d+)([a-z]?)", _stem(name)[0])
+    return (int(m[1]), m[2]) if m else (0, "")
 
 
-def _gen(arm: str) -> tuple[int, int] | None:
+def _gen(arm: str) -> tuple[int, tuple[int, str]] | None:
     """(generation, wave) of a seed arm: `b_seed` < `b2_seed` < `w4_b3_seed`; None for any other arm."""
     m = B_ARM.fullmatch(_stem(arm)[1])
     return None if m is None else (int(m[1] or 1), _wave(arm))
@@ -226,9 +228,9 @@ def _gate5(d: dict[str, Any], replays: list[dict[str, Any]]) -> list[dict[str, A
     ]  # fmt: skip
 
 
-def _latest(items: list[tuple[tuple[int, bool, str], dict[str, Any]]]) -> list[tuple[str, dict[str, Any]]]:
+def _latest(items: list[tuple[tuple[tuple[int, str], bool, str], dict[str, Any]]]) -> list[tuple[str, dict[str, Any]]]:
     """(prefix, doc) of the latest wave per suite."""
-    top: dict[str, int] = {}
+    top: dict[str, tuple[int, str]] = {}
     for (w, *_), d in items:
         top[d["suite"]] = max(w, top.get(d["suite"], w))
     return [(pre, d) for (w, _, pre), d in items if w == top[d["suite"]]]
@@ -269,7 +271,7 @@ def gates(suites: list[dict[str, Any]], fits: dict[str, list[dict[str, Any]]], e
 def benchmarks(root: Path) -> dict[str, Any]:
     suites: dict[tuple[str, str], dict[str, Any]] = {}
     fits: dict[str, list[dict[str, Any]]] = {}
-    ev: dict[str, list[tuple[tuple[int, bool, str], dict[str, Any]]]] = {}
+    ev: dict[str, list[tuple[tuple[tuple[int, str], bool, str], dict[str, Any]]]] = {}
     validate = {"gate3_report": _gate3, "holdout_gate4": lambda d: _gate4(d, None), "holdout_gate5": lambda d: _gate5(d, []),
                 "replay_parity": _parity}  # fmt: skip
     errors = []
