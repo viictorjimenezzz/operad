@@ -2,9 +2,9 @@
 
     plan      Planner(luna low; one call, cached >= 1024-token prefix with the enum catalog):
               1 lexical + 1 conceptual/operational query, and a schema-aware SQL locator
-              (item_kind / tool / status for enumerations, else distinctive title terms; LIMIT 25)
-    search    Fn(question + 2 queries, <= 3) -> Map(SafeSearch)     | concurrently:
-    locate    SafeTabular(operations panel)                        |
+              (item_kind / tool / status for enumerations, else distinctive title terms)
+    search    Fn(question + 2 queries, <= 3) -> Map(KnowledgeSearch, fail_soft)     | concurrently:
+    locate    Fn(LIMIT SQL_LIMIT in code) -> KnowledgeTabular(operations panel, fail_soft) |
     collect   Fn: hits round-robin across queries by rank, deduped, <= MAX_SCREEN
     screen    DecisionBatchScorer(s1-decision; 1 axis: relevance) -> one call
     read      DocumentRead: documents ranked by screened relevance merged with the SQL-located ids; adaptive count
@@ -12,9 +12,12 @@
               kind-filtered enumeration); one in-document search per document, windows <= WINDOW chars, under its panel header
     answer    VerifiedSynthesizer(luna low writer with a >= 1024-token static prefix, $0 DraftAuditor, fast-finalize)
 
-    uv run --no-sync python -m benchmarks.foundry_workflows.workflows.enterprise --split train --limit 10
+    uv run --no-sync python -m benchmarks.foundry_workflows.workflows.enterprise --split train --limit 10 [--variant minimal]
 
-Every prompt is a generic goal charter; the writer's worked example is invented and names nothing in the corpus.
+Every prompt is a generic goal charter; the illustrations in the planner's and writer's `style` (static, not
+trainable: they keep each prefix >= 1024 tokens across task/rule rewrites) are invented and name nothing in the
+corpus. `variant="minimal"` is the same graph with 1-line tasks, <= 1 generic rule per leaf, no style, no examples
+(the Gate 4 starting point; never tune it by hand).
 """
 
 from __future__ import annotations
@@ -23,7 +26,7 @@ import argparse
 import asyncio
 import re
 from collections import defaultdict
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel
 
@@ -51,6 +54,7 @@ from operad.utils.errors import KnowledgeError
 DATABASE = "enterpriserag"
 TABLE = "enterpriserag_operations"
 LUNA_LOW = Configuration(model="gpt-6-luna", reasoning_effort="low")
+SQL_LIMIT = 25  # the locator's row cap, set here rather than in a prompt
 PINPOINT = 8  # located rows at most this many pinpoint the question's record
 TOP_K = 16  # per query; the round-robin cap keeps ~the top 10 of each
 MAX_SCREEN = 20  # <= 32 receipts x 1 axis: always one /v1/decisions call
@@ -62,6 +66,7 @@ HEADER_COLS = ("id_datasource", "title", "tool", "item_kind", "status", "updated
                "decision_status", "is_retracted_or_superseded")  # fmt: skip
 _UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 _KIND_FILTER = re.compile(r"\b(item_kind|tool|status)\s*(=|in\s*\()", re.I)  # the locator enumerates a kind of record
+_TAIL_LIMIT = re.compile(r"\s+limit\s+\d+(\s+offset\s+\d+)?\s*$", re.I)
 
 
 # -- ports ------------------------------------------------------------------------------------
@@ -141,6 +146,11 @@ def fan_out(p: FanIn) -> MapIn[KnowledgeQuery]:
     return MapIn[KnowledgeQuery](items=[KnowledgeQuery(query=q) for q in qs.values()])
 
 
+def limit_sql(p: RetrievalPlan) -> TabularQuery:
+    """The planner's SQL with its trailing `LIMIT` (if any) replaced by `LIMIT SQL_LIMIT`."""
+    return TabularQuery(sql=f"{_TAIL_LIMIT.sub('', p.sql.strip().rstrip(';').rstrip())} LIMIT {SQL_LIMIT}")
+
+
 def collect(x: CollectIn) -> Candidates:
     """Hits round-robin across queries by rank (every query keeps its top hits under the cap), deduped."""
     seen: dict[str, str] = {}
@@ -173,34 +183,12 @@ def _header(row: dict[str, Any]) -> str:
 
 
 def _outage(e: Exception) -> None:
-    """Fail-soft nodes record the swallowed upstream failure on their frame (the Blamer reads `frame.error`)."""
+    """A swallowed upstream failure, stamped on the frame as `fail_soft` Knowledge nodes do (Blamer: external_service)."""
     if (f := current_frame()) is not None:
-        f.error = f"{type(e).__name__}: {e}"
+        f.status, f.error = "error", f"external_service: {type(e).__name__}: {e}"
 
 
 # -- platform nodes ---------------------------------------------------------------------------
-class SafeSearch(KnowledgeSearch):
-    """KnowledgeSearch that degrades to no hits when the upstream search stays unavailable (503 after retries)."""
-
-    async def _answer(self, sc: ArtifactSidecar, ticket: BindTicket, x: KnowledgeQuery) -> EvidenceSet:
-        try:
-            return await super()._answer(sc, ticket, x)
-        except KnowledgeError as e:
-            _outage(e)
-            return EvidenceSet(items=[])
-
-
-class SafeTabular(KnowledgeTabular):
-    """KnowledgeTabular that degrades to an empty table on an upstream failure (rejected SQL already does)."""
-
-    async def _answer(self, sc: ArtifactSidecar, ticket: BindTicket, x: TabularQuery) -> TableOut:
-        try:
-            return await super()._answer(sc, ticket, x)
-        except KnowledgeError as e:
-            _outage(e)
-            return TableOut(alias="", columns=[], rows=[], truncated=False, error=str(e)[:300])
-
-
 def _ident(b: VerifiedCitationBinding) -> dict[str, Any]:
     return b.reference.get("identity") or {}
 
@@ -303,39 +291,61 @@ AXES = {
     },
 }  # fmt: skip
 
-_EXAMPLE = {
-    "question": "What retention period applies to build logs under the current logging policy, who can approve an "
-    "exception, and what happened to the earlier 30-day rule?",
-    "documents": [
-        {"source": "Logging and Retention Policy v3 | confluence page | status: published | updated: 2025-09-02 | authority: active",
-         "passages": [
-             {"alias": "C1", "text": "## Retention\nBuild and CI logs are retained for 90 days in the `ci-logs` bucket and then "
-              "deleted automatically. Security audit logs are retained for 400 days.\n## Exceptions\nA longer retention for "
-              "a specific project requires approval by the Data Governance lead, recorded in a GOV ticket before the change."},
-             {"alias": "C2", "text": "## Change history\nv3 (2025-09-02): build-log retention raised from 30 to 90 days after the "
-              "release-forensics review; v2 rules on audit logs unchanged."},
-         ]},
-        {"source": "#infra-ops: anyone know how long CI logs stick around? | slack thread | status: open | updated: 2025-03-14",
-         "passages": [{"alias": "C3", "text": "I think build logs get wiped after 30 days, that's what bit us on the March "
-                                              "incident. Maybe ask governance if we can keep ours longer?"}]},
-        {"source": "Logging and Retention Policy v4 (proposal) | google_drive file | status: draft | updated: 2025-11-20 | authority: draft",
-         "passages": [{"alias": "C4", "text": "Proposal: cut build-log retention to 60 days to reduce storage cost; open for "
-                                              "comments until December."}]},
-    ],
-}
-_EXAMPLE_ANSWER = (
-    "Under the active Logging and Retention Policy v3 (published 2025-09-02), build and CI logs are kept for 90 days in "
-    "the `ci-logs` bucket and then deleted automatically [C1]. An exception for a longer retention on a specific project "
-    "must be approved by the Data Governance lead and recorded in a GOV ticket before the change [C1]. The earlier "
-    "30-day rule is outdated: v3 raised build-log retention from 30 to 90 days after the release-forensics review [C2], "
-    "which is why a March 2025 thread still describes logs being wiped after 30 days [C3]. A later v4 draft proposes "
-    "cutting retention to 60 days, but it is only a proposal open for comments, not the current rule [C4]."
-)
+_COLS = ", ".join(HEADER_COLS)
+
+# Invented, corpus-neutral illustrations (static `style`: never trained, never a demo; see the module docstring).
+_SYNTH_STYLE = """Illustration (an invented company's records, not from these documents):
+Question: What retention period applies to build logs under the current logging policy, who can approve an \
+exception, and what happened to the earlier 45-day rule?
+documents:
+1. source: Logging and Retention Policy v3 | confluence page | status: published | updated: 2023-09-07 | authority: active
+   [C1] ## Retention / Build and CI logs are retained for 120 days in the `ci-logs` bucket and then deleted \
+automatically. Security audit logs are retained for 365 days. ## Exceptions / A longer retention for a specific project \
+requires approval by the Data Governance lead, recorded in a GOV ticket before the change.
+   [C2] ## Change history / v3 (2023-09-07): build-log retention raised from 45 to 120 days after the release-forensics \
+review; v2 rules on audit logs unchanged.
+2. source: #infra-ops: anyone know how long CI logs stick around? | slack thread | status: open | updated: 2023-03-08
+   [C3] I think build logs get wiped after 45 days, that is what bit us on the March incident. Maybe ask governance \
+if we can keep ours longer?
+3. source: Logging and Retention Policy v4 (proposal) | google_drive file | status: draft | updated: 2023-11-06 | authority: draft
+   [C4] Proposal: cut build-log retention to 75 days to reduce storage cost; open for comments until December.
+A complete answer: Under the active Logging and Retention Policy v3 (published 2023-09-07), build and CI logs are kept \
+for 120 days in the `ci-logs` bucket and then deleted automatically [C1]. An exception for a longer retention on a \
+specific project must be approved by the Data Governance lead and recorded in a GOV ticket before the change [C1]. The \
+earlier 45-day rule is outdated: v3 raised build-log retention from 45 to 120 days after the release-forensics review \
+[C2], which is why a March 2023 thread still describes logs being wiped after 45 days [C3]. A later v4 draft proposes \
+cutting retention to 75 days, but it is only a proposal open for comments, not the current rule [C4].
+Why it is complete: it answers all three parts, cites every claim right after it, keeps each qualifier (build and CI \
+logs, not audit logs; a specific project; before the change), names the replaced 45-day value as outdated and why the \
+chat still repeats it, and reports the draft without treating it as in force.
+A second illustration, a question across many records: How many open pull requests on the billing service still wait \
+on a security review? Given four pull_request documents [C1]-[C4] whose passages each state the review state, a \
+complete answer counts them explicitly and names the items behind the count: Three of the four open billing pull \
+requests still wait on a security review: the invoice-rounding fix [C1], the tax-region refactor [C2] and the refund \
+webhook retry [C3]. The fourth, the currency-format cleanup, already has security approval and waits only on QA [C4]."""
+
+_PLAN_STYLE = f"""Illustrations (invented questions, not from these records):
+1. Question: Which vendor contracts that legal reviewed last quarter still lack a signed data processing addendum?
+   lexical: vendor contract data processing addendum signed legal review
+   conceptual: DPA execution status supplier agreement privacy terms outstanding signature
+   sql: SELECT {_COLS} FROM {TABLE} WHERE title ILIKE '%DPA%' OR title ILIKE '%data processing addendum%' \
+ORDER BY updated_at DESC
+   (one specific kind of document named by distinctive terms: match its title words, with the abbreviation too)
+2. Question: Across all open Jira issues, which component has the most unresolved bugs?
+   lexical: open Jira issues component unresolved bugs
+   conceptual: bug backlog by component defect triage open tickets
+   sql: SELECT {_COLS} FROM {TABLE} WHERE tool = 'jira' AND item_kind = 'issue' AND status = 'open' \
+ORDER BY updated_at DESC
+   (a question across a kind of record: filter on the enum values, never on title words)
+A good lexical query keeps exact identifiers (ticket keys, version numbers, service and product names) as written; a \
+good conceptual query says the same need the way an author of the answering record would, for example runbook, \
+escalation path, root cause or renewal terms instead of the asker's informal words."""
 
 
 class Synthesizer(Agent):
     input, output = SynthIn, Answer
     role = "You answer questions about a company's internal records (policies, runbooks, tickets, chats, emails, meetings, code reviews)."
+    style = _SYNTH_STYLE
     task = (
         "Answer every part of the question completely and specifically, using only the passages in `documents`. Each "
         "document's `source` header names it and gives its kind, status, last update and authority. Give each relevant "
@@ -349,63 +359,63 @@ class Synthesizer(Agent):
         "A question may describe its subject indirectly (symptoms, a period, a region, a customer type) instead of naming it: identify the record that matches all of those details and answer from it.",
         "When passages differ, reconcile them: a narrower exception, later revision or later decision refines the general rule, so state both and how they fit; name any value a newer source replaced as outdated, and treat drafts and proposals as not yet in force.",
         "For a question across many records (which team, how many, all of a kind), go through every document provided, count or compare them explicitly, and give the totals and the items behind them.",
-        "Answer directly from what the records say: a suspected cause, proposal or plan they give is the answer, stated as such (the suspected cause is X; the vendor acknowledged Y); do not soften it further with may, possibly or hypothesis wording, never open with what the records do not confirm, and add no disclaimers about certainty or completeness.",
+        "Answer directly from the records: a suspected cause, proposal or plan they give is the answer, stated as such (the suspected cause is X); never soften it with may or possibly, never open with what the records do not confirm, and add no certainty disclaimers.",
         "Do not mention what the documents leave out when they answer the question's main ask; only when no passage at all addresses the specific thing asked, answer that the available documents do not contain this information.",
         "Never use quotation marks; put code, JSON, commands and literal values in backticks.",
     )
-    examples = ({"input": _EXAMPLE, "output": {"answer": _EXAMPLE_ANSWER}},)
     config = LUNA_LOW
 
 
 class Planner(Agent):
     input, output = Question, RetrievalPlan
     role = "You plan retrieval over a company's internal records: a search index of their text plus an operations panel table."
+    style = _PLAN_STYLE
     task = (
         "Write the two search queries and the one SQL locator for the question. `lexical`: the question's most "
         "distinctive names, identifiers and key terms. `conceptual`: the same need in the vocabulary the records "
         "themselves likely use (synonyms; formal policy, procedure, incident, sales or engineering terms; the kind of "
         f"record that would hold the answer), so a paraphrased question still finds them. `sql`: one DuckDB SELECT "
-        f"over {TABLE} (catalog in <context>) returning {', '.join(HEADER_COLS)} that locates the documents the "
-        "question refers to."
+        f"over {TABLE} (catalog in <context>) returning {_COLS} that locates the documents the question refers to."
     )
     rules = (
         "Never answer the question; each query is a short, keyword-rich phrase, and the two queries differ in wording.",
-        "When the question asks across a kind of record (all postmortems, every ticket of a customer, which pull "
-        "requests, the meetings of a period), the SQL filters by the matching item_kind / tool / status enum values, "
-        "copied exactly from <context>, plus a title ILIKE on the kind word when no enum value names it.",
+        "When the question spans a kind of record (all postmortems, a customer's tickets, which pull requests, a "
+        "period's meetings), the SQL filters on the matching item_kind / tool / status enum values copied exactly from "
+        "<context>, plus a title ILIKE on the kind word if no enum fits.",
         "Otherwise the SQL matches title ILIKE '%...%' on the 2-4 most distinctive names or identifiers of the question "
         "(OR), never on generic words or on the company's own name, which every record shares.",
-        "Use only columns listed in <context>; never SELECT *; ORDER BY updated_at DESC; end with LIMIT 25.",
+        "Use only columns listed in <context>; never SELECT *; ORDER BY updated_at DESC (the row limit is set for you).",
     )
-    examples = (
-        {"input": {"question": "Which vendor contracts that legal reviewed last quarter still lack a signed data "
-                               "processing addendum?"},
-         "output": {"lexical": "vendor contract data processing addendum signed legal review",
-                    "conceptual": "DPA execution status supplier agreement privacy terms outstanding signature",
-                    "sql": f"SELECT {', '.join(HEADER_COLS)} FROM {TABLE} WHERE title ILIKE '%DPA%' "
-                           "OR title ILIKE '%data processing addendum%' "
-                           "ORDER BY updated_at DESC LIMIT 25"}},
-        {"input": {"question": "Across all open Jira issues, which component has the most unresolved bugs?"},
-         "output": {"lexical": "open Jira issues component unresolved bugs",
-                    "conceptual": "bug backlog by component defect triage open tickets",
-                    "sql": f"SELECT {', '.join(HEADER_COLS)} FROM {TABLE} WHERE tool = 'jira' AND item_kind = 'issue' "
-                           "AND status = 'open' ORDER BY updated_at DESC LIMIT 25"}},
-    )  # fmt: skip
     config = LUNA_LOW
 
 
+# `variant="minimal"`: (planner, writer) overrides; generic 1-line tasks, <= 1 rule, no style/examples. Never tune.
+MINIMAL: tuple[dict[str, Any], dict[str, Any]] = (
+    {"style": "", "task": f"Write a lexical search query, a conceptual search query and one DuckDB SELECT over {TABLE} "
+                          "(catalog in <context>) returning id_datasource and title that locates the records the question needs.",
+     "rules": ("Use only tables and columns listed in <context>.",)},
+    {"style": "", "task": "Answer the question using only the passages in `documents`, citing each claim's [C#] right after it.",
+     "rules": ("Never use quotation marks.",)},
+)  # fmt: skip
+
+
+Variant = Literal["v2", "minimal"]
+
+
 class EnterprisePolicyWorkflow(Workflow[Question, Answer]):
-    def __init__(self, database: str = DATABASE, *, catalog: str = "") -> None:
+    def __init__(self, database: str = DATABASE, *, catalog: str = "", variant: Variant = "v2") -> None:
         super().__init__()
-        self.plan = Planner(context=catalog)
+        plan_kw, answer_kw = MINIMAL if variant == "minimal" else ({}, {})
+        self.plan = Planner(context=catalog, **plan_kw)
         self.fanout = Fn(fan_out, input=FanIn, output=MapIn[KnowledgeQuery])
-        self.search = Map(SafeSearch(database, top_k=TOP_K))
-        self.locate = SafeTabular(database)
+        self.search = Map(KnowledgeSearch(database, top_k=TOP_K, fail_soft=True))
+        self.limit = Fn(limit_sql, input=RetrievalPlan, output=TabularQuery)
+        self.locate = KnowledgeTabular(database, fail_soft=True)
         self.collect = Fn(collect, input=CollectIn, output=Candidates)
         self.screen = DecisionBatchScorer(axes=AXES)
         self.select = Fn(select, input=SelectIn, output=Selection)
         self.read = DocumentRead(database)
-        self.answer = VerifiedSynthesizer(Synthesizer(), max_iter=2)
+        self.answer = VerifiedSynthesizer(Synthesizer(**answer_kw), max_iter=2)
 
     def _spec_attrs(self) -> dict[str, Any]:
         return {"database": self.read.database}
@@ -413,7 +423,7 @@ class EnterprisePolicyWorkflow(Workflow[Question, Answer]):
     def forward(self, x):
         plan = self.plan(x)
         hits = self.search(self.fanout(question=x.question, lexical=plan.lexical, conceptual=plan.conceptual))
-        table = self.locate(sql=plan.sql)
+        table = self.locate(self.limit(plan))
         cands = self.collect(search=hits)
         scores = self.screen(items=cands.receipts, context=x.question)
         sel = self.select(question=x.question, candidates=cands, scores=scores, located=table, sql=plan.sql)
@@ -421,9 +431,9 @@ class EnterprisePolicyWorkflow(Workflow[Question, Answer]):
         return self.answer(question=x.question, documents=dossier.documents)
 
 
-async def make(database: str = DATABASE) -> EnterprisePolicyWorkflow:
+async def make(database: str = DATABASE, *, variant: Variant = "v2") -> EnterprisePolicyWorkflow:
     """Workflow with the live enum-grounded catalog (the constructor itself stays offline)."""
-    return EnterprisePolicyWorkflow(database, catalog=await catalog_digest([database]))
+    return EnterprisePolicyWorkflow(database, catalog=await catalog_digest([database]), variant=variant)
 
 
 # -- scorer record ----------------------------------------------------------------------------
@@ -457,11 +467,11 @@ def to_record(ctx: EvalContext) -> dict[str, Any]:
     }
 
 
-async def main(split: str, limit: int | None, name: str, concurrency: int) -> None:
+async def main(split: str, limit: int | None, name: str, concurrency: int, variant: Variant = "v2") -> None:
     from benchmarks.foundry_workflows import harness
 
     await load_doc_ids()
-    wf = await make()
+    wf = await make(variant=variant)
     sc = await harness.run(wf, DATABASE, split, to_record=to_record, name=name, concurrency=concurrency, limit=limit)
     print(f"{name} {split} n={sc.n} fact_score={sc.mean:.4f} p50={sc.latency_p50_ms / 1000:.1f}s "
           f"p95={sc.latency_p95_ms / 1000:.1f}s cost_mean={sc.cost_microusd_mean:.0f}")  # fmt: skip
@@ -473,5 +483,6 @@ if __name__ == "__main__":
     ap.add_argument("--limit", type=int)
     ap.add_argument("--name", default="b2_seed")
     ap.add_argument("--concurrency", type=int, default=2)
+    ap.add_argument("--variant", default="v2", choices=("v2", "minimal"))
     a = ap.parse_args()
-    asyncio.run(main(a.split, a.limit, a.name, a.concurrency))
+    asyncio.run(main(a.split, a.limit, a.name, a.concurrency, a.variant))
