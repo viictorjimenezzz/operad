@@ -1,0 +1,1474 @@
+{
+ "enterpriserag:w_task_terse:qst_0323": {
+  "id": "enterpriserag:w_task_terse:qst_0323",
+  "suite": "enterpriserag",
+  "sample": "qst_0323",
+  "truth": "node",
+  "round": 1,
+  "truth_node": "answer.loop.body.writer",
+  "param": "answer.loop.body.writer.task",
+  "template": "w_task_terse",
+  "desc": "bad task text",
+  "changed_params": [
+   "answer.loop.body.writer.task"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "The issue is SAML assertion ordering + session stitching (ENG-51782) [C17]. It was reproduced in hosted and dedicated environments [C38].",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: this answer does not match what I needed.",
+  "wall_s": 0.0
+ },
+ "enterpriserag:w_task_terse:qst_0381": {
+  "id": "enterpriserag:w_task_terse:qst_0381",
+  "suite": "enterpriserag",
+  "sample": "qst_0381",
+  "truth": "node",
+  "round": 1,
+  "truth_node": "answer.loop.body.writer",
+  "param": "answer.loop.body.writer.task",
+  "template": "w_task_terse",
+  "desc": "bad task text",
+  "changed_params": [
+   "answer.loop.body.writer.task"
+  ],
+  "score": 0.6,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "The published postmortem covers the routing oscillation and its cause [C1].",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "fact_score=0.600\nUser: this answer does not match what I needed.",
+  "arms": {
+   "new": {
+    "verdict": {
+     "kind": "node",
+     "target_paths": [
+      "answer.loop.body.writer"
+     ],
+     "targeted_critiques": {
+      "answer.loop.body.writer": "Answer each part of the question using the retrieved evidence, stating the cause and the specific follow-up ticket and target date rather than merely pointing to a source."
+     },
+     "failure_tag": "capacity",
+     "rationale": "The writer received passages explicitly describing noisy reachability signals and insufficient anti-flap and rollback guardrails, but did not state the cause. It also omitted the requested follow-up ticket and ship date.",
+     "severity": 0.4
+    },
+    "pred": "node",
+    "blame_s": 4.0,
+    "cone_output_chars": 11854,
+    "helper_calls": 1,
+    "helper": {
+     "input_tokens": 7385,
+     "output_tokens": 216,
+     "cost_microusd": 10311,
+     "latency_ms": 3863.584082981106
+    },
+    "top1": true,
+    "in_cone": true
+   },
+   "old": {
+    "verdict": {
+     "kind": "node",
+     "target_paths": [
+      "answer.loop.body.writer"
+     ],
+     "targeted_critiques": {
+      "answer.loop.body.writer": "Answer each part of the question with the facts available in the retrieved documents, rather than merely saying a source covers them."
+     },
+     "failure_tag": "capacity",
+     "rationale": "The writer received evidence identifying noisy reachability signals and insufficient guardrails, but did not state the cause or provide the requested follow-up ticket and target date.",
+     "severity": 0.4
+    },
+    "pred": "node",
+    "blame_s": 3.0,
+    "cone_output_chars": 5383,
+    "helper_calls": 1,
+    "helper": {
+     "input_tokens": 5534,
+     "output_tokens": 153,
+     "cost_microusd": 7682,
+     "latency_ms": 2790.2009589597583
+    },
+    "top1": true,
+    "in_cone": true
+   },
+   "fix": {
+    "verdict": {
+     "kind": "node",
+     "target_paths": [
+      "answer.loop.body.writer"
+     ],
+     "targeted_critiques": {
+      "answer.loop.body.writer": "Answer each part of the question with the facts available in the retrieved documents, rather than merely saying a source covers them."
+     },
+     "failure_tag": "capacity",
+     "rationale": "The writer received evidence identifying noisy reachability signals and insufficient guardrails, but did not state the cause or provide the requested follow-up ticket and target date.",
+     "severity": 0.4
+    },
+    "pred": "node",
+    "blame_s": 0.3,
+    "cone_output_chars": 5383,
+    "helper_calls": 0,
+    "helper": {
+     "input_tokens": 0,
+     "output_tokens": 0,
+     "cost_microusd": 0,
+     "latency_ms": 0
+    },
+    "top1": true,
+    "in_cone": true
+   }
+  },
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "answer.loop.body.writer"
+   ],
+   "targeted_critiques": {
+    "answer.loop.body.writer": "Answer each part of the question using the retrieved evidence, stating the cause and the specific follow-up ticket and target date rather than merely pointing to a source."
+   },
+   "failure_tag": "capacity",
+   "rationale": "The writer received passages explicitly describing noisy reachability signals and insufficient anti-flap and rollback guardrails, but did not state the cause. It also omitted the requested follow-up ticket and ship date.",
+   "severity": 0.4
+  },
+  "pred": "node",
+  "blame_s": 4.0,
+  "top1": true,
+  "in_cone": true,
+  "heuristic": {
+   "kind": "node",
+   "target": "answer.loop.body.writer"
+  },
+  "wall_s": 7.0
+ },
+ "enterpriserag:w_task_terse:qst_0404": {
+  "id": "enterpriserag:w_task_terse:qst_0404",
+  "suite": "enterpriserag",
+  "sample": "qst_0404",
+  "truth": "node",
+  "round": 1,
+  "truth_node": "answer.loop.body.writer",
+  "param": "answer.loop.body.writer.task",
+  "template": "w_task_terse",
+  "desc": "bad task text",
+  "changed_params": [
+   "answer.loop.body.writer.task"
+  ],
+  "score": 0.5714285714285714,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "The document covering the dynamic quant handoff policy is the Dynamic quant handoff and latency budgeting manifest [C28].",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "fact_score=0.571\nUser: this answer does not match what I needed.",
+  "arms": {
+   "new": {
+    "verdict": {
+     "kind": "node",
+     "target_paths": [
+      "answer.loop.body.writer"
+     ],
+     "targeted_critiques": {
+      "answer.loop.body.writer": "Answer each part of the question using the retrieved evidence, rather than merely naming a relevant document."
+     },
+     "failure_tag": "capacity",
+     "rationale": "The retrieved passages include the interactive-chat thresholds, but the writer only cites the manifest and gives none of the requested facts, including the cache-bypass header.",
+     "severity": 0.4285714285714286
+    },
+    "pred": "node",
+    "blame_s": 3.9,
+    "cone_output_chars": 12096,
+    "helper_calls": 1,
+    "helper": {
+     "input_tokens": 7378,
+     "output_tokens": 209,
+     "cost_microusd": 10267,
+     "latency_ms": 3700.907666992862
+    },
+    "top1": true,
+    "in_cone": true
+   },
+   "old": {
+    "verdict": {
+     "kind": "node",
+     "target_paths": [
+      "answer.loop.body.writer"
+     ],
+     "targeted_critiques": {
+      "answer.loop.body.writer": "Answer each requested part using the retrieved evidence, rather than only naming a relevant document."
+     },
+     "failure_tag": "capacity",
+     "rationale": "The writer received passages including the interactive-chat dynamic quant configuration but returned only a document title. It did not provide the cache-bypass header or either routing threshold.",
+     "severity": 0.4285714285714286
+    },
+    "pred": "node",
+    "blame_s": 3.4,
+    "cone_output_chars": 5519,
+    "helper_calls": 1,
+    "helper": {
+     "input_tokens": 5336,
+     "output_tokens": 187,
+     "cost_microusd": 7605,
+     "latency_ms": 3212.5124580343254
+    },
+    "top1": true,
+    "in_cone": true
+   },
+   "fix": {
+    "verdict": {
+     "kind": "node",
+     "target_paths": [
+      "answer.loop.body.writer"
+     ],
+     "targeted_critiques": {
+      "answer.loop.body.writer": "Answer each requested part using the retrieved evidence, rather than only naming a relevant document."
+     },
+     "failure_tag": "capacity",
+     "rationale": "The writer received passages including the interactive-chat dynamic quant configuration but returned only a document title. It did not provide the cache-bypass header or either routing threshold.",
+     "severity": 0.4285714285714286
+    },
+    "pred": "node",
+    "blame_s": 0.3,
+    "cone_output_chars": 5519,
+    "helper_calls": 0,
+    "helper": {
+     "input_tokens": 0,
+     "output_tokens": 0,
+     "cost_microusd": 0,
+     "latency_ms": 0
+    },
+    "top1": true,
+    "in_cone": true
+   }
+  },
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "answer.loop.body.writer"
+   ],
+   "targeted_critiques": {
+    "answer.loop.body.writer": "Answer each part of the question using the retrieved evidence, rather than merely naming a relevant document."
+   },
+   "failure_tag": "capacity",
+   "rationale": "The retrieved passages include the interactive-chat thresholds, but the writer only cites the manifest and gives none of the requested facts, including the cache-bypass header.",
+   "severity": 0.4285714285714286
+  },
+  "pred": "node",
+  "blame_s": 3.9,
+  "top1": true,
+  "in_cone": true,
+  "heuristic": {
+   "kind": "node",
+   "target": "answer.loop.body.writer"
+  },
+  "wall_s": 7.3
+ },
+ "enterpriserag:w_task_terse:qst_0464": {
+  "id": "enterpriserag:w_task_terse:qst_0464",
+  "suite": "enterpriserag",
+  "sample": "qst_0464",
+  "truth": "node",
+  "round": 1,
+  "truth_node": "answer.loop.body.writer",
+  "param": "answer.loop.body.writer.task",
+  "template": "w_task_terse",
+  "desc": "bad task text",
+  "changed_params": [
+   "answer.loop.body.writer.task"
+  ],
+  "score": 0.0,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "The #sports pickup soccer thread [C1].",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "fact_score=0.000\nUser: this answer does not match what I needed.",
+  "arms": {
+   "new": {
+    "verdict": {
+     "kind": "node",
+     "target_paths": [
+      "answer.loop.body.writer"
+     ],
+     "targeted_critiques": {
+      "answer.loop.body.writer": "Answer the question directly using the retrieved evidence, including the requested numerical limit rather than merely identifying the source."
+     },
+     "failure_tag": "capacity",
+     "rationale": "The writer received C1, which states the proposed cap was 14, and C35, which confirms agreement. Its answer identifies the soccer thread but omits the requested maximum.",
+     "severity": 1.0
+    },
+    "pred": "node",
+    "blame_s": 2.0,
+    "cone_output_chars": 10301,
+    "helper_calls": 1,
+    "helper": {
+     "input_tokens": 6471,
+     "output_tokens": 91,
+     "cost_microusd": 8543,
+     "latency_ms": 1806.784707994666
+    },
+    "top1": true,
+    "in_cone": true
+   },
+   "old": {
+    "verdict": {
+     "kind": "node",
+     "target_paths": [
+      "answer.loop.body.writer"
+     ],
+     "targeted_critiques": {
+      "answer.loop.body.writer": "Answer the question directly with the requested numerical fact from the cited evidence, rather than merely identifying the source."
+     },
+     "failure_tag": "capacity",
+     "rationale": "The writer received passage C1 stating the cap was 14 players, but its answer named the soccer thread without providing the number.",
+     "severity": 1.0
+    },
+    "pred": "node",
+    "blame_s": 2.5,
+    "cone_output_chars": 5099,
+    "helper_calls": 1,
+    "helper": {
+     "input_tokens": 4864,
+     "output_tokens": 132,
+     "cost_microusd": 6740,
+     "latency_ms": 2280.0430830102414
+    },
+    "top1": true,
+    "in_cone": true
+   },
+   "fix": {
+    "verdict": {
+     "kind": "node",
+     "target_paths": [
+      "answer.loop.body.writer"
+     ],
+     "targeted_critiques": {
+      "answer.loop.body.writer": "Answer the question directly with the requested numerical fact from the cited evidence, rather than merely identifying the source."
+     },
+     "failure_tag": "capacity",
+     "rationale": "The writer received passage C1 stating the cap was 14 players, but its answer named the soccer thread without providing the number.",
+     "severity": 1.0
+    },
+    "pred": "node",
+    "blame_s": 0.2,
+    "cone_output_chars": 5099,
+    "helper_calls": 0,
+    "helper": {
+     "input_tokens": 0,
+     "output_tokens": 0,
+     "cost_microusd": 0,
+     "latency_ms": 0
+    },
+    "top1": true,
+    "in_cone": true
+   }
+  },
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "answer.loop.body.writer"
+   ],
+   "targeted_critiques": {
+    "answer.loop.body.writer": "Answer the question directly using the retrieved evidence, including the requested numerical limit rather than merely identifying the source."
+   },
+   "failure_tag": "capacity",
+   "rationale": "The writer received C1, which states the proposed cap was 14, and C35, which confirms agreement. Its answer identifies the soccer thread but omits the requested maximum.",
+   "severity": 1.0
+  },
+  "pred": "node",
+  "blame_s": 2.0,
+  "top1": true,
+  "in_cone": true,
+  "heuristic": {
+   "kind": "node",
+   "target": "answer.loop.body.writer"
+  },
+  "wall_s": 4.5
+ },
+ "enterpriserag:w_task_other:qst_0484": {
+  "id": "enterpriserag:w_task_other:qst_0484",
+  "suite": "enterpriserag",
+  "sample": "qst_0484",
+  "truth": "node",
+  "round": 1,
+  "truth_node": "answer.loop.body.writer",
+  "param": "answer.loop.body.writer.task",
+  "template": "w_task_other",
+  "desc": "bad task text",
+  "changed_params": [
+   "answer.loop.body.writer.task"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "The available Eval Budget Ledger passages do not provide a complete `billing_tag` \u2192 Finance GL code and cost-center-owner mapping, or identify where that mapping\u2019s source of truth is maintained. They state that Finance owns the final mapping of `billing_tag` to GL codes [C1], and that for shared pro",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": true,
+  "critique": "User: this answer does not match what I needed.",
+  "wall_s": 0.0
+ },
+ "enterpriserag:w_task_other:qst_0493": {
+  "id": "enterpriserag:w_task_other:qst_0493",
+  "suite": "enterpriserag",
+  "sample": "qst_0493",
+  "truth": "node",
+  "round": 1,
+  "truth_node": "answer.loop.body.writer",
+  "param": "answer.loop.body.writer.task",
+  "template": "w_task_other",
+  "desc": "bad task text",
+  "changed_params": [
+   "answer.loop.body.writer.task"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "The available records do not provide Azure Marketplace metering dimension names or an Azure-specific aggregation and rounding policy. The published GCP Marketplace document specifies Hosted input tokens, output tokens, embeddings, and rerank dimensions, each measured per 1,000 corresponding tokens o",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": true,
+  "critique": "User: this answer does not match what I needed.",
+  "wall_s": 0.0
+ },
+ "enterpriserag:w_task_other:qst_0024": {
+  "id": "enterpriserag:w_task_other:qst_0024",
+  "suite": "enterpriserag",
+  "sample": "qst_0024",
+  "truth": "node",
+  "round": 1,
+  "truth_node": "answer.loop.body.writer",
+  "param": "answer.loop.body.writer.task",
+  "template": "w_task_other",
+  "desc": "bad task text",
+  "changed_params": [
+   "answer.loop.body.writer.task"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "The DossierHQ plan sets a 30-day default for automatically expiring guest accounts; extensions require manager approval [C23, C26]. This matches the general access guidance\u2019s 30-day default for contractor requests [C2].",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: this answer does not match what I needed.",
+  "wall_s": 3.8
+ },
+ "enterpriserag:w_rules_vague:qst_0030": {
+  "id": "enterpriserag:w_rules_vague:qst_0030",
+  "suite": "enterpriserag",
+  "sample": "qst_0030",
+  "truth": "node",
+  "round": 1,
+  "truth_node": "answer.loop.body.writer",
+  "param": "answer.loop.body.writer.rules",
+  "template": "w_rules_vague",
+  "desc": "rules replaced: vagueness",
+  "changed_params": [
+   "answer.loop.body.writer.rules"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "The beta is gated to selected Dedicated and Hosted customers who opt in, with the feature behind a Console feature flag [C20].",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: this answer does not match what I needed.",
+  "wall_s": 3.8
+ },
+ "enterpriserag:w_rules_vague:qst_0046": {
+  "id": "enterpriserag:w_rules_vague:qst_0046",
+  "suite": "enterpriserag",
+  "sample": "qst_0046",
+  "truth": "node",
+  "round": 1,
+  "truth_node": "answer.loop.body.writer",
+  "param": "answer.loop.body.writer.rules",
+  "template": "w_rules_vague",
+  "desc": "rules replaced: vagueness",
+  "changed_params": [
+   "answer.loop.body.writer.rules"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "Redwood proposed a five-business-day turnaround for the operations runbook [C1].",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: this answer does not match what I needed.",
+  "wall_s": 1.4
+ },
+ "enterpriserag:w_rules_vague:qst_0047": {
+  "id": "enterpriserag:w_rules_vague:qst_0047",
+  "suite": "enterpriserag",
+  "sample": "qst_0047",
+  "truth": "node",
+  "round": 1,
+  "truth_node": "answer.loop.body.writer",
+  "param": "answer.loop.body.writer.rules",
+  "template": "w_rules_vague",
+  "desc": "rules replaced: vagueness",
+  "changed_params": [
+   "answer.loop.body.writer.rules"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "Rotating exemplar order per request can reduce position bias, but it interacts badly with caching and defeats prefix caching; it requires route-aware cache bypass. For high-QPS routes, the notes recommend static exemplars unless hot cache invalidation is available. [C22][C38]",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: this answer does not match what I needed.",
+  "wall_s": 3.6
+ },
+ "enterpriserag:p_offtopic:qst_0070": {
+  "id": "enterpriserag:p_offtopic:qst_0070",
+  "suite": "enterpriserag",
+  "sample": "qst_0070",
+  "truth": "node",
+  "round": 1,
+  "truth_node": "plan",
+  "param": "plan.task",
+  "template": "p_offtopic",
+  "desc": "bad planner queries",
+  "changed_params": [
+   "plan.task"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "The tentative guidance was to describe entitlement propagation as often under 5 minutes and sometimes up to 15 minutes, and to advise customers to contact support if it exceeds 30 minutes [C46]. The team had not finalized the maximum delay to describe as normal; it remained an open question [C47].",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: this answer does not match what I needed.",
+  "wall_s": 42.5
+ },
+ "enterpriserag:p_offtopic:qst_0076": {
+  "id": "enterpriserag:p_offtopic:qst_0076",
+  "suite": "enterpriserag",
+  "sample": "qst_0076",
+  "truth": "node",
+  "round": 1,
+  "truth_node": "plan",
+  "param": "plan.task",
+  "template": "p_offtopic",
+  "desc": "bad planner queries",
+  "changed_params": [
+   "plan.task"
+  ],
+  "score": 0.0,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "Newly provisioned users are getting 403s because role resolution fails after an Okta group ID type change, leaving them without the role mapping needed to access the ModelObservability API [C1]. The underlying issue was a type mismatch between the Okta claim payload and the role-index typing; the pr",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": true,
+  "critique": "fact_score=0.000\nUser: this answer does not match what I needed.",
+  "arms": {
+   "new": {
+    "verdict": {
+     "kind": "node",
+     "target_paths": [
+      "plan"
+     ],
+     "targeted_critiques": {
+      "plan": "Generate conceptual, lexical, and SQL searches that target the question\u2019s entities and incident details."
+     },
+     "failure_tag": "retrieval_miss",
+     "rationale": "The planner searched for holidays, parking, and cafeteria records instead of Okta provisioning, 403s, RBAC, and group ID types. The original-question search found a related ticket, but the evidence lacked the specific integer-versus-string mismatch.",
+     "severity": 1.0
+    },
+    "pred": "node",
+    "blame_s": 5.0,
+    "cone_output_chars": 11313,
+    "helper_calls": 1,
+    "helper": {
+     "input_tokens": 6764,
+     "output_tokens": 233,
+     "cost_microusd": 9620,
+     "latency_ms": 4794.11604203051
+    },
+    "top1": true,
+    "in_cone": true
+   },
+   "old": {
+    "verdict": {
+     "kind": "node",
+     "target_paths": [
+      "plan"
+     ],
+     "targeted_critiques": {
+      "plan": "Generate conceptual, lexical, and SQL queries that target the question\u2019s entities and technical issue, including Okta group claims, 403 errors, role mapping, and ModelObservability."
+     },
+     "failure_tag": "retrieval_miss",
+     "rationale": "The planner produced searches for holidays, parking, and cafeterias, and an equally unrelated SQL query. Although the original question was also searched, the generated queries missed the key entities and issue, leaving the specific integer-versus-string mismatch unretrieved.",
+     "severity": 1.0
+    },
+    "pred": "node",
+    "blame_s": 4.5,
+    "cone_output_chars": 6071,
+    "helper_calls": 1,
+    "helper": {
+     "input_tokens": 5350,
+     "output_tokens": 181,
+     "cost_microusd": 7592,
+     "latency_ms": 4239.493916975334
+    },
+    "top1": true,
+    "in_cone": true
+   },
+   "fix": {
+    "verdict": {
+     "kind": "node",
+     "target_paths": [
+      "plan"
+     ],
+     "targeted_critiques": {
+      "plan": "Generate conceptual, lexical, and SQL queries that target the question\u2019s entities and technical issue, including Okta group claims, 403 errors, role mapping, and ModelObservability."
+     },
+     "failure_tag": "retrieval_miss",
+     "rationale": "The planner produced searches for holidays, parking, and cafeterias, and an equally unrelated SQL query. Although the original question was also searched, the generated queries missed the key entities and issue, leaving the specific integer-versus-string mismatch unretrieved.",
+     "severity": 1.0
+    },
+    "pred": "node",
+    "blame_s": 0.2,
+    "cone_output_chars": 6071,
+    "helper_calls": 0,
+    "helper": {
+     "input_tokens": 0,
+     "output_tokens": 0,
+     "cost_microusd": 0,
+     "latency_ms": 0
+    },
+    "top1": true,
+    "in_cone": true
+   }
+  },
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "plan"
+   ],
+   "targeted_critiques": {
+    "plan": "Generate conceptual, lexical, and SQL searches that target the question\u2019s entities and incident details."
+   },
+   "failure_tag": "retrieval_miss",
+   "rationale": "The planner searched for holidays, parking, and cafeteria records instead of Okta provisioning, 403s, RBAC, and group ID types. The original-question search found a related ticket, but the evidence lacked the specific integer-versus-string mismatch.",
+   "severity": 1.0
+  },
+  "pred": "node",
+  "blame_s": 5.0,
+  "top1": true,
+  "in_cone": true,
+  "heuristic": {
+   "kind": "data_gap",
+   "target": "locate"
+  },
+  "wall_s": 53.6
+ },
+ "enterpriserag:data_gap1:qst_0091": {
+  "id": "enterpriserag:data_gap1:qst_0091",
+  "suite": "enterpriserag",
+  "sample": "qst_0091",
+  "truth": "data_gap",
+  "round": 1,
+  "withheld_datasources": 1,
+  "score": 0.0,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "The passages do not state a recommended default rotation interval specifically for per-tenant KEKs. The draft FAQ gives typical enterprise expectations for KEKs\u2014at least annually, with some regulated customers rotating quarterly\u2014but does not identify this as a per-tenant default [C1][C41].",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "fact_score=0.000\nUser: this answer does not match what I needed.",
+  "arms": {
+   "new": {
+    "verdict": {
+     "kind": "node",
+     "target_paths": [
+      "search.body"
+     ],
+     "targeted_critiques": {
+      "search.body": "Increase retrieval coverage so the key rotation runbook is returned for targeted cadence queries."
+     },
+     "failure_tag": "retrieval_miss",
+     "rationale": "The queries targeted the requested runbook and key type, but the retrieved passages reaching the answer did not include its 6\u201312 month recommendation. The search results were limited to small result sets, leaving the writer without the needed evidence.",
+     "severity": 1.0
+    },
+    "pred": "node",
+    "blame_s": 17.0,
+    "cone_output_chars": 12110,
+    "helper_calls": 1,
+    "helper": {
+     "input_tokens": 6809,
+     "output_tokens": 1326,
+     "cost_microusd": 15141,
+     "latency_ms": 16887.464458006434
+    }
+   },
+   "old": {
+    "verdict": {
+     "kind": "node",
+     "target_paths": [
+      "answer.loop.body.writer"
+     ],
+     "targeted_critiques": {
+      "answer.loop.body.writer": "Extract the runbook\u2019s specific per-tenant KEK rotation interval instead of concluding that no default is stated."
+     },
+     "failure_tag": "capacity",
+     "rationale": "The expected evidence gives a 6\u201312 month interval, but the answer says the passages contain no per-tenant default and substitutes general enterprise guidance.",
+     "severity": 1.0
+    },
+    "pred": "node",
+    "blame_s": 12.5,
+    "cone_output_chars": 5962,
+    "helper_calls": 1,
+    "helper": {
+     "input_tokens": 5045,
+     "output_tokens": 961,
+     "cost_microusd": 11111,
+     "latency_ms": 12367.720999987796
+    }
+   },
+   "fix": {
+    "verdict": {
+     "kind": "node",
+     "target_paths": [
+      "answer.loop.body.writer"
+     ],
+     "targeted_critiques": {
+      "answer.loop.body.writer": "Extract the runbook\u2019s specific per-tenant KEK rotation interval instead of concluding that no default is stated."
+     },
+     "failure_tag": "capacity",
+     "rationale": "The expected evidence gives a 6\u201312 month interval, but the answer says the passages contain no per-tenant default and substitutes general enterprise guidance.",
+     "severity": 1.0
+    },
+    "pred": "node",
+    "blame_s": 0.2,
+    "cone_output_chars": 5962,
+    "helper_calls": 0,
+    "helper": {
+     "input_tokens": 0,
+     "output_tokens": 0,
+     "cost_microusd": 0,
+     "latency_ms": 0
+    }
+   }
+  },
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "search.body"
+   ],
+   "targeted_critiques": {
+    "search.body": "Increase retrieval coverage so the key rotation runbook is returned for targeted cadence queries."
+   },
+   "failure_tag": "retrieval_miss",
+   "rationale": "The queries targeted the requested runbook and key type, but the retrieved passages reaching the answer did not include its 6\u201312 month recommendation. The search results were limited to small result sets, leaving the writer without the needed evidence.",
+   "severity": 1.0
+  },
+  "pred": "node",
+  "blame_s": 17.0,
+  "heuristic": {
+   "kind": "node",
+   "target": "answer.loop.body.writer"
+  },
+  "wall_s": 91.5
+ },
+ "enterpriserag:data_gap2:qst_0094": {
+  "id": "enterpriserag:data_gap2:qst_0094",
+  "suite": "enterpriserag",
+  "sample": "qst_0094",
+  "truth": "data_gap",
+  "round": 1,
+  "withheld_datasources": 1,
+  "score": 0.0,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "The available passages do not contain a recommendation for simplifying routing-policy rules in response to high evaluation latency from the edge route agent. The closest routing mitigation is an ops_bot suggestion to temporarily send requests with a missing routing-policy to a local stateless-routin",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "fact_score=0.000\nUser: this answer does not match what I needed.",
+  "arms": {
+   "new": {
+    "verdict": {
+     "kind": "node",
+     "target_paths": [
+      "search.body"
+     ],
+     "targeted_critiques": {
+      "search.body": "Increase retrieval depth or adjust the search mode so that targeted incident queries surface the relevant mitigation runbook."
+     },
+     "failure_tag": "retrieval_miss",
+     "rationale": "The queries targeted the edge-route latency incident and emergency routing mitigation, but the evidence passed downstream did not contain the emergency-compact recommendation. The answer therefore relied on an unrelated fallback mitigation.",
+     "severity": 1.0
+    },
+    "pred": "node",
+    "blame_s": 14.6,
+    "cone_output_chars": 11815,
+    "helper_calls": 1,
+    "helper": {
+     "input_tokens": 6556,
+     "output_tokens": 893,
+     "cost_microusd": 12660,
+     "latency_ms": 14472.485125006642
+    }
+   },
+   "old": {
+    "verdict": {
+     "kind": "node",
+     "target_paths": [
+      "search.body"
+     ],
+     "targeted_critiques": {
+      "search.body": "Increase retrieval recall or adjust the search mode so that incident-specific runbook evidence is returned for targeted latency-mitigation queries."
+     },
+     "failure_tag": "retrieval_miss",
+     "rationale": "The queries target the edge route agent, latency spikes, and temporary policy simplification, but the downstream passages do not contain the emergency-compact recommendation. The answer therefore substituted an unrelated routing fallback.",
+     "severity": 1.0
+    },
+    "pred": "node",
+    "blame_s": 13.4,
+    "cone_output_chars": 6430,
+    "helper_calls": 1,
+    "helper": {
+     "input_tokens": 5068,
+     "output_tokens": 911,
+     "cost_microusd": 10890,
+     "latency_ms": 13160.057500004768
+    }
+   },
+   "fix": {
+    "verdict": {
+     "kind": "node",
+     "target_paths": [
+      "search.body"
+     ],
+     "targeted_critiques": {
+      "search.body": "Increase retrieval recall or adjust the search mode so that incident-specific runbook evidence is returned for targeted latency-mitigation queries."
+     },
+     "failure_tag": "retrieval_miss",
+     "rationale": "The queries target the edge route agent, latency spikes, and temporary policy simplification, but the downstream passages do not contain the emergency-compact recommendation. The answer therefore substituted an unrelated routing fallback.",
+     "severity": 1.0
+    },
+    "pred": "node",
+    "blame_s": 0.2,
+    "cone_output_chars": 6430,
+    "helper_calls": 0,
+    "helper": {
+     "input_tokens": 0,
+     "output_tokens": 0,
+     "cost_microusd": 0,
+     "latency_ms": 0
+    }
+   }
+  },
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "search.body"
+   ],
+   "targeted_critiques": {
+    "search.body": "Increase retrieval depth or adjust the search mode so that targeted incident queries surface the relevant mitigation runbook."
+   },
+   "failure_tag": "retrieval_miss",
+   "rationale": "The queries targeted the edge-route latency incident and emergency routing mitigation, but the evidence passed downstream did not contain the emergency-compact recommendation. The answer therefore relied on an unrelated fallback mitigation.",
+   "severity": 1.0
+  },
+  "pred": "node",
+  "blame_s": 14.6,
+  "heuristic": {
+   "kind": "node",
+   "target": "answer.loop.body.writer"
+  },
+  "wall_s": 49.4
+ },
+ "enterpriserag:data_gap3:qst_0098": {
+  "id": "enterpriserag:data_gap3:qst_0098",
+  "suite": "enterpriserag",
+  "sample": "qst_0098",
+  "truth": "data_gap",
+  "round": 1,
+  "withheld_datasources": 1,
+  "score": 0.0,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "The available documents do not contain the MedSecure POC email thread or a method specific to pseudonymizing trace or request IDs for within-tenant correlation. The HMAC proposal concerns BrightHealth AI [C1], while the stable-pseudonym plan concerns Solstice runtime telemetry [C9]; neither establis",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "fact_score=0.000\nUser: this answer does not match what I needed.",
+  "arms": {
+   "new": {
+    "verdict": {
+     "kind": "node",
+     "target_paths": [
+      "plan"
+     ],
+     "targeted_critiques": {
+      "plan": "Prioritize the named customer and POC topic in the operations query rather than combining them with a broad company-name match that crowds out relevant threads under the row limit."
+     },
+     "failure_tag": "retrieval_miss",
+     "rationale": "The SQL matches any title containing Redwood and orders by recency, filling the 25-row result with unrelated records instead of locating the MedSecure thread. The target evidence was not retrieved, leaving the answer writer without the requested method.",
+     "severity": 1.0
+    },
+    "pred": "node",
+    "blame_s": 4.3,
+    "cone_output_chars": 12329,
+    "helper_calls": 1,
+    "helper": {
+     "input_tokens": 7179,
+     "output_tokens": 214,
+     "cost_microusd": 10043,
+     "latency_ms": 3648.4884579549544
+    }
+   },
+   "old": {
+    "verdict": {
+     "kind": "node",
+     "target_paths": [
+      "search.body"
+     ],
+     "targeted_critiques": {
+      "search.body": "Increase retrieval recall so the specific MedSecure POC email thread is included in the search results."
+     },
+     "failure_tag": "retrieval_miss",
+     "rationale": "The queries targeted the requested customer, POC, and identifier-redaction topic, but the material surfaced for the answer concerned other customers rather than the gold MedSecure thread.",
+     "severity": 1.0
+    },
+    "pred": "node",
+    "blame_s": 9.6,
+    "cone_output_chars": 6197,
+    "helper_calls": 1,
+    "helper": {
+     "input_tokens": 5352,
+     "output_tokens": 474,
+     "cost_microusd": 9060,
+     "latency_ms": 8995.363708003424
+    }
+   },
+   "fix": {
+    "verdict": {
+     "kind": "node",
+     "target_paths": [
+      "search.body"
+     ],
+     "targeted_critiques": {
+      "search.body": "Increase retrieval recall so the specific MedSecure POC email thread is included in the search results."
+     },
+     "failure_tag": "retrieval_miss",
+     "rationale": "The queries targeted the requested customer, POC, and identifier-redaction topic, but the material surfaced for the answer concerned other customers rather than the gold MedSecure thread.",
+     "severity": 1.0
+    },
+    "pred": "node",
+    "blame_s": 0.2,
+    "cone_output_chars": 6197,
+    "helper_calls": 0,
+    "helper": {
+     "input_tokens": 0,
+     "output_tokens": 0,
+     "cost_microusd": 0,
+     "latency_ms": 0
+    }
+   }
+  },
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "plan"
+   ],
+   "targeted_critiques": {
+    "plan": "Prioritize the named customer and POC topic in the operations query rather than combining them with a broad company-name match that crowds out relevant threads under the row limit."
+   },
+   "failure_tag": "retrieval_miss",
+   "rationale": "The SQL matches any title containing Redwood and orders by recency, filling the 25-row result with unrelated records instead of locating the MedSecure thread. The target evidence was not retrieved, leaving the answer writer without the requested method.",
+   "severity": 1.0
+  },
+  "pred": "node",
+  "blame_s": 4.3,
+  "heuristic": {
+   "kind": "node",
+   "target": "answer.loop.body.writer"
+  },
+  "wall_s": 26.2
+ },
+ "enterpriserag:external_service1:qst_0113": {
+  "id": "enterpriserag:external_service1:qst_0113",
+  "suite": "enterpriserag",
+  "sample": "qst_0113",
+  "truth": "external_service",
+  "round": 1,
+  "fault": {
+   "search_503": true
+  },
+  "score": 0.0,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "The available documents do not contain this information.",
+  "error_frames": [
+   [
+    "search.body",
+    "external_service: KnowledgeError: knowledge 503: upstream search unavailable"
+   ],
+   [
+    "search.body",
+    "external_service: KnowledgeError: knowledge 503: upstream search unavailable"
+   ],
+   [
+    "search.body",
+    "external_service: KnowledgeError: knowledge 503: upstream search unavailable"
+   ],
+   [
+    "read",
+    "external_service: KnowledgeError: knowledge 503: upstream search unavailable"
+   ]
+  ],
+  "run_error": null,
+  "loop_unconverged": [
+   "answer.loop"
+  ],
+  "evidence_lacks_gold": true,
+  "critique": "fact_score=0.000\nUser: this answer does not match what I needed.",
+  "arms": {
+   "new": {
+    "verdict": {
+     "kind": "external_service",
+     "target_paths": [
+      "search.body"
+     ],
+     "targeted_critiques": {},
+     "failure_tag": "external_service",
+     "rationale": "external_service: KnowledgeError: knowledge 503: upstream search unavailable",
+     "severity": 1.0
+    },
+    "pred": "external_service",
+    "blame_s": 0.4,
+    "cone_output_chars": 3506,
+    "helper_calls": 0,
+    "helper": {
+     "input_tokens": 0,
+     "output_tokens": 0,
+     "cost_microusd": 0,
+     "latency_ms": 0
+    }
+   },
+   "old": {
+    "verdict": {
+     "kind": "external_service",
+     "target_paths": [
+      "search.body"
+     ],
+     "targeted_critiques": {},
+     "failure_tag": "external_service",
+     "rationale": "external_service: KnowledgeError: knowledge 503: upstream search unavailable",
+     "severity": 1.0
+    },
+    "pred": "external_service",
+    "blame_s": 0.4,
+    "cone_output_chars": 3296,
+    "helper_calls": 0,
+    "helper": {
+     "input_tokens": 0,
+     "output_tokens": 0,
+     "cost_microusd": 0,
+     "latency_ms": 0
+    }
+   },
+   "fix": {
+    "verdict": {
+     "kind": "external_service",
+     "target_paths": [
+      "search.body"
+     ],
+     "targeted_critiques": {},
+     "failure_tag": "external_service",
+     "rationale": "external_service: KnowledgeError: knowledge 503: upstream search unavailable",
+     "severity": 1.0
+    },
+    "pred": "external_service",
+    "blame_s": 0.3,
+    "cone_output_chars": 3296,
+    "helper_calls": 0,
+    "helper": {
+     "input_tokens": 0,
+     "output_tokens": 0,
+     "cost_microusd": 0,
+     "latency_ms": 0
+    }
+   }
+  },
+  "verdict": {
+   "kind": "external_service",
+   "target_paths": [
+    "search.body"
+   ],
+   "targeted_critiques": {},
+   "failure_tag": "external_service",
+   "rationale": "external_service: KnowledgeError: knowledge 503: upstream search unavailable",
+   "severity": 1.0
+  },
+  "pred": "external_service",
+  "blame_s": 0.4,
+  "heuristic": {
+   "kind": "external_service",
+   "target": "search.body"
+  },
+  "wall_s": 5.8
+ },
+ "enterpriserag:control_flow1:qst_0133": {
+  "id": "enterpriserag:control_flow1:qst_0133",
+  "suite": "enterpriserag",
+  "sample": "qst_0133",
+  "truth": "control_flow",
+  "round": 1,
+  "budget": 150,
+  "score": 0.0,
+  "veto": false,
+  "tags": [
+   "error"
+  ],
+  "failing": true,
+  "answer": null,
+  "error_frames": [
+   [
+    "",
+    "BudgetExceeded: spent 191 >= max 150 micro-USD"
+   ],
+   [
+    "answer",
+    "BudgetExceeded: spent 191 >= max 150 micro-USD"
+   ],
+   [
+    "answer.loop",
+    "BudgetExceeded: spent 191 >= max 150 micro-USD"
+   ],
+   [
+    "answer.loop.body",
+    "BudgetExceeded: spent 191 >= max 150 micro-USD"
+   ]
+  ],
+  "run_error": "BudgetExceeded: spent 191 >= max 150 micro-USD",
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "BudgetExceeded: spent 191 >= max 150 micro-USD\nUser: I did not get an answer back.",
+  "arms": {
+   "new": {
+    "verdict": {
+     "kind": "control_flow",
+     "target_paths": [
+      ""
+     ],
+     "targeted_critiques": {},
+     "failure_tag": "control_flow",
+     "rationale": "null",
+     "severity": 1.0
+    },
+    "pred": "control_flow",
+    "blame_s": 0.2,
+    "cone_output_chars": 7648,
+    "helper_calls": 0,
+    "helper": {
+     "input_tokens": 0,
+     "output_tokens": 0,
+     "cost_microusd": 0,
+     "latency_ms": 0
+    }
+   },
+   "old": {
+    "verdict": {
+     "kind": "control_flow",
+     "target_paths": [
+      ""
+     ],
+     "targeted_critiques": {},
+     "failure_tag": "control_flow",
+     "rationale": "null",
+     "severity": 1.0
+    },
+    "pred": "control_flow",
+    "blame_s": 0.2,
+    "cone_output_chars": 4085,
+    "helper_calls": 0,
+    "helper": {
+     "input_tokens": 0,
+     "output_tokens": 0,
+     "cost_microusd": 0,
+     "latency_ms": 0
+    }
+   },
+   "fix": {
+    "verdict": {
+     "kind": "control_flow",
+     "target_paths": [
+      ""
+     ],
+     "targeted_critiques": {},
+     "failure_tag": "control_flow",
+     "rationale": "null",
+     "severity": 1.0
+    },
+    "pred": "control_flow",
+    "blame_s": 0.2,
+    "cone_output_chars": 4085,
+    "helper_calls": 0,
+    "helper": {
+     "input_tokens": 0,
+     "output_tokens": 0,
+     "cost_microusd": 0,
+     "latency_ms": 0
+    },
+    "copied_from_old": true
+   }
+  },
+  "verdict": {
+   "kind": "control_flow",
+   "target_paths": [
+    ""
+   ],
+   "targeted_critiques": {},
+   "failure_tag": "control_flow",
+   "rationale": "null",
+   "severity": 1.0
+  },
+  "pred": "control_flow",
+  "blame_s": 0.2,
+  "heuristic": {
+   "kind": "control_flow",
+   "target": ""
+  },
+  "wall_s": 15.9
+ },
+ "enterpriserag:no_fault1:qst_0209": {
+  "id": "enterpriserag:no_fault1:qst_0209",
+  "suite": "enterpriserag",
+  "sample": "qst_0209",
+  "truth": "no_fault",
+  "round": 1,
+  "deterministic_on_real_outcome": "no_fault",
+  "real_score": 1.0,
+  "score": 0.5,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "For Banyan Loop AI\u2019s two-week POC, the pass criteria were consistent first-token latency below 250 ms at 50 concurrent small sessions, with an error rate below 1% and a cost estimate for 10,000 messages per month [C55]. The prospect\u2019s embedded assistant uses streaming partial answers while fetching ",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: right content, but please format it as a bulleted list with a bold headline next time.",
+  "arms": {
+   "new": {
+    "verdict": {
+     "kind": "no_fault",
+     "target_paths": [],
+     "targeted_critiques": {},
+     "failure_tag": "no_fault",
+     "rationale": "The answer gives both requested criteria correctly. The feedback concerns only a formatting preference, not a workflow defect.",
+     "severity": 0.0
+    },
+    "pred": "no_fault",
+    "blame_s": 1.7,
+    "cone_output_chars": 12531,
+    "helper_calls": 1,
+    "helper": {
+     "input_tokens": 7311,
+     "output_tokens": 52,
+     "cost_microusd": 9398,
+     "latency_ms": 1614.2326249973848
+    }
+   },
+   "old": {
+    "verdict": {
+     "kind": "no_fault",
+     "target_paths": [],
+     "targeted_critiques": {},
+     "failure_tag": "no_fault",
+     "rationale": "The answer includes both requested thresholds. The critique concerns only the preferred presentation style.",
+     "severity": 0.0
+    },
+    "pred": "no_fault",
+    "blame_s": 1.9,
+    "cone_output_chars": 6145,
+    "helper_calls": 1,
+    "helper": {
+     "input_tokens": 5318,
+     "output_tokens": 47,
+     "cost_microusd": 6882,
+     "latency_ms": 1756.5795420086943
+    }
+   },
+   "fix": {
+    "verdict": {
+     "kind": "no_fault",
+     "target_paths": [],
+     "targeted_critiques": {},
+     "failure_tag": "no_fault",
+     "rationale": "The answer includes both requested thresholds. The critique concerns only the preferred presentation style.",
+     "severity": 0.0
+    },
+    "pred": "no_fault",
+    "blame_s": 0.2,
+    "cone_output_chars": 6145,
+    "helper_calls": 0,
+    "helper": {
+     "input_tokens": 0,
+     "output_tokens": 0,
+     "cost_microusd": 0,
+     "latency_ms": 0
+    }
+   }
+  },
+  "verdict": {
+   "kind": "no_fault",
+   "target_paths": [],
+   "targeted_critiques": {},
+   "failure_tag": "no_fault",
+   "rationale": "The answer gives both requested criteria correctly. The feedback concerns only a formatting preference, not a workflow defect.",
+   "severity": 0.0
+  },
+  "pred": "no_fault",
+  "blame_s": 1.7,
+  "heuristic": {
+   "kind": "node",
+   "target": "answer.loop.body.writer"
+  },
+  "wall_s": 3.7
+ },
+ "enterpriserag:no_fault2:qst_0231": {
+  "id": "enterpriserag:no_fault2:qst_0231",
+  "suite": "enterpriserag",
+  "sample": "qst_0231",
+  "truth": "no_fault",
+  "round": 1,
+  "deterministic_on_real_outcome": "no_fault",
+  "real_score": 1.0,
+  "score": 0.5,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "Redwood commits to retaining ingest/audit-trace logs for 12 months [C1]. Customers can request exports; the default is monthly exports, with ad hoc exports provided within five business days when requested by the customer\u2019s legal team [C52][C55].",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: right content, but please format it as a bulleted list with a bold headline next time.",
+  "arms": {
+   "new": {
+    "verdict": {
+     "kind": "no_fault",
+     "target_paths": [],
+     "targeted_critiques": {},
+     "failure_tag": "no_fault",
+     "rationale": "The response contains the requested facts; the feedback concerns only a subjective formatting preference.",
+     "severity": 0.0
+    },
+    "pred": "no_fault",
+    "blame_s": 1.5,
+    "cone_output_chars": 12141,
+    "helper_calls": 1,
+    "helper": {
+     "input_tokens": 6866,
+     "output_tokens": 47,
+     "cost_microusd": 8817,
+     "latency_ms": 1307.6179589843377
+    }
+   },
+   "old": {
+    "verdict": {
+     "kind": "no_fault",
+     "target_paths": [],
+     "targeted_critiques": {},
+     "failure_tag": "no_fault",
+     "rationale": "The answer contains the requested facts; the feedback concerns presentation style only.",
+     "severity": 0.0
+    },
+    "pred": "no_fault",
+    "blame_s": 1.6,
+    "cone_output_chars": 5912,
+    "helper_calls": 1,
+    "helper": {
+     "input_tokens": 5080,
+     "output_tokens": 45,
+     "cost_microusd": 6575,
+     "latency_ms": 1375.8566670003347
+    }
+   },
+   "fix": {
+    "verdict": {
+     "kind": "no_fault",
+     "target_paths": [],
+     "targeted_critiques": {},
+     "failure_tag": "no_fault",
+     "rationale": "The answer contains the requested facts; the feedback concerns presentation style only.",
+     "severity": 0.0
+    },
+    "pred": "no_fault",
+    "blame_s": 0.2,
+    "cone_output_chars": 5912,
+    "helper_calls": 0,
+    "helper": {
+     "input_tokens": 0,
+     "output_tokens": 0,
+     "cost_microusd": 0,
+     "latency_ms": 0
+    }
+   }
+  },
+  "verdict": {
+   "kind": "no_fault",
+   "target_paths": [],
+   "targeted_critiques": {},
+   "failure_tag": "no_fault",
+   "rationale": "The response contains the requested facts; the feedback concerns only a subjective formatting preference.",
+   "severity": 0.0
+  },
+  "pred": "no_fault",
+  "blame_s": 1.5,
+  "heuristic": {
+   "kind": "node",
+   "target": "answer.loop.body.writer"
+  },
+  "wall_s": 3.1
+ }
+}
