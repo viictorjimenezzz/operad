@@ -33,10 +33,8 @@ def citation_handle(revision: str, source_snapshot_sha256: str, reference: dict[
 def typed_conflict(data: dict[str, Any] | list[dict[str, Any]] | None) -> str | None:
     """Conflict flag from typed causal edges only (object metadata or a bare relationships list); restatements count
     only when `same_period`, bare `linked`/sibling relations never."""
-    if not data:
-        return None
     flags = data if isinstance(data, dict) else {}
-    edges = list(flags.get("relationships") or ()) if isinstance(data, dict) else data
+    edges = list(flags.get("relationships") or ()) if isinstance(data, dict) else data or ()
     found = ["retracted"] if flags.get("is_retracted") is True else []
     found += [f"{k}:{flags[k]}" for k in sorted(_TYPED_EDGES) if flags.get(k)]
     for edge in edges:
@@ -137,8 +135,7 @@ class BindTicket:
 
 
 class ArtifactSidecar:
-    """Run-scoped ledger; aliases `C1..`/`T1..` follow first-bind order. Binding nodes take a `ticket()` at start and
-    bind on their `turn()`, so aliases follow call-start order: live runs and replays mint the same aliases."""
+    """Run-scoped ledger: aliases `C1..`/`T1..` follow call-start order (binds wait a `ticket()`): README section 10."""
 
     def __init__(self) -> None:
         self._citations: dict[str, VerifiedCitationBinding] = {}  # handle and alias -> binding
@@ -189,8 +186,7 @@ class ArtifactSidecar:
         return list(self._order)
 
     def receipt(self, alias: str) -> str:
-        """Tier-1 CompactReceipt (<= RECEIPT_MAX chars): `title | section | authority/date | "quote" | ...`; alias-free
-        (an alias is run-relative), so a screen's decision state, and its cassette key, never depends on bind order."""
+        """Tier-1 CompactReceipt (<= RECEIPT_MAX chars), alias-free: keys never depend on bind order (README section 10)."""
         b = self.get(alias)
         meta = b.metadata
         authority = "/".join(str(meta[k]) for k in ("authority", "status", "date") if meta.get(k))
@@ -227,9 +223,8 @@ class ArtifactSidecar:
         handle = "knowledge-table-" + sha256_hex({"pin": pin.model_dump(), "sql": sql, "rows": rows})[:24]
         if (found := self._tables.get(handle)) is not None:
             return found
-        alias = f"T{len(self._table_order) + 1}"
-        ref = KnowledgeTableRef(handle=handle, alias=alias, pin=pin, sql=sql, columns=columns, rows=rows,
-                                snapshot_sha256=snapshot_sha256)
+        ref = KnowledgeTableRef(handle=handle, alias=f"T{len(self._table_order) + 1}", pin=pin, sql=sql, columns=columns,
+                                rows=rows, snapshot_sha256=snapshot_sha256)
         self._tables[handle] = self._tables[ref.alias] = ref
         self._table_order.append(ref)
         return ref

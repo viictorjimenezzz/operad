@@ -10,11 +10,10 @@ import httpx
 
 from operad.platform import _http
 from operad.platform.service import _CODES, KEEPALIVE_S, Accepted, Imported, RunResult, Status, WorkflowBundle, WorkflowInfo
-from operad.runtime.context import _check_header, check_tenant
+from operad.runtime.context import _CALLER_HEADERS, _check_header, check_tenant
 
 V1 = "/workflows/v1"
-_HEADERS = {"tenant": "X-Uthereal-Tenant", "caller_scope": "X-Uthereal-Caller-Scope", "caller": "x-uthereal-caller",
-            "traceparent": "traceparent", "tracestate": "tracestate", "idempotency_key": "Idempotency-Key"}  # fmt: skip
+_HEADERS = {"tenant": "X-Uthereal-Tenant", **_CALLER_HEADERS, "idempotency_key": "Idempotency-Key"}
 TIMEOUT = httpx.Timeout(300.0, connect=10.0, pool=30.0)  # a sync invoke may read long; connect / pool waits stay bounded
 
 
@@ -27,8 +26,7 @@ class FoundryServiceError(Exception):
 
 
 class WorkflowClient(contextlib.AbstractAsyncContextManager):
-    """Over the running loop's pooled keep-alive client of `base_url`, or a client of its own over `transport` (tests).
-    `TIMEOUT` (event streams: read 2 keepalives). `invoke` / `resume` with `async_`: 202 `Accepted`. `aclose()`: own pool."""
+    """Over the loop's pooled client of `base_url`, or its own over `transport` (`aclose()`); timeouts: README section 16."""
 
     def __init__(self, base_url: str, *, token: str | None = None, transport: httpx.AsyncBaseTransport | None = None) -> None:
         self.base_url, self._token = base_url.rstrip("/"), token and _http.Secret(token)

@@ -1,6 +1,5 @@
-"""Knowledge + Harness HTTP client over the loopback bridge (`KNOWLEDGE_QUERY_URL`, `KNOWLEDGE_HARNESS_URL`).
-Every call is one `effect` (keys never hold the token); coalescing and the caches live inside its `call`, so
-cassettes record every occurrence. Lanes, timeouts and cold-start retries: `operad/README.md` section 9."""
+"""Knowledge + Harness client (`KNOWLEDGE_QUERY_URL`, `KNOWLEDGE_HARNESS_URL`) and nodes; lanes, retries: README section 9.
+Every call is one `effect` (no token in keys) whose `call` holds coalescing and caches: cassettes record each occurrence."""
 
 from __future__ import annotations
 
@@ -52,8 +51,7 @@ def _env_seconds(name: str, default: float) -> float:
     return v if math.isfinite(v) and v >= 0 else default
 
 
-# Search tail guards (the bridge never cancels abandoned requests): a hybrid/dense attempt gets HYBRID_DEADLINE_S
-# (0: none) and races a lexical hedge after HEDGE_AFTER_S (0: never).
+# Search tail guards (the bridge never cancels abandoned requests; 0 disables either): README section 9.
 SEARCH_TIMEOUT_S = _env_seconds("KNOWLEDGE_TIMEOUT_S", 90.0)
 HYBRID_DEADLINE_S = _env_seconds("OPERAD_HYBRID_DEADLINE_S", 18.0)
 HEDGE_AFTER_S = _env_seconds("OPERAD_HEDGE_AFTER_S", 10.0)
@@ -408,11 +406,11 @@ class KnowledgeClient:
             route_lane, route_timeout = "knowledge-local", LOCAL_TIMEOUT_S
         else:  # read*, harness
             route_lane, route_timeout = "knowledge-read", READ_TIMEOUT_S
-        cold = lambda resp, _: retry and resp is not None and resp.status_code == 503  # noqa: E731  # still hydrating
-        resp = await send("knowledge", base, lane or route_lane, method, path, json=json, params=params, retry=cold,
-                          delays=itertools.chain(COLD_START_DELAYS, itertools.repeat(COLD_START_DELAYS[-1])),
-                          budget_s=COLD_START_BUDGET_S, headers=headers(self._token, self._tenant, route_lane),
-                          error=KnowledgeError, timeout=route_timeout if timeout is None else timeout or None)  # fmt: skip
+        cold = itertools.chain(COLD_START_DELAYS, itertools.repeat(COLD_START_DELAYS[-1])) if retry else ()
+        resp = await send("knowledge", base, lane or route_lane, method, path, json=json, params=params, delays=cold,
+                          retry=lambda s: s == 503, budget_s=COLD_START_BUDGET_S, error=KnowledgeError,
+                          headers=headers(self._token, self._tenant, route_lane),
+                          timeout=route_timeout if timeout is None else timeout or None)  # fmt: skip
         return resp.json()
 
 
@@ -422,6 +420,20 @@ def _fallback(data: dict[str, Any]) -> dict[str, Any]:
 
 
 # -- platform modules ------------------------------------------------------------------------
+_CLIENTS: dict[tuple[str, ...], tuple[None, KnowledgeClient]] = {}
+_BRACKETS = re.compile(r"\[([^\[\]]+)\]")
+# Every empty-output field across EvidenceSet / VerbatimSet / TableOut / AskOut (pydantic ignores the rest).
+_EMPTY: dict[str, Any] = {"items": [], "windows": [], "alias": "", "columns": [], "rows": [], "truncated": False,
+                          "text": "", "aliases": []}  # fmt: skip
+T = TypeVar("T")
+_GAP = object()  # `rrf_fuse` padding past a list's end
+ELEMENT_MODEL = "uth.src.dbelement.document.element.DocumentElement"
+DOC_CHARS = 6000  # verbatim budget per expanded document
+TOTAL_CHARS = 18000  # verbatim budget across expanded documents (approval order)
+FEW_ELEMENTS = 2  # a source with this few elements AND under half a window of element text is a record
+_LIMIT = re.compile(r"\blimit\s+(\d+)\s*;?\s*$", re.I)  # a trailing `LIMIT N`
+
+
 class KnowledgeQuery(BaseModel):
     query: str
 
@@ -473,10 +485,6 @@ class AskOut(BaseModel):
     aliases: list[str]
 
 
-_CLIENTS: dict[tuple[str, ...], tuple[None, KnowledgeClient]] = {}
-_BRACKETS = re.compile(r"\[([^\[\]]+)\]")
-
-
 def knowledge_client(base_url: str | None = None) -> KnowledgeClient:
     """One shared client per (query URL, harness URL, tenant, token fingerprint), all env-resolved; `_memo`-bounded."""
     base, harness, token, tenant = _identity(base_url)
@@ -484,18 +492,9 @@ def knowledge_client(base_url: str | None = None) -> KnowledgeClient:
     return _memo(_CLIENTS, key, None, lambda: KnowledgeClient(base_url))
 
 
-# Every empty-output field across EvidenceSet / VerbatimSet / TableOut / AskOut (pydantic ignores the rest).
-_EMPTY: dict[str, Any] = {"items": [], "windows": [], "alias": "", "columns": [], "rows": [], "truncated": False,
-                          "text": "", "aliases": []}  # fmt: skip
-
-
 def empty_table(error: str | None = None) -> TableOut:
     """The empty table of a text-only route, rejected SQL or a fail-soft service error (registered nowhere)."""
     return TableOut.model_validate({**_EMPTY, "error": error})
-
-
-T = TypeVar("T")
-_GAP = object()  # `rrf_fuse` padding past a list's end
 
 
 def rrf_fuse(ranked_lists: Sequence[Sequence[T]], *, k: int = 60, key: Callable[[T], Hashable] = lambda x: x) -> list[T]:
@@ -518,8 +517,7 @@ def source_filter(doc: Sequence[str]) -> dict[str, str]:
 
 
 class _KnowledgeNode(ServiceNode):
-    """Platform node over one database (run-pinned publication); subclasses implement `_answer`, binding on the
-    ticket taken at call start. `fail_soft` (`ServiceNode`): a `TableOut` carries the `error`."""
+    """One database (run-pinned publication); `_answer` binds on the ticket taken at call start; `fail_soft`: ServiceNode."""
 
     _errors, _empty = KnowledgeError, _EMPTY
     _spec_keys = ("database", "fail_soft")
@@ -533,8 +531,7 @@ class _KnowledgeNode(ServiceNode):
         db = self.database
         return sc.pin(db) or sc.set_pin(await sc.coalesce(("head", db), lambda: knowledge_client().head(db)))
 
-    async def _call(self, x: BaseModel) -> BaseModel:
-        sc = current_context().sidecar  # type: ignore[union-attr]  # nodes always run inside invoke()
+    async def _call(self, sc: ArtifactSidecar, x: BaseModel) -> BaseModel:
         ticket = sc.ticket()
         try:
             return await self._answer(sc, ticket, x)
@@ -558,8 +555,7 @@ class _KnowledgeNode(ServiceNode):
 
 
 class _SearchNode(_KnowledgeNode):
-    """`source` / `kinds` filters; one search per kind (x `mode` and `lexical` if `dual_search`), `rrf_fuse`d, cut to
-    `top_k`; `per_source`: README section 8."""
+    """One search per kind (x `mode`, + `lexical` if `dual_search`), `rrf_fuse`d to `top_k`; filters: README sections 8-9."""
 
     top_k = hyper(8, (4, 8, 16, 32))
     mode = hyper("hybrid", ("hybrid", "lexical", "dense"))
@@ -621,15 +617,8 @@ class KnowledgeRead(_KnowledgeNode):
 
     input, output = ReadRequest, VerbatimSet
 
-    async def forward(self, x: ReadRequest) -> VerbatimSet:
-        sc = current_context().sidecar  # type: ignore[union-attr]  # nodes always run inside invoke()
+    async def _call(self, sc: ArtifactSidecar, x: ReadRequest) -> VerbatimSet:  # no ticket: it binds nothing
         return VerbatimSet(windows=[sc.window(b.alias, x.focus) for b in self._approved(sc, x.aliases)])
-
-
-ELEMENT_MODEL = "uth.src.dbelement.document.element.DocumentElement"
-DOC_CHARS = 6000  # verbatim budget per expanded document
-TOTAL_CHARS = 18000  # verbatim budget across expanded documents (approval order)
-FEW_ELEMENTS = 2  # a source with this few elements AND under half a window of element text is a record
 
 
 def source_of(b: VerifiedCitationBinding) -> tuple[str, str] | None:
@@ -646,8 +635,7 @@ def _reading_key(reading: dict[str, int | None], alias: str) -> tuple[bool, int]
 
 
 class KnowledgeExpand(_KnowledgeNode):
-    """Approved aliases -> verbatim windows read around them: one source-scoped element search per document.
-    Searches, budgets, window order and `grace_s` trims: `operad/README.md` section 9 (`KnowledgeExpand`)."""
+    """Approved aliases -> verbatim windows read around them (a search per document): README section 9 (KnowledgeExpand)."""
 
     input, output = ReadRequest, VerbatimSet
     per_doc = hyper(12, (6, 12, 20))
@@ -696,9 +684,6 @@ class KnowledgeExpand(_KnowledgeNode):
             windows += sorted(kept, key=lambda w: _reading_key(reading, w.alias))
         grouped = {a for mine, _ in done for a in mine}
         return VerbatimSet(windows=[*windows, *(sc.window(b.alias, x.focus) for b in approved if b.alias not in grouped)])
-
-
-_LIMIT = re.compile(r"\blimit\s+(\d+)\s*;?\s*$", re.I)  # a trailing `LIMIT N`
 
 
 class KnowledgeTabular(_KnowledgeNode):

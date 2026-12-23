@@ -1,5 +1,4 @@
-"""Foundry sibling-service nodes (Predict, Solve, Office) over the loopback bridge: one priced `effect` per call.
-Env, cost, keys, idempotency, retries and table refs: `operad/README.md` section 9 (Foundry rules)."""
+"""Foundry sibling-service nodes (Predict, Solve, Office): one priced `effect` per call; README section 9 (Foundry rules)."""
 
 from __future__ import annotations
 
@@ -12,15 +11,11 @@ from pydantic import BaseModel, Field
 from operad.platform import gateways
 from operad.platform._http import ServiceNode, credentials, headers, send, tenant_key
 from operad.platform.sidecar import ArtifactSidecar, KnowledgeTableRef
-from operad.runtime.context import current_context
 from operad.runtime.effects import effect, effect_digest
 from operad.utils.errors import GatewayError
 from operad.utils.hashing import sha256_hex
 
 TIMEOUT_S = 300.0  # synchronous Solve runs answer within 300 s
-_RETRY_DELAYS = (0.5, 1.0)  # 3 attempts; only for requests the service never processed (connect, 429)
-
-
 # A table bound in this run: its ref (identical to the bound one), `[T#]` alias or handle (resolved before the call).
 TableArg = KnowledgeTableRef | str
 
@@ -78,9 +73,8 @@ class _FoundryNode(ServiceNode):
     _errors = GatewayError
     effect_kind: ClassVar[Literal["predict", "solve", "office"]]
 
-    async def _call(self, x: BaseModel) -> BaseModel:
+    async def _call(self, sc: ArtifactSidecar, x: BaseModel) -> BaseModel:
         """POST `_request(sc, x)` as one `effect_kind` effect: the response JSON plus `cost_microusd` when reported."""
-        sc = current_context().sidecar  # type: ignore[union-attr]  # nodes always run inside invoke()
 
         def ref(t: TableArg) -> KnowledgeTableRef:  # fail closed: never an unverified table
             bound = sc.table(t if isinstance(t, str) else t.handle)
@@ -94,19 +88,14 @@ class _FoundryNode(ServiceNode):
         kind = self.effect_kind
 
         async def call() -> dict[str, Any]:
-            import httpx
-
             gateway = (os.environ.get("GATEWAYS_AI_URL") or gateways.DEFAULT_URL).rstrip("/")
             base = (os.environ.get("FOUNDRY_URL") or gateway).rstrip("/")
             fallback = "GATEWAYS_AI_TOKEN" if base == gateway else "FOUNDRY_TOKEN"  # unset: the local placeholder
             token, default_tenant = credentials(os.environ.get("FOUNDRY_TOKEN"), fallback)
             sent = {**headers(token, default_tenant, kind), "Idempotency-Key": effect_digest()}
-
-            def unsent(resp: httpx.Response | None, exc: Exception | None) -> bool:
-                return isinstance(exc, httpx.ConnectError) if resp is None else resp.status_code == 429
-
-            resp = await send("foundry", base, kind, "POST", path, json=body, timeout=TIMEOUT_S, headers=sent, retry=unsent,
-                              delays=_RETRY_DELAYS, error=GatewayError)  # fmt: skip
+            resp = await send("foundry", base, kind, "POST", path, json=body, timeout=TIMEOUT_S, headers=sent,
+                              retry=lambda s: s == 429, retry_errors=("ConnectError",),  # only requests never processed
+                              delays=gateways._RETRY_DELAYS, error=GatewayError)  # fmt: skip
             data = resp.json()
             data.pop("cost_microusd", None)  # the header alone reports cost: the body can never refund the budget
             if (cost := resp.headers.get("x-uth-cost-microusd", "")).isascii() and cost.isdigit():

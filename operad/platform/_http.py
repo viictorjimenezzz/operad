@@ -14,7 +14,7 @@ from weakref import WeakKeyDictionary
 from pydantic import BaseModel
 
 from operad.core.module import Module
-from operad.runtime.context import current_frame, current_slots, current_tenant, outbound_headers
+from operad.runtime.context import current_context, current_frame, current_slots, current_tenant, outbound_headers
 from operad.utils.errors import GatewayError, KnowledgeError, error_text
 
 if TYPE_CHECKING:
@@ -57,8 +57,7 @@ def credentials(token: str | None, token_env: str, tenant: str | None = None) ->
 
 
 def headers(token: Secret, default_tenant: str, operation: str) -> dict[str, str]:
-    """Bearer + tenant headers (the active run's `tenant`, else the client's `default_tenant`) plus the run's caller /
-    trace-context `outbound_headers()`; per request only: never part of effect, cassette or cache keys."""
+    """Bearer, tenant (the run's, else `default_tenant`) and attribution headers + `outbound_headers()`; never in any key."""
     tenant = current_tenant(default_tenant)
     return {**outbound_headers(), "Authorization": f"Bearer {token.get()}", "X-Uthereal-Tenant": tenant,
             "x-uth-attribution": f"tenant={tenant};operation={operation}"}  # fmt: skip
@@ -83,14 +82,15 @@ def pooled(kind: str, base: str) -> httpx.AsyncClient:
 
 
 async def send(
-    kind: str, base: str, lane: str, method: str, path: str, *, retry: Callable[[httpx.Response | None, Exception | None], bool],
-    delays: Iterable[float], error: type[Exception], budget_s: float = math.inf, **kw: Any,
+    kind: str, base: str, lane: str, method: str, path: str, *, retry: Callable[[int], bool], delays: Iterable[float],
+    error: type[Exception], retry_errors: tuple[str, ...] = (), budget_s: float = math.inf, **kw: Any,
 ) -> httpx.Response:  # fmt: skip
-    """One request per attempt on a `kind`/`lane` slot over `pooled(kind, base)`; a failure (>= 400, transport)
-    that `retry(resp, exc)` accepts sleeps the next `delays` (slot released) within `budget_s`, else raises `error`."""
+    """One request per attempt on a `kind`/`lane` slot over `pooled(kind, base)`; a status >= 400 that `retry` accepts, or
+    a transport error named in `retry_errors`, sleeps the next `delays` (slot released) within `budget_s`; else `error`."""
     import httpx
 
     delays, deadline = iter(delays), time.monotonic() + budget_s
+    retryable = tuple(getattr(httpx, name) for name in retry_errors)
     while True:
         resp, exc = None, None
         async with current_slots().acquire(kind, base, lane):
@@ -100,7 +100,8 @@ async def send(
                 exc = e
         if resp is not None and resp.status_code < 400:
             return resp
-        delay = next(delays, None) if retry(resp, exc) else None
+        retried = isinstance(exc, retryable) if resp is None else retry(resp.status_code)
+        delay = next(delays, None) if retried else None
         if delay is None or time.monotonic() + delay > deadline:
             if resp is None:
                 raise error(0, error_text(exc)) from exc
@@ -119,8 +120,7 @@ def client_error(exc: BaseException | None) -> bool:
 
 
 class ServiceNode(Module):
-    """A platform node whose `_call` reaches one service. `fail_soft`: a terminal `_errors` failure (not a
-    `client_error`) returns the empty output (`_empty`) with `error="external_service: ..."` (README section 9)."""
+    """A platform node whose `_call(sidecar, x)` reaches one service; `fail_soft` returns `_empty`: README section 9."""
 
     node_kind = "platform"
     _errors: ClassVar[type[GatewayError | KnowledgeError]]
@@ -138,7 +138,7 @@ class ServiceNode(Module):
 
     async def forward(self, x: BaseModel) -> BaseModel:
         try:
-            return await self._call(x)
+            return await self._call(current_context().sidecar, x)  # type: ignore[union-attr]  # nodes run inside invoke()
         except self._errors as exc:
             if not self.fail_soft or client_error(exc):
                 raise
