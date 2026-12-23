@@ -120,6 +120,15 @@ export interface RunSummary {
   cost_microusd: number | null;
   cached_input_tokens: number | null;
   citations: number | null;
+  /** Set while `status` is "paused": the `ApprovalGate` the run waits at. */
+  checkpoint?: Checkpoint | null;
+}
+
+export interface Checkpoint {
+  checkpoint_id: string;
+  node_path: string;
+  prompt: string;
+  payload: Json;
 }
 
 export interface RunDetail extends RunSummary {
@@ -144,7 +153,7 @@ export interface TraceFrame {
   output_tokens: number;
   latency_ms: number;
   started_at: number;
-  status: "ok" | "error";
+  status: "ok" | "error" | "paused";
   error: string | null;
   fired_branches: string[];
   unfired_branches: string[];
@@ -324,7 +333,7 @@ export interface CassetteEntry {
   response_preview: string;
 }
 
-/** Non-2xx response (`detail` is the backend's error message). */
+/** Non-2xx response (`detail`: the backend's error message; a `/workflows/v1` ErrorResponse's `message`). */
 export class ApiError extends Error {
   constructor(
     readonly status: number,
@@ -334,7 +343,7 @@ export class ApiError extends Error {
   }
 }
 
-async function req<T>(path: string, body?: unknown): Promise<T> {
+async function req<T>(path: string, body?: unknown, base = "/api"): Promise<T> {
   const init: RequestInit =
     body === undefined
       ? {}
@@ -344,11 +353,11 @@ async function req<T>(path: string, body?: unknown): Promise<T> {
           // a string is already JSON text (bundle import: a JS parse/stringify turns `1.0` into `1`, breaking the digest)
           body: typeof body === "string" ? body : JSON.stringify(body),
         };
-  const res = await fetch(`/api${path}`, init);
+  const res = await fetch(`${base}${path}`, init);
   const text = await res.text();
   const data = text ? JSON.parse(text) : null;
   if (!res.ok) {
-    const d = data?.detail;
+    const d = data?.detail ?? data?.message;
     throw new ApiError(res.status, typeof d === "string" ? d : JSON.stringify(d ?? res.statusText));
   }
   return data as T;
@@ -374,6 +383,9 @@ export const api = {
     req<{ full_prompt: string | null }>(`/runs/${q(id)}/frames/${index}/prompt`),
   blame: (id: string, body: RepairBody) => req<BlameVerdict>(`/runs/${q(id)}/blame`, body),
   repair: (id: string, body: RepairBody) => req<{ job_id: string }>(`/runs/${q(id)}/repair`, body),
+  /** Decide a paused run's checkpoint (Foundry `/workflows/v1`): the run continues under the same id. */
+  resume: (id: string, body: { approved: boolean; comment?: string }) =>
+    req<{ run_id: string; status: string }>(`/workflows/v1/runs/${q(id)}/resume`, body, ""),
   job: (id: string) => req<Job>(`/jobs/${q(id)}`),
   benchmarks: () => req<Benchmarks>("/benchmarks"),
   knowledgeDatabases: () => req<KnowledgeDb[]>("/knowledge/databases"),
@@ -392,4 +404,13 @@ export const pick = (o: Json | undefined, ...keys: string[]): Json | undefined =
   return undefined;
 };
 
-export const TERMINAL = new Set(["ok", "done", "finished", "succeeded", "error", "failed", "cancelled"]);
+export const TERMINAL = new Set([
+  "ok",
+  "done",
+  "finished",
+  "succeeded",
+  "error",
+  "failed",
+  "cancelled",
+  "rejected",
+]);

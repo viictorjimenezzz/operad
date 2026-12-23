@@ -6,6 +6,7 @@ import {
   ApiError,
   type GraphNode,
   type RunEvent,
+  type RunSummary,
   type RunTrace,
   TERMINAL,
   type TraceFrame,
@@ -55,7 +56,11 @@ export function RunsPage() {
                 render: (r) => <span className="font-mono">{short(r.run_id, 12)}</span>,
               },
               { key: "name", label: "Workflow", render: (r) => <b>{r.name}</b> },
-              { key: "status", label: "Status", render: (r) => <StatusPill status={r.status} /> },
+              {
+                key: "status",
+                label: "Status",
+                render: (r) => (r.status === "paused" ? <Paused r={r} /> : <StatusPill status={r.status} />),
+              },
               { key: "started_at", label: "Started", render: (r) => fmtTime(r.started_at) },
               { key: "latency_ms", label: "Latency", render: (r) => fmtMs(r.latency_ms) },
               { key: "cost_microusd", label: "Cost", render: (r) => fmtUsd(r.cost_microusd) },
@@ -71,6 +76,44 @@ export function RunsPage() {
         )}
       </Query>
     </>
+  );
+}
+
+/** A paused run: its checkpoint prompt + Approve / Reject (resumes it in place, then refreshes the list). */
+function Paused({ r }: { r: RunSummary }) {
+  const qc = useQueryClient();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<unknown>(null);
+  const decide = async (approved: boolean) => {
+    setBusy(true);
+    try {
+      await api.resume(r.run_id, { approved });
+    } catch (e) {
+      setError(e);
+    } finally {
+      setBusy(false);
+      qc.invalidateQueries({ queryKey: ["runs"] });
+    }
+  };
+  return (
+    <div
+      className="flex flex-wrap items-center gap-1.5"
+      data-testid="paused-run"
+      onClick={(e) => e.stopPropagation()}
+      onKeyDown={(e) => e.stopPropagation()}
+    >
+      <StatusPill status="paused" />
+      <span className="text-xs text-muted" data-testid="checkpoint-prompt">
+        {r.checkpoint?.prompt}
+      </span>
+      <Button variant="primary" disabled={busy} data-testid="approve" onClick={() => decide(true)}>
+        Approve
+      </Button>
+      <Button disabled={busy} data-testid="reject" onClick={() => decide(false)}>
+        Reject
+      </Button>
+      {error != null && <ErrorBox error={error} />}
+    </div>
   );
 }
 

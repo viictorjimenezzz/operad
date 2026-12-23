@@ -14,12 +14,13 @@ from collections.abc import Coroutine
 from typing import Any
 
 from operad import WorkflowOutput, WorkflowRegistry, WorkflowSpec, cassette_context, from_spec
+from operad.core.operators import ApprovalGate
 from operad.ir.spec import WorkflowBundle
 from operad.ir.views import execution_envelope
 from operad.platform.registry import _check
 from operad.platform.service import jsonable
 from operad.runtime.context import BudgetMeter
-from operad.utils.errors import BuildError, error_text
+from operad.utils.errors import ApprovalRejected, BuildError, error_text
 from operad.utils.files import atomic_write
 
 FINISHED_MAX = 256  # finished runs' SSE logs and finished jobs kept in memory
@@ -33,6 +34,15 @@ def _retire(done: deque[str], key: str, *tables: dict[str, Any]) -> None:
         old = done.popleft()
         for table in tables:
             table.pop(old, None)
+
+
+def _end(s: dict[str, Any]) -> dict[str, Any]:
+    """A run's terminal SSE event from its summary: `run_paused` (with `checkpoint`) while paused, else `run_end`."""
+    data = {"run_id": s["run_id"], "node_path": "", "node_kind": None, "status": s["status"], "latency_ms": s["latency_ms"],
+            "cost_microusd": s["cost_microusd"]}  # fmt: skip
+    if s["status"] == "paused":
+        return {"event": "run_paused", "data": data | {"checkpoint": s["checkpoint"]}}
+    return {"event": "run_end", "data": data}
 
 
 def _short(class_path: str) -> str:
@@ -140,6 +150,7 @@ class Store:
                 "cost_microusd": out.cost_microusd,
                 "cached_input_tokens": out.cached_input_tokens,
                 "citations": len(out.citations),
+                "replayed_cost_microusd": out.trace.replayed_cost_microusd,  # the part of `cost_microusd` served at $0
             }
         doc = {"summary": summary, "spec_digest": summary["digest"], "output": out and out.model_dump(mode="json"), "input": x}
         path = self._run_path(summary["run_id"])
@@ -191,45 +202,56 @@ class Store:
 
     def new_run(
         self, digest: str, x: dict[str, Any], cap: int | None, cassette: dict[str, Any] | None, tenant: str | None,
-        **context: str | None,
+        run_id: str | None = None, **context: Any,
     ) -> tuple[str, Coroutine[Any, Any, tuple[dict[str, Any], WorkflowOutput | None, Exception | None]]]:
         """(run_id, execute): awaiting (or `spawn`ing) `execute` runs and persists the run -> (summary, output, error).
         An `x` the workflow input rejects is a ValidationError here, before any run exists. `context`: further
-        `run_context` kwargs (caller_scope, caller, traceparent, tracestate)."""
+        `run_context` kwargs (caller_scope, caller, traceparent, tracestate, approvals). A workflow with an
+        `ApprovalGate` and no `cassette` records to `runs/<run_id>.jsonl` (`record_missing`), so a pause can resume
+        at $0. `run_id`: resume that paused run (same id and cassette; its SSE log continues after `run_paused`).
+        The run ends `paused` (`checkpoint` set, its log kept open), `rejected` (not an error), `ok`, `error` or
+        `cancelled`."""
         name, spec = self.find(digest)
         module = from_spec(spec)
         model = module.input.model_validate(x)
-        run_id = uuid.uuid4().hex
-        summary = self.live[run_id] = self._summary(run_id, digest, name, cap, tenant)
-        self._events[run_id], self._signal[run_id] = [], asyncio.Event()
+        paused = self.run(run_id)["summary"] if run_id else None
+        run_id = run_id or uuid.uuid4().hex
+        if cassette is None and any(isinstance(m, ApprovalGate) for _, m in module.named_modules()):
+            cassette = {"path": str(self.runs_dir / f"{run_id}.jsonl"), "mode": "record_missing"}
+        summary = self.live[run_id] = self._summary(run_id, digest, name, cap, tenant) | {"cassette": cassette, "checkpoint": None}
+        if run_id not in self._events:  # a paused log evicted (or lost to a restart): seeded with its `run_paused`
+            self._events[run_id], self._signal[run_id] = [{"seq": paused["last_seq"], **_end(paused)}] if paused else [], asyncio.Event()
 
         async def execute() -> tuple[dict[str, Any], WorkflowOutput | None, Exception | None]:
             out, error, budget = None, None, BudgetMeter(cap)
             try:
+                if paused:
+                    self.emit(run_id, "run_resumed", node_path=paused["checkpoint"]["node_path"], node_kind=None, status="running")
                 tape = cassette_context(cassette["path"], cassette["mode"]) if cassette else contextlib.nullcontext()
                 with tape:
                     async for ev in module.stream(model, run_id=run_id, budget=budget, tenant=tenant, **context):
-                        if ev["type"] == "run_end":
-                            out = ev["output"]
+                        if ev["type"] in ("run_end", "run_paused"):
+                            out, summary["checkpoint"] = ev["output"], ev.get("checkpoint")
                         else:
                             self.emit(run_id, ev["type"], **{k: ev[k] for k in _NODE_KEYS})
-                summary["status"] = "ok"
+                summary["status"] = "paused" if summary["checkpoint"] else "ok"
             except BaseException as e:  # the run fails (or is cancelled), the server does not
-                cancelled = isinstance(e, asyncio.CancelledError)
-                summary["status"], summary["error"] = "cancelled" if cancelled else "error", error_text(e)
-                summary["cost_microusd"] = budget.spent_microusd  # spent before the failure
+                summary["status"] = ("cancelled" if isinstance(e, asyncio.CancelledError) else
+                                     "rejected" if isinstance(e, ApprovalRejected) else "error")  # fmt: skip
+                summary["error"], summary["cost_microusd"] = error_text(e), budget.spent_microusd  # spent before the failure
                 if not isinstance(e, Exception):
                     raise
-                error = e
+                error = None if summary["status"] == "rejected" else e
             finally:
-                summary["last_seq"] = len(self._events[run_id]) + 1  # the `run_end` below (SSE resume past an evicted log)
+                summary["last_seq"] = self._events[run_id][-1]["seq"] + 1 if self._events[run_id] else 1  # its terminal event
                 try:
                     self.save(summary, out, x)
                 finally:
                     self.live.pop(run_id, None)
-                    self.emit(run_id, "run_end", node_path="", node_kind=None, status=summary["status"],
-                              latency_ms=summary["latency_ms"], cost_microusd=summary["cost_microusd"])  # fmt: skip
-                    _retire(self._done_runs, run_id, self._events)
+                    end, waits = _end(summary), summary["status"] == "paused"
+                    self._push(run_id, end["event"], end["data"], end=not waits)
+                    if not waits:
+                        _retire(self._done_runs, run_id, self._events)
             return summary, out, error
 
         return run_id, execute()
@@ -243,7 +265,7 @@ class Store:
     # -- SSE fan-out (runs and jobs: `{seq, event, data}` logs keyed by run/job id) ----------
     def _push(self, key: str, event: str, data: dict[str, Any], end: bool = False) -> None:
         log = self._events[key]
-        log.append({"seq": len(log) + 1, "event": event, "data": data})
+        log.append({"seq": (log[-1]["seq"] if log else 0) + 1, "event": event, "data": data})
         self._signal.pop(key).set()
         if not end:
             self._signal[key] = asyncio.Event()
@@ -252,26 +274,26 @@ class Store:
         self._push(run_id, event, {"run_id": run_id, **data}, end=event == "run_end")
 
     async def follow(self, key: str, after: int = 0) -> Any:
-        """Replay a live/recent log from `seq > after`, then follow it until its terminal event (`run_end` / `job_end`)."""
+        """Replay a live/recent log from `seq > after`, then follow it until its terminal event (`run_end` / `job_end`).
+        A resumed run's log may start after seq 1 (seeded with its `run_paused`)."""
         i, log = max(after, 0), self._events[key]
         while True:
             signal = self._signal.get(key)  # None only once the terminal event is logged
-            while i < len(log):
-                i += 1
-                yield log[i - 1]
+            for ev in log[max(i + 1 - log[0]["seq"], 0) if log else 0 :]:
+                i = ev["seq"]
+                yield ev
             if signal is None:
                 return
             await signal.wait()
 
     async def events(self, run_id: str, after: int = 0) -> Any:
-        """Replay this run's events with `seq > after`, then follow live ones until `run_end`. A retired (or ingested)
-        run's log is gone: a `run_end` rebuilt from the summary, numbered its `last_seq` (1 when ingested), only if
-        `after` precedes it."""
+        """Replay this run's events with `seq > after`, then follow live ones until `run_end` (a paused run's log stays
+        open: `run_paused`, then its resume). A retired (or ingested) run's log is gone: its terminal event rebuilt
+        from the summary, numbered its `last_seq` (1 when ingested), only if `after` precedes it."""
         if run_id not in self._events:
             s = self.run(run_id)["summary"]
             if after < (seq := s.get("last_seq", 1)):
-                yield {"seq": seq, "event": "run_end", "data": {"run_id": run_id, "node_path": "", "node_kind": None, "status": s["status"],
-                                                 "latency_ms": s["latency_ms"], "cost_microusd": s["cost_microusd"]}}  # fmt: skip
+                yield {"seq": seq, **_end(s)}
             return
         async for ev in self.follow(run_id, after):
             yield ev

@@ -53,7 +53,9 @@ export const statusTone = (s: string | null | undefined): Tone =>
       ? "err"
       : s === "running" || s === "queued" || s === "pending"
         ? "accent"
-        : "neutral";
+        : s === "paused" || s === "rejected"
+          ? "warn"
+          : "neutral";
 
 export const StatusPill = ({ status }: { status: string | null | undefined }) => (
   <Pill tone={statusTone(status)} className={status === "running" ? "animate-pulse" : undefined}>

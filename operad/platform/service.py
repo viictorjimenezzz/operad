@@ -7,7 +7,7 @@ never needs it (`pip install 'operad[dashboard]'`). Contract: `.conductor/foundr
 import asyncio
 import json
 from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine
-from typing import Any, Protocol
+from typing import Any, Literal, Protocol
 
 from pydantic import BaseModel, Field
 
@@ -60,28 +60,48 @@ class Accepted(BaseModel):
     status: str = "running"
 
 
+class ResumeBody(BaseModel):
+    approved: bool
+    comment: str | None = None
+    override: dict[str, Any] | None = None  # gate input fields to replace (validated as its input type)
+
+
+class Checkpoint(BaseModel):
+    """The `ApprovalGate` a paused run waits at: its `payload` (input) and what the run bound so far."""
+
+    checkpoint_id: str
+    node_path: str
+    prompt: str
+    payload: Any = None
+    citations: list[dict[str, Any]] = Field(default_factory=list)
+    tables: list[dict[str, Any]] = Field(default_factory=list)
+
+
 class RunResult(BaseModel):
     run_id: str
     digest: str
-    status: str
+    status: Literal["running", "ok", "error", "cancelled", "paused", "rejected"]
     output: Any = None
     citations: list[dict[str, Any]] = Field(default_factory=list)
     tables: list[dict[str, Any]] = Field(default_factory=list)
     cost_microusd: int = 0
+    replayed_cost_microusd: int = 0  # the part of `cost_microusd` replayed from the cassette at $0 (a resumed prefix)
     duration_ms: float = 0.0
     error: str | None = None
+    checkpoint: Checkpoint | None = None  # set while `paused`
 
 
 class WorkflowStore(Protocol):
     """What the router needs from a backing store (`operad_dashboard.store.Store` implements it). `workflows()` rows
-    are `WorkflowInfo` fields. `run(id)["summary"]` holds `status` and, once finished, `last_seq` (its `run_end` seq;
-    absent: 1)."""
+    are `WorkflowInfo` fields. `run(id)` holds `input` and `summary`: `status`, `digest`, `tenant`,
+    `budget_cap_microusd`, `cassette`, `checkpoint` (while paused) and, once finished or paused, `last_seq` (its
+    `run_end` / `run_paused` seq; absent: 1). `new_run(..., run_id=)` resumes that paused run."""
 
     def ready(self) -> bool: ...
     def workflows(self) -> list[dict[str, Any]]: ...
     def import_bundle(self, bundle: WorkflowBundle, name: str | None = None) -> tuple[str, str]: ...
     def new_run(self, digest: str, x: dict[str, Any], cap: int | None, cassette: dict[str, Any] | None,
-                tenant: str | None, **context: str | None) -> tuple[str, Coroutine[Any, Any, Any]]: ...  # fmt: skip
+                tenant: str | None, run_id: str | None = None, **context: Any) -> tuple[str, Coroutine[Any, Any, Any]]: ...  # fmt: skip
     def spawn(self, coro: Coroutine[Any, Any, Any]) -> asyncio.Task[Any]: ...
     def run(self, run_id: str) -> dict[str, Any]: ...
     def events(self, run_id: str, after: int = 0) -> AsyncIterator[dict[str, Any]]: ...
@@ -103,11 +123,17 @@ def jsonable(x: Any) -> Any:
 
 
 def _result(summary: dict[str, Any], out: dict[str, Any] | None) -> dict[str, Any]:
-    out = out or {}
+    out, cp = out or {}, summary.get("checkpoint")
+    bound = {"citations": out.get("citations", []), "tables": out.get("artifacts", {}).get("tables", [])}
     return jsonable({"run_id": summary["run_id"], "digest": summary["digest"], "status": summary["status"],
-                     "output": out.get("response"), "citations": out.get("citations", []),
-                     "tables": out.get("artifacts", {}).get("tables", []), "cost_microusd": summary["cost_microusd"],
-                     "duration_ms": summary["latency_ms"], "error": summary.get("error")})  # fmt: skip
+                     "output": out.get("response"), **bound, "cost_microusd": summary["cost_microusd"],
+                     "replayed_cost_microusd": summary.get("replayed_cost_microusd", 0), "duration_ms": summary["latency_ms"],
+                     "error": summary.get("error"), "checkpoint": cp and cp | bound})  # fmt: skip
+
+
+def _live_cost(summary: dict[str, Any]) -> str:
+    """`X-Uth-Cost-Microusd`: the live spend (cassette replays are $0)."""
+    return str(summary["cost_microusd"] - summary.get("replayed_cost_microusd", 0))
 
 
 def _error(status: int, message: str, details: dict[str, Any] | None = None, headers: Any = None) -> Any:
@@ -134,7 +160,7 @@ def add_error_handler(app: Any) -> None:
 
 def workflows_router(store: WorkflowStore) -> Any:
     """The `APIRouter`; every `/workflows/v1` error (request validation included) is an `ErrorResponse`."""
-    from fastapi import APIRouter, Header, Query, Request
+    from fastapi import APIRouter, Depends, Header, Query, Request
     from fastapi.encoders import jsonable_encoder
     from fastapi.exceptions import RequestValidationError
     from fastapi.responses import JSONResponse, Response, StreamingResponse
@@ -243,54 +269,85 @@ def workflows_router(store: WorkflowStore) -> Any:
 
         return await idempotent(idempotency_key, tenant, "import", [bundle.model_dump(mode="json"), name], make)
 
-    @router.post("/workflows/v1/{digest}/invoke", operation_id="workflows_runs_invoke", response_model=RunResult,
-                 responses={202: {"model": Accepted}, **errs(402, 502)})  # fmt: skip
-    async def invoke(digest: str, body: InvokeBody, prefer: str | None = Header(None, alias="Prefer"), idempotency_key: str | None = idem,
-                     tenant: str | None = tenant_h, caller_scope: str | None = Header(None, alias="X-Uthereal-Caller-Scope"),
-                     caller: str | None = Header(None, alias="x-uthereal-caller"), traceparent: str | None = Header(None, alias="traceparent"),
-                     tracestate: str | None = Header(None, alias="tracestate")) -> Any:  # fmt: skip
-        """Sync: 200 `RunResult`. `Prefer: respond-async`: 202 + `Location` (poll it or stream its events). A failed
-        run: 402/502/500 `ErrorResponse` with `details.run_id`. Sync responses carry X-Uth-Cost-Microusd. Caller
-        headers: printable ASCII, <= 4096 characters (tracestate <= 512), else 422."""
-        respond_async = "respond-async" in (prefer or "").lower()
-        who = invalid(check_tenant, tenant)
-        context = {k: invalid(_check_header, k, v) for k, v in  # -> run_context
-                   (("caller_scope", caller_scope), ("caller", caller), ("traceparent", traceparent), ("tracestate", tracestate))}  # fmt: skip
+    def run_headers(prefer: str | None = Header(None, alias="Prefer"), idempotency_key: str | None = idem,
+                    tenant: str | None = tenant_h, caller_scope: str | None = Header(None, alias="X-Uthereal-Caller-Scope"),
+                    caller: str | None = Header(None, alias="x-uthereal-caller"), traceparent: str | None = Header(None, alias="traceparent"),
+                    tracestate: str | None = Header(None, alias="tracestate")) -> dict[str, Any]:  # fmt: skip
+        """Invoke / resume headers. Caller headers: printable ASCII, <= 4096 characters (tracestate <= 512), else 422."""
+        return {"async": "respond-async" in (prefer or "").lower(), "key": idempotency_key, "raw_tenant": tenant,
+                "tenant": invalid(check_tenant, tenant), "context": {k: invalid(_check_header, k, v) for k, v in  # -> run_context
+                (("caller_scope", caller_scope), ("caller", caller), ("traceparent", traceparent), ("tracestate", tracestate))}}  # fmt: skip
+
+    run_h = Depends(run_headers)
+
+    async def answer(h: dict[str, Any], op: str, fingerprint: list[Any], start: Callable[[], tuple[str, Coroutine[Any, Any, Any]]]) -> Response:
+        """`start()` -> (run_id, execute) under the Idempotency-Key, answered as `invoke` documents."""
 
         async def make() -> Response:
-            run_id, execute = found(lambda: invalid(store.new_run, digest, body.input, body.max_cost_microusd, None, who, **context),
-                                    f"workflow {digest}")  # fmt: skip
+            run_id, execute = start()
             try:  # the run started: from here every failure is a cached response, never a re-run
-                if respond_async:
+                if h["async"]:
                     store.spawn(execute)
                     return JSONResponse({"run_id": run_id, "status": "running"}, 202, headers={
                         "Location": f"/workflows/v1/runs/{run_id}", "Preference-Applied": "respond-async", "X-Operad-Run-Id": run_id})  # fmt: skip
                 summary, out, exc = await asyncio.shield(store.spawn(execute))
-                headers = {"X-Uth-Cost-Microusd": str(summary["cost_microusd"]), "X-Operad-Run-Id": run_id}
+                headers = {"X-Uth-Cost-Microusd": _live_cost(summary), "X-Operad-Run-Id": run_id}
                 if exc is not None:
                     return _error(run_status(exc), summary["error"], {"run_id": run_id}, headers)
-                return JSONResponse(_result(summary, out.model_dump(mode="json")), headers=headers)
+                return JSONResponse(_result(summary, out and out.model_dump(mode="json")), headers=headers)
             except Exception as e:  # noqa: BLE001
                 return _error(500, error_text(e), {"run_id": run_id}, {"X-Operad-Run-Id": run_id})
 
-        return await idempotent(idempotency_key, tenant, "invoke", [digest, body, respond_async], make)
+        return await idempotent(h["key"], h["raw_tenant"], op, [*fingerprint, h["async"]], make)
+
+    @router.post("/workflows/v1/{digest}/invoke", operation_id="workflows_runs_invoke", response_model=RunResult,
+                 responses={202: {"model": Accepted}, **errs(402, 502)})  # fmt: skip
+    async def invoke(digest: str, body: InvokeBody, h: dict[str, Any] = run_h) -> Any:
+        """Sync: 200 `RunResult`. `Prefer: respond-async`: 202 + `Location` (poll it or stream its events). A failed
+        run: 402/502/500 `ErrorResponse` with `details.run_id`. Sync responses carry X-Uth-Cost-Microusd (the live
+        spend: cassette replays are $0). A run that reaches an `ApprovalGate` answers `status: "paused"` with its
+        `checkpoint`: decide it with `POST /workflows/v1/runs/{run_id}/resume`."""
+        return await answer(h, "invoke", [digest, body], lambda: found(lambda: invalid(
+            store.new_run, digest, body.input, body.max_cost_microusd, None, h["tenant"], **h["context"]), f"workflow {digest}"))  # fmt: skip
+
+    @router.post("/workflows/v1/runs/{run_id}/resume", operation_id="workflows_runs_resume", response_model=RunResult,
+                 responses={202: {"model": Accepted}, **errs(402, 502)})  # fmt: skip
+    async def resume(run_id: str, body: ResumeBody, h: dict[str, Any] = run_h) -> Any:
+        """Decide a paused run's checkpoint; answered as invoke. The run continues as the same `run_id`: the same input
+        re-runs under its cassette (`record_missing`), so the prefix replays at $0 (`replayed_cost_microusd`) with
+        the same [C#] / [T#], and only the nodes after the gate run live. A rejection ends it `rejected` (nothing
+        downstream runs). 404: unknown run or another tenant's (`X-Uthereal-Tenant`); 409: not paused."""
+
+        def start() -> tuple[str, Coroutine[Any, Any, Any]]:
+            doc = found(lambda: store.run(run_id), f"run {run_id}")
+            s, cp = doc["summary"], doc["summary"].get("checkpoint")
+            if s.get("tenant") != h["tenant"]:
+                raise ApiError(404, f"unknown run {run_id}")
+            if s["status"] != "paused":
+                raise ApiError(409, f"run is {s['status']}, not paused", {"run_id": run_id})
+            decision = body.model_dump(exclude_none=True) | {"checkpoint_id": cp["checkpoint_id"]}
+            return invalid(store.new_run, s["digest"], doc["input"], s["budget_cap_microusd"], s["cassette"], s["tenant"],
+                           run_id=run_id, approvals={cp["node_path"]: decision}, **h["context"])  # fmt: skip
+
+        return await answer(h, "resume", [run_id, body], start)
 
     @router.get("/workflows/v1/runs/{run_id}", operation_id="workflows_runs_get", response_model=RunResult, responses=errs())
     def get_run(run_id: str) -> Any:
         doc = found(lambda: store.run(run_id), f"run {run_id}")
-        return JSONResponse(_result(doc["summary"], doc["output"]), headers={"X-Uth-Cost-Microusd": str(doc["summary"]["cost_microusd"])})
+        return JSONResponse(_result(doc["summary"], doc["output"]), headers={"X-Uth-Cost-Microusd": _live_cost(doc["summary"])})
 
     @router.get("/workflows/v1/runs/{run_id}/events/stream", operation_id="workflows_runs_events_stream",
                 response_class=StreamingResponse, responses={200: {"content": {"text/event-stream": {}}},
                                                              204: {"description": "finished run: nothing after the cursor"}, **errs()})  # fmt: skip
     def stream_events(run_id: str, after: int = Query(0, ge=0),
                       last_event_id: int | None = Header(None, ge=0, alias="Last-Event-ID")) -> Any:  # fmt: skip
-        """Resumable SSE `id: <seq>` / `event: node_start|node_end|run_end` / `data: <json>`: only events after
-        max(`?after`, `Last-Event-ID`); `: keepalive` while quiet; ends after `run_end`. A finished run with nothing
-        after the cursor: 204 (ends an `EventSource`'s reconnects)."""
+        """Resumable SSE `id: <seq>` / `event: node_start|node_end|run_end|run_paused|run_resumed` / `data: <json>`:
+        only events after max(`?after`, `Last-Event-ID`); `: keepalive` while quiet; ends after `run_end` or
+        `run_paused`. A finished run with nothing after the cursor: 204 (ends an `EventSource`'s reconnects); a paused
+        one is not finished: a reconnect past `run_paused` waits for its resume (`run_resumed`, its events, `run_end`)."""
         summary = found(lambda: store.run(run_id), f"run {run_id}")["summary"]
         start = max(after, last_event_id or 0)
-        if summary["status"] != "running" and start >= summary.get("last_seq", 1):
+        if summary["status"] not in ("running", "paused") and start >= summary.get("last_seq", 1):
             return Response(status_code=204)
 
         async def body() -> AsyncIterator[str]:
@@ -304,7 +361,7 @@ def workflows_router(store: WorkflowStore) -> Any:
                     if (ev := nxt.result()) is None:
                         return
                     yield f"id: {ev['seq']}\nevent: {ev['event']}\ndata: {json.dumps(jsonable(ev['data']))}\n\n"
-                    if ev["event"] == "run_end":
+                    if ev["event"] in ("run_end", "run_paused"):
                         return
                     nxt = asyncio.ensure_future(anext(events, None))
             finally:

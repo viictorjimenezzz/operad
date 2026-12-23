@@ -1,4 +1,5 @@
-"""Offline Foundry `/workflows/v1` contract on the Studio app: health, idempotency, invoke, resumable SSE, errors."""
+"""Offline Foundry `/workflows/v1` contract on the Studio app: health, idempotency, invoke, pause / resume, resumable
+SSE, errors."""
 
 from __future__ import annotations
 
@@ -6,13 +7,18 @@ import json
 
 import httpx
 import pytest
+import respx
 from operad_dashboard.app import create_app
 from pydantic import BaseModel
 
 from operad import Agent
-from operad.core.build import coerce
+from operad.core import Configuration
+from operad.core.build import Workflow, coerce
+from operad.core.operators import ApprovalGate, Fn
 from operad.ir.spec import WorkflowBundle, allow_imports
 from operad.ir.views import execution_envelope
+from operad.platform import gateways, knowledge
+from operad.platform.knowledge import EvidenceSet, KnowledgeSearch
 from operad.runtime.context import current_context
 
 allow_imports(__name__)
@@ -169,6 +175,81 @@ async def test_errors_are_closed_error_responses(app):
     assert (await c.post("/api/workflows/x/invoke", json={"input": []})).json().keys() == {"detail"}  # Studio: FastAPI's 422
 
 
+WRITES: list[str] = []
+GW, KN, REL = "http://gw.test", "http://kn.test", {"revision": "r1", "source_snapshot_sha256": "s1"}
+HEAD = {"scope": {"publication": {"database_id": "d1", "publication_id": "p1", "release": REL}}}
+HITS = {**REL, "objects": [{"reference": {"model": "m.Claim", "identity": {"id_datasource": "ds", "id": f"o{i}"}},
+                            "content": f"Clause {i}: notice is 30 days."} for i in (0, 1)]}  # fmt: skip
+DRAFT = {"output": [{"type": "message", "content": [{"type": "output_text", "text": '{"text":"draft [C1]"}'}]}],
+         "usage": {"input_tokens": 10, "output_tokens": 5}, "uth": {"cost_microusd": {"total": 7}}}  # fmt: skip
+
+
+class Ask(BaseModel):
+    question: str
+
+
+class Note(BaseModel):
+    text: str
+
+
+def _write(n: Note) -> Note:
+    WRITES.append(n.text)
+    return Note(text=n.text.upper())
+
+
+class Gated(Workflow[Ask, Note]):  # Knowledge + a priced LLM step, then a human gate, then the downstream step
+    def __init__(self) -> None:
+        super().__init__()
+        self.search = KnowledgeSearch("db")
+        self.draft = Agent(input=EvidenceSet, output=Note, config=Configuration(model="gpt-5.4-nano", reasoning_effort="none"))
+        self.gate, self.write = ApprovalGate(Note, prompt="Ship it?"), Fn(_write, input=Note, output=Note)
+
+    def forward(self, q):
+        return self.write(self.gate(self.draft(self.search(query=q.question))))
+
+
+async def test_pause_resume_replays_prefix_at_zero_rejects_and_is_idempotent(app, monkeypatch):
+    for env, url in (("GATEWAYS_AI_URL", GW), ("KNOWLEDGE_QUERY_URL", KN), ("KNOWLEDGE_HARNESS_URL", KN)):
+        monkeypatch.setenv(env, url)
+    monkeypatch.setattr(gateways, "_CLIENTS", {})
+    monkeypatch.setattr(knowledge, "_CLIENTS", {})
+    c, WRITES[:] = app.state.client, []
+    with respx.mock(assert_all_called=False) as mock:
+        mock.get(f"{KN}/knowledge/databases/db/head").respond(200, json=HEAD)
+        search, llm = mock.post(f"{KN}/knowledge/search").respond(200, json=HITS), mock.post(f"{GW}/v1/responses").respond(200, json=DRAFT)
+        digest, t = await imported(c, Gated()), {"X-Uthereal-Tenant": "t-a"}
+        go = lambda: c.post(f"{V1}/{digest}/invoke", json={"input": {"question": "q"}}, headers=t)
+        paused = (await go()).json()
+        run_id, cp, prefix = paused["run_id"], paused["checkpoint"], (search.call_count, llm.call_count)
+        assert paused["status"] == "paused" and (cp["node_path"], cp["prompt"], cp["payload"]) == ("gate", "Ship it?", {"text": "draft [C1]"})
+        assert [x["alias"] for x in cp["citations"]] == ["C1", "C2"] == [x["alias"] for x in paused["citations"]]
+        assert prefix == (1, 1) and not WRITES and (await c.get(f"{V1}/runs/{run_id}")).json() == paused
+        stream = f"{V1}/runs/{run_id}/events/stream"
+        before = frames((await c.get(stream)).text)  # ends at run_paused; a paused run never 204s
+        assert before[-1][1] == "run_paused"
+
+        resume = f"{V1}/runs/{run_id}/resume"
+        assert (await c.post(resume, json={"approved": True})).status_code == 404  # another tenant's run
+        key = {**t, "Idempotency-Key": "r1"}
+        r = await c.post(resume, json={"approved": True}, headers=key)
+        done = r.json()
+        assert (done["run_id"], done["status"], done["output"], WRITES) == (run_id, "ok", {"text": "DRAFT [C1]"}, ["draft [C1]"])
+        assert (search.call_count, llm.call_count) == prefix and done["citations"] == paused["citations"]  # $0 prefix
+        assert done["replayed_cost_microusd"] == done["cost_microusd"] == 7 and r.headers["x-uth-cost-microusd"] == "0"
+        assert (await c.post(resume, json={"approved": True}, headers=key)).json() == done and len(WRITES) == 1
+        assert (await c.post(resume, json={"approved": False}, headers=key)).status_code == 409  # key reused
+        r = await c.post(resume, json={"approved": True}, headers=t)
+        assert (r.status_code, r.json()["code"]) == (409, "conflict")  # no longer paused
+        after = frames((await c.get(f"{stream}?after={before[-1][0]}")).text)
+        assert after[0] == (before[-1][0] + 1, "run_resumed") and after[-1][1] == "run_end"
+        assert [s for s, _ in before + after] == list(range(1, len(before + after) + 1))
+        assert (await c.get(stream, headers={"Last-Event-ID": str(after[-1][0])})).status_code == 204
+
+        again = (await go()).json()
+        r = await c.post(f"{V1}/runs/{again['run_id']}/resume", json={"approved": False, "comment": "no"}, headers=t)
+        assert (r.json()["status"], r.json()["error"], len(WRITES)) == ("rejected", "ApprovalRejected: gate rejected: no", 1)
+
+
 def test_openapi_is_deterministic(tmp_path):
     from operad.cli import main
 
@@ -176,8 +257,10 @@ def test_openapi_is_deterministic(tmp_path):
     assert all(main(["openapi", "--out", str(p)]) == 0 for p in outs) and outs[0].read_bytes() == outs[1].read_bytes()
     doc = json.loads(outs[0].read_text())
     ops = {(m, p): o["operationId"] for p, ms in doc["paths"].items() for m, o in ms.items()}
-    assert doc["openapi"].startswith("3.1") and len([p for _, p in ops if p.startswith(V1)]) == 6
+    assert doc["openapi"].startswith("3.1") and len([p for _, p in ops if p.startswith(V1)]) == 7
     assert all(v.startswith("workflows_") for v in ops.values()) and ops[("post", f"{V1}/{{digest}}/invoke")] == "workflows_runs_invoke"
+    assert ops[("post", f"{V1}/runs/{{run_id}}/resume")] == "workflows_runs_resume"
+    assert "paused" in doc["components"]["schemas"]["RunResult"]["properties"]["status"]["enum"]
     params = {p["name"] for p in doc["paths"][f"{V1}/{{digest}}/invoke"]["post"]["parameters"] if p["in"] == "header"}
     assert params == {"Idempotency-Key", "X-Uthereal-Tenant", "X-Uthereal-Caller-Scope", "x-uthereal-caller", "traceparent",
                       "tracestate", "Prefer"}  # fmt: skip
