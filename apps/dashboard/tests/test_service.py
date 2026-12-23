@@ -224,11 +224,14 @@ async def test_pause_resume_replays_prefix_at_zero_rejects_and_is_idempotent(app
         run_id, cp, prefix = paused["run_id"], paused["checkpoint"], (search.call_count, llm.call_count)
         assert paused["status"] == "paused" and (cp["node_path"], cp["prompt"], cp["payload"]) == ("gate", "Ship it?", {"text": "draft [C1]"})
         assert [x["alias"] for x in cp["citations"]] == ["C1", "C2"] == [x["alias"] for x in paused["citations"]]
-        assert prefix == (1, 1) and not WRITES and (await c.get(f"{V1}/runs/{run_id}")).json() == paused
+        assert prefix == (1, 1) and not WRITES and (await c.get(f"{V1}/runs/{run_id}", headers=t)).json() == paused
+        for h in ({}, {**t, "X-Uthereal-Caller-Scope": "s"}):  # another tenant's / caller scope's run: 404, as resume
+            assert {(await c.get(f"{V1}/runs/{run_id}{p}", headers=h)).status_code for p in ("", "/events/stream", "/otel")} == {404}
+        assert (await c.get(f"{V1}/runs/{run_id}/otel", headers=t)).status_code == 200
         stream = f"{V1}/runs/{run_id}/events/stream"
-        before = frames((await c.get(stream)).text)  # ends at run_paused; a paused run never 204s
+        before = frames((await c.get(stream, headers=t)).text)  # ends at run_paused; a paused run never 204s
         assert before[-1][1] == "run_paused"
-        assert (await c.get(stream, headers={"Last-Event-ID": str(before[-1][0])})).status_code == 204  # resume, then re-open
+        assert (await c.get(stream, headers={**t, "Last-Event-ID": str(before[-1][0])})).status_code == 204  # resume, then re-open
 
         resume = f"{V1}/runs/{run_id}/resume"
         assert (await c.post(resume, json={"approved": True})).status_code == 404  # another tenant's run
@@ -242,10 +245,10 @@ async def test_pause_resume_replays_prefix_at_zero_rejects_and_is_idempotent(app
         assert (await c.post(resume, json={"approved": False}, headers=key)).status_code == 409  # key reused
         r = await c.post(resume, json={"approved": True}, headers=t)
         assert (r.status_code, r.json()["code"]) == (409, "conflict")  # no longer paused
-        after = frames((await c.get(f"{stream}?after={before[-1][0]}")).text)
+        after = frames((await c.get(f"{stream}?after={before[-1][0]}", headers=t)).text)
         assert after[0] == (before[-1][0] + 1, "run_resumed") and after[-1][1] == "run_end"
         assert [s for s, _ in before + after] == list(range(1, len(before + after) + 1))
-        assert (await c.get(stream, headers={"Last-Event-ID": str(after[-1][0])})).status_code == 204
+        assert (await c.get(stream, headers={**t, "Last-Event-ID": str(after[-1][0])})).status_code == 204
 
         again = (await go()).json()
         r = await c.post(f"{V1}/runs/{again['run_id']}/resume", json={"approved": False, "comment": "no"}, headers=t)
@@ -284,20 +287,24 @@ class TwoGates(Workflow[Note, Note]):
 async def test_resume_keeps_decisions_scope_and_budget_validates_overrides_and_reports_drift(app):
     c, DRIFT[0], WRITES[:], who = app.state.client, 0, [], {"X-Uthereal-Caller-Scope": "s1"}
     digest = await imported(c, TwoGates())
-    go = lambda cap=None: c.post(f"{V1}/{digest}/invoke", json={"input": {"text": "x"}, "max_cost_microusd": cap}, headers=who)
+    go = lambda cap=None, h=who: c.post(f"{V1}/{digest}/invoke", json={"input": {"text": "x"}, "max_cost_microusd": cap}, headers=h)
     resume = lambda body, h=who: c.post(f"{V1}/runs/{run_id}/resume", json=body, headers=h)
-    run_id = (await go()).json()["run_id"]
+    s1, s2 = {**who, "Idempotency-Key": "k"}, {"X-Uthereal-Caller-Scope": "s2", "Idempotency-Key": "k"}
+    run_id = (await go(h=s1)).json()["run_id"]
+    assert (await go(h=s2)).json()["run_id"] != run_id  # s1's key is never s2's replay: a run of its own
+    assert {r["caller_scope"] for r in (await c.get("/api/runs")).json()} == {"s1", "s2"}  # Studio resumes as its scope
     assert (await resume({"approved": True}, {})).status_code == 404  # another caller scope's run (absent != "s1")
     for bad in ({"text": None}, {"txt": "typo"}):  # rejected before any run: it stays paused
         r = await resume({"approved": True, "override": bad})
         assert (r.status_code, r.json()["code"]) == (422, "invalid_request")
-    old = (await c.get(f"{V1}/runs/{run_id}")).json()["checkpoint"]["checkpoint_id"]
+    old = (await c.get(f"{V1}/runs/{run_id}", headers=who)).json()["checkpoint"]["checkpoint_id"]
     DRIFT[0] = 1  # the gate's payload changes on resume: never a silent re-pause
     r = await resume({"approved": True})
-    new = (await c.get(f"{V1}/runs/{run_id}")).json()["checkpoint"]  # paused at the new checkpoint
+    new = (await c.get(f"{V1}/runs/{run_id}", headers=who)).json()["checkpoint"]  # paused at the new checkpoint
     assert (r.status_code, r.json()["details"]) == (409, {"run_id": run_id, "reason": "checkpoint_drift", "old": old, "new": new["checkpoint_id"]})
     assert ((await resume({"approved": True})).json()["checkpoint"]["node_path"], WRITES) == ("b", [])
-    done = (await resume({"approved": True, "override": {"text": "edited"}})).json()  # gate a's decision is kept
+    done = (await resume({"approved": True, "override": {"text": "edited"}}, s1)).json()  # gate a's decision is kept
+    assert (await resume({"approved": True, "override": {"text": "edited"}}, s2)).status_code == 404  # never s1's replay
     assert (done["status"], done["output"], WRITES) == ("ok", {"text": "edited"}, ["edited"])
     assert (await c.post(f"/api/runs/{run_id}/repair", json={})).status_code == 400  # gated: never repaired / fit
     assert (await c.post(f"/api/workflows/{digest}/fit", json={})).status_code == 400
@@ -322,7 +329,8 @@ def test_openapi_is_deterministic(tmp_path):
     params = {p["name"] for p in doc["paths"][f"{V1}/{{digest}}/invoke"]["post"]["parameters"] if p["in"] == "header"}
     assert params == {"Idempotency-Key", "X-Uthereal-Tenant", "X-Uthereal-Caller-Scope", "x-uthereal-caller", "traceparent",
                       "tracestate", "Prefer"}  # fmt: skip
-    assert doc["paths"][f"{V1}/runs/{{run_id}}/events/stream"]["get"]["parameters"][-1]["name"] == "Last-Event-ID"
+    stream = [p["name"] for p in doc["paths"][f"{V1}/runs/{{run_id}}/events/stream"]["get"]["parameters"] if p["in"] == "header"]
+    assert stream == ["Last-Event-ID", "X-Uthereal-Tenant", "X-Uthereal-Caller-Scope"]  # the run's owner, as resume
     ref = {"$ref": "#/components/schemas/Envelope"}
     assert doc["components"]["schemas"]["Imported"]["properties"]["envelope"] == ref
     assert doc["components"]["schemas"]["WorkflowInfo"]["properties"]["envelope"] == {"anyOf": [ref, {"type": "null"}]}  # a row it failed on

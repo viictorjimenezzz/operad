@@ -88,7 +88,7 @@ function Paused({ r }: { r: RunSummary }) {
   const [open, setOpen] = useState(false);
   const cp = useQuery({
     queryKey: ["checkpoint", r.run_id],
-    queryFn: () => api.checkpoint(r.run_id),
+    queryFn: () => api.checkpoint(r),
     enabled: open,
   });
   const decide = async (approved: boolean) => {

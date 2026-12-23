@@ -204,16 +204,17 @@ def workflows_router(store: WorkflowStore) -> Any:
     errs = lambda *extra: {s: {"model": ErrorResponse} for s in (*extra, 404, 409, 422, 500)}
     router = APIRouter(route_class=ErrorRoute)
     Sent = tuple[int, bytes, dict[str, str]]  # (status, body, headers): immutable, a fresh Response per send
-    seen: dict[tuple[str, str, str], tuple[str, asyncio.Task[Sent]]] = {}  # insertion-ordered: oldest first
+    Who = tuple[str | None, str | None]  # (tenant, caller scope): a run's owner; absent is None
+    seen: dict[tuple[str, Who, str], tuple[str, asyncio.Task[Sent]]] = {}  # insertion-ordered: oldest first
 
-    async def idempotent(key: str | None, tenant: str | None, op: str, fingerprint: Any, make: Callable[[], Coroutine[Any, Any, Response]]) -> Response:
-        """Same `Idempotency-Key` (per op and tenant, in this process) + same request: the first response again (a run
+    async def idempotent(key: str | None, who: Who, op: str, fingerprint: Any, make: Callable[[], Coroutine[Any, Any, Response]]) -> Response:
+        """Same `Idempotency-Key` (per op, tenant and caller scope, in this process) + same request: the first response again (a run
         that started is never repeated: `make` answers its failures itself); + a different request: 409. A request
         `make` rejects (raises) before any work forgets its key. The work runs as a task: a disconnect never cancels it.
         Kept as bytes, never as a Response: middleware (GZip, CORS) rewrites the Response it sends."""
         if not key:
             return await make()
-        slot, fp = (op, tenant or "", key), sha256_hex(jsonable_encoder(fingerprint))
+        slot, fp = (op, who, key), sha256_hex(jsonable_encoder(fingerprint))
         if (hit := seen.get(slot)) is not None and hit[0] != fp:
             raise ApiError(409, "Idempotency-Key reused with a different request", {"idempotency_key": key})
         if hit is None:
@@ -239,6 +240,13 @@ def workflows_router(store: WorkflowStore) -> Any:
         except KeyError:
             raise ApiError(404, f"unknown {what}") from None
 
+    def owned(run_id: str, who: Who) -> dict[str, Any]:
+        """`store.run(run_id)` of `who`'s run; unknown, or another tenant's / caller scope's: 404."""
+        doc = found(lambda: store.run(run_id), f"run {run_id}")
+        if (doc["summary"].get("tenant"), doc["summary"].get("caller_scope")) != who:
+            raise ApiError(404, f"unknown run {run_id}")
+        return doc
+
     @router.get("/healthz", operation_id="workflows_health_get", response_model=Status)
     def healthz() -> dict[str, str]:
         return {"status": "ok"}
@@ -258,6 +266,12 @@ def workflows_router(store: WorkflowStore) -> Any:
     idem = Header(None, alias="Idempotency-Key")
     tenant_h = Header(None, alias="X-Uthereal-Tenant", description="Per-request tenant (`x-uth-attribution` account)")
 
+    def owner(tenant: str | None = tenant_h, caller_scope: str | None = Header(None, alias="X-Uthereal-Caller-Scope")) -> Who:
+        """The request's (tenant, caller scope): a run is visible only to the pair that started it (absent matches absent)."""
+        return invalid(check_tenant, tenant), invalid(_check_header, "caller_scope", caller_scope)
+
+    who_h = Depends(owner)
+
     @router.post("/workflows/v1/import", operation_id="workflows_workflows_import", response_model=Imported, responses=errs(413))
     async def import_workflow(bundle: WorkflowBundle, name: str | None = None, idempotency_key: str | None = idem,
                               tenant: str | None = tenant_h) -> Any:  # fmt: skip
@@ -268,16 +282,15 @@ def workflows_router(store: WorkflowStore) -> Any:
                 raise ApiError(409, str(e)) from None
             return JSONResponse(Imported(name=name_, digest=digest, envelope=execution_envelope(bundle.spec)).model_dump(mode="json"))
 
-        return await idempotent(idempotency_key, tenant, "import", [bundle.model_dump(mode="json"), name], make)
+        return await idempotent(idempotency_key, (tenant, None), "import", [bundle.model_dump(mode="json"), name], make)
 
-    def run_headers(prefer: str | None = Header(None, alias="Prefer"), idempotency_key: str | None = idem,
-                    tenant: str | None = tenant_h, caller_scope: str | None = Header(None, alias="X-Uthereal-Caller-Scope"),
+    def run_headers(prefer: str | None = Header(None, alias="Prefer"), idempotency_key: str | None = idem, who: Who = who_h,
                     caller: str | None = Header(None, alias="x-uthereal-caller"), traceparent: str | None = Header(None, alias="traceparent"),
                     tracestate: str | None = Header(None, alias="tracestate")) -> dict[str, Any]:  # fmt: skip
         """Invoke / resume headers. Caller headers: printable ASCII, <= 4096 characters (tracestate <= 512), else 422."""
-        return {"async": "respond-async" in (prefer or "").lower(), "key": idempotency_key, "raw_tenant": tenant,
-                "tenant": invalid(check_tenant, tenant), "context": {k: invalid(_check_header, k, v) for k, v in  # -> run_context
-                (("caller_scope", caller_scope), ("caller", caller), ("traceparent", traceparent), ("tracestate", tracestate))}}  # fmt: skip
+        return {"async": "respond-async" in (prefer or "").lower(), "key": idempotency_key, "who": who, "tenant": who[0],
+                "context": {"caller_scope": who[1]} | {k: invalid(_check_header, k, v) for k, v in  # -> run_context
+                (("caller", caller), ("traceparent", traceparent), ("tracestate", tracestate))}}  # fmt: skip
 
     run_h = Depends(run_headers)
 
@@ -301,7 +314,7 @@ def workflows_router(store: WorkflowStore) -> Any:
             except Exception as e:  # noqa: BLE001
                 return _error(500, error_text(e), {"run_id": run_id}, {"X-Operad-Run-Id": run_id})
 
-        return await idempotent(h["key"], h["raw_tenant"], op, [*fingerprint, h["async"]], make)
+        return await idempotent(h["key"], h["who"], op, [*fingerprint, h["async"]], make)
 
     @router.post("/workflows/v1/{digest}/invoke", operation_id="workflows_runs_invoke", response_model=RunResult,
                  responses={202: {"model": Accepted}, **errs(402, 502)})  # fmt: skip
@@ -326,10 +339,8 @@ def workflows_router(store: WorkflowStore) -> Any:
         `new`. Re-open the event stream after resuming."""
 
         def start() -> tuple[str, Coroutine[Any, Any, Any]]:
-            doc = found(lambda: store.run(run_id), f"run {run_id}")
+            doc = owned(run_id, h["who"])
             s, cp = doc["summary"], doc["summary"].get("checkpoint")
-            if (s.get("tenant"), s.get("caller_scope")) != (h["tenant"], h["context"]["caller_scope"]):
-                raise ApiError(404, f"unknown run {run_id}")
             if s["status"] != "paused":
                 raise ApiError(409, f"run is {s['status']}, not paused", {"run_id": run_id})
             decision = body.model_dump(exclude_none=True) | {"checkpoint_id": cp["checkpoint_id"]}
@@ -349,20 +360,20 @@ def workflows_router(store: WorkflowStore) -> Any:
         return await answer(h, "resume", [run_id, body], start)
 
     @router.get("/workflows/v1/runs/{run_id}", operation_id="workflows_runs_get", response_model=RunResult, responses=errs())
-    def get_run(run_id: str) -> Any:
-        doc = found(lambda: store.run(run_id), f"run {run_id}")
+    def get_run(run_id: str, who: Who = who_h) -> Any:
+        doc = owned(run_id, who)
         return JSONResponse(_result(doc["summary"], doc["output"]), headers={"X-Uth-Cost-Microusd": _live_cost(doc["summary"])})
 
     @router.get("/workflows/v1/runs/{run_id}/events/stream", operation_id="workflows_runs_events_stream",
                 response_class=StreamingResponse, responses={200: {"content": {"text/event-stream": {}}},
                                                              204: {"description": "finished or paused run: nothing after the cursor"}, **errs()})  # fmt: skip
     def stream_events(run_id: str, after: int = Query(0, ge=0),
-                      last_event_id: int | None = Header(None, ge=0, alias="Last-Event-ID")) -> Any:  # fmt: skip
+                      last_event_id: int | None = Header(None, ge=0, alias="Last-Event-ID"), who: Who = who_h) -> Any:  # fmt: skip
         """Resumable SSE `id: <seq>` / `event: node_start|node_end|run_end|run_paused|run_resumed` / `data: <json>`:
         only events after max(`?after`, `Last-Event-ID`); `: keepalive` while quiet; ends after `run_end` or
         `run_paused`. A finished or paused run with nothing after the cursor: 204 (ends an `EventSource`'s
         reconnects); after a resume, re-open it from the cursor: `run_resumed`, its events, `run_end`."""
-        summary = found(lambda: store.run(run_id), f"run {run_id}")["summary"]
+        summary = owned(run_id, who)["summary"]
         start = max(after, last_event_id or 0)
         if summary["status"] != "running" and start >= summary.get("last_seq", 1):
             return Response(status_code=204)
@@ -387,9 +398,9 @@ def workflows_router(store: WorkflowStore) -> Any:
         return StreamingResponse(body(), media_type="text/event-stream", headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
 
     @router.get("/workflows/v1/runs/{run_id}/otel", operation_id="workflows_runs_otel", responses=errs())
-    def otel(run_id: str) -> dict[str, Any]:
+    def otel(run_id: str, who: Who = who_h) -> dict[str, Any]:
         """OTLP/JSON `ExportTraceServiceRequest` of the run's trace (409 while running or without output)."""
-        doc = found(lambda: store.run(run_id), f"run {run_id}")
+        doc = owned(run_id, who)
         if doc["output"] is None:
             raise ApiError(409, f"run is {doc['summary']['status']} with no output", {"run_id": run_id})
         return WorkflowOutput.model_validate(doc["output"]).trace.to_otlp()

@@ -121,6 +121,7 @@ export interface RunSummary {
   cached_input_tokens: number | null;
   citations: number | null;
   tenant?: string | null;
+  caller_scope?: string | null;
   /** Set while `status` is "paused": the `ApprovalGate` the run waits at. */
   checkpoint?: Checkpoint | null;
 }
@@ -371,6 +372,12 @@ async function req<T>(
 
 const q = encodeURIComponent;
 
+/** The headers that identify a run's owner to `/workflows/v1` (a run is visible only to its tenant + caller scope). */
+const owner = (r: RunSummary): Record<string, string> => ({
+  ...(r.tenant ? { "X-Uthereal-Tenant": r.tenant } : {}),
+  ...(r.caller_scope ? { "X-Uthereal-Caller-Scope": r.caller_scope } : {}),
+});
+
 export const api = {
   health: () => req<Health>("/health"),
   workflows: () => req<WorkflowRow[]>("/workflows"),
@@ -389,19 +396,20 @@ export const api = {
     req<{ full_prompt: string | null }>(`/runs/${q(id)}/frames/${index}/prompt`),
   blame: (id: string, body: RepairBody) => req<BlameVerdict>(`/runs/${q(id)}/blame`, body),
   repair: (id: string, body: RepairBody) => req<{ job_id: string }>(`/runs/${q(id)}/repair`, body),
-  /** Decide a paused run's checkpoint (Foundry `/workflows/v1`) as its tenant: the run continues under the same id.
+  /** Decide a paused run's checkpoint (Foundry `/workflows/v1`) as its owner: the run continues under the same id.
    * The Idempotency-Key (run, checkpoint, decision) makes a repeated click replay the first answer. */
   resume: (r: RunSummary, approved: boolean) =>
     req<{ run_id: string; status: string }>(`/workflows/v1/runs/${q(r.run_id)}/resume`, { approved }, "", {
-      ...(r.tenant ? { "X-Uthereal-Tenant": r.tenant } : {}),
+      ...owner(r),
       "Idempotency-Key": `${r.run_id}:${r.checkpoint?.checkpoint_id}:${approved}`,
     }),
-  /** A paused run's checkpoint with the citations bound so far (Foundry `RunResult`). */
-  checkpoint: (id: string) =>
+  /** A paused run's checkpoint with the citations bound so far (Foundry `RunResult`), read as its owner. */
+  checkpoint: (r: RunSummary) =>
     req<{ checkpoint: (Checkpoint & { citations: Citation[] }) | null }>(
-      `/workflows/v1/runs/${q(id)}`,
+      `/workflows/v1/runs/${q(r.run_id)}`,
       undefined,
       "",
+      owner(r),
     ),
   job: (id: string) => req<Job>(`/jobs/${q(id)}`),
   benchmarks: () => req<Benchmarks>("/benchmarks"),
