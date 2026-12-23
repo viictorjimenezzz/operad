@@ -100,7 +100,7 @@ class Agent(Leaf[In, Out]):
     def request(self, x: BaseModel) -> LLMRequest:
         """Render `x` into a provider-neutral request; stamps the prompt onto the current frame."""
         prefix, key = static_prefix(self)
-        user, images = user_parts(self, x)
+        user, images, turn = user_parts(self, x)
         blocks = ({"type": "image", "url": i.src, "detail": i.detail} for i in images)  # neutral `LLMRequest` content
         content = [{"type": "text", "text": user}, *blocks] if images else user
         cfg: Configuration = self.config
@@ -109,12 +109,14 @@ class Agent(Leaf[In, Out]):
         if frame is not None:  # the prefix is stored once per run (`WorkflowTrace.prompt_registry`)
             if ctx is not None:
                 ctx.trace.prompt_registry.setdefault(key, prefix)
-            frame.rendered_prompt = user if ctx is not None else f"{prefix}\n\n{user}"
+            shown = f"{user}\n\n{turn}" if turn else user
+            frame.rendered_prompt = shown if ctx is not None else f"{prefix}\n\n{shown}"
             frame.prompt_cache_key, frame.model = key, model
         # model_construct: no re-validation, and the cached schema dict keeps its identity (gateway memo keys)
         return LLMRequest.model_construct(
             model=model,
-            messages=[{"role": "system", "content": prefix}, {"role": "user", "content": content}],
+            messages=[{"role": "system", "content": prefix}, {"role": "user", "content": content},
+                      *([{"role": "user", "content": turn}] if turn else [])],  # fmt: skip
             json_schema=type_spec(self.output).json_schema,
             schema_name=self.output.__name__,
             tools=[],  # explicit: model_construct resolving a default_factory costs an inspect.signature call

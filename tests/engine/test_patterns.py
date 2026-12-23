@@ -27,7 +27,6 @@ from operad.agents.retrieval import (
 from operad.core import Configuration, Guard, Router, Workflow
 from operad.core.agent import Agent
 from operad.core.llm import LLMResponse
-from operad.core.render import user_parts
 from operad.optim.bootstrap import decisions
 from operad.platform import knowledge
 from operad.platform.gateways import GatewaysAI
@@ -263,8 +262,11 @@ async def test_verified_synthesizer_patch_agent_round_trip():
         _bind(ctx)
         out = await vs(Draft(text="no cite"))
     assert (draft._calls, patch._calls) == (1, 1) and out.response.text == "no cite [C1]"
-    msg, _ = user_parts(draft, Draft(text="t", draft=A(text="d"), audit=Audit(ok=False)))
-    assert msg.index('"text"') < msg.index('"draft"') < msg.index('"audit"')  # patch turn keeps the draft turn's prefix
+    writer = Agent(input=Draft, output=A)  # patch request = the draft request + one trailing message (bridge KV cache)
+    first, later = (writer.request(Draft(text="t", **kw)).messages for kw in ({}, {"draft": A(text="d"), "audit": Audit(ok=False)}))
+    assert later[:2] == first and first[1]["content"].endswith('"text":"t","draft":null,"audit":null}\n</input>')
+    assert later[2:] == [{"role": "user", "content": '<update>\n{"draft":{"text":"d"},"audit":'
+                          '{"cited":[],"errors":[],"ok":false,"warnings":[]}}\n</update>'}]  # fmt: skip
     assert {n.path: n for n in spec.nodes}["loop.body.auditor"].node_kind == "transform"
     assert not any("completeness" in n.path for n in spec.nodes)
     with pytest.raises(TypeError, match="check_completeness"):  # deleted: measured no lift

@@ -48,7 +48,9 @@ One structured LLM call per invocation. Set fields as class attributes or as con
 
 Prompt layout: the system prefix holds `role`, `pinned_rules`, `output_schema`, `style`, `context`, `task`,
 `rules`, `examples` in this order. Its hash gives `prompt_cache_key` (`operad:<Class>:<sha16>`). The user
-message is `<input>{sorted JSON}</input>`. Fields that the input model lists in `render_last` go last.
+message is `<input>{sorted JSON}</input>`. Fields that the input model lists in `render_last` go last; when set off
+their default (a `PatchIn` patch turn) they render at the default there and in one trailing `<update>{JSON}</update>`
+user message, so the request extends the first turn's prompt whole (the bridge KV cache reuses nothing less).
 To run offline, override `async def forward(self, x)`; the root README quickstart does this.
 Output parsing: the first JSON object, decoded from the first `{` that decodes (a non-JSON brace in a preamble is skipped); markdown fences, preamble and trailing text are ignored. A reply that fails schema validation gets ONE repair turn through `_generate`: the last request sent (tool history, tools, a raised cap) plus the bad reply and its error `loc: type` list (no pydantic message text), a new effect key, charged, recorded in cassettes. With tools the repair may run its own tool rounds. A second failure raises `ValidationError`. A truncation retry (section 11) happens at most once per invocation and later calls keep the raised cap. Max LLM calls per `Agent` invocation: `2 x (1 + max_tool_rounds)`, + 1 when `config` sets `max_output_tokens` (section 16).
 

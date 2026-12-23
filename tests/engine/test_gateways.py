@@ -321,7 +321,7 @@ async def test_image_shapes_are_checked_by_type_and_redacted_dumps_fail_loudly()
     for t in (Pic, ImagePart | None, list[Pic], list[ImagePart] | None, Sequence[ImagePart], Sequence[Pic] | None):
         Agent(input=create_model("In", f=(t, ...)), output=Inner).build()
     In = create_model("In", a=(Sequence[ImagePart], ...), b=(list[ImagePart] | None, None))
-    text, images = user_parts(Agent(input=In, output=Inner), In(a=(ImagePart(data_base64=B64),)))
+    text, images, _ = user_parts(Agent(input=In, output=Inner), In(a=(ImagePart(data_base64=B64),)))
     assert text == '<input>\n{"a":["<image 1>"],"b":null}\n</input>' and images == [ImagePart(data_base64=B64)]
     wrapped = "\n".join(B64[i : i + 76] for i in range(0, len(B64), 76))  # MIME-style line-wrapped base64
     assert ImagePart(data_base64=f" {wrapped}\n").data_base64 == B64

@@ -90,10 +90,18 @@ def image_fields(cls: type[BaseModel]) -> frozenset[str]:
     return frozenset(out)
 
 
-def user_parts(agent: Agent, x: BaseModel) -> tuple[str, list[ImagePart]]:
-    """(text, images): sorted input fields, `type(x).render_last` ones (per-turn) last, so turns share the cached
-    prefix; images leave `"<image n>"` placeholders (render order) in the text (README section 2)."""
-    last = getattr(x, "render_last", ())
+def user_parts(agent: Agent, x: BaseModel) -> tuple[str, list[ImagePart], str]:
+    """(text, images, turn): sorted input fields, `type(x).render_last` ones (per-turn) last; images leave
+    `"<image n>"` placeholders (render order) in the text (README section 2). Per-turn fields off their default
+    render at it in `text` and as `<update>` JSON in `turn` (else ""): a later turn is the first turn's prompt plus one
+    trailing message, as the bridge's KV cache only reuses a prior prompt that the new one extends whole."""
+    fields, last = type(x).model_fields, getattr(x, "render_last", ())
+    default = lambda k: fields[k].get_default(call_default_factory=True)  # noqa: E731
+    moved = [k for k in last if k in fields and not fields[k].is_required() and k not in image_fields(type(x))
+             and getattr(x, k) != default(k)]  # fmt: skip
+    turn = x.model_dump(mode="json", context=REDACT, include=set(moved))
+    turn = _section("update", "{" + ",".join(f"{dump_json(k)}:{dump_json(turn[k])}" for k in moved) + "}") if moved else ""
+    x = x.model_copy(update={k: default(k) for k in moved})
     data = x.model_dump(mode="json", context=REDACT)  # image data is replaced below: never dump the base64
     order = [*(k for k in sorted(data) if k not in last), *(k for k in last if k in data)]
     images: list[ImagePart] = []
@@ -107,4 +115,4 @@ def user_parts(agent: Agent, x: BaseModel) -> tuple[str, list[ImagePart]]:
                 images += v
                 data[k] = [f"<image {n + i}>" for i in range(1, len(v) + 1)]
     text = _section("input", "{" + ",".join(f"{dump_json(k)}:{dump_json(data[k])}" for k in order) + "}")
-    return text, images
+    return text, images, turn
