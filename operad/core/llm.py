@@ -5,7 +5,9 @@ from __future__ import annotations
 import binascii
 import re
 from base64 import b64decode
+from ipaddress import ip_address
 from typing import Any, Literal, Protocol, Self
+from urllib.parse import urlsplit
 
 from pydantic import BaseModel, Field, SerializationInfo, ValidationInfo, field_serializer, field_validator, model_validator
 
@@ -20,6 +22,19 @@ def _is_base64(v: str) -> bool:
 
 
 _DATA_URL = re.compile(r"data:[\w.+-]+/[\w.+-]+(?:;[\w.+-]+=[\w.+-]+)*;base64,(.*)", re.S)
+
+
+def _public_https(v: str) -> bool:
+    """SSRF guard, literal-host only (no DNS): https, no userinfo, a dotted public name or a global IP literal."""
+    u = urlsplit(v)
+    h = (u.hostname or "").rstrip(".")
+    if u.scheme != "https" or "@" in u.netloc:
+        return False
+    try:
+        ip = ip_address(h)
+        return (getattr(ip, "ipv4_mapped", None) or ip).is_global
+    except ValueError:
+        return "." in h and not h.endswith(".localhost")
 
 
 class ImagePart(BaseModel):
@@ -45,6 +60,8 @@ class ImagePart(BaseModel):
             if m is None or not _is_base64(payload := "".join(m.group(1).split())):
                 raise ValueError("ImagePart.url is a malformed data: URL (want data:<type>/<subtype>;base64,<data>)")
             v = v[: m.start(1)] + payload
+        elif info.field_name == "url" and not v.startswith("sha256:") and not _public_https(v):
+            raise ValueError("ImagePart.url must be a data:image URL or an https:// URL to a public host")
         if v.startswith("sha256:") or (info.field_name == "data_base64" and not _is_base64(v)):
             raise ValueError(f"ImagePart.{info.field_name} is not image data (a redacted trace `input_dump`? "
                              "re-run from the raw input)")  # fmt: skip

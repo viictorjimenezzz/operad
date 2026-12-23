@@ -283,26 +283,26 @@ async def test_image_inputs_wire_forms_hashed_keys_and_cassette_parity(respx_moc
     from operad.utils.hashing import blob_ref
 
     with pytest.raises(ValueError, match="exactly one"):
-        ImagePart(url="https://x/a.png", data_base64=B64)
+        ImagePart(url="https://x.test/a.png", data_base64=B64)
     with pytest.raises(BuildError, match="input-only"):
         Agent(input=Ask, output=See).build()
     route = respx_mock.post("/v1/responses").respond(200, json=responses_payload([message('{"name":"red","score":1}')]))
     agent = Agent(input=See, output=Inner)
     agent.__dict__["_client"] = GatewaysAI(URL)
-    x = See(note="n", photo=ImagePart(data_base64=B64), more=[ImagePart(url="https://x/a.png", detail="low")])
+    x = See(note="n", photo=ImagePart(data_base64=B64), more=[ImagePart(url="https://x.test/a.png", detail="low")])
     content = agent.build().request(x).messages[1]["content"]
     text = content[0]["text"]  # sorted fields: `more` renders (and numbers) before `photo`
     assert '"more":["<image 1>"]' in text and '"photo":"<image 2>"' in text and B64 not in text
-    assert content[1:] == [{"type": "image", "url": "https://x/a.png", "detail": "low"},
+    assert content[1:] == [{"type": "image", "url": "https://x.test/a.png", "detail": "low"},
                            {"type": "image", "url": f"data:image/png;base64,{B64}", "detail": "auto"}]  # fmt: skip
     assert B64 not in json.dumps(gateways._input_material(agent.request(x).messages))
     chat = gateways._chat_body(agent.request(x), "m")["messages"][1]["content"]
-    assert chat[0] == {"type": "text", "text": text} and chat[1] == {"type": "image_url", "image_url": {"url": "https://x/a.png", "detail": "low"}}
+    assert chat[0] == {"type": "text", "text": text} and chat[1] == {"type": "image_url", "image_url": {"url": "https://x.test/a.png", "detail": "low"}}
     path = tmp_path / "c.jsonl"
     with cassette_context(path, "record_missing"):
         out = await agent.invoke(x)
     assert body_of(route)["input"][1]["content"] == [{"type": "input_text", "text": text},
-        {"type": "input_image", "image_url": "https://x/a.png", "detail": "low"},
+        {"type": "input_image", "image_url": "https://x.test/a.png", "detail": "low"},
         {"type": "input_image", "image_url": f"data:image/png;base64,{B64}", "detail": "auto"}]  # fmt: skip
     assert B64[:64] not in path.read_text() and path.stat().st_size < 2000
     ref = blob_ref(x.photo.src)  # one scheme: trace dumps hold the effect key's image ref
