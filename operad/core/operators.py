@@ -200,7 +200,9 @@ class Parallel(Module):
         entries, exits, edges = [], [], []
         for k in self._branches:
             ent, ex, sub = self._children[k]._trace_graph(join(path, k))
-            entries, exits, edges = entries + ent, exits + ex, edges + sub
+            entries += ent
+            exits += ex
+            edges += sub
         return _then_merge(self, path, entries, exits, edges)
 
     @classmethod

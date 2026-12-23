@@ -148,6 +148,8 @@ class ExampleListParameter(Parameter[tuple[Example, ...]]):
     kind = "examples"
 
     def coerce(self, v: Any) -> tuple[Example, ...]:
+        if not v:  # no `Example[In, Out]`: pydantic caches parametrizations weakly, re-creating one costs ~1 ms
+            return ()
         o = self._owner
         model = Example[o.input, o.output] if o is not None and hasattr(o, "input") else Example
         return tuple(

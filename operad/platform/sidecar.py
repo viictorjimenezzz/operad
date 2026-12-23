@@ -59,8 +59,12 @@ def matches_quote(quote: str, source_text: str) -> bool:
 
 
 def _clip(text: str, n: int) -> str:
-    text = " ".join(text.split())
-    return text if len(text) <= n else text[: n - 1].rstrip() + "…"
+    """Whitespace-collapsed `text` cut to `n` chars. Collapsing a `2n` prefix gives a prefix of the full result, so
+    the full text is collapsed only when that prefix comes out <= n chars."""
+    head = " ".join(text[: 2 * n].split())
+    if len(head) <= n and len(text) > 2 * n:
+        head = " ".join(text.split())
+    return head if len(head) <= n else head[: n - 1].rstrip() + "…"
 
 
 class Pin(BaseModel):

@@ -717,7 +717,7 @@ class KnowledgeExpand(_KnowledgeNode):
                 hits = [*hits, *(o for o in records if canonical_json(o.reference) not in seen)]
             return hits
 
-        found = await asyncio.gather(*(read(d) for d in docs))
+        found = await gather(read(d) for d in docs)  # a failed read cancels (and awaits) the others
         objs = [o for h in found for o in h]
         bound = iter(await self._bind(ticket, sc, pin, objs) if docs else ())
         reading: dict[str, int | None] = {}

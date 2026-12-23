@@ -159,6 +159,25 @@ async def test_expand_reads_around_approved_hits_per_document(kn, monkeypatch):
     assert sum(len(w.text) for w in capped.windows[:-1]) <= 2500 and [w.text[:2] for w in capped.windows] == ["d1"] * 3 + ["d3"]
 
 
+async def test_expand_failed_read_cancels_sibling_reads(kn):
+    async def answer(request):  # d1 fails at once; d2's slow element search would be followed by a record re-read
+        body = json.loads(request.content)
+        if body["source"]["id_datasource"] == "d1":
+            return respx.MockResponse(500, text="boom")
+        await asyncio.sleep(0.05)
+        return respx.MockResponse(200, json={**RELEASE, "objects": []})
+
+    search = kn.post("/knowledge/search").mock(side_effect=answer)
+    async with run_context() as ctx:
+        pin = ctx.sidecar.set_pin(knowledge.Pin(database_id=DB, publication_id="pub-1", **RELEASE))
+        for doc in ("d1", "d2"):
+            ctx.sidecar.bind(pin, element(doc, 0, 0)["reference"], text=doc)
+        out = await KnowledgeExpand(DB, fail_soft=True).invoke(ReadRequest(aliases=["C1", "C2"]))
+    await asyncio.sleep(0.1)
+    assert out.trace.frames[0].error.startswith("external_service: KnowledgeError: knowledge 500")
+    assert all(json.loads(c.request.content).get("model") for c in search.calls)  # d2 never reached its re-read
+
+
 async def test_ask_hydrates_once_and_remaps_markers(kn, monkeypatch):
     monkeypatch.setattr(knowledge, "POLL_S", 0)
     kn.post("/knowledge/search").respond(200, json=hits(0))

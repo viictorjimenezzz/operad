@@ -193,9 +193,12 @@ class _Tracer:
         self.owner = owner
         self.steps: list[Step] = []
         self.calls: dict[str, int] = {}
+        self.names: dict[int, str] = {}  # id(child) -> its first registered name (O(1) per traced call)
+        for n, c in owner._children.items():
+            self.names.setdefault(id(c), n)
 
     def call(self, child: Module, x: Any, fields: dict[str, Any]) -> PortProxy:
-        name = next((n for n, c in self.owner._children.items() if c is child), None)
+        name = self.names.get(id(child))
         if name is None:
             raise BuildError("trace_failed", f"{type(child).__name__} is not a registered child of {type(self.owner).__name__}")
         n = self.calls[name] = self.calls.get(name, 0) + 1

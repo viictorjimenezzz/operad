@@ -81,6 +81,27 @@ print(reader.request(x).messages[1]["content"])  # no network
 #  {'type': 'image', 'url': 'data:image/png;base64,iVBORw0KGgo=', 'detail': 'low'}]
 ```
 
+Image and tool chain: the first agent reads the figures from the image. The second agent calls `calculate`
+for each value. A cassette line holds a `sha256:` ref for the image, not the base64.
+
+```python
+from pydantic import BaseModel
+from operad import Agent, ImagePart
+from operad.tools.calc import calculate
+
+class Table(BaseModel):
+    image: ImagePart
+class Figures(BaseModel):
+    revenue_2023: float
+    revenue_2024: float
+class Growth(BaseModel):
+    revenue_yoy_pct: float
+
+read = Agent(input=Table, output=Figures, task="Copy each figure exactly as printed.")
+calc = Agent(input=Figures, output=Growth, task="Use calculate: round(pct_change(old, new), 2).", tools=[calculate])
+flow = (read >> calc).build()  # no network. Live: await flow.invoke(Table(image=ImagePart(data_base64=b64)))
+```
+
 ## 3. Parameters
 
 | Factory | Parameter class | `kind` | Constraint keywords |
@@ -335,7 +356,7 @@ class Echo(Agent[Q, A]):
 async def main():
     echo = Echo().build()
     async for ev in echo.stream(Q(question="hi")):
-        print(ev["type"], ev.get("status"))  # node_start None, node_end ok, run_end ok
+        print(ev["type"], ev.get("status"))  # node_start ok, node_end ok, run_end ok
     out = await echo.invoke(Q(question="hi"))
     print(len(out.trace.to_otel_spans()), list(out.trace.to_otlp()))  # 1 ['resourceSpans']
 

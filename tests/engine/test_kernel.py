@@ -200,6 +200,21 @@ def test_zero_phantom_params_on_transform_and_composite_nodes():
     assert all(n.rsplit(".", 1)[-1] in {"task", "rules", "examples", "config"} for n, _ in big.named_parameters())
 
 
+def test_agent_without_examples_never_parametrizes_example():
+    from operad.core.parameters import Example
+
+    class Q(BaseModel):
+        q: str
+
+    def made() -> bool:  # pydantic caches `Example[In, Out]` weakly: one per Agent() would cost ~1 ms after a GC
+        return any(Q in c.__pydantic_generic_metadata__["args"] for c in Example.__subclasses__())
+
+    FakeLeaf(input=Q, output=Q)
+    assert not made()
+    kept = FakeLeaf(input=Q, output=Q, examples=[{"input": {"q": "a"}, "output": {"q": "b"}}])
+    assert made() and isinstance(kept.examples[0].input, Q)
+
+
 def test_config_write_rebinds_client():
     a = Upper()
     assert a.config == Configuration()
