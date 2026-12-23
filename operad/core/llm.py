@@ -27,14 +27,11 @@ _DATA_URL = re.compile(r"data:[\w.+-]+/[\w.+-]+(?:;[\w.+-]+=[\w.+-]+)*;base64,(.
 def _public_https(v: str) -> bool:
     """SSRF guard, literal-host only (no DNS): https, no userinfo, a dotted public name or a global IP literal."""
     u = urlsplit(v)
-    h = (u.hostname or "").rstrip(".")
-    if u.scheme != "https" or "@" in u.netloc:
-        return False
+    h, ok = (u.hostname or "").rstrip("."), u.scheme == "https" and "@" not in u.netloc
     try:
-        ip = ip_address(h)
-        return (getattr(ip, "ipv4_mapped", None) or ip).is_global
+        return ok and (getattr(ip := ip_address(h), "ipv4_mapped", None) or ip).is_global
     except ValueError:
-        return "." in h and not h.endswith(".localhost")
+        return ok and "." in h and not h.endswith(".localhost")
 
 
 class ImagePart(BaseModel):

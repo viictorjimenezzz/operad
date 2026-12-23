@@ -91,13 +91,8 @@ class RunResult(BaseModel):
 
 
 class WorkflowStore(Protocol):
-    """What the router needs from a backing store (`operad_dashboard.store.Store` implements it). A tenant sees its own
-    + the shared (None) registry namespace: `workflows(tenant)` rows, `new_run(..., namespace=tenant)`. `run(id)`
-    holds `input` and `summary`: `status`, `digest`, `tenant`, `caller_scope`, `budget_cap_microusd`, `cassette`,
-    `approvals`, `checkpoint` (while paused) and, once finished or paused, `last_seq` (its `run_end` / `run_paused`
-    seq; absent: 1). `new_run(..., run_id=)` resumes that paused run (its cap less its live spend so far; one no
-    longer paused: ApiError 409); an override its gate rejects (`ApprovalGate.check_override`) is a ValueError,
-    before any run. `new_run` loads (registry scan, spec build) off the event loop."""
+    """What the router needs from a backing store (`operad_dashboard.store.Store` implements it); namespaces, run
+    summary fields, resume and override rules: operad/README.md section 16."""
 
     def ready(self) -> bool: ...
     def workflows(self, tenant: str | None) -> list[dict[str, Any]]: ...
