@@ -266,6 +266,44 @@ async def test_verified_synthesizer_patch_agent_round_trip():
     assert {n.path: n for n in spec.nodes}["loop.body.auditor"].node_kind == "transform"
 
 
+
+@pytest.mark.respx(base_url=GW)
+@pytest.mark.parametrize(("first", "calls"), [("Terminable [C1]. Not in year one [C3].", 1), ("Terminable [C1].", 2)])
+async def test_verified_synthesizer_completeness_check_patches_missing_coverage_once(respx_mock, first, calls):
+    def reply(request):  # passes once the draft covers the uncited exception in C3
+        seen.append(body := json.loads(request.content))
+        p = 0.9 if "[C3]" in body["state"]["answer"]["text"] else 0.3
+        answers = {q: {"type": "choice", "choice": "pass" if p >= 0.5 else "fail", "probabilities": {"pass": p, "fail": 1 - p}}
+                   for q in body["questions"]}  # fmt: skip
+        return httpx.Response(200, json={"model": "s1-decision", "answers": answers})
+
+    seen: list[Any] = []
+    inputs: list[Draft] = []
+    route = respx_mock.post("/v1/decisions").mock(side_effect=reply)
+    fn = lambda x: inputs.append(x) or {"text": first if x.audit is None else f"{x.draft.text} Not in year one [C3]."}  # noqa: E731
+    vs = VerifiedSynthesizer(write := FakeLeaf(fn, input=Draft, output=A), check_completeness=True)
+    vs.loop.body.completeness.__dict__["_client"] = GatewaysAI(GW)
+    async with run_context() as ctx:
+        _bind(ctx)
+        ctx.sidecar.bind(PIN, {"id": 3}, text="No party may terminate for convenience during the first year.")
+        out = await vs(Draft(text="When may a party terminate? Evidence: C1, C3."))
+    assert write._calls == route.call_count == calls and out.response.text.endswith("[C3].")
+    assert list(seen[0]["state"]["evidence"]) == ["C1", "C3"]  # shown evidence incl. uncited C3; never-shown C2 is not
+    frames = out.trace.by_path("loop.body.completeness")
+    assert [d["confidence"] for f in frames for d in decisions(f.output_dump)] == [0.3, 0.9][2 - calls :]
+    assert out.trace.by_path("loop")[0].converged is None and frames[-1].output_dump["audit"]["ok"]
+    if calls == 2:  # 3 coverage errors -> one patch turn that keeps the draft turn's cached prefix
+        assert len(issues := inputs[1].audit.errors) == 3 and all(e.startswith("incomplete") for e in issues)
+        a, b = (user_parts(write, x)[0] for x in inputs)
+        assert a[: a.index('"draft"')] == b[: b.index('"draft"')]
+    off = VerifiedSynthesizer(FakeLeaf(input=Draft, output=A))
+    assert "loop.body.completeness" not in {n.path for n in off.to_spec().nodes}  # default: no decision node, $0
+    vs = VerifiedSynthesizer(FakeLeaf(input=Draft, output=A), check_completeness=True, completeness_criteria=("Covers all dates.",),
+                             completeness_threshold=0.6).mark_trainable("*confidence_threshold")  # fmt: skip
+    back = Workflow.from_spec(vs.to_spec().model_dump_json())
+    p = dict(back.named_parameters())["loop.body.completeness.confidence_threshold"]
+    assert (back.spec_digest, back.loop.body.completeness.criteria, p.value, p.requires_grad) == (vs.spec_digest, ("Covers all dates.",), 0.6, True)
+
 # -- ConfidenceCascade ------------------------------------------------------------------------
 class Conf(BaseModel):
     text: str
