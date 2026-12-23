@@ -6,12 +6,8 @@ Pure Python, no network. One `ArtifactSidecar` per `ExecutionContext` (`ctx.side
 from __future__ import annotations
 
 import asyncio
-import hashlib
-import json
 import re
-import unicodedata
 from collections.abc import Awaitable, Callable, Hashable, Iterable
-from functools import lru_cache
 from typing import Any, TypeVar
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -28,39 +24,18 @@ _TYPED_EDGES = frozenset(
     {"supersedes", "superseded_by", "replaces", "replaced_by", "amends", "amended_by", "restates", "restated_by"}
 )
 _RESTATEMENTS = frozenset({"restates", "restated_by"})
-_ASCII = str.maketrans(
-    {
-        **dict.fromkeys("‘’‚‛′", "'"),
-        **dict.fromkeys("“”„‟″", '"'),
-        **dict.fromkeys("‐‑‒–—―−", "-"),
-    }
-)
 
 
 def citation_handle(revision: str, source_snapshot_sha256: str, reference: dict[str, Any]) -> str:
-    """Knowledge service handle formula (`knowledge-citations.v1`), byte-identical to the service."""
-    payload = {
-        "version": CITATION_VERSION,
-        "revision": revision,
-        "source_snapshot_sha256": source_snapshot_sha256,
-        "reference": reference,
-    }
-    data = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
-    return "knowledge-cite-" + hashlib.sha256(data.encode("utf-8")).hexdigest()[:24]
-
-
-@lru_cache(maxsize=4096)
-def normalize_text(text: str) -> str:
-    """NFKC, ascii quotes/dashes, collapsed whitespace, casefolded (cached: sources are re-checked often)."""
-    return " ".join(unicodedata.normalize("NFKC", text).translate(_ASCII).split()).casefold()
+    """Knowledge service handle formula (`knowledge-citations.v1`): sha256 of the canonical JSON, byte-identical."""
+    payload = {"version": CITATION_VERSION, "revision": revision, "source_snapshot_sha256": source_snapshot_sha256,
+               "reference": reference}  # fmt: skip
+    return "knowledge-cite-" + sha256_hex(payload)[:24]
 
 
 def typed_conflict(data: dict[str, Any] | list[dict[str, Any]] | None) -> str | None:
-    """Conflict flag from typed causal edges only; bare `linked`/sibling relations are noise.
-
-    Accepts object metadata (flags + optional `relationships` list) or a bare relationships list.
-    Restatement edges count only when marked `same_period`.
-    """
+    """Conflict flag from typed causal edges only (object metadata or a bare relationships list); restatements count
+    only when `same_period`, bare `linked`/sibling relations never."""
     if not data:
         return None
     flags = data if isinstance(data, dict) else {}
@@ -157,11 +132,8 @@ class BindTicket:
 
 
 class ArtifactSidecar:
-    """Run-scoped ledger. Aliases `C1..`/`T1..` are assigned in first-bind order (alias <-> handle bijection).
-
-    Binding nodes take a `ticket()` when they start and bind only on their `turn()`, so aliases follow
-    call-start order, not network completion order: live runs and cassette replays mint the same aliases.
-    """
+    """Run-scoped ledger; aliases `C1..`/`T1..` follow first-bind order. Binding nodes take a `ticket()` at start and
+    bind on their `turn()`, so aliases follow call-start order: live runs and replays mint the same aliases."""
 
     def __init__(self) -> None:
         self._citations: dict[str, VerifiedCitationBinding] = {}  # handle and alias -> binding
@@ -186,13 +158,7 @@ class ArtifactSidecar:
         return pin
 
     def bind(
-        self,
-        pin: Pin,
-        reference: dict[str, Any],
-        *,
-        text: str,
-        title: str = "",
-        section_path: str | None = None,
+        self, pin: Pin, reference: dict[str, Any], *, text: str, title: str = "", section_path: str | None = None,
         metadata: dict[str, Any] | None = None,
     ) -> VerifiedCitationBinding:
         """Mint (or return the existing) binding for `reference` under `pin`."""
@@ -200,18 +166,8 @@ class ArtifactSidecar:
         if (found := self._citations.get(handle)) is not None:
             return found
         binding = VerifiedCitationBinding(
-            handle=handle,
-            alias=f"C{len(self._order) + 1}",
-            database_id=pin.database_id,
-            publication_id=pin.publication_id,
-            revision=pin.revision,
-            source_snapshot_sha256=pin.source_snapshot_sha256,
-            reference=reference,
-            title=title,
-            section_path=section_path,
-            text=text,
-            metadata=metadata or {},
-            conflict=typed_conflict(metadata),
+            handle=handle, alias=f"C{len(self._order) + 1}", **pin.model_dump(), reference=reference, title=title,
+            section_path=section_path, text=text, metadata=metadata or {}, conflict=typed_conflict(metadata),
         )
         self._citations[handle] = self._citations[binding.alias] = binding
         self._order.append(binding)

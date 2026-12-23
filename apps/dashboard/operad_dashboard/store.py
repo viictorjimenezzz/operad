@@ -8,14 +8,15 @@ import json
 import time
 import uuid
 from collections import deque
-from datetime import UTC, datetime
-from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
+from collections.abc import Coroutine
 from typing import Any
 
 from operad import WorkflowOutput, WorkflowRegistry, WorkflowSpec, cassette_context, from_spec
 from operad.ir.spec import WorkflowBundle
 from operad.platform.registry import _check
+from operad.runtime.context import BudgetMeter
+from operad.utils.errors import error_text
 from operad.utils.files import atomic_write
 
 FINISHED_MAX = 256  # finished runs' SSE logs and finished jobs kept in memory
@@ -76,16 +77,6 @@ class Store:
                 return folder.name, WorkflowBundle.load(path).spec
         raise KeyError(digest)
 
-    @staticmethod
-    def bundle(name: str, spec: WorkflowSpec) -> WorkflowBundle:
-        """The `Module.save` bundle format (spec + operad_version/created_at/name metadata)."""
-        try:
-            operad_version = version("operad")
-        except PackageNotFoundError:
-            operad_version = "unknown"
-        meta = {"name": name, "operad_version": operad_version, "created_at": datetime.now(UTC).isoformat()}
-        return WorkflowBundle(spec=spec, metadata=meta)
-
     # -- runs ---------------------------------------------------------------------------------
     def _run_path(self, run_id: str) -> Path:
         return self.runs_dir / f"{Path(run_id).name}.json"
@@ -96,7 +87,8 @@ class Store:
         return sorted([*live, *done], key=lambda s: s["started_at"], reverse=True)
 
     def run(self, run_id: str) -> dict[str, Any]:
-        """Persisted `{summary, spec_digest, output}`; in-flight runs have `output: None` (KeyError if unknown)."""
+        """Persisted `{summary, spec_digest, output, input}` (`input`: the raw request input of a Studio run, None
+        when ingested); in-flight runs have `output: None` (KeyError if unknown)."""
         if (live := self.live.get(run_id)) is not None:
             return {"summary": dict(live), "spec_digest": live["digest"], "output": None}
         path = self._run_path(run_id)
@@ -104,7 +96,7 @@ class Store:
             raise KeyError(run_id)
         return json.loads(path.read_text(encoding="utf-8"))
 
-    def save(self, summary: dict[str, Any], out: WorkflowOutput | None) -> None:
+    def save(self, summary: dict[str, Any], out: WorkflowOutput | None, x: dict[str, Any] | None = None) -> None:
         if out is not None:
             summary |= {
                 "latency_ms": out.latency_ms,
@@ -112,7 +104,7 @@ class Store:
                 "cached_input_tokens": out.cached_input_tokens,
                 "citations": len(out.citations),
             }
-        doc = {"summary": summary, "spec_digest": summary["digest"], "output": out and out.model_dump(mode="json")}
+        doc = {"summary": summary, "spec_digest": summary["digest"], "output": out and out.model_dump(mode="json"), "input": x}
         atomic_write(self._run_path(summary["run_id"]), json.dumps(doc))
 
     def publish(self, name: str, spec: WorkflowSpec, alias: str = "draft") -> str:
@@ -131,26 +123,31 @@ class Store:
         return out.run_id
 
     @staticmethod
-    def _summary(run_id: str, digest: str, name: str, cap: int | None) -> dict[str, Any]:
+    def _summary(run_id: str, digest: str, name: str, cap: int | None, tenant: str | None = None) -> dict[str, Any]:
         return {
             "run_id": run_id, "digest": digest, "name": name, "status": "running", "started_at": time.time(),
             "latency_ms": 0.0, "cost_microusd": 0, "cached_input_tokens": 0, "citations": 0,
-            "budget_cap_microusd": cap, "error": None,
+            "budget_cap_microusd": cap, "error": None, "tenant": tenant,
         }  # fmt: skip
 
-    def start_run(self, digest: str, x: dict[str, Any], cap: int | None, cassette: dict[str, Any] | None) -> str:
+    def new_run(
+        self, digest: str, x: dict[str, Any], cap: int | None, cassette: dict[str, Any] | None, tenant: str | None
+    ) -> tuple[str, Coroutine[Any, Any, tuple[dict[str, Any], WorkflowOutput | None, Exception | None]]]:
+        """(run_id, execute): awaiting (or `spawn`ing) `execute` runs and persists the run -> (summary, output, error).
+        An `x` the workflow input rejects is a ValidationError here, before any run exists."""
         name, spec = self.find(digest)
         module = from_spec(spec)
+        model = module.input.model_validate(x)
         run_id = uuid.uuid4().hex
-        summary = self.live[run_id] = self._summary(run_id, digest, name, cap)
+        summary = self.live[run_id] = self._summary(run_id, digest, name, cap, tenant)
         self._events[run_id], self._signal[run_id] = [], asyncio.Event()
 
-        async def execute() -> None:
-            out = None
+        async def execute() -> tuple[dict[str, Any], WorkflowOutput | None, Exception | None]:
+            out, error, budget = None, None, BudgetMeter(cap)
             try:
                 tape = cassette_context(cassette["path"], cassette["mode"]) if cassette else contextlib.nullcontext()
                 with tape:
-                    async for ev in module.stream(x, run_id=run_id, max_cost_microusd=cap):
+                    async for ev in module.stream(model, run_id=run_id, budget=budget, tenant=tenant):
                         if ev["type"] == "run_end":
                             out = ev["output"]
                         else:
@@ -158,25 +155,28 @@ class Store:
                 summary["status"] = "ok"
             except BaseException as e:  # the run fails (or is cancelled), the server does not
                 cancelled = isinstance(e, asyncio.CancelledError)
-                summary["status"], summary["error"] = "cancelled" if cancelled else "error", f"{type(e).__name__}: {e}"
+                summary["status"], summary["error"] = "cancelled" if cancelled else "error", error_text(e)
+                summary["cost_microusd"] = budget.spent_microusd  # spent before the failure
                 if not isinstance(e, Exception):
                     raise
+                error = e
             finally:
                 try:
-                    self.save(summary, out)
+                    self.save(summary, out, x)
                 finally:
                     self.live.pop(run_id, None)
                     self.emit(run_id, "run_end", node_path="", node_kind=None, status=summary["status"],
                               latency_ms=summary["latency_ms"], cost_microusd=summary["cost_microusd"])  # fmt: skip
                     _retire(self._done_runs, run_id, self._events)
+            return summary, out, error
 
-        self.spawn(execute())
-        return run_id
+        return run_id, execute()
 
-    def spawn(self, coro: Any) -> None:
+    def spawn(self, coro: Any) -> asyncio.Task[Any]:
         task = asyncio.create_task(coro)
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
+        return task
 
     # -- SSE fan-out (runs and jobs: `{event, data}` logs keyed by run/job id) ----------------
     def _push(self, key: str, event: str, data: dict[str, Any], end: bool = False) -> None:
@@ -225,7 +225,7 @@ class Store:
                 job["result"] = jsonable(await work(emit))
                 job["status"] = "ok"
             except Exception as e:  # noqa: BLE001 - the job fails, the server does not
-                job["status"], job["error"] = "error", f"{type(e).__name__}: {e}"
+                job["status"], job["error"] = "error", error_text(e)
             finally:
                 self._push(job_id, "job_end", {"job_id": job_id, "status": job["status"], "error": job["error"]}, end=True)
                 _retire(self._done_jobs, job_id, self.jobs, self._events)

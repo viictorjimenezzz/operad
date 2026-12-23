@@ -375,6 +375,15 @@ def test_from_spec_rejects_untrusted_import_paths(monkeypatch):
     assert load("json:dumps") is json.dumps
 
 
+def test_moved_spec_paths_still_load_and_unresolvable_ones_are_invalid_spec():
+    from operad.agents import retrieval
+
+    assert load("operad.agents.patterns:SearchScreenRead") is retrieval.SearchScreenRead  # moved in Wave 9
+    for path in ("operad.agents.patterns:Gone", "operad.agents.nope:X"):
+        with pytest.raises(BuildError, match="invalid_spec"):
+            load(path)
+
+
 def test_cassette_survives_a_torn_tail(tmp_path):
     path = tmp_path / "c.jsonl"
     path.write_text(canonical_json({"key": "a", "kind": "llm", "response": {"v": 1}}) + '\n{"key":"a","kind":"llm","resp')
@@ -518,19 +527,20 @@ async def test_stream_inside_a_running_node_is_isolated_and_shares_the_budget():
             pytest.fail(f"no event before a bad ctx_kw: {e}")
 
 
-async def test_otel_span_ids_are_unique_per_run_and_seq_less_frames_nest_by_path():
+async def test_otel_span_ids_are_unique_per_run_and_seq_less_frames_are_roots():
     async with run_context():
         a, b = await Upper().invoke(Q(text="x")), await Upper().invoke(Q(text="x"))
     assert not {s["spanId"] for s in a.trace.to_otel_spans()} & {s["spanId"] for s in b.trace.to_otel_spans()}
     tr = (await Sequential(Sequential(Upper(), Bump()), Bump()).invoke(Q(text="x"))).trace
-    old = tr.model_copy(update={"frames": [f.model_copy(update={"seq": None, "parent_seq": None}) for f in tr.frames]})
 
     def parents(t: WorkflowTrace) -> dict[str, str | None]:
         spans = t.to_otel_spans()
         name = {s["spanId"]: s["name"] for s in spans}
         return {s["name"]: name.get(s.get("parentSpanId")) for s in spans}
 
-    assert parents(old) == parents(tr) == {"Sequential": None, "0": "Sequential", "0.0": "0", "0.1": "0", "1": "Sequential"}
+    assert parents(tr) == {"Sequential": None, "0": "Sequential", "0.0": "0", "0.1": "0", "1": "Sequential"}
+    old = tr.model_copy(update={"frames": [f.model_copy(update={"seq": None, "parent_seq": None}) for f in tr.frames]})
+    assert len({s["spanId"] for s in old.to_otel_spans()}) == 5 and set(parents(old).values()) == {None}
 
 
 async def test_otel_spans_are_deterministic_and_link_concurrent_map_items_and_loop_iterations(monkeypatch):

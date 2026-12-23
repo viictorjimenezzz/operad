@@ -113,12 +113,8 @@ def _node(spec: WorkflowSpec, n: NodeSpec, kids: list[str], ran: dict[str, list[
     cfg = _value(n, "config") or n.attrs.get("config") or {}
     model = cfg.get("model") if isinstance(cfg, dict) else None
     is_decision = "confidence_threshold" in n.params and bool({"criteria", "axes"} & n.params.keys())
-    decision = None
-    if is_decision:
-        decision = {"confidence_threshold": _value(n, "confidence_threshold")}
-        for key in ("axes", "criteria"):
-            if key in n.params:
-                decision[key] = list(_value(n, key) or {})
+    decision = {"confidence_threshold": _value(n, "confidence_threshold"),
+                **{k: list(_value(n, k) or {}) for k in ("axes", "criteria") if k in n.params}} if is_decision else None  # fmt: skip
     stats = None
     if mine:
         stats = {

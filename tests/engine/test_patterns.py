@@ -11,30 +11,15 @@ import pytest
 import respx
 from pydantic import BaseModel
 
-from operad.agents import patterns
+from operad.agents import retrieval
 from operad.agents.leaves import (
     DecisionAgent, DecisionBatchScorer, DecisionOut, HopAudit, HopAuditor, ScoredBatchOut, ScoredItem,
 )  # fmt: skip
-from operad.agents.patterns import (
-    Audit,
-    BestOfN,
-    Debate,
-    DraftAuditor,
-    DraftIn,
-    HybridTabularRetrieve,
-    IterativeRetrieve,
-    MechanismQueries,
-    PatchIn,
-    ReAct,
-    Screened,
-    SearchScreenRead,
-    SelfRefine,
-    Step,
-    VerifiedSynthesizer,
-    approve,
-    rrf_fuse,
-)
-from operad.core import Fn, Guard, Router, Workflow
+from operad.agents.patterns import Audit, BestOfN, Debate, DraftAuditor, DraftIn, PatchIn, ReAct, SelfRefine, Step, VerifiedSynthesizer
+from operad.agents.retrieval import (
+    HybridTabularRetrieve, IterativeRetrieve, MechanismQueries, Screened, SearchScreenRead, approve, rrf_fuse,
+)  # fmt: skip
+from operad.core import Guard, Router, Workflow
 from operad.core.agent import Agent
 from operad.core.llm import LLMResponse
 from operad.core.render import user_message
@@ -426,7 +411,7 @@ async def test_iterative_retrieve_stops_when_sufficient_dedups_round_trips(kn, m
     by_query = {"q": hits(0, 1), "q1": hits(1, 2), "q2": hits(2, 3)}  # each hop re-finds the last hop's handle
     search = lambda r: respx.MockResponse(200, json=by_query[json.loads(r.content)["query"]])  # noqa: E731
     kn.post("/knowledge/search").mock(side_effect=search)
-    monkeypatch.setattr(patterns, "TOTAL_CHARS", 1800)  # each hop's 600-char share fits one ~560-char window
+    monkeypatch.setattr(retrieval, "TOTAL_CHARS", 1800)  # each hop's 600-char share fits one ~560-char window
     m = IterativeRetrieve(DB)
     out = await m.invoke(KnowledgeQuery(query="q"))
     # hop 0 cuts C2 (over its share): a stopping hop keeps it, else hop 1 re-screens and re-reads it (C3 likewise)
@@ -480,14 +465,14 @@ async def test_hop_digest_is_a_short_excerpt_plus_bridge_facts(kn, monkeypatch):
     excerpt, facts = audits[0].evidence.split(": ", 1)[1].split(" | facts: ")
     assert len(out.trace.by_path("loop.body")) == 1 and out.response.evidence.windows[0].text == text  # full window kept
     assert excerpt == "Mara Volden founded the guild."  # the question-bearing sentence, <= DIGEST_CHARS
-    head = patterns.excerpt("x " * 400, "q")  # no focus word: the clipped head
-    assert head.endswith("…") and len(head) == patterns.DIGEST_CHARS
+    head = retrieval.excerpt("x " * 400, "q")  # no focus word: the clipped head
+    assert head.endswith("…") and len(head) == retrieval.DIGEST_CHARS
     assert facts.split("; ") == ["Tessaly Group", "March 1907", "12 km", "1911"]  # only what the excerpt lacks
     text = "In March 3, 1950 Émile Zola met Victor Hugo and Anna Karenina."  # no stopword/month name, no `and` merge
-    assert patterns.bridge_facts(text) == ["March 3, 1950", "Émile Zola", "Victor Hugo", "Anna Karenina"]
+    assert retrieval.bridge_facts(text) == ["March 3, 1950", "Émile Zola", "Victor Hugo", "Anna Karenina"]
     for run in ("1," * 50_000, "A-" * 50_000, "Ab-" * 33_000):  # bounded quantifiers: linear, never quadratic
         start = time.perf_counter()
-        patterns.bridge_facts(run)
+        retrieval.bridge_facts(run)
         assert time.perf_counter() - start < 0.5  # the quadratic version took > 120 s on 100k chars
 
 
@@ -588,7 +573,7 @@ def test_search_screen_read_primary_axis_filters_and_planner_config_round_trip(m
         seen.update(kw)
         return knowledge.KnowledgeSearch(db, top_k=kw["top_k"])
 
-    monkeypatch.setattr(patterns, "KnowledgeSearch", search)
+    monkeypatch.setattr(retrieval, "KnowledgeSearch", search)
     SearchScreenRead("db", source="src", kinds=("Element",))
     assert seen == {"top_k": 16, "source": "src", "kinds": ("Element",)}
 
@@ -630,9 +615,3 @@ async def test_iterative_retrieve_runs_sql_only_when_hop_1_finds_no_relevant_tex
     routed = IterativeRetrieve(DB, tabular="  table t (1 rows): a", tabular_mode="routed")
     assert isinstance(Workflow.from_spec(routed.to_spec()).table, Router)
     assert IterativeRetrieve(DB).table.input.__name__ == "_Gate"  # text-only: the $0 empty table behind the gate
-    for mode, table in (("routed", Router), ("always", Fn)):  # a pre-Wave 7 spec (no `tabular_mode`) infers it
-        old = IterativeRetrieve(DB, tabular="  table t (1 rows): a" if mode == "routed" else None, tabular_mode=mode)
-        spec = old.to_spec().model_dump(mode="json")
-        next(n for n in spec["nodes"] if n["parent"] is None)["attrs"].pop("tabular_mode")
-        back = Workflow.from_spec({**spec, "spec_digest": ""})
-        assert back.tabular_mode == mode and isinstance(back.table, table)

@@ -10,11 +10,12 @@ import pytest
 from operad_dashboard.app import create_app
 from pydantic import BaseModel
 
-from operad import Agent, Module, Sequential, WorkflowSpec
+from operad import Agent, ImagePart, Module, Sequential, WorkflowSpec
 from operad.core.build import coerce
 from operad.ir.spec import allow_imports
 from operad.platform.sidecar import Pin
 from operad.runtime.context import current_context
+from operad.utils.errors import GatewayError
 
 allow_imports(__name__)  # test-local workflow classes round-trip through the Studio registry
 
@@ -34,6 +35,32 @@ class Upper(Agent):  # FakeLeaf-style: never touches a provider
 
     async def forward(self, x: Q) -> Q:
         return coerce(self.output, {"text": x.text.upper()})
+
+
+class Tenant(Agent):  # answers with the run's tenant; spends nothing, but a 0 cap trips the budget check
+    input, output = Q, Q
+
+    async def forward(self, x: Q) -> Q:
+        current_context().budget.check()
+        return coerce(self.output, {"text": str(current_context().tenant)})
+
+
+class Boom(Agent):  # fails during the run
+    input, output = Q, Q
+
+    async def forward(self, x: Q) -> Q:
+        raise ValueError("bad schema") if x.text == "value" else GatewayError(503, "down")
+
+
+class Pic(BaseModel):
+    photo: ImagePart
+
+
+class Look(Agent):
+    input, output = Pic, Q
+
+    async def forward(self, x: Pic) -> Q:
+        return coerce(self.output, {"text": "seen"})
 
 
 class Cite(Agent):
@@ -103,15 +130,68 @@ async def test_run_workflow_streams_sse_node_events(client):
     assert (await client.get("/api/runs/nope/otel")).status_code == 404
 
 
+async def test_invoke_is_synchronous_persisted_and_tenant_scoped(client):
+    digest = (await client.post("/api/workflows", json={"name": "who", "spec": Tenant().to_spec().model_dump(mode="json")})).json()["digest"]
+    url, tenant = f"/api/workflows/{digest}/invoke", {"X-Uthereal-Tenant": "t-a"}
+    r = await client.post(url, json={"input": {"text": "hi"}}, headers=tenant)
+    run_id = r.headers["x-operad-run-id"]
+    assert r.status_code == 200 and r.json()["response"] == {"text": "t-a"} and r.json()["run_id"] == run_id
+    assert r.headers["x-uth-cost-microusd"] == "0" and (await client.get(f"/api/runs/{run_id}")).json()["status"] == "ok"
+    assert (await client.get(f"/api/runs/{run_id}/otel")).status_code == 200
+    assert (await client.post(url, json={"input": {"text": "hi"}})).json()["response"] == {"text": "None"}  # local default
+    queued = (await client.post(f"/api/workflows/{digest}/runs", json={"input": {"text": "hi"}}, headers=tenant)).json()
+    await client.get(f"/api/runs/{queued['run_id']}/events")
+    assert (await client.get(f"/api/runs/{queued['run_id']}")).json()["output"] == {"text": "t-a"}
+    r = await client.post(url, json={"input": {"text": "hi"}, "max_cost_microusd": 0})
+    assert r.status_code == 402 and r.json()["run_id"] == r.headers["x-operad-run-id"]
+    assert (await client.get(f"/api/runs/{r.json()['run_id']}")).json()["status"] == "error"
+    for body, headers in (({"input": {"nope": 1}}, {}), ({"input": {"text": "hi"}}, {"X-Uthereal-Tenant": "t;operation=x"})):
+        r = await client.post(url, json=body, headers=headers)  # rejected requests: 422, no run
+        assert r.status_code == 422 and "x-operad-run-id" not in r.headers
+    assert (await client.post(url, json={"input": {"text": "hi"}}, headers={"X-Uthereal-Tenant": ""})).json()["response"] == {"text": "None"}
+    assert (await client.post(f"/api/workflows/{'0' * 64}/invoke", json={})).status_code == 404
+    digest = (await client.post("/api/workflows", json={"name": "boom", "spec": Boom().to_spec().model_dump(mode="json")})).json()["digest"]
+    for text, status in (("value", 500), ("gateway", 502)):  # failures during the run: model/schema fault, service
+        assert (await client.post(f"/api/workflows/{digest}/invoke", json={"input": {"text": text}})).status_code == status
+    gone = json.loads(json.dumps(Upper().to_spec().model_dump(mode="json")).replace(f"{__name__}:Upper", f"{__name__}:Gone"))
+    gone["spec_digest"] = ""
+    digest = (await client.post("/api/workflows", json={"name": "gone", "spec": gone})).json()["digest"]
+    r = await client.post(f"/api/workflows/{digest}/invoke", json={"input": {"text": "hi"}})
+    assert r.status_code == 422 and "invalid_spec" in r.json()["detail"]  # an unloadable stored spec, never a 500
+
+
+async def test_reruns_use_the_raw_input_under_the_runs_tenant(client, monkeypatch):
+    from operad_dashboard import optimize
+
+    from operad import WorkflowOutput
+
+    seen = []
+
+    async def blame(s, out, body):
+        seen.append((current_context().tenant, s.input))
+        return {}
+
+    monkeypatch.setattr(optimize, "blame", blame)
+    digest = (await client.post("/api/workflows", json={"name": "look", "spec": Look().to_spec().model_dump(mode="json")})).json()["digest"]
+    x = {"photo": {"data_base64": "iVBORw0KGgo="}}
+    r = await client.post(f"/api/workflows/{digest}/invoke", json={"input": x}, headers={"X-Uthereal-Tenant": "t-a"})
+    run_id = r.json()["run_id"]
+    assert (await client.get(f"/api/runs/{run_id}")).json()["tenant"] == "t-a"
+    assert (await client.post(f"/api/runs/{run_id}/blame", json={})).status_code == 200 and seen == [("t-a", x)]
+    redacted = optimize.sample(run_id, {}, WorkflowOutput.model_validate(r.json())).input  # an ingested run's input
+    with pytest.raises(ValueError, match="not image data"):
+        ImagePart.model_validate(redacted["photo"])
+
+
 async def test_from_intent_registry_promote_and_listing(client, monkeypatch):
     from operad.ir import intent
 
     async def fake_from_intent(goal, *, knowledge=(), **kw):
-        assert goal == "shout it" and list(knowledge) == ["db"]
+        assert goal == "shout it" and list(knowledge) == ["db"] and current_context().tenant == "t-x"
         return Sequential(Upper(), Upper())
 
     monkeypatch.setattr(intent, "from_intent", fake_from_intent)
-    r = (await client.post("/api/workflows/from_intent", json={"goal": "shout it", "knowledge": ["db"], "name": "w"})).json()
+    r = (await client.post("/api/workflows/from_intent", json={"goal": "shout it", "knowledge": ["db"], "name": "w"}, headers={"X-Uthereal-Tenant": "t-x"})).json()
     assert r["name"] == "w" and len(r["graph"]["nodes"]) == 3
     assert (await client.post("/api/workflows/w/promote", json={"ref": "draft"})).json()["digest"] == r["digest"]
     (row,) = (await client.get("/api/workflows")).json()

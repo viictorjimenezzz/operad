@@ -8,6 +8,7 @@ import json
 import types
 from collections.abc import Callable
 from dataclasses import dataclass
+from functools import partialmethod
 from typing import Any, Literal, Union, get_args, get_origin
 
 from pydantic import BaseModel, TypeAdapter, ValidationError
@@ -122,23 +123,12 @@ class PortProxy:
         rhs = other._ref if isinstance(other, PortProxy) else Const(value=other)
         return PredicateExpr(op=op, args=[self._ref, rhs])  # type: ignore[arg-type]
 
-    def __eq__(self, o: Any) -> PredicateExpr:  # type: ignore[override]
-        return self._cmp("eq", o)
-
-    def __ne__(self, o: Any) -> PredicateExpr:  # type: ignore[override]
-        return self._cmp("ne", o)
-
-    def __lt__(self, o: Any) -> PredicateExpr:
-        return self._cmp("lt", o)
-
-    def __le__(self, o: Any) -> PredicateExpr:
-        return self._cmp("le", o)
-
-    def __gt__(self, o: Any) -> PredicateExpr:
-        return self._cmp("gt", o)
-
-    def __ge__(self, o: Any) -> PredicateExpr:
-        return self._cmp("ge", o)
+    __eq__ = partialmethod(_cmp, "eq")  # type: ignore[assignment]
+    __ne__ = partialmethod(_cmp, "ne")  # type: ignore[assignment]
+    __lt__ = partialmethod(_cmp, "lt")
+    __le__ = partialmethod(_cmp, "le")
+    __gt__ = partialmethod(_cmp, "gt")
+    __ge__ = partialmethod(_cmp, "ge")
 
     def __and__(self, o: Any) -> PredicateExpr:
         return as_predicate(self) & o
@@ -258,10 +248,7 @@ class Workflow(Module[In, Out]):
             out = self.forward(PortProxy(RefExpr(source="input"), self.input))
         finally:
             TRACER.reset(token)
-        if isinstance(out, dict):
-            binding = _binding(self.output, None, out, OUTPUT_STEP)
-        else:
-            binding = _binding(self.output, out, {}, OUTPUT_STEP)
+        binding = _binding(self.output, *((None, out) if isinstance(out, dict) else (out, {})), OUTPUT_STEP)
         self._set_graph((*tracer.steps, Step(OUTPUT_STEP, OUTPUT_STEP, binding, tuple(step_deps(binding)))))
 
     def _set_graph(self, graph: tuple[Step, ...]) -> None:

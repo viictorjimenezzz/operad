@@ -7,20 +7,15 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
-from operad.utils.hashing import sha256_hex
+from operad.utils.hashing import REDACT, sha256_hex
 
 NodeKind = Literal["cognitive", "platform", "transform", "composite"]
 CompositeKind = Literal["sequential", "parallel", "router", "map", "loop", "pattern", "graph"]
 
 
 class TraceFrame(BaseModel):
-    """One node execution.
-
-    `rendered_prompt` is the dynamic user suffix whenever `prompt_cache_key` is registered in the owning
-    `WorkflowTrace.prompt_registry` (the static prefix is stored there once); otherwise it is the whole
-    prompt. Read prompts via `WorkflowTrace.full_prompt(frame)`. `seq` is the frame's start order in its run and
-    `parent_seq` the enclosing frame's `seq` (exact span parents even for concurrent Map items / Loop iterations).
-    """
+    """One node execution. `rendered_prompt` is the user suffix when `prompt_cache_key` is in the trace's
+    `prompt_registry` (read via `WorkflowTrace.full_prompt`); `seq` is the start order, `parent_seq` the parent's."""
 
     node_path: str
     node_kind: NodeKind
@@ -59,11 +54,13 @@ _FACTORIES = tuple((k, f.default_factory) for k, f in TraceFrame.model_fields.it
 _ALL_FIELDS = set(TraceFrame.model_fields)
 
 
-def new_frame(**fields: Any) -> TraceFrame:
-    """Unvalidated `TraceFrame` for the engine hot path (callers pass well-typed values); ~2x `__init__`.
+def trace_dump(x: BaseModel) -> Any:
+    """A frame's `input_dump` / `output_dump`: JSON mode, blobs (`ImagePart` data) redacted to `blob_ref`s."""
+    return x.model_dump(mode="json", context=REDACT)
 
-    `model_construct` is slower than validation on pydantic 2.13, so the instance state is set directly.
-    """
+
+def new_frame(**fields: Any) -> TraceFrame:
+    """Unvalidated `TraceFrame` for the hot path (~2x `__init__`; `model_construct` is slower on pydantic 2.13)."""
     d = _DEFAULTS.copy()
     d.update(fields)
     for k, factory in _FACTORIES:
@@ -106,52 +103,27 @@ class WorkflowTrace(BaseModel):
     def _leaf_sum(self, attr: str) -> int:
         return sum(getattr(f, attr) for f in self.frames if f.node_kind != "composite")
 
-    @property
-    def cost_microusd(self) -> int:
-        return self._leaf_sum("cost_microusd")
-
-    @property
-    def replayed_cost_microusd(self) -> int:
-        return self._leaf_sum("replayed_cost_microusd")
-
-    @property
-    def input_tokens(self) -> int:
-        return self._leaf_sum("input_tokens")
-
-    @property
-    def cached_input_tokens(self) -> int:
-        return self._leaf_sum("cached_input_tokens")
-
-    @property
-    def output_tokens(self) -> int:
-        return self._leaf_sum("output_tokens")
+    # Run totals over leaf frames (composites only aggregate their children).
+    cost_microusd = property(lambda self: self._leaf_sum("cost_microusd"))
+    replayed_cost_microusd = property(lambda self: self._leaf_sum("replayed_cost_microusd"))
+    input_tokens = property(lambda self: self._leaf_sum("input_tokens"))
+    cached_input_tokens = property(lambda self: self._leaf_sum("cached_input_tokens"))
+    output_tokens = property(lambda self: self._leaf_sum("output_tokens"))
 
     def to_otel_spans(self) -> list[dict[str, Any]]:
-        """Zero-dependency OTLP/JSON spans, one per frame (see `to_otlp` for the export envelope).
+        """Zero-dependency OTLP/JSON spans, one per frame (`to_otlp` wraps them for export).
 
-        `traceId` is `run_id` (sha256-derived when it is not 32 hex); `spanId` is sha256(run_id, seq)[:16] (unique per
-        run, so invokes sharing a run never collide) and, for seq-less (pre-`seq`) frames, sha256(run_id, node_path,
-        iteration_or_item_index, n)[:16], n counting earlier such frames with the same path and index: the same trace
-        always yields the same ids. `parentSpanId` follows `parent_seq` (absent for the root); a seq-less frame hangs
-        off the nearest preceding frame at its longest strict path prefix, preferring one with the same index.
+        `traceId` is `run_id` (sha256-derived unless 32 hex); `spanId` is sha256(run_id, seq or frame index)[:16];
+        `parentSpanId` follows `parent_seq` (a frame without one is a root).
         """
         tid = self.run_id if re.fullmatch(r"[0-9a-f]{32}", self.run_id) else sha256_hex(self.run_id)[:32]
-        seen: dict[tuple[str, int | None], int] = {}
         by_seq: dict[int, str] = {}
-        last: dict[tuple[str, int | None] | str, str] = {}  # (path, index) and path -> latest span id
         spans = []
-        for f in self.frames:
-            key = (f.node_path, f.iteration_or_item_index)
+        for i, f in enumerate(self.frames):
+            sid = sha256_hex([self.run_id, f.seq if f.seq is not None else f"#{i}"])[:16]
             parent = by_seq.get(f.parent_seq)  # type: ignore[arg-type]
             if f.seq is not None:
-                sid = by_seq[f.seq] = sha256_hex([self.run_id, f.seq])[:16]
-            else:
-                n = seen[key] = seen.get(key, -1) + 1
-                sid = sha256_hex([self.run_id, f.node_path, f.iteration_or_item_index, n])[:16]
-                parts = f.node_path.split(".") if f.node_path else []
-                prefixes = (".".join(parts[:i]) for i in range(len(parts) - 1, -1, -1))  # longest first
-                parent = next((p for q in prefixes if (p := last.get((q, key[1])) or last.get(q))), None)
-            last[key] = last[f.node_path] = sid
+                by_seq[f.seq] = sid
             attrs = {
                 "operad.node_kind": f.node_kind, "operad.composite_kind": f.composite_kind, "operad.node_class": f.node_class,
                 "operad.model": f.model, "operad.cost_microusd": f.cost_microusd,

@@ -9,11 +9,11 @@ from typing import TYPE_CHECKING, Any, Self
 from pydantic import BaseModel
 
 from operad.core.config import Configuration, check_reasoning, resolve_model
-from operad.core.llm import LLMRequest, LLMResponse
+from operad.core.llm import ImagePart, LLMRequest, LLMResponse
 from operad.core.module import In, Module, Out
 from operad.core.parameters import config, examples, rules, text
-from operad.core.render import static_prefix, user_message
-from operad.ir.spec import NodeSpec, import_path, load, type_spec
+from operad.core.render import has_image, image_fields, static_prefix, user_parts
+from operad.ir.spec import NodeSpec, import_path, type_spec
 from operad.runtime.context import current_context, current_frame
 from operad.runtime.fanout import gather
 from operad.utils.errors import BuildError, OutputTruncated
@@ -21,15 +21,16 @@ from operad.utils.errors import BuildError, OutputTruncated
 if TYPE_CHECKING:
     from operad.tools import Tool
 
-_TYPE_ATTRS = ("input", "output")
+def _content(text: str, images: list[ImagePart]) -> str | list[dict[str, Any]]:
+    """Neutral user content (`LLMRequest`): the text alone, or text + image blocks."""
+    if not images:
+        return text
+    return [{"type": "text", "text": text}, *({"type": "image", "url": i.src, "detail": i.detail} for i in images)]
 
 
 class Leaf(Module[In, Out]):
-    """Shared cognitive-leaf shape: instance-owned immutable `pinned_rules`, lazily bound model client.
-
-    The class-level `pinned_rules` are copied onto the instance as a tuple at init (later class mutation
-    cannot leak in); writing `config` drops the bound client so the next call re-binds.
-    """
+    """Shared cognitive-leaf shape: `pinned_rules` copied onto the instance as an immutable tuple at init; a lazily
+    bound model client, dropped when `config` is written."""
 
     node_kind = "cognitive"
     pinned_rules: tuple[str, ...] = ()
@@ -51,6 +52,10 @@ class Leaf(Module[In, Out]):
         if name == "config":
             self.__dict__["_client"] = None
 
+    @classmethod
+    def _from_spec(cls, node: NodeSpec, children: dict[str, Module]) -> Self:
+        return super()._from_spec(node.model_copy(update={"attrs": {**node.attrs, "pinned_rules": node.pinned_rules}}), children)
+
     @property
     def _model_client(self) -> Any:
         if self._client is None:
@@ -70,6 +75,7 @@ class Agent(Leaf[In, Out]):
     config = config(None)
     tools: Sequence[Tool] = ()
     max_tool_rounds: int = 4
+    _spec_paths = ("input", "output", "tools")
 
     def __init__(
         self,
@@ -102,7 +108,11 @@ class Agent(Leaf[In, Out]):
             check_reasoning(self.config.model, self.config.reasoning_effort)
         except ValueError as exc:
             raise BuildError("invalid_spec", str(exc)) from exc
-        bad = strict_violation(type_spec(self.output).json_schema)
+        image_fields(self.input)  # BuildError on an image shape the renderer would leak into the text
+        if has_image(self.output):
+            raise BuildError("port_mismatch", f"{self.output.__name__}: ImagePart is input-only")
+        schema = type_spec(self.output).json_schema
+        bad = strict_violation(schema)
         if bad is not None:
             msg = f"strict structured output cannot express {self.output.__name__}.{bad}; use list of pairs"
             raise BuildError("port_mismatch", msg)
@@ -110,7 +120,7 @@ class Agent(Leaf[In, Out]):
     def request(self, x: BaseModel) -> LLMRequest:
         """Render `x` into a provider-neutral request; stamps the prompt onto the current frame."""
         prefix, key = static_prefix(self)
-        user = user_message(self, x)
+        user, images = user_parts(self, x)
         cfg: Configuration = self.config
         model = resolve_model(cfg.model)
         frame, ctx = current_frame(), current_context()
@@ -122,7 +132,7 @@ class Agent(Leaf[In, Out]):
         # model_construct: no re-validation, and the cached schema dict keeps its identity (gateway memo keys)
         return LLMRequest.model_construct(
             model=model,
-            messages=[{"role": "system", "content": prefix}, {"role": "user", "content": user}],
+            messages=[{"role": "system", "content": prefix}, {"role": "user", "content": _content(user, images)}],
             json_schema=type_spec(self.output).json_schema,
             schema_name=self.output.__name__,
             tools=[],  # explicit: model_construct resolving a default_factory costs an inspect.signature call
@@ -140,11 +150,8 @@ class Agent(Leaf[In, Out]):
         return self.output.model_validate_json(resp.text)
 
     async def _generate(self, req: LLMRequest) -> LLMResponse:
-        """Single provider hook. With `tools`: up to `max_tool_rounds` tool rounds, then one tool-free call.
-
-        Each round's calls run concurrently. Unknown tools, invalid arguments and failing tool bodies come
-        back to the model as `{"error": "<Type>: <msg>"}` outputs. Usage is stamped per effect, not here.
-        """
+        """Single provider hook. With `tools`: <= `max_tool_rounds` concurrent tool rounds, then one tool-free call;
+        tool failures come back to the model as `{"error": "<Type>: <msg>"}` outputs."""
         if not self.tools:
             return await self._complete(req)
         by_name, frame = {t.name: t for t in self.tools}, current_frame()
@@ -185,20 +192,7 @@ class Agent(Leaf[In, Out]):
 
     def _spec_attrs(self) -> dict[str, Any]:
         attrs: dict[str, Any] = {"role": self.role, "style": self.style, "context": self.context}
-        for k in _TYPE_ATTRS:
-            if k in self.__dict__:
-                attrs[k] = import_path(self.__dict__[k])
+        attrs |= {k: import_path(self.__dict__[k]) for k in ("input", "output") if k in self.__dict__}
         if self.tools:
-            attrs["tools"] = [import_path(t) for t in self.tools]
-            attrs["max_tool_rounds"] = self.max_tool_rounds
+            attrs |= {"tools": [import_path(t) for t in self.tools], "max_tool_rounds": self.max_tool_rounds}
         return attrs
-
-    @classmethod
-    def _from_spec(cls, node: NodeSpec, children: dict[str, Module]) -> Self:
-        attrs = {k: load(v) if k in _TYPE_ATTRS else v for k, v in node.attrs.items()}
-        if "tools" in attrs:
-            attrs["tools"] = [load(p) for p in attrs["tools"]]
-        m = cls(**attrs, pinned_rules=node.pinned_rules)
-        for n, c in children.items():
-            setattr(m, n, c)
-        return m

@@ -1,6 +1,6 @@
-"""Shared loopback-bridge transport bits: per-(loop, base_url) keep-alive pools, the bearer `Secret`, env credentials.
+"""Shared loopback-bridge transport: keep-alive pools, the bearer `Secret`, env credentials, the retrying `send`.
 
-`httpx` is imported on first use (by `pool` and the senders), keeping it off the `import operad` path.
+`httpx` is imported on first use, keeping it off the `import operad` path.
 """
 
 from __future__ import annotations
@@ -8,8 +8,12 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import os
+from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 from weakref import WeakKeyDictionary
+
+from operad.runtime.context import current_slots, current_tenant
+from operad.utils.errors import error_text
 
 if TYPE_CHECKING:
     import httpx
@@ -46,6 +50,13 @@ def credentials(token: str | None, token_env: str, tenant: str | None = None) ->
     return secret, tenant or os.environ.get("UTHEREAL_TENANT") or DEFAULT_TENANT
 
 
+def headers(token: Secret, default_tenant: str, operation: str) -> dict[str, str]:
+    """Bearer + tenant headers: the active run's `tenant`, else the client's `default_tenant`."""
+    tenant = current_tenant(default_tenant)
+    return {"Authorization": f"Bearer {token.get()}", "X-Uthereal-Tenant": tenant,
+            "x-uth-attribution": f"tenant={tenant};operation={operation}"}  # fmt: skip
+
+
 def pool(base_url: str, limits: dict[str, Any]) -> httpx.AsyncClient:
     """One pooled HTTP/1.1 keep-alive client per (running event loop, base_url); `limits` are `httpx.Limits` kwargs."""
     pools = _POOLS.setdefault(asyncio.get_running_loop(), {})
@@ -55,3 +66,28 @@ def pool(base_url: str, limits: dict[str, Any]) -> httpx.AsyncClient:
 
         http = pools[base_url] = httpx.AsyncClient(base_url=base_url, limits=httpx.Limits(**limits))
     return http
+
+
+async def send(
+    kind: str, base: str, lane: str, limits: dict[str, Any], method: str, path: str, *,
+    backoff: Callable[[httpx.Response | None, Exception | None], float | None], error: type[Exception], **kw: Any,
+) -> httpx.Response:  # fmt: skip
+    """One request per attempt on a `kind`/`lane` slot; a failure (>= 400 or transport) sleeps `backoff(resp, exc)`
+    seconds (slot released) and retries, or raises `error(status or 0, text)` when it returns None."""
+    import httpx
+
+    while True:
+        resp, exc = None, None
+        async with current_slots().acquire(kind, base, lane):
+            try:
+                resp = await pool(base, limits).request(method, path, **kw)
+            except httpx.TransportError as e:
+                exc = e
+        if resp is not None and resp.status_code < 400:
+            return resp
+        delay = backoff(resp, exc)
+        if delay is None:
+            if resp is None:
+                raise error(0, error_text(exc)) from exc
+            raise error(resp.status_code, resp.text[:500])
+        await asyncio.sleep(delay)

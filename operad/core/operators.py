@@ -34,6 +34,7 @@ def dynamic_model(name: str, fields: tuple[tuple[str, Any], ...], optional: bool
     return create_model(name, **{k: (tp | None, None) if optional else (tp, ...) for k, tp in fields})
 
 
+TraceGraph = tuple[list[str], list[str], list[tuple[str, str]]]  # `_trace_graph`: (entry paths, exit paths, dataflow edges)
 _RESERVED = frozenset({"input", "output", "merge", "selector"})
 
 
@@ -58,6 +59,28 @@ def _check_merge(m: Module, joined: type[BaseModel]) -> None:
     """`merge.input` is matched field-by-field against the joined branch outputs (FieldMap semantics)."""
     if m.merge is not None:
         check_fieldmap(m.merge.input, {k: f.annotation for k, f in joined.model_fields.items()}, "merge")
+
+
+def _chain(stages: Iterable[tuple[str, Module]], path: str) -> TraceGraph:
+    """Stages in order: the first stage's entries, the last stage's exits, each exit linked to the next entries."""
+    edges: list[tuple[str, str]] = []
+    first: list[str] = []
+    exits: list[str] = []
+    for n, m in stages:
+        ent, ex, sub = m._trace_graph(join(path, n))
+        edges += sub
+        first = first or ent
+        edges += [(u, v) for u in exits for v in ent]
+        exits = ex
+    return first, exits, edges
+
+
+def _then_merge(m: Module, path: str, entries: list[str], exits: list[str], edges: list[tuple[str, str]]) -> TraceGraph:
+    """`(entries, exits, edges)` of the branches, followed by the optional `merge` child."""
+    if m.merge is None:
+        return entries, exits, edges
+    m_ent, m_ex, m_sub = m.merge._trace_graph(join(path, "merge"))
+    return entries, m_ex, [*edges, *m_sub, *((u, v) for u in exits for v in m_ent)]
 
 
 async def _merged(m: Any, outs: dict[str, Any], path: str) -> Any:
@@ -99,6 +122,8 @@ class Select(Module):
 class Fn(Module):
     """Deterministic transform; `func` (sync or async) is serialized by import path."""
 
+    _spec_paths = ("func", "input", "output")
+
     def __init__(self, func: Callable[[Any], Any], *, input: type[BaseModel], output: type[BaseModel]) -> None:
         super().__init__()
         self.func, self.input, self.output = func, input, output
@@ -112,11 +137,6 @@ class Fn(Module):
 
     def _spec_attrs(self) -> dict[str, Any]:
         return {"func": import_path(self.func), "input": import_path(self.input), "output": import_path(self.output)}
-
-    @classmethod
-    def _from_spec(cls, node: NodeSpec, children: dict[str, Module]) -> Self:
-        a = node.attrs
-        return cls(load(a["func"]), input=load(a["input"]), output=load(a["output"]))
 
 
 class Sequential(Module):
@@ -139,20 +159,8 @@ class Sequential(Module):
             x = await m._run(coerce(m.input, x), join(path, n))
         return x
 
-    def _trace_graph(self, path: str = "") -> tuple[list[str], list[str], list[tuple[str, str]]]:
-        edges: list[tuple[str, str]] = []
-        first_entries: list[str] = []
-        prev_exits: list[str] = []
-        for n, m in self._children.items():
-            ent, ex, sub = m._trace_graph(join(path, n))
-            edges.extend(sub)
-            if not first_entries:
-                first_entries = ent
-            for u in prev_exits:
-                for v in ent:
-                    edges.append((u, v))
-            prev_exits = ex
-        return first_entries, prev_exits, edges
+    def _trace_graph(self, path: str = "") -> TraceGraph:
+        return _chain(self._children.items(), path)
 
     def __rshift__(self, other: Module) -> Sequential:
         return Sequential(*self._children.values(), other)
@@ -188,21 +196,12 @@ class Parallel(Module):
         outs = await gather(self._children[k]._run(x, join(path, k)) for k in self._branches)
         return await _merged(self, dict(zip(self._branches, outs)), path)
 
-    def _trace_graph(self, path: str = "") -> tuple[list[str], list[str], list[tuple[str, str]]]:
-        entries, branch_exits, edges = [], [], []
+    def _trace_graph(self, path: str = "") -> TraceGraph:
+        entries, exits, edges = [], [], []
         for k in self._branches:
             ent, ex, sub = self._children[k]._trace_graph(join(path, k))
-            entries.extend(ent)
-            branch_exits.extend(ex)
-            edges.extend(sub)
-        if self.merge is None:
-            return entries, branch_exits, edges
-        m_ent, m_ex, m_sub = self.merge._trace_graph(join(path, "merge"))
-        edges.extend(m_sub)
-        for u in branch_exits:
-            for v in m_ent:
-                edges.append((u, v))
-        return entries, m_ex, edges
+            entries, exits, edges = entries + ent, exits + ex, edges + sub
+        return _then_merge(self, path, entries, exits, edges)
 
     @classmethod
     def _from_spec(cls, node: NodeSpec, children: dict[str, Module]) -> Self:
@@ -259,24 +258,14 @@ class Router(Module):
         done = dict(zip(fired, outs))
         return await _merged(self, {k: done.get(k) for k in self._routes}, path)
 
-    def _trace_graph(self, path: str = "") -> tuple[list[str], list[str], list[tuple[str, str]]]:
+    def _trace_graph(self, path: str = "") -> TraceGraph:
         s_ent, s_ex, edges = self.selector._trace_graph(join(path, "selector"))
-        route_exits: list[str] = []
+        exits: list[str] = []
         for k in self._routes:
             r_ent, r_ex, r_sub = self._children[k]._trace_graph(join(path, k))
-            edges.extend(r_sub)
-            for u in s_ex:
-                for v in r_ent:
-                    edges.append((u, v))
-            route_exits.extend(r_ex)
-        if self.merge is None:
-            return s_ent, route_exits, edges
-        m_ent, m_ex, m_sub = self.merge._trace_graph(join(path, "merge"))
-        edges.extend(m_sub)
-        for u in route_exits:
-            for v in m_ent:
-                edges.append((u, v))
-        return s_ent, m_ex, edges
+            edges += [*r_sub, *((u, v) for u in s_ex for v in r_ent)]
+            exits += r_ex
+        return _then_merge(self, path, s_ent, exits, edges)
 
     @classmethod
     def _from_spec(cls, node: NodeSpec, children: dict[str, Module]) -> Self:
@@ -304,7 +293,7 @@ class Guard(Module):
         _record_branches([branch], ("then", "otherwise"))
         return await self._children[branch]._run(x, join(path, branch))
 
-    def _trace_graph(self, path: str = "") -> tuple[list[str], list[str], list[tuple[str, str]]]:
+    def _trace_graph(self, path: str = "") -> TraceGraph:
         t_ent, t_ex, t_sub = self.then._trace_graph(join(path, "then"))
         o_ent, o_ex, o_sub = self.otherwise._trace_graph(join(path, "otherwise"))
         return [*t_ent, *o_ent], [*t_ex, *o_ex], [*t_sub, *o_sub]
@@ -362,7 +351,7 @@ class Map(Module):
         p = join(path, "body")
         return self.output(items=await gather(self._item(i, it, p, sem, lead, ms) for i, it in enumerate(x.items)))
 
-    def _trace_graph(self, path: str = "") -> tuple[list[str], list[str], list[tuple[str, str]]]:
+    def _trace_graph(self, path: str = "") -> TraceGraph:
         return self.body._trace_graph(join(path, "body"))
 
     def _spec_attrs(self) -> dict[str, Any]:
@@ -418,21 +407,9 @@ class Loop(Module):
             frame.converged = False
         return s if fin is None else await fin._run(coerce(fin.input, s), join(path, "finalize"))
 
-    def _trace_graph(self, path: str = "") -> tuple[list[str], list[str], list[tuple[str, str]]]:
-        stages = [(n, m) for n, m in (("init", self.init), ("body", self.body), ("finalize", self.finalize)) if m is not None]
-        edges: list[tuple[str, str]] = []
-        first_entries: list[str] = []
-        prev_exits: list[str] = []
-        for n, m in stages:
-            ent, ex, sub = m._trace_graph(join(path, n))
-            edges.extend(sub)
-            if not first_entries:
-                first_entries = ent
-            for u in prev_exits:
-                for v in ent:
-                    edges.append((u, v))
-            prev_exits = ex
-        return first_entries, prev_exits, edges
+    def _trace_graph(self, path: str = "") -> TraceGraph:
+        stages = (("init", self.init), ("body", self.body), ("finalize", self.finalize))
+        return _chain(((n, m) for n, m in stages if m is not None), path)
 
     def _spec_attrs(self) -> dict[str, Any]:
         return {"max_iter": self.max_iter}

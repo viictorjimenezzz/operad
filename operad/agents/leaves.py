@@ -7,17 +7,17 @@ from __future__ import annotations
 
 import math
 from collections.abc import Sequence
-from typing import Any, Literal, Self
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
 from operad.core.agent import Agent, Leaf
 from operad.core.config import Configuration, resolve_model
 from operad.core.llm import DecisionResponse
-from operad.core.module import In, Module, Out
+from operad.core.module import In, Out
 from operad.core.operators import dynamic_model
 from operad.core.parameters import CriteriaParameter, ParamField, config, criteria, floating, rules, text
-from operad.ir.spec import NodeSpec, import_path, load
+from operad.ir.spec import import_path
 from operad.platform.gateways import MAX_QUESTIONS
 from operad.runtime.context import current_frame
 from operad.runtime.fanout import gather
@@ -221,6 +221,7 @@ class _DecisionLeaf(Leaf[In, Out]):
 
     confidence_threshold = floating(0.70, min=0.0, max=1.0)
     config = config(Configuration(model="decision"))
+    _spec_paths = ("input",)
 
     def __init__(self, *, input: type[BaseModel] | None = None, **params: Any) -> None:
         if input is not None:
@@ -234,13 +235,16 @@ class _DecisionLeaf(Leaf[In, Out]):
             frame.model = resp.model
         return resp
 
+    @staticmethod
+    def _show(prompt: str, key: str, value: dict[str, Any]) -> None:
+        """Record the decision prompt and the trained `criteria` / `axes` (`key`) on the running frame."""
+        if (frame := current_frame()) is not None:
+            frame.rendered_prompt = prompt
+            if isinstance(frame.input_dump, dict):
+                frame.input_dump = {**frame.input_dump, key: dict(value)}
+
     def _spec_attrs(self) -> dict[str, Any]:
         return {"input": import_path(self.__dict__["input"])} if "input" in self.__dict__ else {}
-
-    @classmethod
-    def _from_spec(cls, node: NodeSpec, children: dict[str, Module]) -> Self:
-        attrs = {k: load(v) if k == "input" else v for k, v in node.attrs.items()}
-        return cls(**attrs, pinned_rules=node.pinned_rules)
 
 
 class DecisionAgent(_DecisionLeaf[In, Out]):
@@ -256,11 +260,7 @@ class DecisionAgent(_DecisionLeaf[In, Out]):
 
     async def forward(self, x: BaseModel) -> DecisionOut:
         instructions = self.instructions()
-        frame = current_frame()
-        if frame is not None:
-            frame.rendered_prompt = instructions
-            if isinstance(frame.input_dump, dict):
-                frame.input_dump = {**frame.input_dump, "criteria": dict(self.criteria)}
+        self._show(instructions, "criteria", self.criteria)
         question = {"type": "choice", "instructions": instructions, "criteria": self.criteria}
         resp = await self._decide(x.model_dump(mode="json"), {"decision": question})
         return _decision(resp.answers["decision"], self.confidence_threshold)
@@ -288,14 +288,10 @@ class DecisionBatchScorer(_DecisionLeaf[BatchIn, ScoredBatchOut]):
 
     async def forward(self, x: BatchIn) -> ScoredBatchOut:
         pinned = "".join(f"- {r}\n" for r in self.pinned_rules)
-        frame = current_frame()
-        if frame is not None:
-            frame.rendered_prompt = pinned + "\n".join(
-                f"{a}: {ax['instructions']} | criteria: " + "; ".join(f"{k}={v}" for k, v in ax["criteria"].items())
-                for a, ax in self.axes.items()
-            )
-            if isinstance(frame.input_dump, dict):
-                frame.input_dump = {**frame.input_dump, "axes": dict(self.axes)}
+        self._show(pinned + "\n".join(
+            f"{a}: {ax['instructions']} | criteria: " + "; ".join(f"{k}={v}" for k, v in ax["criteria"].items())
+            for a, ax in self.axes.items()
+        ), "axes", self.axes)  # fmt: skip
         questions = {
             f"{a}:{i}": {"type": "choice", "instructions": f"{pinned}{ax['instructions']}\nJudge only item i{i} of `items`.",
                          "criteria": ax["criteria"]}

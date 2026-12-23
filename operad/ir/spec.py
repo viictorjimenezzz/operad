@@ -19,7 +19,7 @@ from pydantic import BaseModel, Field
 
 from operad.ir.expr import FieldMap, PredicateExpr, RefExpr
 from operad.runtime.trace import CompositeKind, NodeKind
-from operad.utils.errors import BuildError
+from operad.utils.errors import BuildError, error_text
 from operad.utils.files import atomic_write
 from operad.utils.hashing import sha256_hex
 
@@ -82,6 +82,18 @@ class WorkflowBundle(BaseModel):
     spec: WorkflowSpec
     metadata: dict[str, Any] = Field(default_factory=dict)
 
+    @classmethod
+    def stamped(cls, spec: WorkflowSpec, **metadata: Any) -> WorkflowBundle:
+        """A bundle whose `metadata` extends (never overrides) operad_version/created_at."""
+        from datetime import UTC, datetime
+        from importlib.metadata import PackageNotFoundError, version
+
+        try:
+            operad_version = version("operad")
+        except PackageNotFoundError:  # a source tree without installed metadata
+            operad_version = "unknown"
+        return cls(spec=spec, metadata={**metadata, "operad_version": operad_version, "created_at": datetime.now(UTC).isoformat()})
+
     def save(self, path: str | Path) -> Path:
         """Atomic: readers never see a partial bundle."""
         return atomic_write(path, self.model_dump_json(indent=2))
@@ -102,7 +114,7 @@ def import_path(obj: Any) -> str:
     path = f"{obj.__module__}:{obj.__qualname__}"
     try:
         found = load(path, check=False)  # the object is already imported: nothing new executes
-    except (ImportError, AttributeError):
+    except BuildError:
         found = None
     if found is not obj:
         raise BuildError("not_serializable", f"{path} is not importable (lambda, local, or dynamic object)")
@@ -121,7 +133,8 @@ def _trusted(mod: str) -> bool:
 
 def load(path: str, *, check: bool = True) -> Any:
     """`module:Qualname` (or generic `origin[arg,...]`) -> object; BuildError("invalid_spec") before importing
-    or resolving anything outside the trusted prefixes (`allow_imports` / OPERAD_TRUSTED_IMPORTS)."""
+    or resolving anything outside the trusted prefixes (`allow_imports` / OPERAD_TRUSTED_IMPORTS), or when the
+    module/name does not resolve."""
     head, generic, args = path.partition("[")
     if generic:
         parts, depth, start = [], 0, 0
@@ -136,9 +149,12 @@ def load(path: str, *, check: bool = True) -> Any:
         raise BuildError(
             "invalid_spec", f"untrusted import path {path!r}: register its package with allow_imports() or {TRUSTED_IMPORTS_ENV}"
         )
-    obj: Any = importlib.import_module(mod)
-    for part in qual.split("."):
-        obj = getattr(obj, part)
+    try:
+        obj: Any = importlib.import_module(mod)
+        for part in qual.split("."):
+            obj = getattr(obj, part)
+    except (ImportError, AttributeError) as e:  # a moved/removed name: an invalid spec (Studio 422), never a 500
+        raise BuildError("invalid_spec", f"cannot load {path!r}: {error_text(e)}") from e
     return obj
 
 

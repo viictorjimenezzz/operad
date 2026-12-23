@@ -5,13 +5,13 @@ from __future__ import annotations
 import inspect
 import re
 from collections.abc import Callable
-from typing import Any, Generic, Self, TypeVar, get_type_hints
+from typing import Any, Generic, TypeVar, get_type_hints
 
 from pydantic import BaseModel, Field, ValidationError, create_model
 
 from operad.core.build import coerce
 from operad.core.module import Module
-from operad.ir.spec import NodeSpec, import_path, load
+from operad.ir.spec import import_path
 from operad.runtime.effects import effect
 from operad.utils.errors import BudgetExceeded, CassetteMiss
 from operad.utils.hashing import sha256_hex
@@ -111,6 +111,7 @@ class ToolNode(Module[Args, Out]):
     """A tool as a graph node: zero prompt parameters, serialized by the tool's import path."""
 
     node_kind = "platform"
+    _spec_paths = ("tool",)
 
     def __init__(self, tool: Tool) -> None:
         super().__init__()
@@ -121,7 +122,3 @@ class ToolNode(Module[Args, Out]):
 
     def _spec_attrs(self) -> dict[str, Any]:
         return {"tool": import_path(self.tool)}
-
-    @classmethod
-    def _from_spec(cls, node: NodeSpec, children: dict[str, Module]) -> Self:
-        return cls(load(node.attrs["tool"]))
