@@ -55,9 +55,9 @@ HOP_RULE = ("The evidence was gathered hop by hop: chain its bridge facts (each 
             "answer directly from them; compute date, age, year and count differences with `calculate`; never hedge "
             "or abstain when the bridge facts are in the evidence, and never call a link unresolved that the "
             "evidence states; end with one direct final answer.")  # fmt: skip
-# The final writer: evidence-bound, audited, <= 1 patch. Reasoning tokens count against `max_output_tokens` and a
-# truncated reply is invalid JSON (2026-12 luna/low probe: 1024 cut a thorough answer; 1536 fit it at 1518).
-SYNTHESIS_CONFIG = Configuration(reasoning_effort="low", max_output_tokens=1536)
+# The final writer: evidence-bound, audited, <= 1 patch. Reasoning tokens count against `max_output_tokens`; the cap
+# only clips runaways (E8 live max 894 tokens) and a truncated reply retries once at 2x (`Agent`, `OutputTruncated`).
+SYNTHESIS_CONFIG = Configuration(reasoning_effort="low", max_output_tokens=3072)
 _AMOUNTS = r"number of|how many|totals?|sum of|average|per year|year[- ]over[- ]year|growth|ratios?"
 _COMPARE = r"compare[ds]?|comparison"
 _CONFLICT = r"conflict\w*|contradict\w*|supersed\w*|retract\w*|clauses?"
@@ -306,7 +306,7 @@ def compile_plan(plan: WorkflowPlanSpec, tables: Mapping[str, str], *, goal: str
     """Plan -> built workflow over `tables` (database -> its table digest, "" = text only).
 
     The output Agent of a Knowledge-backed plan always compiles to a `VerifiedSynthesizer`; it gets the
-    `calculate` tool when `needs_calc`, and `SYNTHESIS_CONFIG` (`reasoning_effort="low"`, `max_output_tokens=1536`);
+    `calculate` tool when `needs_calc`, and `SYNTHESIS_CONFIG` (`reasoning_effort="low"`, `max_output_tokens=3072`);
     `SearchScreenRead` screens policy/legal/conflict goals on an extra `authority_or_exception` axis (beside a `HybridTabularRetrieve`,
     whose rows carry the status flags, only for policy/conflict wording) and, for those and multi-part goals, searches
     <= 3 planned queries; for document/policy/procedure goals (not span extraction or numeric ones) it reads around

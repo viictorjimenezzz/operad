@@ -19,6 +19,7 @@ from operad.platform.registry import _check
 from operad.utils.files import atomic_write
 
 FINISHED_MAX = 256  # finished runs' SSE logs and finished jobs kept in memory
+_NODE_KEYS = ("node_path", "node_kind", "status", "latency_ms", "cost_microusd")  # `Module.stream` node event subset
 
 
 def _retire(done: deque[str], key: str, *tables: dict[str, Any]) -> None:
@@ -152,10 +153,8 @@ class Store:
                     async for ev in module.stream(x, run_id=run_id, max_cost_microusd=cap):
                         if ev["type"] == "run_end":
                             out = ev["output"]
-                        else:  # node_start carries no status/latency/cost yet: a starting frame's defaults
-                            self.emit(run_id, ev["type"], node_path=ev["node_path"], node_kind=ev["node_kind"],
-                                      status=ev.get("status", "ok"), latency_ms=ev.get("latency_ms", 0.0),
-                                      cost_microusd=ev.get("cost_microusd", 0))  # fmt: skip
+                        else:
+                            self.emit(run_id, ev["type"], **{k: ev[k] for k in _NODE_KEYS})
                 summary["status"] = "ok"
             except BaseException as e:  # the run fails (or is cancelled), the server does not
                 cancelled = isinstance(e, asyncio.CancelledError)

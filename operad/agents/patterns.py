@@ -760,6 +760,9 @@ class SearchScreenRead(_Pattern):
         if axis is not None and axis not in self.screen.axes:
             msg = f"primary_axis {axis!r} is not a screened axis {sorted(self.screen.axes)}"
             raise BuildError("invalid_spec", msg, path="approve")
+        if self.expand and self.merge.screen_k < self.approve.keep_k:
+            msg = f"merge.screen_k {self.merge.screen_k} < approve.keep_k {self.approve.keep_k}: approve keeps <= screen_k"
+            raise BuildError("invalid_spec", msg, path="merge")
         return super().build()
 
     def forward(self, x):

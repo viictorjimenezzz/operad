@@ -91,7 +91,7 @@ def test_compile_macro_archetypes_verified_round_trip():
     assert not wf.answer.loop.body.writer.tools and list(wf.screen.screen.axes) == ["relevance", "authority_or_exception"]
     assert list(compile_plan(plan, tables, goal="Which regulation applies?").screen.screen.axes) == ["relevance"]  # tabular flags
     assert wf.screen.expand and back.answer.loop.body.writer.config.reasoning_effort == "low"
-    assert back.answer.loop.body.writer.config.max_output_tokens == SYNTHESIS_CONFIG.max_output_tokens == 1536
+    assert back.answer.loop.body.writer.config.max_output_tokens == SYNTHESIS_CONFIG.max_output_tokens == 3072
     with pytest.raises(BuildError, match="has no tables"):
         compile_plan(_plan(_step("t", "HybridTabularRetrieve", [("query", "input.question")], database=DB), output="t"), {DB: ""})
 

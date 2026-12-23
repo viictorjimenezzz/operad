@@ -129,20 +129,29 @@ class WorkflowTrace(BaseModel):
     def to_otel_spans(self) -> list[dict[str, Any]]:
         """Zero-dependency OTLP/JSON spans, one per frame (see `to_otlp` for the export envelope).
 
-        `traceId` is `run_id` (sha256-derived when it is not 32 hex); `spanId` is sha256(run_id, node_path,
-        iteration_or_item_index, n)[:16], n counting earlier frames with the same path and index, so the same trace
-        always yields the same ids. `parentSpanId` follows `parent_seq` (absent for the root).
+        `traceId` is `run_id` (sha256-derived when it is not 32 hex); `spanId` is sha256(run_id, seq)[:16] (unique per
+        run, so invokes sharing a run never collide) and, for seq-less (pre-`seq`) frames, sha256(run_id, node_path,
+        iteration_or_item_index, n)[:16], n counting earlier such frames with the same path and index: the same trace
+        always yields the same ids. `parentSpanId` follows `parent_seq` (absent for the root); a seq-less frame hangs
+        off the nearest preceding frame at its longest strict path prefix, preferring one with the same index.
         """
         tid = self.run_id if re.fullmatch(r"[0-9a-f]{32}", self.run_id) else sha256_hex(self.run_id)[:32]
         seen: dict[tuple[str, int | None], int] = {}
         by_seq: dict[int, str] = {}
+        last: dict[tuple[str, int | None] | str, str] = {}  # (path, index) and path -> latest span id
         spans = []
         for f in self.frames:
             key = (f.node_path, f.iteration_or_item_index)
-            n = seen[key] = seen.get(key, -1) + 1
-            sid = sha256_hex([self.run_id, f.node_path, f.iteration_or_item_index, n])[:16]
+            parent = by_seq.get(f.parent_seq)  # type: ignore[arg-type]
             if f.seq is not None:
-                by_seq[f.seq] = sid
+                sid = by_seq[f.seq] = sha256_hex([self.run_id, f.seq])[:16]
+            else:
+                n = seen[key] = seen.get(key, -1) + 1
+                sid = sha256_hex([self.run_id, f.node_path, f.iteration_or_item_index, n])[:16]
+                parts = f.node_path.split(".") if f.node_path else []
+                prefixes = (".".join(parts[:i]) for i in range(len(parts) - 1, -1, -1))  # longest first
+                parent = next((p for q in prefixes if (p := last.get((q, key[1])) or last.get(q))), None)
+            last[key] = last[f.node_path] = sid
             attrs = {
                 "operad.node_kind": f.node_kind, "operad.composite_kind": f.composite_kind, "operad.node_class": f.node_class,
                 "operad.model": f.model, "operad.cost_microusd": f.cost_microusd,
@@ -153,7 +162,7 @@ class WorkflowTrace(BaseModel):
             }  # fmt: skip
             start = int(f.started_at * 1e9)
             span = {"traceId": tid, "spanId": sid, "name": f.node_path or f.node_class, "kind": 1}  # SPAN_KIND_INTERNAL
-            if (parent := by_seq.get(f.parent_seq)) is not None:  # type: ignore[arg-type]
+            if parent is not None:
                 span["parentSpanId"] = parent
             spans.append(span | {
                 "startTimeUnixNano": str(start),

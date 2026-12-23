@@ -10,6 +10,7 @@ Terms: a **module** is a `Module[In, Out]` instance; a **node** is one module in
 | --- | --- |
 | `build() -> Self` | Recursive and idempotent. Does zero-token checks: port types, router labels, strict output schemas, reasoning effort. A `Workflow` traces its `forward` here. |
 | `await invoke(x)` | Calls `build()`, validates `x` (model or dict), runs in the current `run_context` (else opens one). Returns `WorkflowOutput`. |
+| `async for ev in m.stream(x, **ctx_kw)` | `invoke(x)` in its own `run_context(**ctx_kw)`; yields events as nodes run. See section 12. |
 | `await m(x)` / `await m(**fields)` | Outside a trace: same as `invoke`. Inside `Workflow.forward`: records a step and returns a `PortProxy`. |
 | `to_spec()` / `spec_digest` | Pure-JSON `WorkflowSpec`, SHA-256 `spec_digest`. Cached per change version. |
 | `Workflow.from_spec(spec)`, `operad.from_spec` | Rebuild from a spec, dict or JSON string. Checks a present digest and each port JSON schema (`schema_drift`). |
@@ -157,6 +158,7 @@ Each pattern is a traced graph (`composite_kind="pattern"`) of plain operators. 
 | `exceptions` | Adds the `authority_or_exception` screen axis. Exceptions rank first. |
 | `expand` | Searches the question + 2 `QueryPlanner` queries (`Map`), merges hits. |
 | `reasoning` | Implies `expand`. Mechanism queries; screens on `transferable_mechanism`. |
+| `merge.screen_k` | Knob (`hyper`, default 16; choices 8, 12, 16, 24, 32). With `expand`: the screen reads only the top `screen_k` fused hits. |
 | `deep` | Reads with `KnowledgeExpand` around approved hits; approval ranks source documents (`approve.min_docs`). |
 
 | `tabular_mode` | SQL branch runs when |
@@ -164,6 +166,14 @@ Each pattern is a traced graph (`composite_kind="pattern"`) of plain operators. 
 | `always` | Always, concurrent with the text search. |
 | `routed` | A `DecisionAgent` labels the query `tabular`, or is uncertain. |
 | `fallback` | No text window is confidently relevant (`IterativeRetrieve`: hop 1's screen has no confidently relevant hit; SQL runs after the hops). |
+
+`rrf_fuse(ranked_lists, *, k=60, key=identity) -> list` ($0, `operad.agents`) fuses ranked lists (Reciprocal Rank Fusion).
+
+| Item | Rule |
+| --- | --- |
+| Score | `sum(1 / (k + rank))` over the lists that rank the item. `rank` starts at 1. |
+| Duplicates | `key` identifies an item; the first occurrence stays. A repeat inside one list counts once. |
+| Order | Descending score. A tie keeps first-appearance order, read rank by rank across the lists. |
 
 Trainable knob paths (examples): `search.top_k`, `approve.keep_k`, `max_hops`, `loop.body.read.max_docs`.
 Use `named_parameters()` for the full list.
@@ -216,11 +226,13 @@ order, so live runs and replays mint the same aliases.
 
 Archetypes: `SearchScreenRead`, `HybridTabularRetrieve`, `IterativeRetrieve`, `KnowledgeSearch`,
 `KnowledgeRetrieve`, `KnowledgeRead`, `KnowledgeTabular`, `KnowledgeAsk`, `DecisionBatchScorer`, `Agent`,
-`VerifiedSynthesizer`. A Knowledge-backed plan ends in one `VerifiedSynthesizer` (`reasoning_effort="low"`);
+`VerifiedSynthesizer`. A Knowledge-backed plan ends in one `VerifiedSynthesizer` (`SYNTHESIS_CONFIG`: `reasoning_effort="low"`, `max_output_tokens=3072`);
 it gets the `calculate` tool when the goal or plan needs arithmetic, or the plan uses `IterativeRetrieve`.
 Lint errors: empty task; task > 300 chars or > 3 procedure lines; no retrieval over given databases;
 final step not a synthesizer; numeric goal on a database with tables but no SQL step; multi-document goal
 with one unscreened step; multi-hop goal without one `IterativeRetrieve`; reasoning goal with `IterativeRetrieve`.
+
+Reasoning tokens count against `max_output_tokens`. The cap only clips runaway replies (live maximum: 894 tokens). A truncated reply (`LLMResponse.truncated`) is retried once at twice the cap; a second truncation raises `OutputTruncated`.
 
 ## 12. Runtime (`operad.runtime`)
 
@@ -233,9 +245,69 @@ slots=None) as ctx:` opens one run. Context variables isolate concurrent runs.
 | Budget | `BudgetMeter` reserves before a priced call (`llm`, `decision`) and settles after. Over the cap: `BudgetExceeded`. A priced call without a reported cost under a cap fails closed. |
 | Cassettes | `cassette_context(path, mode)`, JSONL `{key, kind, response}`. See the mode table. |
 | Trace | `WorkflowTrace{run_id, spec_digest, frames, edges, prompt_registry}`. `full_prompt(frame)` = registered prefix + `"\n\n"` + `rendered_prompt`. Also `by_path`, `unfired`, cost and token totals. |
-| `TraceFrame` | `node_path`, `node_kind`, `iteration_or_item_index`, `input_dump`, `output_dump`, `model`, `tool_calls`, `minted_citations`, `effect_keys`, usage, `status`, `error`, `fired_branches`, `converged`. |
+| `TraceFrame` | `node_path`, `node_kind`, `iteration_or_item_index`, `input_dump`, `output_dump`, `model`, `tool_calls`, `minted_citations`, `effect_keys`, usage, `status`, `error`, `fired_branches`, `converged`, `seq`, `parent_seq`. `seq` is the start order of the frame in its run. `parent_seq` is the `seq` of the enclosing frame (`None` at the root); it is exact for concurrent `Map` items and `Loop` iterations. |
+| Stream | `Module.stream`. See the next table. |
+| OTLP export | `WorkflowTrace.to_otel_spans()`, `WorkflowTrace.to_otlp()`. See the tables below. |
 | Observers | Callables that receive `{"type": "node_start" \| "node_end", "run_id", "frame"}`. |
 | Slots | One semaphore per (backend, host, lane) per event loop. `DEFAULT_LIMITS`: `s1-decision` 32; `gpt-6-luna`, `gpt-5.4-mini`, `gpt-5.4-nano` 16; `gpt-6.1-terra`, `gpt-6.1-sol` 8; `knowledge` 4; `knowledge-hedge` 4; other lanes 16. |
+
+| `stream()` event | Fields |
+| --- | --- |
+| `node_start` | `type`, `run_id`, `node_path`, `node_kind`, `composite_kind`, `iteration_or_item_index`, `status`, `latency_ms`, `cost_microusd` |
+| `node_end` | The `node_start` fields + `model`, `error` |
+| `run_end` (last) | `type`, `run_id`, `status` (`ok` or `error`), `output` (`WorkflowOutput`, else `None`), `error` (`"Type: message"`, else `None`) |
+
+`stream(x, **ctx_kw)` passes `ctx_kw` (`run_id`, `observers`, `max_cost_microusd`, ...) to `run_context`. A bad keyword raises `TypeError` before the run starts. Inside an active run, with no budget keyword, the stream shares the outer `BudgetMeter`. The stream run never adds frames to the outer trace. Events are copies.
+
+| `stream()` end | Result |
+| --- | --- |
+| Run fails | `run_end` with `status="error"`, then the generator re-raises the exception. |
+| Consumer stops early (`break`, `aclose()`, `contextlib.aclosing`, task cancel) | The run task is cancelled and awaited. No `run_end`. |
+| Run task cancelled from outside | `CancelledError` propagates. No `run_end`. |
+
+| Span field | Rule |
+| --- | --- |
+| `traceId` | `run_id` if it is 32 hex characters, else `sha256(run_id)[:32]`. |
+| `spanId` | `sha256([run_id, node_path, iteration_or_item_index, n])[:16]`; `n` counts earlier frames with the same path and index. Same trace, same ids. |
+| `parentSpanId` | Span of the frame whose `seq` equals `parent_seq`. Absent for the root. |
+| `name`, `kind` | `node_path` (else `node_class`); `1` (internal). |
+| Time, `status` | Start = `started_at`, end = start + `latency_ms` (ns strings). `{"code": 1}` ok; `{"code": 2, "message": error}` error. |
+
+| Span attribute (`operad.` prefix) | Type |
+| --- | --- |
+| `node_kind`, `composite_kind`, `node_class`, `model`, `spec_digest` | string |
+| `cost_microusd`, `replayed_cost_microusd`, `input_tokens`, `cached_input_tokens`, `output_tokens`, `minted_citations_count`, `iteration_or_item_index` | int (JSON string, per proto3) |
+
+A `None` value drops the attribute. `to_otlp()` wraps the spans in an `ExportTraceServiceRequest`
+(`service.name="operad"`). Send it with `POST <collector>/v1/traces`.
+
+```python
+import asyncio
+from pydantic import BaseModel
+from operad import Agent
+
+class Q(BaseModel):
+    question: str
+
+class A(BaseModel):
+    text: str
+
+class Echo(Agent[Q, A]):
+    role = "You echo the question."
+    task = "Echo the question."
+
+    async def forward(self, x: Q) -> A:  # offline: replaces the LLM call
+        return A(text=x.question)
+
+async def main():
+    echo = Echo().build()
+    async for ev in echo.stream(Q(question="hi")):
+        print(ev["type"], ev.get("status"))  # node_start None, node_end ok, run_end ok
+    out = await echo.invoke(Q(question="hi"))
+    print(len(out.trace.to_otel_spans()), list(out.trace.to_otlp()))  # 1 ['resourceSpans']
+
+asyncio.run(main())
+```
 
 | Cassette mode | Hit | Miss | Recorded error envelope `{"__error__", "message", "status"}` |
 | --- | --- | --- | --- |

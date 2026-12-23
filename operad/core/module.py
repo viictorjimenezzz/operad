@@ -62,9 +62,10 @@ def _stream_event(ev: dict[str, Any]) -> dict[str, Any]:
     """`ObserverBus` event -> `Module.stream` event (copied at emit time: frames keep mutating)."""
     f = ev["frame"]
     out = {"type": ev["type"], "run_id": ev["run_id"], "node_path": f.node_path, "node_kind": f.node_kind,
-           "composite_kind": f.composite_kind, "iteration_or_item_index": f.iteration_or_item_index}  # fmt: skip
+           "composite_kind": f.composite_kind, "iteration_or_item_index": f.iteration_or_item_index,
+           "status": f.status, "latency_ms": f.latency_ms, "cost_microusd": f.cost_microusd}  # fmt: skip
     if ev["type"] == "node_end":
-        out |= {"status": f.status, "latency_ms": f.latency_ms, "cost_microusd": f.cost_microusd, "model": f.model, "error": f.error}
+        out |= {"model": f.model, "error": f.error}
     return out
 
 
@@ -231,14 +232,20 @@ class Module(Generic[In, Out]):
         terminal `run_end` (`status` ok + `output`, or error + `error`); a failed run re-raises after `run_end`.
 
         Closing the generator early (`break` then GC or `aclose()`, `contextlib.aclosing`, caller cancellation)
-        cancels and awaits the run task. `await wf(x)` has no observer, so its bus stays inactive.
+        cancels and awaits the run task. `await wf(x)` has no observer, so its bus stays inactive. Inside a running
+        context, with neither `budget` nor `max_cost_microusd` given, the stream's run spends the enclosing `BudgetMeter`.
+        Invalid `ctx_kw` raise TypeError before the run starts (no `run_end`).
         """
         queue: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue()
         run_id = ctx_kw.pop("run_id", None) or uuid.uuid4().hex
         observers = [*ctx_kw.pop("observers", ()), lambda ev: queue.put_nowait(_stream_event(ev))]
+        outer = current_context()
+        if outer is not None and not {"budget", "max_cost_microusd"} & ctx_kw.keys():
+            ctx_kw["budget"] = outer.budget
+        cm = run_context(run_id=run_id, observers=observers, **ctx_kw)  # binds the arguments now
 
         async def run() -> WorkflowOutput:
-            async with run_context(run_id=run_id, observers=observers, **ctx_kw):
+            async with cm:
                 return await self.invoke(x)
 
         task = asyncio.create_task(run())

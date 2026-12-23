@@ -63,6 +63,7 @@ The engine variables (tokens, tenant, timeouts, caches) are in the [root README]
 | GET | `/api/runs` | Run summaries, newest first. |
 | GET | `/api/runs/{run_id}` | Summary + `output` (the response). |
 | GET | `/api/runs/{run_id}/trace` | `{run_id, digest, status, totals, frames, graph, citations, grounding_audit, pinned_snapshots}`. |
+| GET | `/api/runs/{run_id}/otel` | OTLP/JSON `ExportTraceServiceRequest` of the run trace (`WorkflowTrace.to_otlp`). `404` unknown run; `409` run has no output yet (running, or failed without output). |
 | GET | `/api/runs/{run_id}/frames/{index}/prompt` | `{full_prompt}` of one frame. |
 | GET | `/api/runs/{run_id}/events` | SSE: `node_start`, `node_end`, `run_end`. |
 | POST | `/api/runs/{run_id}/blame` | `RepairBody` -> blame verdict JSON. |

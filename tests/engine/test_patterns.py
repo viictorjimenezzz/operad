@@ -572,6 +572,10 @@ def test_search_screen_read_primary_axis_filters_and_planner_config_round_trip(m
     assert approve(Screened(query="q", evidence=ev, scores=resorted)).aliases == ["C2"]  # never the dict order
     with pytest.raises(BuildError, match=r"invalid_spec.*primary_axis 'relevance' is not a screened axis"):
         SearchScreenRead("db", reasoning=True, primary_axis="relevance").build()
+    narrow = SearchScreenRead("db", expand=True, keep_k=12)
+    narrow.merge.screen_k = 8
+    with pytest.raises(BuildError, match=r"invalid_spec.*merge.screen_k 8 < approve.keep_k 12"):
+        narrow.build()
     m = SearchScreenRead("db", reasoning=True, primary_axis="transferable_mechanism")
     back = Workflow.load(m.save(tmp_path / "ssr.json"))
     assert back.spec_digest == m.spec_digest and back.approve.primary_axis == "transferable_mechanism"

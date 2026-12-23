@@ -23,6 +23,7 @@ from operad.core.operators import MapIn
 from operad.core.render import static_prefix
 from operad.ir.spec import WorkflowBundle, from_spec, load, type_spec
 from operad.runtime import WorkflowTrace, run_context
+from operad.runtime.context import current_context
 from operad.runtime.fanout import gather
 from operad.utils.cassette import CassetteSession
 from operad.utils.errors import BuildError
@@ -497,6 +498,39 @@ async def test_stream_closed_early_cancels_and_awaits_the_run():
     for _ in range(20):
         await asyncio.sleep(0)
     assert asyncio.all_tasks() == before
+
+
+async def test_stream_inside_a_running_node_is_isolated_and_shares_the_budget():
+    budgets = []
+    inner = Upper(fn=lambda x: budgets.append(current_context().budget) or {"text": x.text.upper()})
+
+    class Streams(FakeLeaf):
+        input, output = Q, A
+
+        async def forward(self, x):
+            return [e async for e in inner.stream(x)][-1]["output"].response
+
+    async with run_context(max_cost_microusd=10) as ctx:
+        out = await Sequential(Streams(), Bump()).invoke(Q(text="x"))
+    assert [f.node_path for f in out.trace.frames] == ["", "0", "1"] and budgets == [ctx.budget]
+    with pytest.raises(TypeError, match="bogus"):
+        async for e in inner.stream(Q(text="x"), bogus=1):
+            pytest.fail(f"no event before a bad ctx_kw: {e}")
+
+
+async def test_otel_span_ids_are_unique_per_run_and_seq_less_frames_nest_by_path():
+    async with run_context():
+        a, b = await Upper().invoke(Q(text="x")), await Upper().invoke(Q(text="x"))
+    assert not {s["spanId"] for s in a.trace.to_otel_spans()} & {s["spanId"] for s in b.trace.to_otel_spans()}
+    tr = (await Sequential(Sequential(Upper(), Bump()), Bump()).invoke(Q(text="x"))).trace
+    old = tr.model_copy(update={"frames": [f.model_copy(update={"seq": None, "parent_seq": None}) for f in tr.frames]})
+
+    def parents(t: WorkflowTrace) -> dict[str, str | None]:
+        spans = t.to_otel_spans()
+        name = {s["spanId"]: s["name"] for s in spans}
+        return {s["name"]: name.get(s.get("parentSpanId")) for s in spans}
+
+    assert parents(old) == parents(tr) == {"Sequential": None, "0": "Sequential", "0.0": "0", "0.1": "0", "1": "Sequential"}
 
 
 async def test_otel_spans_are_deterministic_and_link_concurrent_map_items_and_loop_iterations(monkeypatch):
