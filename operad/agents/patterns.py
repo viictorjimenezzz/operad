@@ -319,6 +319,7 @@ PATCH_RULE = "When `audit` is set, return `draft` with exactly its `errors` fixe
 _QUOTE = re.compile(r'["“]([^"“”]{20,})["”]')
 _ELLIPSIS = re.compile(r"\s*(?:\.\.\.|…)\s*")
 _MARKER = re.compile(r"\s*\[[CT]\d+(?:\s*,\s*[CT]\d+)*\]")
+_CODE = re.compile(r"`[^`]*`")  # inline code spans: their `"` are literals, never quote marks
 
 
 def _grounding(draft: Any) -> tuple[bool, list[str], list[str], list[str], list[Any]]:
@@ -330,7 +331,7 @@ def _grounding(draft: Any) -> tuple[bool, list[str], list[str], list[str], list[
     tables = [t for t in sc.tables() if f"[{t.alias}]" in text] or sc.tables()
     sources = [b.text for b in bound or sc.citations()] + [" | ".join(map(str, r)) for t in tables for r in t.rows]
     misquoted = [
-        q for q in _QUOTE.findall(text)
+        q for q in _QUOTE.findall(_CODE.sub(" ", text))
         if sources and not all(any(matches_quote(f, s) for s in sources) for f in _ELLIPSIS.split(_MARKER.sub("", q)) if len(f) >= 12)
     ]  # fmt: skip
     valid = [m for m in sc.markers(text) if m not in unknown]

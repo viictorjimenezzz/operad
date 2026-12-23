@@ -222,6 +222,7 @@ def _bind(ctx: Any) -> None:
     ("Old guidance [C2].", True, None, "[C2] retracted"),
     ('It says "upon ninety days written notice" [C1].', False, "quote not verbatim", None),
     ('Listed as "Preferred regimen for stage II disease" [T1].', True, None, None),
+    ('Query `a_total{code=~"5.."}`, then `b_total{instance=~"<host>"}` per notice [C1].', True, None, None),  # code: no quote
 ])  # fmt: skip
 async def test_draft_auditor(text, ok, error, warning):
     async with run_context() as ctx:
