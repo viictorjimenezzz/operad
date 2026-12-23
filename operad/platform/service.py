@@ -1,4 +1,4 @@
-"""`workflows_router` (`/healthz`, `/readyz`, `/workflows/v1/*`) over a `WorkflowStore`; lazy FastAPI; README section 16."""
+"""`workflows_router` (`/healthz`, `/readyz`, `/workflows/v1/*` incl. tenant erasures) over a `WorkflowStore`; lazy FastAPI; README section 16."""
 
 # No `from __future__ import annotations`: FastAPI resolves the route signatures' local (lazily imported) names.
 import asyncio
@@ -7,7 +7,7 @@ import json
 from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine
 from typing import Any, Literal, Protocol
 
-from pydantic import BaseModel, Field
+from pydantic import AwareDatetime, BaseModel, Field
 
 from operad.core.module import WorkflowOutput
 from operad.ir.spec import WorkflowBundle
@@ -89,6 +89,17 @@ class RunResult(BaseModel):
     checkpoint: Checkpoint | None = None  # set while `paused`
 
 
+class Erasure(BaseModel):
+    """A tenant erasure's receipt (`WorkflowStore.erase`): counts only, nothing erased is kept."""
+
+    erasure_id: str
+    tenant: str
+    status: Literal["completed"]
+    deleted_runs: int
+    deleted_workflows: int
+    completed_at: AwareDatetime
+
+
 class WorkflowStore(Protocol):
     """The router's backing store (`operad_dashboard.store.Store` implements it): README section 16 (Store contract)."""
 
@@ -100,6 +111,8 @@ class WorkflowStore(Protocol):
     def spawn(self, coro: Coroutine[Any, Any, Any]) -> asyncio.Task[Any]: ...
     def run(self, run_id: str) -> dict[str, Any]: ...
     def events(self, run_id: str, after: int = 0) -> AsyncIterator[dict[str, Any]]: ...
+    async def erase(self, tenant: str) -> dict[str, Any]: ...
+    def erasure(self, erasure_id: str) -> dict[str, Any]: ...
 
 
 class ApiError(Exception):
@@ -164,8 +177,10 @@ def add_error_handler(app: Any) -> None:
     app.add_exception_handler(HTTPException, handle)
 
 
-def workflows_router(store: WorkflowStore) -> Any:
-    """The `APIRouter`; every `/workflows/v1` error (request validation included) is an `ErrorResponse`."""
+def workflows_router(store: WorkflowStore, *, include_health: bool = True, require_positive_budget: bool = False) -> Any:
+    """The `APIRouter`; every `/workflows/v1` error (request validation included) is an `ErrorResponse`.
+    `include_health=False`: no `/healthz` / `/readyz` (the host owns them); `require_positive_budget`: invoke needs a
+    `max_cost_microusd` > 0 (else 422, before any run)."""
     from fastapi import APIRouter, Depends, Header, Query, Request
     from fastapi.encoders import jsonable_encoder
     from fastapi.exceptions import RequestValidationError
@@ -245,17 +260,19 @@ def workflows_router(store: WorkflowStore) -> Any:
                 return doc
         raise ApiError(404, f"unknown run {run_id}")
 
-    @router.get("/healthz", operation_id="workflows_health_get", response_model=Status)
-    def healthz() -> dict[str, str]:
-        return {"status": "ok"}
+    if include_health:
 
-    @router.get("/readyz", operation_id="workflows_readiness_get", response_model=Status, responses={503: {"model": ErrorResponse}})
-    def readyz() -> Any:
-        try:
-            ok = store.ready()
-        except OSError:
-            ok = False
-        return {"status": "ready"} if ok else _error(503, "workflow store is not accessible or not writable")
+        @router.get("/healthz", operation_id="workflows_health_get", response_model=Status)
+        def healthz() -> dict[str, str]:
+            return {"status": "ok"}
+
+        @router.get("/readyz", operation_id="workflows_readiness_get", response_model=Status, responses={503: {"model": ErrorResponse}})
+        def readyz() -> Any:
+            try:
+                ok = store.ready()
+            except OSError:
+                ok = False
+            return {"status": "ready"} if ok else _error(503, "workflow store is not accessible or not writable")
 
     idem = Header(None, alias="Idempotency-Key")
     tenant_h = Header(None, alias="X-Uthereal-Tenant", description="Per-request tenant (`x-uth-attribution` account)")
@@ -322,6 +339,8 @@ def workflows_router(store: WorkflowStore) -> Any:
         run: 402/502/500 `ErrorResponse` with `details.run_id`. Sync responses carry X-Uth-Cost-Microusd (the live
         spend: cassette replays are $0). A run that reaches an `ApprovalGate` answers `status: "paused"` with its
         `checkpoint`: decide it with `POST /workflows/v1/runs/{run_id}/resume`. 404: a digest the tenant cannot see."""
+        if require_positive_budget and not body.max_cost_microusd:
+            raise ApiError(422, "max_cost_microusd must be > 0")
         return await answer(h, "invoke", [digest, body], lambda: started(store.new_run(
             digest, body.input, body.max_cost_microusd, None, h["tenant"], namespace=h["tenant"], **h["context"]), f"workflow {digest}"))  # fmt: skip
 
@@ -403,6 +422,28 @@ def workflows_router(store: WorkflowStore) -> Any:
         if doc["output"] is None:
             raise ApiError(409, f"run is {doc['summary']['status']} with no output", {"run_id": run_id})
         return WorkflowOutput.model_validate(doc["output"]).trace.to_otlp()
+
+    @router.post("/workflows/v1/erasures", operation_id="workflows_erasures_create", response_model=Erasure, responses=errs())
+    async def create_erasure(idempotency_key: str | None = idem, tenant: str | None = tenant_h) -> Any:
+        """Erase the `X-Uthereal-Tenant` (else 422): its live runs cancelled, its runs (files, cassettes, events) and
+        its registry namespace deleted (never the shared one or another tenant's) -> the receipt."""
+        if not (tenant := invalid(check_tenant, tenant)):
+            raise ApiError(422, "an erasure needs X-Uthereal-Tenant")
+
+        async def make() -> Response:
+            for slot in [s for s in seen if s[1][0] == tenant and s[0] != "erase"]:  # its cached invoke / import answers
+                del seen[slot]
+            return JSONResponse(Erasure.model_validate(await store.erase(tenant)).model_dump(mode="json"))
+
+        return await idempotent(idempotency_key, (tenant, None), "erase", [], make)
+
+    @router.get("/workflows/v1/erasures/{erasure_id}", operation_id="workflows_erasures_get", response_model=Erasure, responses=errs())
+    def get_erasure(erasure_id: str, tenant: str | None = tenant_h) -> Any:
+        """The receipt; unknown, or another tenant's: 404."""
+        with contextlib.suppress(KeyError):
+            if (doc := store.erasure(erasure_id))["tenant"] == invalid(check_tenant, tenant):
+                return doc
+        raise ApiError(404, f"unknown erasure {erasure_id}")
 
     return router
 

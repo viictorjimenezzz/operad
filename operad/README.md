@@ -575,7 +575,7 @@ Example (no network): `operad openapi --out workflows-v1.json`.
 
 ## 16. Foundry service (`operad.platform.service`)
 
-`workflows_router(store)` returns a FastAPI `APIRouter` over a `WorkflowStore` (`ready`, `workflows`, `import_bundle`, `new_run`, `spawn`, `run`, `events`; contract below). Studio mounts it with its `Store`; Foundry mounts it with its own. `import operad` never imports FastAPI. `openapi()` returns the OpenAPI 3.1 document of the router. Contract: [`studio-api-wave2.md`](../.conductor/foundry-workflows/design/studio-api-wave2.md).
+`workflows_router(store, *, include_health=True, require_positive_budget=False)` returns a FastAPI `APIRouter` over a `WorkflowStore` (`ready`, `workflows`, `import_bundle`, `new_run`, `spawn`, `run`, `events`, `erase`, `erasure`; contract below). `include_health=False` leaves out `/healthz` and `/readyz` (the host app owns its probes). `require_positive_budget=True` answers invoke without a `max_cost_microusd` > 0 with `422 invalid_request`, before any run (Foundry's positive escrow). Studio: `create_app(..., include_health=, require_positive_budget=)`, `operad-dashboard --no-health --require-positive-budget`. Studio mounts it with its `Store`; Foundry mounts it with its own. `import operad` never imports FastAPI. `openapi()` returns the OpenAPI 3.1 document of the router. Contract: [`studio-api-wave2.md`](../.conductor/foundry-workflows/design/studio-api-wave2.md).
 
 | Method | Path | `operation_id` | Purpose |
 | --- | --- | --- | --- |
@@ -588,6 +588,8 @@ Example (no network): `operad openapi --out workflows-v1.json`.
 | GET | `/workflows/v1/runs/{run_id}` | `workflows_runs_get` | `RunResult` (`output: null` while running). |
 | GET | `/workflows/v1/runs/{run_id}/events/stream` | `workflows_runs_events_stream` | Resumable SSE. |
 | GET | `/workflows/v1/runs/{run_id}/otel` | `workflows_runs_otel` | `WorkflowTrace.to_otlp()`. |
+| POST | `/workflows/v1/erasures` | `workflows_erasures_create` | Erase the `X-Uthereal-Tenant` (required, else `422`) -> `200 Erasure`; see "Tenant erasure". |
+| GET | `/workflows/v1/erasures/{erasure_id}` | `workflows_erasures_get` | The `Erasure` receipt; unknown or another tenant's: `404`. |
 
 `GET /workflows/v1` rows and the import response carry `envelope` (`operad.ir.views.Envelope`, from `execution_envelope(spec)`; offline: `Module.envelope()`). A replayed import (same `Idempotency-Key`) returns the same envelope.
 
@@ -638,12 +640,23 @@ Example (no network): `operad openapi --out workflows-v1.json`.
 | `new_run(digest, x, cap, cassette, tenant, run_id=None, *, namespace=, **context)` | `(run_id, execute)`. `ValueError` before any run exists: input or `approvals` override rejected. Loads (registry, spec, `from_spec`, validation) run off the event loop. `run_id` set: resume that paused run, budget = its cap less its live spend; no longer paused: `409`. |
 | `spawn(coro)`, `events(run_id, after)` | Start a task tracked for shutdown; replay then follow the SSE log. |
 | `run(id)` | `{summary, ...}`. Summary: `status`, `digest`, `tenant`, `caller_scope`, `budget_cap_microusd`, `cassette`, `approvals`, `checkpoint` (while paused), `last_seq`. |
+| `async erase(tenant)`, `erasure(erasure_id)` | Erase a tenant -> its receipt dict; read a receipt (`KeyError` if unknown). See "Tenant erasure". |
+
+### Tenant erasure
+
+| Rule | Detail |
+| --- | --- |
+| Scope | The request tenant only. Its live run tasks are cancelled (awaited up to `DRAIN_S`); all its runs are deleted (run files, per-run cassettes `runs/<id>.jsonl`, run-index entries, SSE logs) and its registry namespace `tenants/<sha256(tenant)>/`. Its cached `Idempotency-Key` answers are dropped. The shared namespace and other tenants' data are never touched. A run that starts concurrently with the erasure is not fenced. |
+| Receipt | `Erasure{erasure_id, tenant, status: "completed", deleted_runs, deleted_workflows, completed_at}` (counts only), persisted by Studio's `Store` as `erasures/<erasure_id>.json`. |
+| Idempotency | `Idempotency-Key`, scope (erase, tenant): the same receipt; nothing is erased again. |
+| `uthereal-src` | Operation ids match `build_erasure_router(operation_prefix="workflows")`. The erasure runs synchronously (`200` receipt, not a `202` job run) and the tenant comes from `X-Uthereal-Tenant`, not a body `account`. |
 
 ### Shutdown and bounds
 
 | Rule | Detail |
 | --- | --- |
-| Lifespan | Studio and `--service-only` (FastAPI lifespan): cancel run and job tasks, await them up to `DRAIN_S = 10 s`; persist still-live runs as `cancelled` (`error` "server shutdown"), so a `202` run id answers after a restart; close pooled HTTP clients (`operad.platform._http.aclose_all()`). Open SSE streams never end on their own: the launcher sets uvicorn `timeout_graceful_shutdown=GRACE_S` (5 s), so connections are cut and the drain runs (worst case about 15 s). A Foundry host that runs its own ASGI server must set the same bound. |
+| Auto OTLP | Studio `Store`: with `OPERAD_OTLP_AUTO_EXPORT=1` and an OTLP endpoint env var (section 12), each finished run with an output (`ok`; `error`, `rejected` and `cancelled` runs have no trace, as `/otel`) fires `trace.export_otlp()` in a tracked background task. Collector errors are swallowed; the run never waits. Default off. |
+| Lifespan | Studio and `--service-only` (FastAPI lifespan): cancel run and job tasks, await them, then pending auto OTLP exports (cancelled past the bound), up to `DRAIN_S = 10 s` in all; persist still-live runs as `cancelled` (`error` "server shutdown"), so a `202` run id answers after a restart; close pooled HTTP clients (`operad.platform._http.aclose_all()`). Open SSE streams never end on their own: the launcher sets uvicorn `timeout_graceful_shutdown=GRACE_S` (5 s), so connections are cut and the drain runs (worst case about 15 s). A Foundry host that runs its own ASGI server must set the same bound. |
 | Bounded caches | Cassette locks: `WeakValueDictionary`. Studio specs: LRU 512. Run index: LRU 4,096. Knowledge clients: bounded memo (releases LRU 1,024). Studio `OPERAD_MAX_RUNS`: see the Studio README. |
 
 ### Pause and resume
@@ -695,7 +708,7 @@ A failed run answers `ErrorResponse` with `details.run_id`.
 
 ### Client (`WorkflowClient`)
 
-`from operad import WorkflowClient, FoundryServiceError` (also `operad.platform`). Async; one method per route above. It returns the service models (`Status`, `WorkflowInfo`, `Imported`, `RunResult`, `Accepted`).
+`from operad import WorkflowClient, FoundryServiceError` (also `operad.platform`). Async; one method per route above. It returns the service models (`Status`, `WorkflowInfo`, `Imported`, `RunResult`, `Accepted`, `Erasure`): `create_erasure(*, tenant, idempotency_key=None)`, `get_erasure(erasure_id, *, tenant)`.
 
 `WorkflowClient(base_url, *, token=None, transport=None)`. `token` becomes `Authorization: Bearer`. `transport` (an `httpx.AsyncBaseTransport`) gives the client its own connection pool; tests use it; `await client.aclose()` or `async with` closes it. Without `transport`, it uses the loop's pooled client. Timeouts (`client.TIMEOUT`): connect 10 s, pool wait 30 s, read and write 300 s (a sync invoke can be long); event streams read and write 30 s.
 

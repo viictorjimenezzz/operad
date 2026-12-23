@@ -189,6 +189,18 @@ async def test_client_export_otlp_forwards_a_run_s_otel_and_never_raises(tmp_pat
         assert col.call_count == 1
 
 
+async def test_client_erasures_round_trip(tmp_path):
+    c = WorkflowClient("http://t", transport=httpx.ASGITransport(create_app(tmp_path / "data", studio=False)))
+    await c.import_bundle(WorkflowBundle(spec=Gated().to_spec()), tenant="t-a")
+    done = await c.create_erasure(tenant="t-a", idempotency_key="k")
+    assert (done.status, done.deleted_runs, done.deleted_workflows) == ("completed", 0, 1)
+    assert await c.create_erasure(tenant="t-a", idempotency_key="k") == done == await c.get_erasure(done.erasure_id, tenant="t-a")
+    with pytest.raises(FoundryServiceError) as e:
+        await c.get_erasure(done.erasure_id, tenant="t-b")
+    assert (e.value.status, e.value.code) == (404, "not_found")
+    await c.aclose()
+
+
 async def test_an_evicted_pooled_client_is_closed_later(monkeypatch):
     from operad.platform import _http
 

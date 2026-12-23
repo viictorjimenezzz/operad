@@ -170,15 +170,17 @@ class _Bounded(APIRoute):
         return route
 
 
-def create_app(data_dir: str | Path | None = None, *, studio: bool = True, hosts: Iterable[str] = ()) -> FastAPI:
+def create_app(data_dir: str | Path | None = None, *, studio: bool = True, hosts: Iterable[str] = (), include_health: bool = True,
+               require_positive_budget: bool = False) -> FastAPI:  # fmt: skip
     """Studio (`/api/*` + SPA) over the Foundry service (`/workflows/v1`, `/healthz`, `/readyz`). Studio is a local
     developer tool: `/api/*` lists every tenant's runs and serves any trace; it answers only `LOCAL_HOSTS`, `hosts`
     (the bound host) and `OPERAD_STUDIO_HOSTS`, and only JSON POSTs (`_LocalOnly`). Foundry deploys `studio=False`
     (`operad-dashboard --service-only`): the service routes alone, where runs are tenant + caller-scope owned, with
     no Host / Content-Type rule (Foundry fronts it). Studio's `/api/*` is a developer view of every registry namespace
     (it imports and publishes to the shared one); `/workflows/v1` sees only the request tenant's and the shared one.
-    Shutdown (lifespan) drains: in-flight run / job tasks are cancelled and awaited (`Store.drain`, <= `DRAIN_S`), a
-    run still live is persisted `cancelled`, and the pooled HTTP clients close."""
+    `include_health` / `require_positive_budget`: as `workflows_router`. Shutdown (lifespan) drains: in-flight run / job
+    tasks are cancelled and awaited, then pending OTLP exports (`Store.drain`, <= `DRAIN_S`), a run still live is
+    persisted `cancelled`, and the pooled HTTP clients close."""
     store = Store(data_dir or os.environ.get("OPERAD_DATA_DIR", ".operad-studio"))
 
     @contextlib.asynccontextmanager
@@ -189,7 +191,7 @@ def create_app(data_dir: str | Path | None = None, *, studio: bool = True, hosts
 
     app = FastAPI(title="operad studio" if studio else "operad workflows", lifespan=lifespan)
     app.state.store = store
-    app.include_router(workflows_router(store))  # Foundry `/workflows/v1` + `/healthz` `/readyz`, before the SPA catch-all
+    app.include_router(workflows_router(store, include_health=include_health, require_positive_budget=require_positive_budget))  # Foundry `/workflows/v1` + `/healthz` `/readyz`, before the SPA catch-all
     add_error_handler(app)  # their unmatched 404 / 405: ErrorResponse too
     if not studio:
         return app

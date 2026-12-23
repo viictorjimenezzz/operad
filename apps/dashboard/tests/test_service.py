@@ -1,5 +1,5 @@
 """Offline Foundry `/workflows/v1` contract on the Studio app: health, idempotency, invoke, pause / resume, resumable
-SSE, errors."""
+SSE, errors, router flags, tenant erasure, auto OTLP export."""
 
 from __future__ import annotations
 
@@ -428,7 +428,8 @@ def test_openapi_is_deterministic(tmp_path):
     assert all(main(["openapi", "--out", str(p)]) == 0 for p in outs) and outs[0].read_bytes() == outs[1].read_bytes()
     doc = json.loads(outs[0].read_text())
     ops = {(m, p): o["operationId"] for p, ms in doc["paths"].items() for m, o in ms.items()}
-    assert doc["openapi"].startswith("3.1") and len([p for _, p in ops if p.startswith(V1)]) == 7
+    assert doc["openapi"].startswith("3.1") and len([p for _, p in ops if p.startswith(V1)]) == 9
+    assert (ops[("post", f"{V1}/erasures")], ops[("get", f"{V1}/erasures/{{erasure_id}}")]) == ("workflows_erasures_create", "workflows_erasures_get")
     assert all(v.startswith("workflows_") for v in ops.values()) and ops[("post", f"{V1}/{{digest}}/invoke")] == "workflows_runs_invoke"
     assert ops[("post", f"{V1}/runs/{{run_id}}/resume")] == "workflows_runs_resume"
     assert "paused" in doc["components"]["schemas"]["RunResult"]["properties"]["status"]["enum"]
@@ -498,3 +499,80 @@ def test_retention_and_drain_never_fail_a_save_and_reads_survive_evicted_files(t
     with pytest.warns(UserWarning, match="live0 not persisted"):
         asyncio.run(store.drain())
     assert store.run("live1")["summary"]["status"] == "cancelled" and not store.live
+
+
+async def test_router_flags_host_owned_health_and_positive_budget(tmp_path):
+    app = create_app(tmp_path / "data", studio=False, include_health=False, require_positive_budget=True)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as c:
+        r = await c.get("/healthz")
+        assert (r.status_code, r.json()["code"], (await c.get("/readyz")).status_code) == (404, "not_found", 404)
+        digest = await imported(c, Who())
+        got = [await c.post(f"{V1}/{digest}/invoke", json={"input": {"text": "x"}, "max_cost_microusd": cap}) for cap in (None, 0, -1, 1)]
+        assert [(r.status_code, r.json().get("code", r.json().get("status"))) for r in got] == [(422, "invalid_request")] * 3 + [(200, "ok")]
+        assert len(app.state.store.runs()) == 1  # rejected before any run
+
+
+class Hold(Workflow[Q, Q]):  # a bare gate: every run pauses (and records its own `runs/<id>.jsonl` cassette)
+    def __init__(self) -> None:
+        super().__init__()
+        self.gate = ApprovalGate(Q, prompt="ok?")
+
+    def forward(self, x):
+        return self.gate(x)
+
+
+async def test_erasure_deletes_only_the_tenant_s_runs_and_namespace(tmp_path):
+    app, (a, b), x = create_app(tmp_path / "data", studio=False), ({"X-Uthereal-Tenant": t} for t in ("t-a", "t-b")), {"input": {"text": "x"}}
+    store, bundle = app.state.store, lambda w: WorkflowBundle(spec=w.to_spec()).model_dump(mode="json")
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as c:
+        shared = await imported(c, Who())
+        mine = [(await c.post(f"{V1}/import", json=bundle(w), headers=a)).json()["digest"] for w in (Who(task="A."), Hold(), Slow())]
+        theirs = (await c.post(f"{V1}/import", json=bundle(Who(task="B.")), headers=b)).json()["digest"]
+        ok = (await c.post(f"{V1}/{shared}/invoke", json=x, headers={**a, "Idempotency-Key": "i"})).json()
+        paused = (await c.post(f"{V1}/{mine[1]}/invoke", json=x, headers=a)).json()
+        running = (await c.post(f"{V1}/{mine[2]}/invoke", json=x, headers={**a, "Prefer": "respond-async"})).json()
+        kept = [(await c.post(f"{V1}/{d}/invoke", json=x, headers=b)).json()["run_id"] for d in (theirs, shared)]
+        await asyncio.sleep(0.05)  # the 202 run is mid-flight
+        assert paused["status"] == "paused" and running["run_id"] in store.live
+        assert (await c.post(f"{V1}/erasures")).json()["code"] == "invalid_request"  # no tenant: 422
+        r = await c.post(f"{V1}/erasures", headers={**a, "Idempotency-Key": "e"})
+        receipt = r.json()
+        assert r.status_code == 200 and {k: receipt[k] for k in ("tenant", "status", "deleted_runs", "deleted_workflows")} == {
+            "tenant": "t-a", "status": "completed", "deleted_runs": 3, "deleted_workflows": 3}  # fmt: skip
+        assert (await c.post(f"{V1}/erasures", headers={**a, "Idempotency-Key": "e"})).json() == receipt
+        assert [(await c.get(f"{V1}/runs/{s['run_id']}", headers=a)).status_code for s in (ok, paused, running)] == [404] * 3
+        assert running["run_id"] not in store.live and not list(store.runs_dir.glob(f"{paused['run_id']}.*"))  # cassette too
+        assert [w["digest"] for w in (await c.get(V1, headers=a)).json()] == [shared]
+        assert [w["digest"] for w in (await c.get(V1, headers=b)).json()] == [theirs, shared]
+        assert [(await c.get(f"{V1}/runs/{k}", headers=b)).status_code for k in kept] == [200, 200]
+        again = await c.post(f"{V1}/{shared}/invoke", json=x, headers={**a, "Idempotency-Key": "i"})
+        assert again.json()["run_id"] != ok["run_id"]  # its cached invoke answer was erased too
+        got = f"{V1}/erasures/{receipt['erasure_id']}"
+        assert (await c.get(got, headers=a)).json() == receipt
+        assert [(await c.get(u, headers=h)).status_code for u, h in ((got, b), (got, {}), (f"{V1}/erasures/nope", a))] == [404] * 3
+        assert json.loads((store.erasures_dir / f"{receipt['erasure_id']}.json").read_text()).keys() == receipt.keys()
+
+
+async def test_auto_otlp_export_pushes_finished_runs_in_the_background_and_drains(tmp_path, monkeypatch):
+    url, pushed = "http://otel:4318/v1/traces", []
+    for k in ("OPERAD_OTLP_AUTO_EXPORT", "OTEL_EXPORTER_OTLP_ENDPOINT"):
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", url)
+
+    async def collector(request):
+        await asyncio.sleep(0.2)  # slow: the export is still pending when the run answers
+        pushed.append(json.loads(request.content))
+        return httpx.Response(500 if len(pushed) > 1 else 200)
+
+    app, x = create_app(tmp_path / "data", studio=False), {"input": {"text": "x"}}
+    with respx.mock(assert_all_called=False) as mock:
+        mock.post(url).mock(side_effect=collector)
+        async with app.router.lifespan_context(app):
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as c:
+                digest = await imported(c, Who())
+                off = await c.post(f"{V1}/{digest}/invoke", json=x)  # env off: no push
+                monkeypatch.setenv("OPERAD_OTLP_AUTO_EXPORT", "1")
+                runs = [await c.post(f"{V1}/{digest}/invoke", json=x) for _ in range(2)]  # the second push gets a 500
+            assert len(app.state.store._exports) == 2 and not pushed  # pending, never awaited by the run
+        assert not app.state.store._exports and [r.json()["status"] for r in (off, *runs)] == ["ok"] * 3
+    assert [p["resourceSpans"][0]["scopeSpans"][0]["spans"][0]["traceId"] for p in pushed] == [r.json()["run_id"] for r in runs]

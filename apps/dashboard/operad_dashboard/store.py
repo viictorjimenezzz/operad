@@ -1,4 +1,4 @@
-"""Studio state under one data dir: `WorkflowRegistry`, run JSON files, in-memory jobs and SSE event logs."""
+"""Studio state under one data dir: `WorkflowRegistry`, run JSON files, erasure receipts, in-memory jobs and SSE logs."""
 
 from __future__ import annotations
 
@@ -12,6 +12,7 @@ import time
 import uuid
 import warnings
 from collections import OrderedDict, deque
+from datetime import UTC, datetime
 from pathlib import Path
 from collections.abc import Coroutine
 from types import EllipsisType
@@ -31,7 +32,8 @@ from operad.utils.hashing import sha256_hex
 FINISHED_MAX = 256  # finished runs' SSE logs and finished jobs kept in memory
 SPECS_MAX = 512  # `workflows()` spec fields cached (by digest)
 INDEX_MAX = 4096  # persisted run summaries cached (by run file)
-DRAIN_S = 10.0  # shutdown: how long `drain` awaits the cancelled run / job tasks
+DRAIN_S = 10.0  # shutdown: how long `drain` awaits the cancelled run / job tasks, then the pending OTLP exports
+AUTO_EXPORT_ENV = "OPERAD_OTLP_AUTO_EXPORT"  # "1" (and an OTLP endpoint env var): each finished run's trace is pushed
 Namespace = str | None | EllipsisType  # a registry namespace: a tenant's, the shared one (None), or every one (`...`)
 _NODE_KEYS = ("node_path", "node_kind", "status", "latency_ms", "cost_microusd")  # `Module.stream` node event subset
 
@@ -116,9 +118,11 @@ class Store:
         self.registry = WorkflowRegistry(self.root / "registry")
         self.runs_dir = self.root / "runs"
         self.tenants_dir = self.root / "tenants"
+        self.erasures_dir = self.root / "erasures"
         self.runs_dir.mkdir(parents=True, exist_ok=True)
         self.registry.root.mkdir(parents=True, exist_ok=True)
         self.tenants_dir.mkdir(exist_ok=True)
+        self.erasures_dir.mkdir(exist_ok=True)
         self.jobs: dict[str, dict[str, Any]] = {}
         self.live: dict[str, dict[str, Any]] = {}  # in-flight run summaries
         self._index = _Lru(INDEX_MAX)  # file stem -> (mtime_ns, persisted run summary)
@@ -126,6 +130,7 @@ class Store:
         self._events: dict[str, list[dict[str, Any]]] = {}  # run/job id -> `{seq, event, data}` log (seq from 1)
         self._signal: dict[str, asyncio.Event] = {}
         self._tasks: set[asyncio.Task[Any]] = set()
+        self._exports: set[asyncio.Task[Any]] = set()  # auto OTLP pushes (`_export`), drained after the run tasks
         self._done_runs: deque[str] = deque()
         self._done_jobs: deque[str] = deque()
 
@@ -326,6 +331,7 @@ class Store:
             self._done_runs.remove(run_id)
 
         async def execute() -> tuple[dict[str, Any], WorkflowOutput | None, BaseException | None]:
+            asyncio.current_task().set_name(run_id)  # type: ignore[union-attr]  # `erase` finds a tenant's live tasks by it
             out, error, budget = None, None, BudgetMeter(None if cap is None else max(cap - spent, 0))
             try:
                 if paused:
@@ -356,6 +362,7 @@ class Store:
                     end = _end(summary)
                     self._push(run_id, end["event"], end["data"], end=summary["status"] != "paused")
                     _retire(self._done_runs, run_id, self._events, self._signal)  # a resume re-seeds a paused log
+                    self._export(summary, out)
             return summary, out, error
 
         return run_id, execute()
@@ -366,18 +373,65 @@ class Store:
         task.add_done_callback(self._tasks.discard)
         return task
 
+    def _export(self, summary: dict[str, Any], out: WorkflowOutput | None) -> None:
+        """`AUTO_EXPORT_ENV`: push a finished run's trace (`export_otlp`, never raises) in a tracked background task. Only
+        a run with an output has a trace: `ok` ones (`error` / `rejected` / `cancelled` runs have none, as `/otel`)."""
+        endpoint = os.environ.get("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT") or os.environ.get("OTEL_EXPORTER_OTLP_ENDPOINT")
+        if out is not None and summary["status"] in TERMINAL and endpoint and os.environ.get(AUTO_EXPORT_ENV) == "1":
+            task = asyncio.create_task(out.trace.export_otlp())
+            self._exports.add(task)
+            task.add_done_callback(self._exports.discard)
+
     async def drain(self, timeout: float = DRAIN_S) -> None:
-        """Shutdown: cancel every spawned run / job task and await them (at most `timeout` s). A run still live then
-        (cancelled before it started, or past the timeout) is persisted `cancelled`: its run id never 404s later."""
+        """Shutdown: cancel every spawned run / job task and await them, then the pending OTLP exports (at most `timeout`
+        s in all; exports left then are cancelled). A run still live then (cancelled before it started, or past the
+        timeout) is persisted `cancelled`: its run id never 404s later."""
+        start = time.monotonic()
         for task in list(self._tasks):
             task.cancel()
         if self._tasks:
             await asyncio.wait(list(self._tasks), timeout=timeout)
+        if self._exports:
+            for task in (await asyncio.wait(list(self._exports), timeout=max(0.0, timeout - time.monotonic() + start)))[1]:
+                task.cancel()
         for run_id in list(self.live):
             try:  # one failed save never skips the others
                 self.save(self.live.pop(run_id) | {"status": "cancelled", "error": "server shutdown"}, None)
             except Exception as e:  # noqa: BLE001
                 warnings.warn(f"run {run_id} not persisted at shutdown: {error_text(e)}", stacklevel=2)
+
+    # -- erasure ------------------------------------------------------------------------------
+    async def erase(self, tenant: str) -> dict[str, Any]:
+        """Erase `tenant`: cancel its live run tasks (awaited, <= `DRAIN_S`), delete its runs (files, per-run cassettes,
+        index entries, SSE logs) and its registry namespace (never the shared one or another tenant's) -> the receipt,
+        persisted as `erasures/<erasure_id>.json` (counts only). A run that starts concurrently is not fenced."""
+        if tasks := [t for t in self._tasks if self.live.get(t.get_name(), {}).get("tenant") == tenant]:
+            for task in tasks:
+                task.cancel()
+            await asyncio.wait(tasks, timeout=DRAIN_S)
+        summaries = {k: s for k, (_, s) in self._saved().items()} | dict(self.live)  # a live one not yet started too
+        runs = {k for k, s in summaries.items() if s.get("tenant") == tenant}
+        for run_id in runs:
+            self.live.pop(run_id, None)
+            self._index.pop(run_id, None)
+            self._events.pop(run_id, None)
+            if (signal := self._signal.pop(run_id, None)) is not None:
+                signal.set()  # a follower of its (paused) log ends
+            for path in (self.runs_dir / f"{run_id}.json", self.runs_dir / f"{run_id}.jsonl"):
+                path.unlink(missing_ok=True)
+        namespace = self.tenants_dir / sha256_hex(tenant)  # `self.namespace(tenant).root`, never the shared `registry/`
+        workflows = len(list(namespace.glob("*/*.json")))
+        shutil.rmtree(namespace, ignore_errors=True)
+        receipt = {"erasure_id": uuid.uuid4().hex, "tenant": tenant, "status": "completed", "deleted_runs": len(runs),
+                   "deleted_workflows": workflows, "completed_at": datetime.now(UTC).isoformat()}  # fmt: skip
+        atomic_write(self.erasures_dir / f"{receipt['erasure_id']}.json", json.dumps(receipt))
+        return receipt
+
+    def erasure(self, erasure_id: str) -> dict[str, Any]:
+        """An erasure receipt (KeyError if unknown or not a safe id)."""
+        if not name_ok(erasure_id) or not (path := self.erasures_dir / f"{erasure_id}.json").is_file():
+            raise KeyError(erasure_id)
+        return json.loads(path.read_text(encoding="utf-8"))
 
     # -- SSE fan-out (runs and jobs: `{seq, event, data}` logs keyed by run/job id) ----------
     def _push(self, key: str, event: str, data: dict[str, Any], end: bool = False) -> None:
