@@ -13,12 +13,13 @@ from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from typing import Any
 
-from operad import WorkflowOutput, WorkflowRegistry, WorkflowSpec, cassette_context, from_spec, run_context
+from operad import WorkflowOutput, WorkflowRegistry, WorkflowSpec, cassette_context, from_spec
 from operad.ir.spec import WorkflowBundle
 from operad.platform.registry import _check
 from operad.utils.files import atomic_write
 
 FINISHED_MAX = 256  # finished runs' SSE logs and finished jobs kept in memory
+_NODE_KEYS = ("node_path", "node_kind", "status", "latency_ms", "cost_microusd")  # `Module.stream` node event subset
 
 
 def _retire(done: deque[str], key: str, *tables: dict[str, Any]) -> None:
@@ -144,18 +145,16 @@ class Store:
         summary = self.live[run_id] = self._summary(run_id, digest, name, cap)
         self._events[run_id], self._signal[run_id] = [], asyncio.Event()
 
-        def observe(ev: dict[str, Any]) -> None:
-            f = ev["frame"]
-            self.emit(run_id, ev["type"], node_path=f.node_path, node_kind=f.node_kind, status=f.status,
-                      latency_ms=f.latency_ms, cost_microusd=f.cost_microusd)  # fmt: skip
-
         async def execute() -> None:
             out = None
             try:
                 tape = cassette_context(cassette["path"], cassette["mode"]) if cassette else contextlib.nullcontext()
                 with tape:
-                    async with run_context(run_id=run_id, max_cost_microusd=cap, observers=[observe]):
-                        out = await module.invoke(x)
+                    async for ev in module.stream(x, run_id=run_id, max_cost_microusd=cap):
+                        if ev["type"] == "run_end":
+                            out = ev["output"]
+                        else:
+                            self.emit(run_id, ev["type"], **{k: ev[k] for k in _NODE_KEYS})
                 summary["status"] = "ok"
             except BaseException as e:  # the run fails (or is cancelled), the server does not
                 cancelled = isinstance(e, asyncio.CancelledError)

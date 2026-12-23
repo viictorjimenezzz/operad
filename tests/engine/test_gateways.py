@@ -181,3 +181,50 @@ def test_client_for_keys_on_env_identity(monkeypatch):
     b = gateways.client_for(cfg)
     assert b is not a and b._tenant == "tenant-b" and b._token.get() == "sekret-2"
     assert "sekret-2" not in repr(list(gateways._CLIENTS))
+
+
+# -- truncation (status incomplete / finish_reason length) ----------------------------------------
+INCOMPLETE = {"status": "incomplete", "incomplete_details": {"reason": "max_output_tokens"}}
+CUT_CALL = {"type": "function_call", "call_id": "c", "name": "f", "arguments": '{"a": "unterminat'}
+
+
+@pytest.mark.parametrize("output", [[], [message('{"answer": "par')], [CUT_CALL]], ids=["empty", "partial", "tool"])
+@respx.mock(base_url=URL)
+async def test_truncated_response_is_flagged_charged_and_never_parsed(respx_mock, output):
+    respx_mock.post("/v1/responses").respond(200, json=responses_payload(output) | INCOMPLETE)
+    async with run_context(max_cost_microusd=100) as ctx:
+        out = await GatewaysAI(URL).generate(LLMRequest(model="gpt-6-luna", messages=[{"role": "user", "content": "u"}]))
+    assert out.truncated and out.tool_calls == [] and ctx.budget.spent_microusd == 7
+    tc = {"id": "c", "type": "function", "function": {"name": "f", "arguments": '{"a": '}}
+    chat = {"choices": [{"message": {"content": None, "tool_calls": [tc]}, "finish_reason": "length"}]}
+    respx_mock.post("/v1/chat/completions").respond(200, json=chat)
+    out = await GatewaysAI(URL, api="chat").generate(LLMRequest(model="nano", messages=[{"role": "user", "content": "u"}]))
+    assert out.truncated and out.tool_calls == []
+
+
+class Ask(BaseModel):
+    q: str
+
+
+@respx.mock(base_url=URL)
+async def test_agent_retries_truncation_once_at_double_cap(respx_mock, tmp_path):
+    from operad.core import Agent, Configuration
+    from operad.utils.errors import OutputTruncated
+
+    cut = responses_payload([message('{"name": "x')]) | INCOMPLETE
+    ok = responses_payload([message('{"name": "x", "score": 1.0}')])
+    route = respx_mock.post("/v1/responses")
+    route.side_effect = [httpx.Response(200, json=cut), httpx.Response(200, json=ok)]
+    agent = Agent(input=Ask, output=Inner, config=Configuration(max_output_tokens=100))
+    agent.__dict__["_client"] = GatewaysAI(URL)
+    path = tmp_path / "c.jsonl"
+    with cassette_context(path, "record_missing"):
+        out = await agent.invoke(Ask(q="?"))
+    assert out.response == Inner(name="x", score=1.0) and out.cost_microusd == 14  # the truncated call is charged
+    assert [body_of(route, i)["max_output_tokens"] for i in (0, 1)] == [100, 200]
+    assert len(path.read_text().splitlines()) == 2  # both effects recorded under distinct keys
+    with cassette_context(path, "replay"):
+        assert (await agent.invoke(Ask(q="?"))).response == out.response and route.call_count == 2
+    route.side_effect = [httpx.Response(200, json=cut), httpx.Response(200, json=cut)]
+    with pytest.raises(OutputTruncated, match=r"Inner output truncated at max_output_tokens=200 \(output_tokens=12\)"):
+        await agent.invoke(Ask(q="!"))

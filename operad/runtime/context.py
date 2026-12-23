@@ -144,7 +144,10 @@ async def run_context(
     cassette: CassetteSession | None = None,
     slots: SlotRegistry | None = None,
 ) -> AsyncIterator[ExecutionContext]:
-    """Open a fresh run; `cassette` defaults to the active `cassette_context()` session, `slots` to `SLOTS`."""
+    """Open a fresh run; `cassette` defaults to the active `cassette_context()` session, `slots` to `SLOTS`.
+
+    Enclosing `trace_sink()`s are hidden: a nested run's frames never feed an outer invoke's trace.
+    """
     ctx = ExecutionContext(
         run_id=run_id or uuid.uuid4().hex,
         budget=budget if budget is not None else BudgetMeter(max_cost_microusd),
@@ -152,10 +155,11 @@ async def run_context(
         slots=slots if slots is not None else SLOTS,
         cassette=cassette if cassette is not None else current_cassette(),
     )
-    ctx_token, frame_token = _CONTEXT.set(ctx), _FRAME.set(None)
+    ctx_token, frame_token, sinks_token = _CONTEXT.set(ctx), _FRAME.set(None), _SINKS.set(())
     try:
         yield ctx
     finally:
+        _SINKS.reset(sinks_token)
         _FRAME.reset(frame_token)
         _CONTEXT.reset(ctx_token)
 
@@ -191,6 +195,8 @@ class node_frame:  # noqa: N801  # a context manager, used as `with node_frame(.
             iteration_or_item_index=index if index is not None or parent is None else parent.iteration_or_item_index,
             input_dump=None if x is None else x.model_dump(mode="json"),
             started_at=time.time(),
+            seq=None if ctx is None else len(ctx.trace.frames),  # appended there by `__enter__`, right after
+            parent_seq=None if parent is None else parent.seq,
         )
         self._ctx = ctx
         self._bus = ctx.bus if ctx is not None and ctx.bus.active else None

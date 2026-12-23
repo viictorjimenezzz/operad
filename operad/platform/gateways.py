@@ -187,12 +187,20 @@ def _chat_body(req: LLMRequest, model: str) -> dict[str, Any]:
     return body
 
 
+def _truncated(data: dict[str, Any]) -> bool:
+    """Output cut short: responses `status == "incomplete"` / `incomplete_details.reason`, chat `finish_reason == "length"`."""
+    if choices := data.get("choices"):
+        return choices[0].get("finish_reason") == "length"
+    return data.get("status") == "incomplete" or bool((data.get("incomplete_details") or {}).get("reason"))
+
+
 def _parse_responses(data: dict[str, Any]) -> dict[str, Any]:
-    text, calls = [], []
+    """Truncated outputs keep their (partial) text but drop tool calls (their arguments may be partial JSON)."""
+    text, calls, cut = [], [], _truncated(data)
     for item in data.get("output", ()):
         if item["type"] == "message":
             text += [c["text"] for c in item["content"] if c["type"] == "output_text"]
-        elif item["type"] == "function_call":
+        elif item["type"] == "function_call" and not cut:
             calls.append(
                 ToolCall(id=item["call_id"], name=item["name"], arguments=json.loads(item["arguments"] or "{}"))
             )
@@ -203,23 +211,24 @@ def _parse_responses(data: dict[str, Any]) -> dict[str, Any]:
         "input_tokens": usage.get("input_tokens", 0),
         "cached_input_tokens": (usage.get("input_tokens_details") or {}).get("cached_tokens", 0),
         "output_tokens": usage.get("output_tokens", 0),
+        "truncated": cut,
     }
 
 
 def _parse_chat(data: dict[str, Any]) -> dict[str, Any]:
-    message = data["choices"][0]["message"]
-    usage = data.get("usage") or {}
+    message, usage, cut = data["choices"][0]["message"], data.get("usage") or {}, _truncated(data)
     return {
         "text": message.get("content") or "",
         "tool_calls": [
             ToolCall(
                 id=tc["id"], name=tc["function"]["name"], arguments=json.loads(tc["function"]["arguments"] or "{}")
             )
-            for tc in message.get("tool_calls") or ()
+            for tc in (() if cut else message.get("tool_calls") or ())
         ],
         "input_tokens": usage.get("prompt_tokens", 0),
         "cached_input_tokens": (usage.get("prompt_tokens_details") or {}).get("cached_tokens", 0),
         "output_tokens": usage.get("completion_tokens", 0),
+        "truncated": cut,
     }
 
 

@@ -35,6 +35,7 @@ class LLMResponse(BaseModel):
     output_tokens: int = 0
     cost_microusd: int = 0
     latency_ms: float = 0.0
+    truncated: bool = False  # cut at the output-token cap: `text` may be partial JSON, `tool_calls` are dropped
 
 
 class DecisionResponse(BaseModel):

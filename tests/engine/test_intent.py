@@ -14,7 +14,7 @@ from operad.core.agent import Agent
 from operad.core.build import Workflow
 from operad.core.llm import LLMResponse
 from operad.ir.intent import (
-    ANSWER_RULE, CALC_RULE, HOP_RULE, TASK_MAX, IntentArchitect, WorkflowPlanSpec, catalog_digest, compile_plan, lint_plan,
+    ANSWER_RULE, CALC_RULE, HOP_RULE, SYNTHESIS_CONFIG, TASK_MAX, IntentArchitect, WorkflowPlanSpec, catalog_digest, compile_plan, lint_plan,
 )  # fmt: skip
 from operad.ir.spec import from_spec
 from operad.platform import knowledge
@@ -91,6 +91,7 @@ def test_compile_macro_archetypes_verified_round_trip():
     assert not wf.answer.loop.body.writer.tools and list(wf.screen.screen.axes) == ["relevance", "authority_or_exception"]
     assert list(compile_plan(plan, tables, goal="Which regulation applies?").screen.screen.axes) == ["relevance"]  # tabular flags
     assert wf.screen.expand and back.answer.loop.body.writer.config.reasoning_effort == "low"
+    assert back.answer.loop.body.writer.config.max_output_tokens == SYNTHESIS_CONFIG.max_output_tokens == 3072
     with pytest.raises(BuildError, match="has no tables"):
         compile_plan(_plan(_step("t", "HybridTabularRetrieve", [("query", "input.question")], database=DB), output="t"), {DB: ""})
 
@@ -177,6 +178,7 @@ def test_reasoning_goal_selects_mechanism_retrieval_only_there():
     goal = "Retrieve the documents that help solve reasoning-intensive questions: coding problems, theorems, scientific laws"
     wf = compile_plan(plan, {DB: ""}, goal=goal)
     assert wf.r.reasoning and wf.r.expand and from_spec(wf.to_spec()).r.reasoning and not wf.r.exceptions
+    assert wf.r.merge.screen_k == 16 and from_spec(wf.to_spec()).r.merge.screen_k == 16  # fused screen cap
     for other in ("Answer financial questions over 10-K tables and text, computing the requested values",
                   "Answer enterprise questions from internal policies, procedures and tickets",
                   "Answer multi-hop questions that combine facts from several Wikipedia articles"):

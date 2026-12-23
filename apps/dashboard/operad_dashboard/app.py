@@ -234,6 +234,11 @@ def create_app(data_dir: str | Path | None = None) -> FastAPI:
         graph = to_io_graph(spec, out.trace)
         return {"run_id": run_id, "digest": spec.spec_digest, "status": s["status"], "totals": totals, "frames": frames, "graph": graph, **evidence(out)}
 
+    @app.get("/api/runs/{run_id}/otel")
+    def otel(run_id: str) -> dict[str, Any]:
+        """OTLP/JSON `ExportTraceServiceRequest` of the run's trace (409 while running or without output)."""
+        return output_of(run_id)[1].trace.to_otlp()
+
     @app.get("/api/runs/{run_id}/frames/{index}/prompt")
     def frame_prompt(run_id: str, index: int) -> dict[str, str | None]:
         tr = output_of(run_id)[1].trace

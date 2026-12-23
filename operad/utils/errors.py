@@ -41,6 +41,15 @@ class GatewayError(RuntimeError):
         super().__init__(f"gateways_ai {status}: {message}")
 
 
+class OutputTruncated(GatewayError):
+    """A structured output still hit `max_output_tokens` after one retry at twice the cap."""
+
+    def __init__(self, schema: str, max_output_tokens: int | None, output_tokens: int) -> None:
+        self.schema, self.max_output_tokens, self.output_tokens = schema, max_output_tokens, output_tokens
+        super().__init__(0, f"{schema} output truncated at max_output_tokens={max_output_tokens} "
+                            f"(output_tokens={output_tokens}); raise the agent's config.max_output_tokens")
+
+
 class KnowledgeError(RuntimeError):
     """Non-retryable Knowledge / Harness failure."""
 

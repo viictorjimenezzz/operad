@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import copy
 import json
 import re
@@ -20,7 +22,8 @@ from operad.core.module import Module
 from operad.core.operators import MapIn
 from operad.core.render import static_prefix
 from operad.ir.spec import WorkflowBundle, from_spec, load, type_spec
-from operad.runtime import run_context
+from operad.runtime import WorkflowTrace, run_context
+from operad.runtime.context import current_context
 from operad.runtime.fanout import gather
 from operad.utils.cassette import CassetteSession
 from operad.utils.errors import BuildError
@@ -453,6 +456,7 @@ async def test_parallel_failure_cancels_siblings_and_propagates_unwrapped():
             await par(Q(text="x"))
     (b,) = ctx.trace.by_path("b")
     assert time.perf_counter() - t0 < 0.25 and b.status == "error" and "CancelledError" in b.error
+    assert {s["name"]: s["status"]["code"] for s in ctx.trace.to_otel_spans()} == {"Parallel": 2, "a": 2, "b": 2}
 
 
 @pytest.mark.parametrize("name", ["input", "selector", "build", "_x"])
@@ -460,3 +464,93 @@ def test_reserved_branch_names(name):
     for make in (lambda: Parallel(**{name: Upper(), "ok": Upper()}), lambda: Router(Pick(), {name: Upper(), "b": Lower()})):
         with pytest.raises(BuildError, match="reserved"):
             make()
+
+
+# -- streaming + OTLP spans ----------------------------------------------------------------------
+class Bump(FakeLeaf):
+    input, output, fn = A, A, staticmethod(inc)
+
+
+async def test_stream_yields_node_events_then_run_end_and_failures_reraise():
+    evs = [e async for e in Sequential(Upper(), Bump()).stream(Q(text="Hi"), max_cost_microusd=10)]
+    order = [("node_start", ""), ("node_start", "0"), ("node_end", "0"), ("node_start", "1"), ("node_end", "1"), ("node_end", "")]
+    assert [(e["type"], e.get("node_path")) for e in evs] == [*order, ("run_end", None)]
+    end, leaf_end = evs[-1], evs[2]
+    assert end["status"] == "ok" and end["error"] is None and end["output"].response == A(text="HI", score=1)
+    assert end["run_id"] == evs[0]["run_id"] == end["output"].run_id and leaf_end["status"] == "ok"
+    assert {"latency_ms", "cost_microusd", "model", "error", "composite_kind", "iteration_or_item_index"} <= leaf_end.keys()
+    seen = []
+    with pytest.raises(ZeroDivisionError):
+        async for e in Sequential(Upper(), Bump(fn=lambda x: 1 / 0)).stream(Q(text="x")):
+            seen.append(e)
+    assert seen[-1]["type"] == "run_end" and seen[-1]["output"] is None and seen[-1]["error"].startswith("ZeroDivisionError")
+
+
+async def test_stream_closed_early_cancels_and_awaits_the_run():
+    slow, before = Sequential(Upper(), Bump(delay=10)), asyncio.all_tasks()
+    async with contextlib.aclosing(slow.stream(Q(text="x"))) as events:
+        async for e in events:
+            if e["node_path"] == "1":
+                break
+    assert asyncio.all_tasks() == before  # aclose: cancelled and awaited before returning
+    async for _ in slow.stream(Q(text="x")):
+        break  # plain break: the loop's async-generator finalizer closes it
+    for _ in range(20):
+        await asyncio.sleep(0)
+    assert asyncio.all_tasks() == before
+
+
+async def test_stream_inside_a_running_node_is_isolated_and_shares_the_budget():
+    budgets = []
+    inner = Upper(fn=lambda x: budgets.append(current_context().budget) or {"text": x.text.upper()})
+
+    class Streams(FakeLeaf):
+        input, output = Q, A
+
+        async def forward(self, x):
+            return [e async for e in inner.stream(x)][-1]["output"].response
+
+    async with run_context(max_cost_microusd=10) as ctx:
+        out = await Sequential(Streams(), Bump()).invoke(Q(text="x"))
+    assert [f.node_path for f in out.trace.frames] == ["", "0", "1"] and budgets == [ctx.budget]
+    with pytest.raises(TypeError, match="bogus"):
+        async for e in inner.stream(Q(text="x"), bogus=1):
+            pytest.fail(f"no event before a bad ctx_kw: {e}")
+
+
+async def test_otel_span_ids_are_unique_per_run_and_seq_less_frames_nest_by_path():
+    async with run_context():
+        a, b = await Upper().invoke(Q(text="x")), await Upper().invoke(Q(text="x"))
+    assert not {s["spanId"] for s in a.trace.to_otel_spans()} & {s["spanId"] for s in b.trace.to_otel_spans()}
+    tr = (await Sequential(Sequential(Upper(), Bump()), Bump()).invoke(Q(text="x"))).trace
+    old = tr.model_copy(update={"frames": [f.model_copy(update={"seq": None, "parent_seq": None}) for f in tr.frames]})
+
+    def parents(t: WorkflowTrace) -> dict[str, str | None]:
+        spans = t.to_otel_spans()
+        name = {s["spanId"]: s["name"] for s in spans}
+        return {s["name"]: name.get(s.get("parentSpanId")) for s in spans}
+
+    assert parents(old) == parents(tr) == {"Sequential": None, "0": "Sequential", "0.0": "0", "0.1": "0", "1": "Sequential"}
+
+
+async def test_otel_spans_are_deterministic_and_link_concurrent_map_items_and_loop_iterations(monkeypatch):
+    monkeypatch.setenv("OPERAD_PRIMER_MS", "0")  # no prompt-cache leader: items run concurrently
+    wf = Map(Loop(Sequential(Bump(delay=0.001), Bump()), until=lambda s: s.score >= 4, max_iter=5))
+    out = await wf(MapIn[A](items=[{"text": t} for t in "ab"]))
+    tr, spans = out.trace, out.trace.to_otel_spans()
+    texts = [f.input_dump["text"] for f in tr.frames[1:]]
+    assert texts != sorted(texts)  # the two items' frames interleave
+    assert spans == WorkflowTrace.model_validate_json(tr.model_dump_json()).to_otel_spans()
+    by_id = {s["spanId"]: f for s, f in zip(spans, tr.frames)}
+    assert len(by_id) == len(spans) == 1 + 2 * (1 + 2 * 3)  # Map + per item: Loop + 2 iterations x (Sequential + 2)
+    for s, f in zip(spans[1:], tr.frames[1:]):
+        p = by_id[s["parentSpanId"]]  # Map items hang off the root; below: same item (text), same iteration
+        assert p is tr.frames[0] if f.node_path == "body" else p.input_dump["text"] == f.input_dump["text"]
+        assert f.node_path.startswith(p.node_path)
+        assert p.node_class in ("Map", "Loop") or p.iteration_or_item_index == f.iteration_or_item_index
+    root, leaf = spans[0], spans[-1]
+    assert root["traceId"] == out.run_id and "parentSpanId" not in root and root["status"] == {"code": 1}
+    attrs = {a["key"]: a["value"] for a in leaf["attributes"]}
+    assert attrs["operad.node_class"] == {"stringValue": "Bump"} and attrs["operad.iteration_or_item_index"] == {"intValue": "1"}
+    assert attrs["operad.spec_digest"] == {"stringValue": out.spec_digest} and attrs["operad.minted_citations_count"] == {"intValue": "0"}
+    assert {"operad.cost_microusd", "operad.replayed_cost_microusd", "operad.cached_input_tokens", "operad.output_tokens"} <= attrs.keys()

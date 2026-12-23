@@ -16,7 +16,7 @@ from operad.core.render import static_prefix, user_message
 from operad.ir.spec import NodeSpec, import_path, load, type_spec
 from operad.runtime.context import current_context, current_frame
 from operad.runtime.fanout import gather
-from operad.utils.errors import BuildError
+from operad.utils.errors import BuildError, OutputTruncated
 
 if TYPE_CHECKING:
     from operad.tools import Tool
@@ -146,7 +146,7 @@ class Agent(Leaf[In, Out]):
         back to the model as `{"error": "<Type>: <msg>"}` outputs. Usage is stamped per effect, not here.
         """
         if not self.tools:
-            return await self._model_client.generate(req)
+            return await self._complete(req)
         by_name, frame = {t.name: t for t in self.tools}, current_frame()
 
         async def run(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
@@ -159,7 +159,7 @@ class Agent(Leaf[In, Out]):
         for i in range(self.max_tool_rounds + 1):
             if i == self.max_tool_rounds:
                 req = req.model_copy(update={"tools": []})
-            resp = await self._model_client.generate(req)
+            resp = await self._complete(req)
             if not resp.tool_calls or not req.tools:
                 break
             calls = resp.tool_calls
@@ -170,6 +170,17 @@ class Agent(Leaf[In, Out]):
             req = req.model_copy(update={"messages": [*req.messages, turn, *results]})
             if frame is not None:
                 frame.tool_calls += [{"name": c.name, "arguments": c.arguments, "output": o} for c, o in zip(calls, outs)]
+        return resp
+
+    async def _complete(self, req: LLMRequest) -> LLMResponse:
+        """One provider call; a truncated output retries once at 2x `max_output_tokens` (a new effect key), then
+        raises `OutputTruncated`. The truncated call is still charged."""
+        resp = await self._model_client.generate(req)
+        if resp.truncated and req.max_output_tokens:
+            req = req.model_copy(update={"max_output_tokens": 2 * req.max_output_tokens})
+            resp = await self._model_client.generate(req)
+        if resp.truncated:
+            raise OutputTruncated(self.output.__name__, req.max_output_tokens, resp.output_tokens)
         return resp
 
     def _spec_attrs(self) -> dict[str, Any]:

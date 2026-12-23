@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import time
 from typing import Any, Literal
 
@@ -31,6 +32,7 @@ from operad.agents.patterns import (
     Step,
     VerifiedSynthesizer,
     approve,
+    rrf_fuse,
 )
 from operad.core import Fn, Guard, Router, Workflow
 from operad.core.agent import Agent
@@ -343,7 +345,7 @@ async def test_search_screen_read_expand_searches_planned_queries_concurrently(m
             side_effect=lambda r: respx.MockResponse(200, json=by_query[json.loads(r.content)["query"]])
         )
         out = await m.invoke(KnowledgeQuery(query="q"))
-    assert search.call_count == 2 and [w.alias for w in out.response.windows] == ["C1", "C2", "C3", "C4"]  # merged, deduped
+    assert search.call_count == 2 and [w.alias for w in out.response.windows] == ["C2", "C1", "C3", "C4"]  # RRF-fused, deduped
     back = Workflow.from_spec(m.to_spec())
     assert back.expand and back.spec_digest == m.spec_digest and back.search.body.top_k == 16
     assert not SearchScreenRead(DB).expand
@@ -352,6 +354,37 @@ async def test_search_screen_read_expand_searches_planned_queries_concurrently(m
     assert (deep.approve.min_docs, deep.read.max_docs, deep.read.window_chars) == (1, 6, 2400)
     assert not any(p.endswith("min_docs") for p, _ in SearchScreenRead(DB).named_parameters())  # deep-only knob
 
+
+
+def test_rrf_fuse_sums_reciprocal_ranks_ties_by_first_appearance():
+    assert rrf_fuse([["a", "b", "c"], ["c", "b", "d"]], k=1) == ["c", "b", "a", "d"]  # 3/4, 2/3, 1/2, 1/4
+    assert rrf_fuse([["a", "b"], ["c", "d"]]) == ["a", "c", "b", "d"]  # ties: rank by rank, then list order
+    assert rrf_fuse([[1, 2], [2, 1]]) == [1, 2] and rrf_fuse([[2, 1], [1, 2]]) == [2, 1]  # exact float ties
+    assert rrf_fuse([["A", "a", "b"], ["b"]], key=str.lower) == ["b", "A"]  # a repeat counts once; first kept
+
+
+async def test_search_screen_read_expand_screens_top_screen_k_fused(kn, monkeypatch, tmp_path):
+    screened: list[list[int]] = []
+
+    async def plan(self, req):
+        return LLMResponse(text=json.dumps({"lexical": "L", "conceptual": ""}), model="f")
+
+    async def screen(self, x):
+        screened.append([int(re.search(r"Clause (\d+)", r)[1]) for r in x.items])
+        return ScoredBatchOut(items=[ScoredItem(index=i, scores={"relevance": _decision("relevant")})
+                                     for i in range(len(x.items))])  # fmt: skip
+
+    monkeypatch.setattr(Agent, "_generate", plan)
+    monkeypatch.setattr(DecisionBatchScorer, "forward", screen)
+    by_query = {"q": hits(*range(6)), "L": hits(5, 4, 3, *range(6, 12))}
+    kn.post("/knowledge/search").mock(side_effect=lambda r: respx.MockResponse(200, json=by_query[json.loads(r.content)["query"]]))
+    m = SearchScreenRead(DB, expand=True)
+    m.merge.screen_k = 8
+    out = await m.invoke(KnowledgeQuery(query="q"))
+    assert screened == [[5, 4, 3, 0, 1, 2, 6, 7]] and len(out.response.windows) == 8  # 12 unique -> top 8 fused
+    back = Workflow.load(m.save(tmp_path / "ssr.json"))
+    assert back.spec_digest == m.spec_digest and back.merge.screen_k == 8
+    assert SearchScreenRead(DB, expand=True).merge.screen_k == 16 and not hasattr(SearchScreenRead(DB), "merge")
 
 # -- IterativeRetrieve + gated HybridTabularRetrieve (respx knowledge, patched decisions) ----------
 def _decision(choice: str) -> DecisionOut:  # "label?" = an uncertain (needs_escalation) decision
@@ -539,6 +572,10 @@ def test_search_screen_read_primary_axis_filters_and_planner_config_round_trip(m
     assert approve(Screened(query="q", evidence=ev, scores=resorted)).aliases == ["C2"]  # never the dict order
     with pytest.raises(BuildError, match=r"invalid_spec.*primary_axis 'relevance' is not a screened axis"):
         SearchScreenRead("db", reasoning=True, primary_axis="relevance").build()
+    narrow = SearchScreenRead("db", expand=True, keep_k=12)
+    narrow.merge.screen_k = 8
+    with pytest.raises(BuildError, match=r"invalid_spec.*merge.screen_k 8 < approve.keep_k 12"):
+        narrow.build()
     m = SearchScreenRead("db", reasoning=True, primary_axis="transferable_mechanism")
     back = Workflow.load(m.save(tmp_path / "ssr.json"))
     assert back.spec_digest == m.spec_digest and back.approve.primary_axis == "transferable_mechanism"
