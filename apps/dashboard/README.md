@@ -45,7 +45,7 @@ The engine variables (tokens, tenant, timeouts, caches) are in the [root README]
 | Rail | Routes | Content |
 | --- | --- | --- |
 | Workflows | `/workflows`, `/workflows/:digest` | Registry list with envelope chips, build from intent (Knowledge database chips), bundle import/export, graph, run form, fit start. |
-| Runs | `/runs`, `/runs/:runId` | Run list; compound graph with fired/unfired edges; frame timeline grouped by Map/Loop item; a `degraded` pill on ok frames that carry an `error` note (fallbacks, trimmed stragglers, fail-soft `external_service:`), counted on the run header; lazy full prompt; `[C#]` evidence drawer; Blame -> Fix -> Verify. A paused run shows a `paused` pill, the gate prompt, a collapsible payload and citations, and Approve / Reject (sends the run's tenant, its caller scope and an `Idempotency-Key`; resumes in place). |
+| Runs | `/runs`, `/runs/:runId` | Run list; compound graph with fired/unfired edges; frame timeline grouped by Map/Loop item; a `degraded` pill on ok frames that carry an `error` note (fallbacks, trimmed stragglers) and on fail-soft `external_service:` frames (the run continued), counted on the run header; lazy full prompt; `[C#]` evidence drawer; Blame -> Fix -> Verify. A paused run shows a `paused` pill, the gate prompt, a collapsible payload and citations, and Approve / Reject (sends the run's tenant, its caller scope and an `Idempotency-Key`; resumes in place). |
 | Optimize | `/fit`, `/fit/:jobId` | Fit job progress (SSE) and Pareto scatter (cost vs quality). |
 | Benchmarks | `/benchmarks` | Suite x arm scorecards (`verified_acc` gate column for t2), optimizer runs, Pareto scatter per suite, Vision Gates 1–5 from the latest wave's evidence files; click a gate to expand its criteria (status, measured value, threshold, evidence files). Gate 5 replays must be cross-seed, miss-free and $0. See "Scorecard files". |
 | Cassettes | `/cassettes` | Cassette list and entries. |
@@ -159,7 +159,9 @@ The envelope has `has_checkpoints` (an `ApprovalGate`). A paused run has `status
 | Service routes | A tenant request (`X-Uthereal-Tenant`) imports into `tenants/<sha256(tenant)>/<name>` under `<data-dir>/`. It sees its own namespace + the shared one (`registry/`), never another tenant's. A digest it cannot see: unknown-digest `404`. `GET /workflows/v1` lists own rows first, then shared. No tenant: shared namespace. |
 | `/api/*` | Developer view of every namespace. Import, publish and promote write to the shared namespace. |
 | Plan roots | `PlannedWorkflow` (`from_intent`) imports as `planned_<12 hex of spec digest>` without `?name=`: no `409`; the same bundle is idempotent. |
-| Shutdown | Lifespan (Studio and `--service-only`): cancel and await run and job tasks up to `DRAIN_S = 10 s`; persist live runs as `cancelled` ("server shutdown"); close pooled HTTP clients. The launcher cuts open connections (SSE) after `GRACE_S = 5 s` so the drain always runs. |
+| Erasure | `POST /workflows/v1/erasures` (tenant required) deletes the tenant's runs and `tenants/<sha256(tenant)>/`; receipts under `<data-dir>/erasures/`. |
+| Auto OTLP | `OPERAD_OTLP_AUTO_EXPORT=1` + an OTLP endpoint env var: each `ok` run's trace is pushed in the background (default off). |
+| Shutdown | Lifespan (Studio and `--service-only`): cancel and await run and job tasks, then pending OTLP exports, up to `DRAIN_S = 10 s`; persist live runs as `cancelled` ("server shutdown"); close pooled HTTP clients. The launcher cuts open connections (SSE) after `GRACE_S = 5 s` so the drain always runs. |
 | Bounds | Spec cache LRU 512; run index LRU 4,096. |
 
 Full store contract: [`operad/README.md` section 16](../../operad/README.md#16-foundry-service-operadplatformservice).

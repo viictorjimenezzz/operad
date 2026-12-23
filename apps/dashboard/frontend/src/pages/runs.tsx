@@ -145,8 +145,9 @@ const KIND_BAR: Record<string, string> = {
   composite: "bg-bg-3",
 };
 const MAX_FRAMES = 400;
-/** An ok frame carrying an `error` note: a fallback, trimmed stragglers or a fail-soft `external_service:` call. */
-const degraded = (f: TraceFrame) => f.status === "ok" && !!f.error;
+/** An ok frame carrying an `error` note (a fallback, trimmed stragglers), or a fail-soft `external_service:` frame. */
+const degraded = (f: TraceFrame) =>
+  (f.status === "ok" && !!f.error) || !!f.error?.startsWith("external_service:");
 const DegradedPill = ({ f }: { f: TraceFrame }) => (
   <Pill tone="warn" title={f.error ?? undefined} data-testid="frame-degraded">
     degraded
