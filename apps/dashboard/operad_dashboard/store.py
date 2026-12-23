@@ -57,6 +57,7 @@ class Store:
         self.jobs: dict[str, dict[str, Any]] = {}
         self.live: dict[str, dict[str, Any]] = {}  # in-flight run summaries
         self._index: dict[str, tuple[int, dict[str, Any]]] = {}  # file stem -> (mtime_ns, persisted run summary)
+        self._specs: dict[str, dict[str, Any]] = {}  # digest -> its `workflows()` spec fields (a digest never changes)
         self._events: dict[str, list[dict[str, Any]]] = {}  # run/job id -> `{seq, event, data}` log (seq from 1)
         self._signal: dict[str, asyncio.Event] = {}
         self._tasks: set[asyncio.Task[Any]] = set()
@@ -74,15 +75,16 @@ class Store:
             aliases = {p.name[1:]: p.read_text(encoding="utf-8").strip() for p in folder.glob("@*")}
             for digest in self.registry.versions(folder.name):
                 path = folder / f"{digest}.json"
-                spec = WorkflowBundle.load(path).spec
+                if (info := self._specs.get(digest)) is None:
+                    spec = WorkflowBundle.load(path).spec
+                    info = self._specs[digest] = {"root": _short(spec.root), "nodes": len(spec.nodes),
+                                                  "envelope": execution_envelope(spec)}  # fmt: skip
                 out.append({
                     "name": folder.name,
                     "digest": digest,
                     "aliases": {a: d for a, d in aliases.items() if d == digest},
-                    "root": _short(spec.root),
-                    "nodes": len(spec.nodes),
+                    **info,
                     "created_at": path.stat().st_mtime,
-                    "envelope": execution_envelope(spec),
                 })  # fmt: skip
         return out
 

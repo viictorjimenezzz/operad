@@ -1,10 +1,12 @@
 """Foundry sibling-service nodes (Predict, Solve, Office) over the loopback bridge.
 
 Base URL: `FOUNDRY_URL`, else `GATEWAYS_AI_URL`, else the gateway default; bearer: `FOUNDRY_TOKEN`, else
-`GATEWAYS_AI_TOKEN`. Every call is one priced `effect` (kind `predict` / `solve` / `office`): the
-`x-uth-cost-microusd` response header is charged to the frame and the run's `BudgetMeter`, and a cassette replays
-it at $0. Keys hold the route and body (plus a per-request tenant, as Knowledge's), never the token or caller /
-trace headers. Tables travel as `KnowledgeTableRef` objects, never as CSV prose.
+`GATEWAYS_AI_TOKEN` only when the base is the gateway's, else the local placeholder (never another service's secret).
+Every call is one priced `effect` (kind `predict` / `solve` / `office`): the `x-uth-cost-microusd` response header
+(missing or not a non-negative integer: no cost reported) is charged to the frame and the run's `BudgetMeter`, and a
+cassette replays it at $0. Keys hold the route and body (plus a per-request tenant, as Knowledge's), never the token or
+caller / trace headers. Each POST carries `Idempotency-Key: <effect digest>` and retries only unsent requests (connect
+error, 429). Tables travel as `KnowledgeTableRef` objects bound in the run's sidecar, never as CSV prose.
 """
 
 from __future__ import annotations
@@ -19,12 +21,12 @@ from operad.platform import gateways
 from operad.platform._http import credentials, headers, send
 from operad.platform.sidecar import KnowledgeTableRef
 from operad.runtime.context import current_context, current_frame, current_tenant
-from operad.runtime.effects import effect
+from operad.runtime.effects import effect, effect_digest
 from operad.utils.errors import GatewayError, error_text
 from operad.utils.hashing import sha256_hex
 
 TIMEOUT_S = 300.0  # synchronous Solve runs answer within 300 s
-_RETRY_DELAYS = (0.5, 1.0)  # 3 attempts; only for requests the service never processed (connect, 429, 503)
+_RETRY_DELAYS = (0.5, 1.0)  # 3 attempts; only for requests the service never processed (connect, 429)
 _LIMITS = {"max_connections": 64, "max_keepalive_connections": 32, "keepalive_expiry": 60.0}  # `httpx.Limits`
 
 
@@ -37,25 +39,28 @@ async def foundry_call(kind: Literal["predict", "solve", "office"], path: str, b
     async def call() -> dict[str, Any]:
         import httpx
 
-        base = (os.environ.get("FOUNDRY_URL") or os.environ.get("GATEWAYS_AI_URL") or gateways.DEFAULT_URL).rstrip("/")
-        token, default_tenant = credentials(os.environ.get("FOUNDRY_TOKEN"), "GATEWAYS_AI_TOKEN")
+        gateway = (os.environ.get("GATEWAYS_AI_URL") or gateways.DEFAULT_URL).rstrip("/")
+        base = (os.environ.get("FOUNDRY_URL") or gateway).rstrip("/")
+        fallback = "GATEWAYS_AI_TOKEN" if base == gateway else "FOUNDRY_TOKEN"  # unset: the local placeholder
+        token, default_tenant = credentials(os.environ.get("FOUNDRY_TOKEN"), fallback)
         delays = iter(_RETRY_DELAYS)
 
         def backoff(resp: httpx.Response | None, exc: Exception | None) -> float | None:
-            unsent = isinstance(exc, httpx.ConnectError) if resp is None else resp.status_code in (429, 503)
+            unsent = isinstance(exc, httpx.ConnectError) if resp is None else resp.status_code == 429
             return next(delays, None) if unsent else None
 
-        resp = await send("foundry", base, kind, _LIMITS, "POST", path, json=body, timeout=TIMEOUT_S,
-                          headers=headers(token, default_tenant, kind), backoff=backoff, error=GatewayError)  # fmt: skip
+        sent = {**headers(token, default_tenant, kind), "Idempotency-Key": effect_digest()}
+        resp = await send("foundry", base, kind, _LIMITS, "POST", path, json=body, timeout=TIMEOUT_S, headers=sent,
+                          backoff=backoff, error=GatewayError)  # fmt: skip
         data = resp.json()
-        if (cost := resp.headers.get("x-uth-cost-microusd")) is not None:
+        if (cost := resp.headers.get("x-uth-cost-microusd", "")).isascii() and cost.isdigit():
             data["cost_microusd"] = int(cost)
         return data
 
     return await effect(kind, body, call, key=key)
 
 
-# A verified table: the ref itself, or its `[T#]` alias / handle bound in this run (resolved before the call).
+# A table bound in this run: its ref (identical to the bound one), `[T#]` alias or handle (resolved before the call).
 TableArg = KnowledgeTableRef | str
 
 
@@ -94,7 +99,7 @@ class OfficeIn(BaseModel):
     title: str
     kind: Literal["docx", "pptx", "xlsx", "pdf"]
     sections: list[OfficeSection]
-    citations: list[str] | None = None  # aliases / handles; None: the `[C#]` markers cited in `sections`
+    citations: list[str] | None = None  # bound aliases / handles; None: the `[C#]` markers cited in `sections`
     table_refs: list[TableArg] = Field(default_factory=list)
 
 
@@ -125,7 +130,13 @@ class _FoundryNode(Module):
 
     async def forward(self, x: BaseModel) -> BaseModel:
         sc = current_context().sidecar  # type: ignore[union-attr]  # nodes always run inside invoke()
-        ref = lambda t: sc.table(t) if isinstance(t, str) else t  # noqa: E731
+
+        def ref(t: TableArg) -> KnowledgeTableRef:  # fail closed: never an unverified table
+            bound = sc.table(t if isinstance(t, str) else t.handle)
+            if not isinstance(t, str) and t != bound:
+                raise ValueError(f"table {t.handle!r} differs from the one bound in this run")
+            return bound
+
         x = x.model_copy(update={k: [ref(t) for t in v] if isinstance(v, list) else ref(v)
                                  for k in ("table_ref", "table_refs") if (v := getattr(x, k, None))})  # fmt: skip
         try:
@@ -178,9 +189,12 @@ class OfficeNode(_FoundryNode):
 
     def _request(self, x: OfficeIn) -> tuple[str, dict[str, Any]]:
         sc = current_context().sidecar  # type: ignore[union-attr]  # nodes always run inside invoke()
+        text = "\n".join(s.body for s in x.sections)
+        if unknown := sc.unknown_markers(text) or [a for a in x.citations or () if not sc.is_bound(a)]:
+            raise ValueError(f"unknown citations {unknown}: cite only [C#] aliases / handles bound in this run")
         if x.citations is None:
-            bound = sc.resolve_markers("\n".join(s.body for s in x.sections))
-        else:  # distinct known ones, in request order (fabricated aliases dropped)
-            bound = list({b.handle: b for b in (sc.get(a) for a in x.citations if a in sc._citations)}.values())
+            bound = sc.resolve_markers(text)
+        else:  # distinct, in request order
+            bound = list({b.handle: b for b in map(sc.get, x.citations)}.values())
         cites = [b.model_dump(mode="json") for b in bound]
         return "/office/v1/deliverables", {**x.model_dump(mode="json"), "citations": cites}

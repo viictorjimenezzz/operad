@@ -24,7 +24,7 @@ from operad.core.render import static_prefix
 from operad.ir.spec import WorkflowBundle, from_spec, load, type_spec
 from operad.runtime import WorkflowTrace, run_context
 from operad.runtime.context import current_context
-from operad.runtime.fanout import bounded, gather, grace
+from operad.runtime.fanout import Trimmed, bounded, gather, grace
 from operad.utils.cassette import CassetteSession
 from operad.utils.errors import BuildError, CassetteMiss
 from operad.utils.hashing import canonical_json, sha256_hex
@@ -471,10 +471,10 @@ async def test_map_descendant_frames_inherit_item_index():
     assert [f.node_path for f in out.trace.frames[:2]] == ["", "body"]  # parents start (and are listed) first
 
 
-async def _call(text: str, delay: float) -> str:  # "empty": a 0-hit result; "miss": a call never recorded
+async def _call(text: str, delay: float) -> str:  # "empty": a 0-hit result; "tomb": a replayed trim tombstone
     await asyncio.sleep(delay)
-    if text == "miss":
-        raise CassetteMiss("never recorded")
+    if text in ("miss", "tomb"):
+        raise (Trimmed if text == "tomb" else CassetteMiss)("never recorded")
     return "" if text == "empty" else text
 
 
@@ -484,14 +484,16 @@ async def _call(text: str, delay: float) -> str:  # "empty": a 0-hit result; "mi
     (0.05, [("hit", 0), ("slow", 0.01)], ["hit", "slow"]),  # finished within the grace
     (0.05, [("empty", 0), ("slow", 0.2)], ["", "slow"]),  # a 0-hit result starts no grace
     (None, [("hit", 0), ("slow", 0.2)], ["hit", "slow"]),  # unbounded
-    (0.05, [("miss", 0), ("hit", 0.01)], [None, "hit"]),  # replaying a run that trimmed the first call live
+    (0.05, [("tomb", 0), ("hit", 0.01)], [None, "hit"]),  # replaying a run that trimmed the first call live
 ])  # fmt: skip
 async def test_grace_trims_stragglers_after_a_sibling_hit(s, calls, got):
     start = time.perf_counter()
     with grace(s):
         assert await gather(bounded(_call(*c)) for c in calls) == got
-        if s is not None:  # started after the hit: a whole grace from its own start
-            assert await bounded(_call("late", 0.03)) == "late"
+        if s is not None:  # started after the hit, no sibling hits while it runs: never trimmed
+            assert await bounded(_call("late", 0.08)) == "late"
+        with pytest.raises(CassetteMiss, match="never recorded"):  # a stale cassette is never a silent trim
+            await bounded(_call("miss", 0))
     assert time.perf_counter() - start < 0.5
     assert asyncio.all_tasks() == {asyncio.current_task()}  # stragglers cancelled and awaited
 

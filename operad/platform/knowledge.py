@@ -114,11 +114,13 @@ class KnowledgeHits(BaseModel):
 
     @classmethod
     def from_wire(cls, data: dict[str, Any]) -> KnowledgeHits:
-        """`objects`, then the `per_source` `groups[].hits` not among them (by reference; `excerpt` is `content`)."""
+        """`objects`, then the `per_source` `groups[].hits` not among them (by reference) whose `excerpt` is complete:
+        it is their verbatim `content` (a partial or missing excerpt never binds)."""
         objects = [KnowledgeObject.from_wire(o) for o in data.get("objects") or ()]
         seen = {canonical_json(o.reference) for o in objects}
         for h in (h for g in data.get("groups") or () for h in g.get("hits") or ()):
-            if (key := canonical_json(h["reference"])) not in seen:
+            complete = h.get("excerpt_complete") and h.get("excerpt") is not None
+            if complete and (key := canonical_json(h["reference"])) not in seen:
                 seen.add(key)
                 objects.append(KnowledgeObject.from_wire({**h, "content": h.get("excerpt")}))
         return cls(
@@ -175,6 +177,7 @@ class KnowledgeClient:
     def __init__(self, base_url: str | None = None, *, token: str | None = None, tenant: str | None = None) -> None:
         self.base_url, self.harness_url, self._token, self._tenant = _identity(base_url, token, tenant)
         self._inflight: dict[str, asyncio.Task[str]] = {}
+        self._waiters: dict[asyncio.Task[str], int] = {}  # in-flight fetch -> callers awaiting it
         self._lru: OrderedDict[str, str] = OrderedDict()  # key -> response JSON (each hit parses its own copy)
         self._releases: dict[str, tuple[str, str]] = {}  # publication_id -> (revision, source_snapshot_sha256)
 
@@ -365,9 +368,9 @@ class KnowledgeClient:
         self, key: str, pinned: str | None, fetch: Callable[[], Awaitable[dict]], disk: Path | None = None,
         lexical: tuple[str, Path | None] | None = None,
     ) -> dict[str, Any]:
-        """One wire call per identical in-flight request (a shielded task: a cancelled caller never cancels the others);
-        pinned answers kept in the LRU (+ disk), a `fallback_mode` one under its `lexical` (key, disk path) instead.
-        Answers travel as JSON text: each caller parses a private copy."""
+        """One wire call per identical in-flight request (a shielded task: a cancelled caller never cancels the others;
+        the last one leaving cancels and awaits it); pinned answers kept in the LRU (+ disk), a `fallback_mode` one
+        under its `lexical` (key, disk path) instead. Answers travel as JSON text: each caller parses a private copy."""
         if lexical and (hit := self._lru.get(lexical[0])) is not None:
             return _fallback(json.loads(hit))
         if lexical and (cached := _disk_read(lexical[1])):
@@ -382,7 +385,15 @@ class KnowledgeClient:
                 return cached[1]
             task = self._inflight[key] = asyncio.create_task(self._fetch_text(key, pinned, fetch, disk, lexical))
             task.add_done_callback(lambda t: self._settle(key, t))
-        return json.loads(await asyncio.shield(task))
+        self._waiters[task] = self._waiters.get(task, 0) + 1
+        try:
+            return json.loads(await asyncio.shield(task))
+        finally:
+            if n := self._waiters.pop(task) - 1:
+                self._waiters[task] = n
+            elif not task.done():
+                task.cancel()
+                await asyncio.wait((task,))
 
     async def _fetch_text(
         self, key: str, pinned: str | None, fetch: Callable[[], Awaitable[dict]], disk: Path | None,

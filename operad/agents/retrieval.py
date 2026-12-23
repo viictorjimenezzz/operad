@@ -294,8 +294,9 @@ class SearchScreenRead(_Pattern):
     clamped to [`approve.min_docs`, `read.max_docs`]) instead of windowing them (`KnowledgeRead`). Knobs live on the
     children (`search[.body].top_k`, `approve.keep_k`, `merge.screen_k`); `source` / `kinds` are `KnowledgeSearch`
     filters; `primary_axis` is the axis `approve` ranks on (checked against `screen.axes` at build).
-    `straggler_grace_s`: a search (the question's, the planned ones) still running that long after both its start and
-    another's first hit is trimmed: it adds no hits (`fanout.grace`); `deep` reads likewise (`read.grace_s`).
+    `straggler_grace_s`: a search (the question's, the planned ones) still running that long after the first hit of
+    another running alongside it is trimmed: it adds no hits (`fanout.grace`); `deep` reads likewise, in their own
+    scope (`read.grace_s`).
     """
 
     input, output = KnowledgeQuery, VerbatimSet

@@ -184,6 +184,10 @@ class ArtifactSidecar:
     def get(self, alias_or_handle: str) -> VerifiedCitationBinding:
         return self._citations[alias_or_handle]
 
+    def is_bound(self, alias_or_handle: str) -> bool:
+        """A `[C#]` alias or citation handle bound in this run."""
+        return alias_or_handle in self._citations
+
     def citations(self) -> list[VerifiedCitationBinding]:
         return list(self._order)
 

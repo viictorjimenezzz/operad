@@ -301,6 +301,26 @@ async def test_confidence_cascade_escalates_only_when_needed(text, conf, kw, esc
     assert len(out.trace.by_path("escalate.then.frontier")) == escalated  # fast path: no frontier frame, $0
 
 
+class MaybeConf(BaseModel):
+    text: str
+    confidence: float | None
+
+
+class IntConf(BaseModel):
+    confidence: int  # 0-100 would never escalate against a [0, 1] threshold
+
+
+@pytest.mark.parametrize("conf", [None, float("nan")])
+async def test_confidence_cascade_escalates_on_missing_or_nan_confidence(conf):
+    cc = ConfidenceCascade(FakeLeaf(lambda x: {"text": x.text, "confidence": conf}, input=Q, output=MaybeConf),
+                           FakeLeaf(lambda x: {"text": "frontier", "confidence": 1.0}, input=Q, output=MaybeConf))  # fmt: skip
+    async with run_context() as ctx:
+        _bind(ctx)
+        assert (await cc(Q(text='Terminable "upon thirty days written notice" [C1].'))).response.text == "frontier"
+    with pytest.raises(BuildError, match="not int"):
+        ConfidenceCascade(FakeLeaf(input=Q, output=IntConf), FakeLeaf(input=Q, output=IntConf))
+
+
 async def test_confidence_cascade_threshold_is_trainable_and_round_trips(tmp_path):
     cc = ConfidenceCascade(Fast(), Frontier(), threshold=0.6).mark_trainable("threshold")
     cc.threshold = 0.95  # rewires the traced predicate: 0.9 now escalates
@@ -484,19 +504,19 @@ async def test_straggler_grace_trims_slow_searches_and_reads(kn, monkeypatch, tm
     # the question's own search (first in bind order) straggles; a straggler document read gets plain windows
     for m, q, want in ((ssr, "slow", ["C1", "C2"]), (it, "q", ["C1", "C3", "C2"])):
         runs = []
-        for mode in ("record", "replay"):  # the trimmed call was never recorded: replay trims it too
+        for mode in ("record", "replay"):  # the trimmed call's tombstone: replay trims exactly it
             start = time.perf_counter()
             with cassette_context(tmp_path / f"{q}.jsonl", mode):
                 out = await m.invoke(KnowledgeQuery(query=q))
             assert time.perf_counter() - start < 0.25
-            runs.append((out.response.model_dump_json(), [f.node_path for f in out.trace.frames if f.error == "trimmed stragglers: 1"]))
+            runs.append((out.response.model_dump_json(), [f.node_path for f in out.trace.frames if f.error == "external_service: trimmed stragglers: 1"]))
         assert runs[0] == runs[1] and runs[0][1] == (["search.body"] if m is ssr else ["loop.body.read"])
         windows = out.response.windows if m is ssr else out.response.evidence.windows
         assert [w.alias for w in windows] == want
         back = Workflow.from_spec(m.to_spec())
         assert back.spec_digest == m.spec_digest and (back.straggler_grace_s if m is ssr else back.loop.body.read.grace_s) == 0.05
         mock(lambda b: seed if "source" not in b else [element("d1", 1, 9)] if b.get("model") else [])
-    await asyncio.sleep(0.3)  # the client's shielded wire calls finish (and cache) on their own
+    assert asyncio.all_tasks() == {asyncio.current_task()}  # a trimmed sole waiter cancels its shared wire call
     plain = SearchScreenRead(DB, expand=True, deep=True).to_spec().nodes
     assert all("grace" not in json.dumps(n.attrs) for n in plain)
 

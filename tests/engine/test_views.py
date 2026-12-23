@@ -8,6 +8,8 @@ from pydantic import BaseModel
 
 from operad import DecisionAgent, DecisionBatchScorer, Fn, Guard, Loop, Map, Router, Sequential, from_spec, tool
 from operad.agents.retrieval import IterativeRetrieve
+from operad.core import Configuration
+from operad.platform.knowledge import KnowledgeRead, KnowledgeSearch
 from operad.ir.views import execution_envelope, to_io_graph
 from operad.runtime.trace import TraceFrame, WorkflowTrace
 from operad.utils.hashing import sha256_hex
@@ -200,19 +202,25 @@ def test_envelope_bounds_loops_routers_maps_and_tools():
     assert (e.max_llm_calls, e.per_item, e.models) == (1, [""], ["gpt-6-luna"])  # input-dependent item count
     e = execution_envelope(Echo(tools=[double], max_tool_rounds=2).to_spec())
     assert (e.max_llm_calls, e.has_tools, e.has_images, e.max_knowledge_calls) == (3, True, False, 0)
+    capped = Echo(config=Configuration(model="gpt-6-luna", max_output_tokens=64))  # each call may retry on truncation
+    assert execution_envelope(capped.to_spec()).max_llm_calls == 2
 
 
 def test_envelope_platform_nodes_cascades_and_pinned_rules_digest():
     spec = IterativeRetrieve("kb", max_hops=3).to_spec()
     e = execution_envelope(spec)
-    assert (e.max_llm_calls, e.max_knowledge_calls, e.max_service_calls, e.max_hops) == (6, 6, 0, 3)  # 3 hops x 2
+    # 3 hops x (1 search + 2 x 3 document reads) + 1 head pin; a scorer's requests grow with its items
+    assert (e.max_llm_calls, e.max_knowledge_calls, e.max_service_calls, e.max_hops) == (6, 22, 0, 3)
+    assert e.per_item == ["loop.body.screen"]
+    for node, n in ((KnowledgeSearch("kb", kinds=["a", "b"]), 3), (KnowledgeRead("kb"), 0)):  # + head pin; sidecar only
+        assert execution_envelope(node.to_spec()).max_knowledge_calls == n
     assert (e.bound_databases, e.models, e.has_cascades, e.node_count) == (["kb"], ["gpt-6-luna", "s1-decision"], False, len(spec.nodes))
     data = spec.model_dump()  # class paths are matched as strings: nothing is imported
     for n in data["nodes"]:
         n["class_path"] = {"loop.body.read": "operad.platform.foundry:SolveNode",
                            "": "operad.agents.patterns:ConfidenceCascade"}.get(n["path"], n["class_path"])  # fmt: skip
     e = execution_envelope(type(spec).model_validate(data))
-    assert (e.max_knowledge_calls, e.max_service_calls, e.has_cascades) == (3, 3, True)
+    assert (e.max_knowledge_calls, e.max_service_calls, e.has_cascades) == (4, 3, True)
     wf = Sequential(Echo(), DecisionAgent(input=Q, pinned_rules=("Never guess.",)))
     digest = execution_envelope(wf.to_spec()).pinned_rules_digest
     assert digest == wf.pinned_rules_digest() == from_spec(wf.to_spec()).pinned_rules_digest() != Echo().pinned_rules_digest()

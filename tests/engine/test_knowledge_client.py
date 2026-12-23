@@ -83,9 +83,10 @@ async def test_search_body_and_parse(respx_mock, client):
 
 
 def test_per_source_groups_flatten_after_objects_deduped_by_reference():
-    ref2 = {**REF, "identity": {"id_datasource": "ds-2", "id": "knowledge-v1-def"}}
-    hit = {"reference": ref2, "record_kind": "element", "excerpt": "14.1 Notice.", "excerpt_complete": False}
-    groups = [{"source": "ds-1", "hits": [{**hit, "reference": REF}]}, {"source": "ds-2", "hits": [hit, hit]}]
+    ref2, ref3 = ({**REF, "identity": {"id_datasource": f"ds-{i}", "id": f"knowledge-v1-{i}"}} for i in (2, 3))
+    hit = {"reference": ref2, "record_kind": "element", "excerpt": "14.1 Notice.", "excerpt_complete": True}
+    partial = [{**hit, "reference": ref3, "excerpt_complete": False}, {**hit, "reference": ref3, "excerpt": None}]
+    groups = [{"source": "ds-1", "hits": [{**hit, "reference": REF}]}, {"source": "ds-2", "hits": [*partial, hit, hit]}]
     for objects, want in (([], [REF, ref2]), ([OBJ], [REF, ref2])):
         hits = knowledge.KnowledgeHits.from_wire({**HITS, "objects": objects, "groups": groups})
         assert [o.reference for o in hits.objects] == want and hits.objects[-1].content == "14.1 Notice."

@@ -84,6 +84,22 @@ async def test_import_is_idempotent_per_key(app, monkeypatch):
     assert first.json()["envelope"] == (await c.get(V1)).json()[0]["envelope"] == envelope and envelope["max_llm_calls"] == 1
 
 
+async def test_idempotent_replays_are_fresh_responses_under_gzip(app):
+    from fastapi import FastAPI
+    from fastapi.middleware.gzip import GZipMiddleware
+
+    from operad.platform.service import workflows_router
+
+    gz = FastAPI()
+    gz.add_middleware(GZipMiddleware, minimum_size=1)  # rewrites the headers of the Response it sends
+    gz.include_router(workflows_router(app.state.store))
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=gz), base_url="http://t") as c:
+        digest = await imported(c, Who())
+        rs = [await c.post(f"{V1}/{digest}/invoke", json={"input": {"text": "hi"}}, headers={"Idempotency-Key": "z"})
+              for _ in range(3)]  # fmt: skip
+    assert {r.headers["content-encoding"] for r in rs} == {"gzip"} and rs[0].json() == rs[1].json() == rs[2].json()
+
+
 async def test_invoke_sync_async_run_get_and_resumable_sse(app):
     c = app.state.client
     digest = (await c.post(f"{V1}/import", json=WorkflowBundle(spec=Who().to_spec()).model_dump(mode="json"))).json()["digest"]

@@ -7,6 +7,7 @@ input subclasses `PatchIn[Out]`.
 
 from __future__ import annotations
 
+import math
 import re
 from collections.abc import Mapping, Sequence
 from operator import attrgetter
@@ -14,7 +15,7 @@ from typing import Any, ClassVar, Generic, Self, TypeVar
 
 from pydantic import BaseModel
 
-from operad.core.build import PortProxy, Workflow, field_type
+from operad.core.build import PortProxy, Workflow, _strip_optional, field_type
 from operad.core.module import Module
 from operad.core.operators import Fn, Guard, Loop, Map, MapIn, MapOut, Parallel, Router, Select, _same_port, dynamic_model
 from operad.core.parameters import HyperParameter, NumericConstraint, ParamField, hyper
@@ -23,6 +24,7 @@ from operad.ir.spec import NodeSpec, import_path
 from operad.platform.sidecar import ArtifactSidecar, matches_quote
 from operad.runtime.context import current_context
 from operad.tools import Tool, ToolNode
+from operad.utils.errors import BuildError
 from operad.utils.text import extract_strings
 
 __all__ = [
@@ -418,11 +420,13 @@ class VerifiedSynthesizer(_Pattern):
 
 # -- ConfidenceCascade ($0 escalation gate) ----------------------------------------------------
 class Grounding(BaseModel):
-    """`$0` check of the fast answer: fabricated markers, non-verbatim quotes, number of valid markers."""
+    """`$0` check of the fast answer: fabricated markers, non-verbatim quotes, number of valid markers, and its
+    `confidence` (-1.0 when absent, None or not finite: below every threshold)."""
 
     unknown: list[str] = []
     misquoted: list[str] = []
     cited: int = 0
+    confidence: float = -1.0
 
 
 class _Ground(Module):
@@ -430,7 +434,9 @@ class _Ground(Module):
 
     async def forward(self, x: DraftIn) -> Grounding:
         _, unknown, cited, misquoted, _ = _grounding(x.draft)
-        return Grounding(unknown=unknown, misquoted=misquoted, cited=len(cited))
+        c = getattr(x.draft, "confidence", None)
+        c = float(c) if isinstance(c, int | float) and math.isfinite(c) else -1.0
+        return Grounding(unknown=unknown, misquoted=misquoted, cited=len(cited), confidence=c)
 
 
 class Cascade(BaseModel, Generic[I, O]):
@@ -448,9 +454,9 @@ class ConfidenceCascade(_Pattern):
     """fast -> $0 `check` -> Guard `escalate` (then: frontier on the original input | otherwise: fast's answer).
 
     `escalate`'s traced predicate (spec / Studio DAG) is an OR of: `audit_grounding` and `check` found an unknown
-    [C#]/[T#] marker or a non-verbatim quote; `answer.confidence < threshold` (only when `Out` has a numeric
-    `confidence`); `check.cited < min_citations` (only when > 0). The fast path costs 1 call: `frontier` sits under
-    the unfired branch (`trace.unfired == {"escalate": ["escalate.then"]}`). Paths: `fast`, `check`, `escalate`,
+    [C#]/[T#] marker or a non-verbatim quote; `check.confidence < threshold` (only when `Out` has a `float` or
+    `float | None` `confidence`: None/NaN escalate; an `int` one is a BuildError); `check.cited < min_citations`
+    (only when > 0). The fast path costs 1 call: `frontier` sits under the unfired branch (`trace.unfired == {"escalate": ["escalate.then"]}`). Paths: `fast`, `check`, `escalate`,
     `escalate.then.frontier`. Trainable: `threshold` (hyper in [0, 1], `mark_trainable("threshold")`; writes rewire
     the predicate), plus each side's own params (e.g. `fast.config`, `escalate.then.frontier.config`).
     """
@@ -473,9 +479,12 @@ class ConfidenceCascade(_Pattern):
             return RefExpr(source="input", path=path)
 
         conf = self.output.model_fields.get("confidence")
+        conf = conf and _strip_optional(conf.annotation)
+        if conf is int:
+            raise BuildError("invalid_spec", "ConfidenceCascade: `confidence` must be a float in [0, 1], not int")
         rules = [PredicateExpr(op="truthy", args=[at("grounding", k)]) for k in ("unknown", "misquoted") if self.audit_grounding]
-        if conf is not None and conf.annotation in (int, float):
-            rules.append(PredicateExpr(op="lt", args=[at("answer", "confidence"), Const(value=self.threshold)]))
+        if conf is float:
+            rules.append(PredicateExpr(op="lt", args=[at("grounding", "confidence"), Const(value=self.threshold)]))
         if self.min_citations > 0:
             rules.append(PredicateExpr(op="lt", args=[at("grounding", "cited"), Const(value=self.min_citations)]))
         return PredicateExpr(op="or", args=rules) if rules else _NEVER  # type: ignore[arg-type]

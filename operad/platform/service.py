@@ -175,12 +175,14 @@ def workflows_router(store: WorkflowStore) -> Any:
 
     errs = lambda *extra: {s: {"model": ErrorResponse} for s in (*extra, 404, 409, 422, 500)}
     router = APIRouter(route_class=ErrorRoute)
-    seen: dict[tuple[str, str, str], tuple[str, asyncio.Task[Response]]] = {}  # insertion-ordered: oldest first
+    Sent = tuple[int, bytes, dict[str, str]]  # (status, body, headers): immutable, a fresh Response per send
+    seen: dict[tuple[str, str, str], tuple[str, asyncio.Task[Sent]]] = {}  # insertion-ordered: oldest first
 
     async def idempotent(key: str | None, tenant: str | None, op: str, fingerprint: Any, make: Callable[[], Coroutine[Any, Any, Response]]) -> Response:
         """Same `Idempotency-Key` (per op and tenant, in this process) + same request: the first response again (a run
         that started is never repeated: `make` answers its failures itself); + a different request: 409. A request
-        `make` rejects (raises) before any work forgets its key. The work runs as a task: a disconnect never cancels it."""
+        `make` rejects (raises) before any work forgets its key. The work runs as a task: a disconnect never cancels it.
+        Kept as bytes, never as a Response: middleware (GZip, CORS) rewrites the Response it sends."""
         if not key:
             return await make()
         slot, fp = (op, tenant or "", key), sha256_hex(jsonable_encoder(fingerprint))
@@ -188,14 +190,19 @@ def workflows_router(store: WorkflowStore) -> Any:
             raise ApiError(409, "Idempotency-Key reused with a different request", {"idempotency_key": key})
         if hit is None:
 
+            async def sent() -> Sent:
+                r = await make()
+                return r.status_code, bytes(r.body), {k: v for k, v in r.headers.items() if k not in ("content-length", "content-encoding")}  # fmt: skip
+
             def forget(t: asyncio.Task[Any]) -> None:
                 if (t.cancelled() or t.exception() is not None) and seen.get(slot, (None, None))[1] is t:
                     del seen[slot]
-            hit = seen[slot] = (fp, store.spawn(make()))
+            hit = seen[slot] = (fp, store.spawn(sent()))
             hit[1].add_done_callback(forget)
             if len(seen) > IDEMPOTENCY_MAX and (old := next((k for k, (_, t) in seen.items() if t.done()), None)):
                 del seen[old]  # the oldest finished; running entries are never evicted
-        return await asyncio.shield(hit[1])  # a stateless Response: safe to send again
+        status, body, headers = await asyncio.shield(hit[1])
+        return Response(body, status, headers)
 
     def found(call: Callable[[], Any], what: str) -> Any:
         """`call()`, its KeyError (an unknown id) a 404."""

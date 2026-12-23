@@ -246,6 +246,9 @@ def to_io_graph(spec: WorkflowSpec, trace: WorkflowTrace | None = None) -> dict[
 
 
 _KNOWLEDGE = "operad.platform.knowledge:"
+# Knowledge effects per node (default 1; a search: one per `kinds`): Read is sidecar-only, Ask is ask + one batched read.
+_KNOWLEDGE_CALLS = {"KnowledgeRead": 0, "KnowledgeAsk": 2}
+MAX_QUESTIONS = 64  # `gateways.MAX_QUESTIONS` per `/v1/decisions` request (importing it here would be circular)
 _SERVICE = {f"operad.platform.foundry:{c}" for c in ("PredictNode", "SolveNode", "OfficeNode")}
 
 
@@ -270,11 +273,13 @@ class Envelope(BaseModel):
 def execution_envelope(spec: WorkflowSpec) -> Envelope:
     """$0, deterministic: bounds of one run from the spec alone (nothing is built, imported or executed).
 
-    Calls count node executions. A cognitive leaf: 1 LLM call, + `max_tool_rounds` with tools (a `DecisionBatchScorer`
-    call packs <= 64 questions per request and counts 1; the one truncation retry a call may add is not counted). An
-    `operad.platform.knowledge` node: 1 knowledge call. A Foundry `PredictNode` / `SolveNode` / `OfficeNode`: 1 service
-    call. A Loop: init + `max_iter` x body + finalize. A Guard or single-label Router: selector + its costliest branch;
-    a multi-label Router: all routes. A graph: each child once per traced step; Sequential / Parallel: each child once.
+    Calls count effects. A cognitive leaf: 1 LLM call, + `max_tool_rounds` with tools, x 2 when `config` sets
+    `max_output_tokens` (each call may retry once on truncation); a `DecisionBatchScorer`: ceil(axes / 64) requests per
+    item (<= 64 questions each), its path in `per_item`. An `operad.platform.knowledge` node: 1 knowledge call, except
+    a search with `kinds` (one per kind), `KnowledgeExpand` (2 x `max_docs`), `KnowledgeAsk` (2), `KnowledgeRead` (0);
+    + 1 head pin per database a knowledge node pins (once per run). A Foundry `PredictNode` / `SolveNode` /
+    `OfficeNode`: 1 service call. A Loop: init + `max_iter` x body + finalize. A Guard or single-label Router:
+    selector + its costliest branch; a multi-label Router: all routes. A graph: each child once per traced step; Sequential / Parallel: each child once.
     A Map's item count is input-dependent: its body counts once (per item) and its path is in `per_item`; with
     `per_item` empty every `max_*_calls` is a hard upper bound. `max_hops`: the most times a loop body can run (nested
     bounds multiply; 0 without loops). `pinned_rules_digest` equals the loaded module's `pinned_rules_digest()`.
@@ -287,11 +292,22 @@ def execution_envelope(spec: WorkflowSpec) -> Envelope:
     per_item: list[str] = []
     hops = [0]
 
+    def leaf(n: NodeSpec) -> Counter[str]:
+        name = n.class_path.rpartition(":")[2]
+        if n.class_path == "operad.agents.leaves:DecisionBatchScorer":
+            per_item.append(n.path)
+            return Counter(llm=-(-len(_value(n, "axes")) // MAX_QUESTIONS))
+        if n.node_kind == "cognitive":
+            retry = 2 if (_value(n, "config") or {}).get("max_output_tokens") else 1
+            return Counter(llm=(1 + n.attrs.get("max_tool_rounds", 0)) * retry)
+        if n.class_path.startswith(_KNOWLEDGE):
+            searches = 2 * _value(n, "max_docs") if name == "KnowledgeExpand" else len(n.attrs.get("kinds") or ()) or 1
+            return Counter(knowledge=_KNOWLEDGE_CALLS.get(name, searches))
+        return Counter(service=1) if n.class_path in _SERVICE else Counter()
+
     def calls(n: NodeSpec, mult: int) -> Counter[str]:
         if n.node_kind != "composite":
-            kind = ("llm" if n.node_kind == "cognitive" else "knowledge" if n.class_path.startswith(_KNOWLEDGE)
-                    else "service" if n.class_path in _SERVICE else None)  # fmt: skip
-            return Counter({kind: 1 + n.attrs.get("max_tool_rounds", 0)} if kind else {})
+            return leaf(n)
         loop, graph = n.composite_kind == "loop", n.composite_kind in ("graph", "pattern")
         it = n.attrs["max_iter"] if loop else 1
         if loop:
@@ -306,11 +322,14 @@ def execution_envelope(spec: WorkflowSpec) -> Envelope:
         return sum((Counter({t: v * times[k] for t, v in c.items()}) for k, c in sub.items()), Counter())
 
     total = calls(spec.nodes[0], 1)
+    knowledge = [n for n in spec.nodes if n.class_path.startswith(_KNOWLEDGE)]
+    pinned = {n.attrs["database"] for n in knowledge if not n.class_path.endswith(":KnowledgeRead")}
+    total["knowledge"] += len(pinned)  # one head pin per database
     return Envelope(
         node_count=len(spec.nodes), max_llm_calls=total["llm"], max_knowledge_calls=total["knowledge"],
         max_service_calls=total["service"], max_hops=max(hops), per_item=sorted(per_item),
         models=sorted({m for n in spec.nodes if (m := _model(n))}),
-        bound_databases=sorted({n.attrs["database"] for n in spec.nodes if n.class_path.startswith(_KNOWLEDGE)}),
+        bound_databases=sorted({n.attrs["database"] for n in knowledge}),
         has_tools=any({"tool", "tools"} & n.attrs.keys() for n in spec.nodes),
         has_images=any(t.name == "ImagePart" or "ImagePart" in t.json_schema.get("$defs", {}) for t in spec.types.values()),
         has_loops=any(n.composite_kind == "loop" for n in spec.nodes),
