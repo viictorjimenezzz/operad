@@ -1,0 +1,433 @@
+{
+ "generated": {
+  "t2-ragbench:node:round1": 16,
+  "t2-ragbench:data_gap:round1": 4,
+  "t2-ragbench:external_service:round1": 4,
+  "t2-ragbench:control_flow:round1": 1,
+  "t2-ragbench:no_fault:round1": 4,
+  "t2-ragbench:node:round2": 4,
+  "enterpriserag:node:round1": 7,
+  "enterpriserag:data_gap:round1": 4,
+  "enterpriserag:external_service:round1": 3,
+  "enterpriserag:control_flow:round1": 2,
+  "enterpriserag:no_fault:round1": 4,
+  "enterpriserag:node:round2": 3,
+  "enterpriserag:control_flow:round2": 3
+ },
+ "blamed_by_kind": {
+  "node": 30,
+  "data_gap": 8,
+  "external_service": 7,
+  "control_flow": 6,
+  "no_fault": 8
+ },
+ "blamed_by_suite_kind": {
+  "t2-ragbench:node": 20,
+  "t2-ragbench:data_gap": 4,
+  "t2-ragbench:external_service": 4,
+  "t2-ragbench:control_flow": 1,
+  "t2-ragbench:no_fault": 4,
+  "enterpriserag:node": 10,
+  "enterpriserag:data_gap": 4,
+  "enterpriserag:external_service": 3,
+  "enterpriserag:control_flow": 5,
+  "enterpriserag:no_fault": 4
+ },
+ "planted_but_passing_excluded": {},
+ "planted_failing": {
+  "t2-ragbench:w_thousands": 3,
+  "t2-ragbench:w_halve": 3,
+  "t2-ragbench:w_task_sum": 1,
+  "t2-ragbench:w_prior_year": 2,
+  "t2-ragbench:w_task_first": 4,
+  "t2-ragbench:w_ratio": 3,
+  "t2-ragbench:w_task_negate": 3,
+  "t2-ragbench:w_rules_latest": 1,
+  "enterpriserag:w_oldest": 1,
+  "enterpriserag:w_task_terse": 4,
+  "enterpriserag:s_inverted": 1,
+  "enterpriserag:p_offtopic": 2,
+  "enterpriserag:w_rules_vague": 2
+ },
+ "structural_not_failing": [],
+ "crashed": {},
+ "all": {
+  "n": 59,
+  "actionable": 30,
+  "structural": 29,
+  "top1_pct": 86.7,
+  "cone_pct": 90.0,
+  "abstention_per_kind": {
+   "data_gap": {
+    "precision_pct": 100.0,
+    "recall_pct": 62.5,
+    "tp": 5,
+    "predicted": 5,
+    "true": 8
+   },
+   "control_flow": {
+    "precision_pct": 100.0,
+    "recall_pct": 100.0,
+    "tp": 6,
+    "predicted": 6,
+    "true": 6
+   },
+   "external_service": {
+    "precision_pct": 100.0,
+    "recall_pct": 100.0,
+    "tp": 7,
+    "predicted": 7,
+    "true": 7
+   },
+   "no_fault": {
+    "precision_pct": 88.9,
+    "recall_pct": 100.0,
+    "tp": 8,
+    "predicted": 9,
+    "true": 8
+   }
+  },
+  "abstention_pooled_4_kinds": {
+   "precision_pct": 96.3,
+   "recall_pct": 89.7,
+   "tp": 26,
+   "predicted": 27,
+   "true": 29
+  },
+  "confusion": {
+   "node": {
+    "node": 29,
+    "no_fault": 1
+   },
+   "data_gap": {
+    "data_gap": 5,
+    "node": 3
+   },
+   "control_flow": {
+    "control_flow": 6
+   },
+   "external_service": {
+    "external_service": 7
+   },
+   "no_fault": {
+    "no_fault": 8
+   }
+  },
+  "per_node": {
+   "answer.loop.body.writer": "5/7",
+   "plan": "2/2",
+   "screen": "0/1",
+   "solve.loop.body.writer": "19/20"
+  }
+ },
+ "baseline_no_llm_heuristic": {
+  "n": 59,
+  "actionable": 30,
+  "structural": 29,
+  "top1_pct": 90.0,
+  "cone_pct": 90.0,
+  "abstention_per_kind": {
+   "data_gap": {
+    "precision_pct": 83.3,
+    "recall_pct": 62.5,
+    "tp": 5,
+    "predicted": 6,
+    "true": 8
+   },
+   "control_flow": {
+    "precision_pct": 100.0,
+    "recall_pct": 100.0,
+    "tp": 6,
+    "predicted": 6,
+    "true": 6
+   },
+   "external_service": {
+    "precision_pct": 100.0,
+    "recall_pct": 100.0,
+    "tp": 7,
+    "predicted": 7,
+    "true": 7
+   },
+   "no_fault": {
+    "precision_pct": null,
+    "recall_pct": 0.0,
+    "tp": 0,
+    "predicted": 0,
+    "true": 8
+   }
+  },
+  "abstention_pooled_4_kinds": {
+   "precision_pct": 94.7,
+   "recall_pct": 62.1,
+   "tp": 18,
+   "predicted": 19,
+   "true": 29
+  },
+  "confusion": {
+   "node": {
+    "node": 29,
+    "data_gap": 1
+   },
+   "data_gap": {
+    "data_gap": 5,
+    "node": 3
+   },
+   "control_flow": {
+    "control_flow": 6
+   },
+   "external_service": {
+    "external_service": 7
+   },
+   "no_fault": {
+    "node": 8
+   }
+  },
+  "per_node": {
+   "answer.loop.body.writer": "7/7",
+   "plan": "0/2",
+   "screen": "0/1",
+   "solve.loop.body.writer": "20/20"
+  }
+ },
+ "by_suite": {
+  "t2-ragbench": {
+   "n": 33,
+   "actionable": 20,
+   "structural": 13,
+   "top1_pct": 95.0,
+   "cone_pct": 95.0,
+   "abstention_per_kind": {
+    "data_gap": {
+     "precision_pct": 100.0,
+     "recall_pct": 75.0,
+     "tp": 3,
+     "predicted": 3,
+     "true": 4
+    },
+    "control_flow": {
+     "precision_pct": 100.0,
+     "recall_pct": 100.0,
+     "tp": 1,
+     "predicted": 1,
+     "true": 1
+    },
+    "external_service": {
+     "precision_pct": 100.0,
+     "recall_pct": 100.0,
+     "tp": 4,
+     "predicted": 4,
+     "true": 4
+    },
+    "no_fault": {
+     "precision_pct": 100.0,
+     "recall_pct": 100.0,
+     "tp": 4,
+     "predicted": 4,
+     "true": 4
+    }
+   },
+   "abstention_pooled_4_kinds": {
+    "precision_pct": 100.0,
+    "recall_pct": 92.3,
+    "tp": 12,
+    "predicted": 12,
+    "true": 13
+   },
+   "confusion": {
+    "node": {
+     "node": 20
+    },
+    "data_gap": {
+     "data_gap": 3,
+     "node": 1
+    },
+    "control_flow": {
+     "control_flow": 1
+    },
+    "external_service": {
+     "external_service": 4
+    },
+    "no_fault": {
+     "no_fault": 4
+    }
+   },
+   "per_node": {
+    "solve.loop.body.writer": "19/20"
+   }
+  },
+  "enterpriserag": {
+   "n": 26,
+   "actionable": 10,
+   "structural": 16,
+   "top1_pct": 70.0,
+   "cone_pct": 80.0,
+   "abstention_per_kind": {
+    "data_gap": {
+     "precision_pct": 100.0,
+     "recall_pct": 50.0,
+     "tp": 2,
+     "predicted": 2,
+     "true": 4
+    },
+    "control_flow": {
+     "precision_pct": 100.0,
+     "recall_pct": 100.0,
+     "tp": 5,
+     "predicted": 5,
+     "true": 5
+    },
+    "external_service": {
+     "precision_pct": 100.0,
+     "recall_pct": 100.0,
+     "tp": 3,
+     "predicted": 3,
+     "true": 3
+    },
+    "no_fault": {
+     "precision_pct": 80.0,
+     "recall_pct": 100.0,
+     "tp": 4,
+     "predicted": 5,
+     "true": 4
+    }
+   },
+   "abstention_pooled_4_kinds": {
+    "precision_pct": 93.3,
+    "recall_pct": 87.5,
+    "tp": 14,
+    "predicted": 15,
+    "true": 16
+   },
+   "confusion": {
+    "node": {
+     "no_fault": 1,
+     "node": 9
+    },
+    "data_gap": {
+     "node": 2,
+     "data_gap": 2
+    },
+    "control_flow": {
+     "control_flow": 5
+    },
+    "external_service": {
+     "external_service": 3
+    },
+    "no_fault": {
+     "no_fault": 4
+    }
+   },
+   "per_node": {
+    "answer.loop.body.writer": "5/7",
+    "plan": "2/2",
+    "screen": "0/1"
+   }
+  }
+ },
+ "evidence_lacks_gold_true": {
+  "node:False": 29,
+  "data_gap:True": 5,
+  "data_gap:False": 3,
+  "external_service:True": 5,
+  "external_service:False": 2,
+  "control_flow:False": 6,
+  "no_fault:False": 8,
+  "node:True": 1
+ },
+ "no_fault_deterministic_on_real_outcome": {
+  "no_fault": 8
+ },
+ "misses": [
+  {
+   "id": "t2-ragbench:w_task_first:t2td_06484",
+   "truth": "solve.loop.body.writer",
+   "pred": "node",
+   "target": "retrieve.search",
+   "tag": "retrieval_miss",
+   "evidence_lacks_gold": false,
+   "why": "The query targeted the company, figures and period, but retrieval returned only an unrelated coated-paperboard passage. The evidence needed to calculate the percentage was not retrieved."
+  },
+  {
+   "id": "t2-ragbench:data_gap3:t2conv_2130",
+   "truth": "data_gap",
+   "pred": "node",
+   "target": "retrieve.search",
+   "tag": "retrieval_miss",
+   "evidence_lacks_gold": false,
+   "why": "The query targeted the company, metric, dates, and report, but the search returned only an MSR table. The gold AFS evidence was therefore unavailable to the downstream solver."
+  },
+  {
+   "id": "enterpriserag:w_oldest:qst_0153",
+   "truth": "answer.loop.body.writer",
+   "pred": "no_fault",
+   "target": null,
+   "tag": "no_fault",
+   "evidence_lacks_gold": false,
+   "why": "The answer identifies the same configuration change as the expected answer: excluding test directories from the gocritic param-type check. That exclusion is the stated muting of the rule for tests; the CI purpose is already supplied in the "
+  },
+  {
+   "id": "enterpriserag:s_inverted:qst_0417",
+   "truth": "screen",
+   "pred": "node",
+   "target": "answer.loop.body.writer",
+   "tag": "capacity",
+   "evidence_lacks_gold": false,
+   "why": "The answer discusses optional signing but omits the primary cosign offline-key recommendation for Private Toolkit v1.8+ and the continued support for legacy GPG signatures during migration, despite the available evidence."
+  },
+  {
+   "id": "enterpriserag:data_gap1:qst_0074",
+   "truth": "data_gap",
+   "pred": "node",
+   "target": "screen",
+   "tag": "decision_boundary",
+   "evidence_lacks_gold": false,
+   "why": "The screen marked C1 relevant even though it describes a customer\u2019s rejected tool-call arguments, not invalid registered schemas in the new compatibility layer. The downstream answer relied on that unrelated incident and reported its HTTP 4"
+  },
+  {
+   "id": "enterpriserag:data_gap3:qst_0091",
+   "truth": "data_gap",
+   "pred": "node",
+   "target": "search.body",
+   "tag": "retrieval_miss",
+   "evidence_lacks_gold": false,
+   "why": "The queries targeted the runbook and per-tenant KEKs, but the downstream documents did not supply the 6\u201312-month recommendation. Retrieval instead surfaced general annual-rotation guidance."
+  },
+  {
+   "id": "enterpriserag:w_rules_vague:qst_0417",
+   "truth": "answer.loop.body.writer",
+   "pred": "node",
+   "target": "screen",
+   "tag": "decision_boundary",
+   "evidence_lacks_gold": false,
+   "why": "The screen marked C12, \u201cManifest: required files and signing,\u201d irrelevant despite its direct bearing on the question. This risks excluding the detailed signing guidance before it can be read; the resulting answer omits the cosign and migrat"
+  }
+ ],
+ "repair": {
+  "n": 16,
+  "picked_by": "repair_pick (round-robin over (suite, template), verdict-blind)",
+  "crashed": [],
+  "blamed_correct": 13,
+  "accepted": 11,
+  "fixed": 10,
+  "rolled_back": 4,
+  "abstained": 1,
+  "planted_removed": 0,
+  "collateral_edits": 0,
+  "canary_regressions_promoted": 0,
+  "canary_regressions_caught_in_rejected": 1,
+  "edited_paths": {
+   "solve.loop.body.writer.task": 9,
+   "solve.loop.body.writer.rules": 8,
+   "answer.loop.body.writer.task": 1,
+   "answer.loop.body.writer.rules": 1,
+   "plan.task": 1
+  },
+  "pinned_intact": "16/16"
+ },
+ "spend_microusd": {
+  "t2-ragbench": 423674,
+  "enterpriserag": 238891,
+  "judge_microusd_logged": 12363,
+  "control_flow_caps_microusd": 1000
+ }
+}

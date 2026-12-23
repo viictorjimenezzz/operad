@@ -168,12 +168,12 @@ async def test_wave3_external_first_novel_gap_screen_guardrail_and_screen_summar
         ("Who must approve termination requests?", "termination requests must be filed",
          "Termination requests must be approved by the board"),
         ("When is the claim due?", "see section 5 on travel", "Submit within 5 business days via the approvals portal"),
-        ("What was the revenue change from 2018 to 2019?", "revenue 2019: 120; 2018: 100", "20"),
-    ]  # question words never count; a stray `5` no longer hides absent words; a derived figure with no operands
+        ("What was the revenue change from 2018 to 2019?", "revenue 2019: 410; 2018: 395", "20"),
+    ]  # question words never count; a stray `5` no longer hides absent words; a figure no operands derive
     for q, ev, gold in lacks:
         assert (await Blamer().blame(rag(q, ev, gold, {"answer": "not found"}), FAIL)).kind == "data_gap"
-    computed = rag(*lacks[2], {"operands": [{"value": "120"}, {"value": "100"}]})  # writer used present operands
-    assert (await Blamer().blame(computed, FAIL)).kind == "node"
+    derivable = ("What was the revenue change from 2018 to 2019?", "revenue 2019: 120; 2018: 100", "20")
+    assert (await Blamer().blame(rag(*derivable, {"answer": "not found"}), FAIL)).kind == "node"  # 120 - 100
     for hits, kind in ((8, "data_gap"), (3, "node")):  # LLM blames a search that already cast a wide, on-topic net
         v = await Blamer(llm(node_path="search", failure_tag="retrieval_miss")).blame(rag(*lacks[0], {}, hits=hits), FAIL)
         assert v.kind == kind
@@ -184,3 +184,19 @@ async def test_wave3_external_first_novel_gap_screen_guardrail_and_screen_summar
     await Blamer(leaf).blame(ctx(trace), FAIL)
     (node,) = leaf.seen[0].nodes
     assert node.output == "relevance: relevant=[0, 2], irrelevant=[1]" and node.prompt == "relevance: " + "c" * 700
+
+
+def test_numeric_gap_needs_gold_derivable_from_evidence_not_any_quoted_operand() -> None:
+    from operad.optim.blamer import _evidence_lacks
+    from operad.runtime.trace import TraceFrame
+
+    def lacks(gold: str, evidence: str, quoted: str) -> bool:
+        ev = TraceFrame(node_path="search", node_kind="platform", node_class="K", output_dump={"hits": [evidence]})
+        wr = TraceFrame(node_path="writer", node_kind="cognitive", node_class="W",
+                        output_dump={"operands": [{"value": quoted}]})  # fmt: skip
+        q = {"question": "What were the segment's net sales in 2010?"}
+        return _evidence_lacks({"gold_answer": gold}, [ev], question=q, written=[wr])
+
+    assert lacks("13235.0", "Segment net sales 2010: 8,246", "8,246")  # a quoted present operand is no derivation
+    assert not lacks("3315.0", "net sales: 1,570 (Q1) and 1,745 (Q2)", "1,570")  # 1,570 + 1,745
+    assert not lacks("-25", "pension cost ratio -0.25 [C4]", "0.25")  # -25% vs -0.25: scale-insensitive

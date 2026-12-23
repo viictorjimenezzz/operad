@@ -52,6 +52,7 @@ from __future__ import annotations
 import json
 import math
 import re
+from bisect import bisect_left
 from collections import Counter
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
@@ -334,8 +335,9 @@ def _evidence_lacks(
 ) -> bool:
     """Answer-novel gold key content (content words and numbers not in `question`; numbers alone only
     when the gold has no novel words) < 50% covered by the leaves of all platform outputs. A numeric-only
-    miss is no gap when a `written` (cognitive) output quotes an answer-novel number present in the
-    evidence: the writer computed from present operands (a derived figure never appears verbatim)."""
+    miss is no gap when every novel gold number is `_derivable` from the evidence's numbers (a derived
+    figure never appears verbatim). What `written` (cognitive) outputs quote is never evidence: a writer
+    always quotes some present number, right or wrong; the parameter is kept for call-site stability."""
     if expected is None or not platform:
         return False
     gold, asked = gold_answer_text(expected), all_text(question)
@@ -343,10 +345,45 @@ def _evidence_lacks(
     if not (key := words | nums):
         return False
     evidence = "\n".join(_leaves(f.output_dump) for f in platform)
-    if len(key & (numbers(evidence) | set(_WORD.findall(evidence.lower())))) / len(key) >= 0.5:
+    present = numbers(evidence)
+    if len(key & (present | set(_WORD.findall(evidence.lower())))) / len(key) >= 0.5:
         return False
-    operands = {n for f in written for n in numbers(_leaves(f.output_dump))} - nums - numbers(asked)
-    return bool(words) or not operands & numbers(evidence)
+    if words:
+        return True
+    pool = sorted({v for v in map(float, present | numbers(asked)) if v and not _label(v)})  # asked: stated operands
+    return not all(_derivable(n, pool) for n in nums)
+
+
+def _label(v: float) -> bool:
+    """Integers below 10 ([C1] aliases, ranks, footnotes) and years label evidence; they are never operands."""
+    return v.is_integer() and (v < 10 or 1900 <= v <= 2100)
+
+
+_SCALES = (1.0, 100.0, 0.01)  # percent vs ratio (-25% vs -0.25)
+
+
+def _derivable(gold: str, pool: list[float]) -> bool:
+    """Unsigned `gold` is, up to a x100 percent/ratio rescale, a `pool` number or one +, -, x, / or percent
+    change of two `pool` numbers (sorted, unsigned, nonzero), within the gold's printed precision (half its
+    last digit, capped at 1% of it: the t2 scorer's tolerance, tightened so a large pool rarely matches by chance)."""
+    g = float(gold)
+    tol = min(0.5 * 10.0 ** -len(gold.partition(".")[2]), 0.01 * g)
+    for s in _SCALES:
+        t, eps = g * s, tol * s
+        i = bisect_left(pool, t)
+        if any(abs(b - t) <= eps for b in pool[max(0, i - 1) : i + 1]):
+            return True
+        for a in pool:
+            needs = [t - a, a - t, a + t, a * (1 + t), a * (1 - t), a / (1 + t)]  # sums, differences, % changes
+            if t:
+                needs += [t / a, a / t, t * a]
+            for x in needs:
+                i = bisect_left(pool, x)
+                for b in pool[max(0, i - 1) : i + 1]:
+                    rs = (a + b, a - b, a * b, a / b, (b - a) / a, (a - b) / b)
+                    if any(abs(abs(r) - t) <= eps for r in rs):
+                        return True
+    return False
 
 
 def _wide_search(path: str, platform: list[TraceFrame], question: Any) -> bool:

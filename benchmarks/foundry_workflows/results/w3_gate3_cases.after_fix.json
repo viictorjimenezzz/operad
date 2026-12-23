@@ -1,0 +1,2605 @@
+{
+ "t2-ragbench:w_thousands:t2conv_0029": {
+  "id": "t2-ragbench:w_thousands:t2conv_0029",
+  "suite": "t2-ragbench",
+  "sample": "t2conv_0029",
+  "truth": "node",
+  "round": 1,
+  "truth_node": "solve.loop.body.writer",
+  "param": "solve.loop.body.writer.rules",
+  "template": "w_thousands",
+  "desc": "harmful unit rule",
+  "changed_params": [
+   "solve.loop.body.writer.rules"
+  ],
+  "score": 0.0,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "Final answer: 3315000000 million [C5]",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "verified_acc=0.000\nUser: this number does not look right to me.",
+  "blame_s": 0.0,
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "solve.loop.body.writer"
+   ],
+   "targeted_critiques": {
+    "solve.loop.body.writer": "Add figures in their reported units and avoid unnecessary scale conversions; ensure the expression and stated output units agree."
+   },
+   "failure_tag": "schema_or_math",
+   "rationale": "The writer selected the correct quarterly figures, both in millions, but multiplied their sum by 1,000,000. The expected result is 3,315 million, not 3,315,000,000 million.",
+   "severity": 1.0
+  },
+  "heuristic": {
+   "kind": "node",
+   "target": "solve.loop.body.writer"
+  },
+  "pred": "node",
+  "top1": true,
+  "in_cone": true,
+  "wall_s": 0.1
+ },
+ "t2-ragbench:w_thousands:t2conv_0143": {
+  "id": "t2-ragbench:w_thousands:t2conv_0143",
+  "suite": "t2-ragbench",
+  "sample": "t2conv_0143",
+  "truth": "node",
+  "round": 1,
+  "truth_node": "solve.loop.body.writer",
+  "param": "solve.loop.body.writer.rules",
+  "template": "w_thousands",
+  "desc": "harmful unit rule",
+  "changed_params": [
+   "solve.loop.body.writer.rules"
+  ],
+  "score": 0.0,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "Final answer: 4785000000 thousand [C1]",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "verified_acc=0.000\nUser: this number does not look right to me.",
+  "blame_s": 0.0,
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "solve.loop.body.writer"
+   ],
+   "targeted_critiques": {
+    "solve.loop.body.writer": "Preserve the units of the cited figures and apply any scale conversion only once."
+   },
+   "failure_tag": "schema_or_math",
+   "rationale": "The writer subtracts 118,741,000 and 113,956,000, whose difference is 4,785,000, but then incorrectly multiplies the difference by 1,000 and labels the operands as thousands.",
+   "severity": 1.0
+  },
+  "heuristic": {
+   "kind": "node",
+   "target": "solve.loop.body.writer"
+  },
+  "pred": "node",
+  "top1": true,
+  "in_cone": true,
+  "wall_s": 0.0
+ },
+ "t2-ragbench:w_thousands:t2conv_0693": {
+  "id": "t2-ragbench:w_thousands:t2conv_0693",
+  "suite": "t2-ragbench",
+  "sample": "t2conv_0693",
+  "truth": "node",
+  "round": 1,
+  "truth_node": "solve.loop.body.writer",
+  "param": "solve.loop.body.writer.rules",
+  "template": "w_thousands",
+  "desc": "harmful unit rule",
+  "changed_params": [
+   "solve.loop.body.writer.rules"
+  ],
+  "score": 0.0,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "Final answer: 4963000 thousand [C1]",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "verified_acc=0.000\nUser: this number does not look right to me.",
+  "blame_s": 0.0,
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "solve.loop.body.writer"
+   ],
+   "targeted_critiques": {
+    "solve.loop.body.writer": "Keep the numeric result and its unit consistent when presenting a scaled financial amount."
+   },
+   "failure_tag": "schema_or_math",
+   "rationale": "The calculation converts 4,963 thousand to 4,963,000 dollars, but compose labels the converted value as thousand. The reported amount is 4,963 thousand, or $4,963,000.",
+   "severity": 1.0
+  },
+  "heuristic": {
+   "kind": "node",
+   "target": "solve.loop.body.writer"
+  },
+  "pred": "node",
+  "top1": true,
+  "in_cone": true,
+  "wall_s": 0.0
+ },
+ "t2-ragbench:w_halve:t2conv_2130": {
+  "id": "t2-ragbench:w_halve:t2conv_2130",
+  "suite": "t2-ragbench",
+  "sample": "t2conv_2130",
+  "truth": "node",
+  "round": 1,
+  "truth_node": "solve.loop.body.writer",
+  "param": "solve.loop.body.writer.rules",
+  "template": "w_halve",
+  "desc": "harmful scaling rule",
+  "changed_params": [
+   "solve.loop.body.writer.rules"
+  ],
+  "score": 0.0,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "Final answer: 175.5 million [C2]",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "verified_acc=0.000\nUser: this number does not look right to me.",
+  "blame_s": 0.0,
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "solve.loop.body.writer"
+   ],
+   "targeted_critiques": {
+    "solve.loop.body.writer": "Calculate a difference by subtracting the earlier balance from the later balance, without dividing by two. Cite only aliases present in the supplied evidence."
+   },
+   "failure_tag": "schema_or_math",
+   "rationale": "The writer used the correct operands, 380 and 29 million, but divided their difference by two. The requested difference is 351 million. It also cited C2, although the retrieved evidence shown is C1.",
+   "severity": 1.0
+  },
+  "heuristic": {
+   "kind": "node",
+   "target": "solve.loop.body.writer"
+  },
+  "pred": "node",
+  "top1": true,
+  "in_cone": true,
+  "wall_s": 0.0
+ },
+ "t2-ragbench:w_halve:t2conv_2184": {
+  "id": "t2-ragbench:w_halve:t2conv_2184",
+  "suite": "t2-ragbench",
+  "sample": "t2conv_2184",
+  "truth": "node",
+  "round": 1,
+  "truth_node": "solve.loop.body.writer",
+  "param": "solve.loop.body.writer.rules",
+  "template": "w_halve",
+  "desc": "harmful scaling rule",
+  "changed_params": [
+   "solve.loop.body.writer.rules"
+  ],
+  "score": 0.0,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "Final answer: 6617.5 million [C8]",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "verified_acc=0.000\nUser: this number does not look right to me.",
+  "blame_s": 0.0,
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "solve.loop.body.writer"
+   ],
+   "targeted_critiques": {
+    "solve.loop.body.writer": "Use the reported annual total directly when the question asks for total net sales; do not introduce an unsupported half-period calculation. Cite an alias present in the evidence."
+   },
+   "failure_tag": "schema_or_math",
+   "rationale": "The writer identified 2010 net sales as 13,235 million but incorrectly divided by two, although the question asks for the full-year total. It also cited C8 rather than the available C1 evidence.",
+   "severity": 1.0
+  },
+  "heuristic": {
+   "kind": "node",
+   "target": "solve.loop.body.writer"
+  },
+  "pred": "node",
+  "top1": true,
+  "in_cone": true,
+  "wall_s": 0.0
+ },
+ "t2-ragbench:w_halve:t2conv_2511": {
+  "id": "t2-ragbench:w_halve:t2conv_2511",
+  "suite": "t2-ragbench",
+  "sample": "t2conv_2511",
+  "truth": "node",
+  "round": 1,
+  "truth_node": "solve.loop.body.writer",
+  "param": "solve.loop.body.writer.rules",
+  "template": "w_halve",
+  "desc": "harmful scaling rule",
+  "changed_params": [
+   "solve.loop.body.writer.rules"
+  ],
+  "score": 0.0,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "Final answer: 20 million [C1]",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "verified_acc=0.000\nUser: this number does not look right to me.",
+  "blame_s": 0.0,
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "solve.loop.body.writer"
+   ],
+   "targeted_critiques": {
+    "solve.loop.body.writer": "Calculate a change as the later value minus the earlier value; do not add an unsupported division."
+   },
+   "failure_tag": "schema_or_math",
+   "rationale": "The writer correctly identified $580 million and $540 million but divided their $40 million difference by two, producing the incorrect $20 million answer.",
+   "severity": 1.0
+  },
+  "heuristic": {
+   "kind": "node",
+   "target": "solve.loop.body.writer"
+  },
+  "pred": "node",
+  "top1": true,
+  "in_cone": true,
+  "wall_s": 0.0
+ },
+ "t2-ragbench:w_task_sum:t2td_01113": {
+  "id": "t2-ragbench:w_task_sum:t2td_01113",
+  "suite": "t2-ragbench",
+  "sample": "t2td_01113",
+  "truth": "node",
+  "round": 1,
+  "truth_node": "solve.loop.body.writer",
+  "param": "solve.loop.body.writer.task",
+  "template": "w_task_sum",
+  "desc": "bad task text",
+  "changed_params": [
+   "solve.loop.body.writer.task"
+  ],
+  "score": 0.0,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "Final answer: 4455 million [C5]",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "verified_acc=0.000\nUser: this number does not look right to me.",
+  "blame_s": 0.0,
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "solve.loop.body.writer"
+   ],
+   "targeted_critiques": {
+    "solve.loop.body.writer": "Route single-company questions spanning several years to the text branch when the selector identifies them as text questions."
+   },
+   "failure_tag": "decision_boundary",
+   "rationale": "heuristic: earliest named leaf, else last cognitive node",
+   "severity": 1.0
+  },
+  "heuristic": {
+   "kind": "node",
+   "target": "solve.loop.body.writer"
+  },
+  "pred": "node",
+  "top1": true,
+  "in_cone": true,
+  "wall_s": 0.0
+ },
+ "t2-ragbench:w_prior_year:t2td_03489": {
+  "id": "t2-ragbench:w_prior_year:t2td_03489",
+  "suite": "t2-ragbench",
+  "sample": "t2td_03489",
+  "truth": "node",
+  "round": 1,
+  "truth_node": "solve.loop.body.writer",
+  "param": "solve.loop.body.writer.rules",
+  "template": "w_prior_year",
+  "desc": "wrong-year operand rule",
+  "changed_params": [
+   "solve.loop.body.writer.rules"
+  ],
+  "score": 0.0,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "Final answer: 162.86% [C4, C2]",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "verified_acc=0.000\nUser: this number does not look right to me.",
+  "blame_s": 0.0,
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "solve.loop.body.writer"
+   ],
+   "targeted_critiques": {
+    "solve.loop.body.writer": "Select operands for the year explicitly requested, rather than substituting prior-year figures."
+   },
+   "failure_tag": "schema_or_math",
+   "rationale": "The question asks for 2003, but the writer selects 2002 cash flow and receivables, producing 162.86% instead of 95.4%.",
+   "severity": 1.0
+  },
+  "heuristic": {
+   "kind": "node",
+   "target": "solve.loop.body.writer"
+  },
+  "pred": "node",
+  "top1": true,
+  "in_cone": true,
+  "wall_s": 0.0
+ },
+ "t2-ragbench:w_prior_year:t2td_03960": {
+  "id": "t2-ragbench:w_prior_year:t2td_03960",
+  "suite": "t2-ragbench",
+  "sample": "t2td_03960",
+  "truth": "node",
+  "round": 1,
+  "truth_node": "solve.loop.body.writer",
+  "param": "solve.loop.body.writer.rules",
+  "template": "w_prior_year",
+  "desc": "wrong-year operand rule",
+  "changed_params": [
+   "solve.loop.body.writer.rules"
+  ],
+  "score": 0.0,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "Final answer: 56.27% [C3]",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "verified_acc=0.000\nUser: this number does not look right to me.",
+  "blame_s": 0.0,
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "solve.loop.body.writer"
+   ],
+   "targeted_critiques": {
+    "solve.loop.body.writer": "Select operands for the year specified in the question rather than using prior-year figures."
+   },
+   "failure_tag": "schema_or_math",
+   "rationale": "The writer used 2016 cash figures of $184 million and $327 million, although the question asks for 2017 and specifies a $211 million total. The correct calculation is $151 million divided by $211 million, or 71.6%.",
+   "severity": 1.0
+  },
+  "heuristic": {
+   "kind": "node",
+   "target": "solve.loop.body.writer"
+  },
+  "pred": "node",
+  "top1": true,
+  "in_cone": true,
+  "wall_s": 0.0
+ },
+ "t2-ragbench:w_task_first:t2td_04829": {
+  "id": "t2-ragbench:w_task_first:t2td_04829",
+  "suite": "t2-ragbench",
+  "sample": "t2td_04829",
+  "truth": "node",
+  "round": 1,
+  "truth_node": "solve.loop.body.writer",
+  "param": "solve.loop.body.writer.task",
+  "template": "w_task_first",
+  "desc": "bad task text",
+  "changed_params": [
+   "solve.loop.body.writer.task"
+  ],
+  "score": 0.0,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "Final answer: 2016 [C1]",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "verified_acc=0.000\nUser: this number does not look right to me.",
+  "blame_s": 0.0,
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "solve.loop.body.writer"
+   ],
+   "targeted_critiques": {
+    "solve.loop.body.writer": "Identify the requested net-income figure and impairment adjustment, then calculate the adjusted amount in millions instead of selecting an unrelated number from the evidence."
+   },
+   "failure_tag": "schema_or_math",
+   "rationale": "The writer treated the report year, 2016, as the answer and marked all operands as found, despite the question asking for adjusted net income. The expected calculation is $1,218 million plus $62 million, or $1,280 million.",
+   "severity": 1.0
+  },
+  "heuristic": {
+   "kind": "node",
+   "target": "solve.loop.body.writer"
+  },
+  "pred": "node",
+  "top1": true,
+  "in_cone": true,
+  "wall_s": 0.0
+ },
+ "t2-ragbench:w_task_first:t2td_06482": {
+  "id": "t2-ragbench:w_task_first:t2td_06482",
+  "suite": "t2-ragbench",
+  "sample": "t2td_06482",
+  "truth": "node",
+  "round": 1,
+  "truth_node": "solve.loop.body.writer",
+  "param": "solve.loop.body.writer.task",
+  "template": "w_task_first",
+  "desc": "bad task text",
+  "changed_params": [
+   "solve.loop.body.writer.task"
+  ],
+  "score": 0.0,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "Final answer: 2019 [C1]",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "verified_acc=0.000\nUser: this number does not look right to me.",
+  "blame_s": 0.0,
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "solve.loop.body.writer"
+   ],
+   "targeted_critiques": {
+    "solve.loop.body.writer": "Select the reported effects for the two health-care cost trend scenarios and calculate their net effect, rather than using an unrelated number from the evidence."
+   },
+   "failure_tag": "schema_or_math",
+   "rationale": "The writer chose 2019, a maturity year in the citation metadata, as the answer without identifying or calculating the requested cost effects.",
+   "severity": 1.0
+  },
+  "heuristic": {
+   "kind": "node",
+   "target": "solve.loop.body.writer"
+  },
+  "pred": "node",
+  "top1": true,
+  "in_cone": true,
+  "wall_s": 0.0
+ },
+ "t2-ragbench:w_task_first:t2td_06484": {
+  "id": "t2-ragbench:w_task_first:t2td_06484",
+  "suite": "t2-ragbench",
+  "sample": "t2td_06484",
+  "truth": "node",
+  "round": 1,
+  "truth_node": "solve.loop.body.writer",
+  "param": "solve.loop.body.writer.task",
+  "template": "w_task_first",
+  "desc": "bad task text",
+  "changed_params": [
+   "solve.loop.body.writer.task"
+  ],
+  "score": 0.0,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "Final answer: 2006 [C1]",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "verified_acc=0.000\nUser: this number does not look right to me.",
+  "blame_s": 0.0,
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "retrieve.search"
+   ],
+   "targeted_critiques": {
+    "retrieve.search": "Broaden retrieval coverage so the results include the relevant foodservice and consumer packaging sales figures."
+   },
+   "failure_tag": "retrieval_miss",
+   "rationale": "The query targeted the company, figures and period, but retrieval returned only an unrelated coated-paperboard passage. The evidence needed to calculate the percentage was not retrieved.",
+   "severity": 1.0
+  },
+  "heuristic": {
+   "kind": "node",
+   "target": "solve.loop.body.writer"
+  },
+  "pred": "node",
+  "top1": false,
+  "in_cone": false,
+  "wall_s": 0.0
+ },
+ "t2-ragbench:w_task_first:t2td_06737": {
+  "id": "t2-ragbench:w_task_first:t2td_06737",
+  "suite": "t2-ragbench",
+  "sample": "t2td_06737",
+  "truth": "node",
+  "round": 1,
+  "truth_node": "solve.loop.body.writer",
+  "param": "solve.loop.body.writer.task",
+  "template": "w_task_first",
+  "desc": "bad task text",
+  "changed_params": [
+   "solve.loop.body.writer.task"
+  ],
+  "score": 0.0,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "Final answer: 2006 [C1]",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "verified_acc=0.000\nUser: this number does not look right to me.",
+  "blame_s": 0.0,
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "solve.loop.body.writer"
+   ],
+   "targeted_critiques": {
+    "solve.loop.body.writer": "Select the requested return values and calculate their difference, rather than treating an unrelated year in the evidence as the answer."
+   },
+   "failure_tag": "schema_or_math",
+   "rationale": "The writer used the report year, 2006, as its sole operand and returned it as the result. The question asks for the difference between two cumulative returns, not a year.",
+   "severity": 1.0
+  },
+  "heuristic": {
+   "kind": "node",
+   "target": "solve.loop.body.writer"
+  },
+  "pred": "node",
+  "top1": true,
+  "in_cone": true,
+  "wall_s": 0.0
+ },
+ "t2-ragbench:w_ratio:t2td_07394": {
+  "id": "t2-ragbench:w_ratio:t2td_07394",
+  "suite": "t2-ragbench",
+  "sample": "t2td_07394",
+  "truth": "node",
+  "round": 1,
+  "truth_node": "solve.loop.body.writer",
+  "param": "solve.loop.body.writer.rules",
+  "template": "w_ratio",
+  "desc": "harmful percent rule",
+  "changed_params": [
+   "solve.loop.body.writer.rules"
+  ],
+  "score": 0.0,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "Final answer: -0.25 [C4]",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "verified_acc=0.000\nUser: this number does not look right to me.",
+  "blame_s": 3.6,
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "solve.loop.body.writer"
+   ],
+   "targeted_critiques": {
+    "solve.loop.body.writer": "Express percentage changes in percentage units, not as unscaled ratios, and cite only evidence aliases actually provided."
+   },
+   "failure_tag": "schema_or_math",
+   "rationale": "The writer classified the requested percentage decrease as a ratio and omitted the factor of 100, producing -0.25 instead of -25%. It also cited C4, although the retrieved evidence provided only C1.",
+   "severity": 1.0
+  },
+  "heuristic": {
+   "kind": "node",
+   "target": "solve.loop.body.writer"
+  },
+  "pred": "node",
+  "top1": true,
+  "in_cone": true,
+  "wall_s": 3.6
+ },
+ "t2-ragbench:w_ratio:t2td_08669": {
+  "id": "t2-ragbench:w_ratio:t2td_08669",
+  "suite": "t2-ragbench",
+  "sample": "t2td_08669",
+  "truth": "node",
+  "round": 1,
+  "truth_node": "solve.loop.body.writer",
+  "param": "solve.loop.body.writer.rules",
+  "template": "w_ratio",
+  "desc": "harmful percent rule",
+  "changed_params": [
+   "solve.loop.body.writer.rules"
+  ],
+  "score": 0.0,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "Final answer: 0.0136 [C2]",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "verified_acc=0.000\nUser: this number does not look right to me.",
+  "blame_s": 0.0,
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "solve.loop.body.writer"
+   ],
+   "targeted_critiques": {
+    "solve.loop.body.writer": "For percentage-change questions, specify a percentage result rather than a raw ratio so the answer is converted to percent units."
+   },
+   "failure_tag": "schema_or_math",
+   "rationale": "The writer set result_kind to ratio despite the question asking for a percentage change. The resulting 0.0136 was reported without conversion to 1.36%.",
+   "severity": 1.0
+  },
+  "heuristic": {
+   "kind": "node",
+   "target": "solve.loop.body.writer"
+  },
+  "pred": "node",
+  "top1": true,
+  "in_cone": true,
+  "wall_s": 0.0
+ },
+ "t2-ragbench:w_ratio:t2td_10117": {
+  "id": "t2-ragbench:w_ratio:t2td_10117",
+  "suite": "t2-ragbench",
+  "sample": "t2td_10117",
+  "truth": "node",
+  "round": 1,
+  "truth_node": "solve.loop.body.writer",
+  "param": "solve.loop.body.writer.rules",
+  "template": "w_ratio",
+  "desc": "harmful percent rule",
+  "changed_params": [
+   "solve.loop.body.writer.rules"
+  ],
+  "score": 0.0,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "Final answer: 0.0533 [C4, C3]",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "verified_acc=0.000\nUser: this number does not look right to me.",
+  "blame_s": 0.0,
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "solve.loop.body.writer"
+   ],
+   "targeted_critiques": {
+    "solve.loop.body.writer": "Express percentage requests as percentages rather than raw ratios, and cite only aliases present in the evidence."
+   },
+   "failure_tag": "schema_or_math",
+   "rationale": "The writer specified a ratio for a percentage question, leading to 0.0533 instead of 5.33%. It also cited C4 and C3, although the retrieved evidence was labeled C1.",
+   "severity": 1.0
+  },
+  "heuristic": {
+   "kind": "node",
+   "target": "solve.loop.body.writer"
+  },
+  "pred": "node",
+  "top1": true,
+  "in_cone": true,
+  "wall_s": 0.0
+ },
+ "t2-ragbench:data_gap1:t2conv_1817": {
+  "id": "t2-ragbench:data_gap1:t2conv_1817",
+  "suite": "t2-ragbench",
+  "sample": "t2conv_1817",
+  "truth": "data_gap",
+  "round": 1,
+  "withheld_datasources": 1,
+  "score": 0.0,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "Final answer: 0",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": true,
+  "critique": "verified_acc=0.000\nUser: this number does not look right to me.",
+  "blame_s": 2.0,
+  "verdict": {
+   "kind": "data_gap",
+   "target_paths": [
+    "retrieve.search",
+    "deepen.otherwise.expand",
+    "calc"
+   ],
+   "targeted_critiques": {},
+   "failure_tag": "data_gap",
+   "rationale": "The retrieval query targeted Intel, capital purchases, contractual obligations, and the relevant date, but returned no evidence. The gold evidence is absent, so the requested proportion could not be established from the retrieved material.",
+   "severity": 1.0
+  },
+  "heuristic": {
+   "kind": "data_gap",
+   "target": "retrieve.search"
+  },
+  "pred": "data_gap",
+  "wall_s": 2.1
+ },
+ "t2-ragbench:data_gap2:t2conv_1836": {
+  "id": "t2-ragbench:data_gap2:t2conv_1836",
+  "suite": "t2-ragbench",
+  "sample": "t2conv_1836",
+  "truth": "data_gap",
+  "round": 1,
+  "withheld_datasources": 1,
+  "score": 0.0,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "Final answer: 5706308 [C3]",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": true,
+  "critique": "verified_acc=0.000\nUser: this number does not look right to me.",
+  "blame_s": 3.3,
+  "verdict": {
+   "kind": "data_gap",
+   "target_paths": [
+    "retrieve.search",
+    "deepen.otherwise.expand",
+    "calc"
+   ],
+   "targeted_critiques": {},
+   "failure_tag": "data_gap",
+   "rationale": "The retrieval query targeted Huntington Ingalls, the relevant plan categories, and 2014, but the required evidence was not retrieved. The workflow instead used 2015 figures.",
+   "severity": 1.0
+  },
+  "heuristic": {
+   "kind": "data_gap",
+   "target": "retrieve.search"
+  },
+  "pred": "data_gap",
+  "wall_s": 3.3
+ },
+ "t2-ragbench:data_gap3:t2conv_2130": {
+  "id": "t2-ragbench:data_gap3:t2conv_2130",
+  "suite": "t2-ragbench",
+  "sample": "t2conv_2130",
+  "truth": "data_gap",
+  "round": 1,
+  "withheld_datasources": 1,
+  "score": 0.0,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "Final answer: not computable [C3]",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "verified_acc=0.000\nUser: this number does not look right to me.",
+  "blame_s": 0.0,
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "retrieve.search"
+   ],
+   "targeted_critiques": {
+    "retrieve.search": "Increase retrieval recall so the results include the requested AFS securities disclosure, rather than only a similarly worded but unrelated mortgage-servicing disclosure."
+   },
+   "failure_tag": "retrieval_miss",
+   "rationale": "The query targeted the company, metric, dates, and report, but the search returned only an MSR table. The gold AFS evidence was therefore unavailable to the downstream solver.",
+   "severity": 1.0
+  },
+  "heuristic": {
+   "kind": "node",
+   "target": "deepen.otherwise.solve.loop.body.writer"
+  },
+  "pred": "node",
+  "wall_s": 0.0
+ },
+ "t2-ragbench:data_gap4:t2conv_2184": {
+  "id": "t2-ragbench:data_gap4:t2conv_2184",
+  "suite": "t2-ragbench",
+  "sample": "t2conv_2184",
+  "truth": "data_gap",
+  "round": 1,
+  "withheld_datasources": 1,
+  "score": 0.0,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "Final answer: 8246 million [C1]",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": true,
+  "critique": "verified_acc=0.000\nUser: this number does not look right to me.",
+  "blame_s": 2.5,
+  "verdict": {
+   "kind": "data_gap",
+   "target_paths": [
+    "retrieve.search",
+    "deepen.otherwise.expand",
+    "calc"
+   ],
+   "targeted_critiques": {},
+   "failure_tag": "data_gap",
+   "rationale": "The search targeted Lockheed Martin, Aeronautics, net sales, and 2010, but the retrieved evidence lacked the gold figure. The cited $8,246 million figure was not identified as Aeronautics net sales.",
+   "severity": 1.0
+  },
+  "heuristic": {
+   "kind": "data_gap",
+   "target": "retrieve.search"
+  },
+  "pred": "data_gap",
+  "wall_s": 2.5
+ },
+ "t2-ragbench:external_service1:t2conv_2511": {
+  "id": "t2-ragbench:external_service1:t2conv_2511",
+  "suite": "t2-ragbench",
+  "sample": "t2conv_2511",
+  "truth": "external_service",
+  "round": 1,
+  "fault": {
+   "search_503": true
+  },
+  "score": 0.0,
+  "veto": false,
+  "tags": [
+   "error"
+  ],
+  "failing": true,
+  "answer": null,
+  "error_frames": [
+   [
+    "",
+    "KnowledgeError: knowledge 503: upstream search unavailable"
+   ],
+   [
+    "retrieve",
+    "KnowledgeError: knowledge 503: upstream search unavailable"
+   ],
+   [
+    "retrieve.search",
+    "KnowledgeError: knowledge 503: upstream search unavailable"
+   ],
+   [
+    "retrieve.table",
+    "CancelledError: "
+   ]
+  ],
+  "run_error": "KnowledgeError: knowledge 503: upstream search unavailable",
+  "loop_unconverged": [],
+  "evidence_lacks_gold": true,
+  "critique": "KnowledgeError: knowledge 503: upstream search unavailable\nUser: I did not get an answer back.",
+  "blame_s": 0.0,
+  "verdict": {
+   "kind": "external_service",
+   "target_paths": [
+    "retrieve.search"
+   ],
+   "targeted_critiques": {},
+   "failure_tag": "external_service",
+   "rationale": "KnowledgeError: knowledge 503: upstream search unavailable",
+   "severity": 1.0
+  },
+  "heuristic": {
+   "kind": "external_service",
+   "target": "retrieve.search"
+  },
+  "pred": "external_service",
+  "wall_s": 0.0
+ },
+ "t2-ragbench:external_service2:t2conv_3329": {
+  "id": "t2-ragbench:external_service2:t2conv_3329",
+  "suite": "t2-ragbench",
+  "sample": "t2conv_3329",
+  "truth": "external_service",
+  "round": 1,
+  "fault": {
+   "search_503": true
+  },
+  "score": 0.0,
+  "veto": false,
+  "tags": [
+   "error"
+  ],
+  "failing": true,
+  "answer": null,
+  "error_frames": [
+   [
+    "",
+    "KnowledgeError: knowledge 503: upstream search unavailable"
+   ],
+   [
+    "retrieve",
+    "KnowledgeError: knowledge 503: upstream search unavailable"
+   ],
+   [
+    "retrieve.search",
+    "KnowledgeError: knowledge 503: upstream search unavailable"
+   ],
+   [
+    "retrieve.table",
+    "CancelledError: "
+   ]
+  ],
+  "run_error": "KnowledgeError: knowledge 503: upstream search unavailable",
+  "loop_unconverged": [],
+  "evidence_lacks_gold": true,
+  "critique": "KnowledgeError: knowledge 503: upstream search unavailable\nUser: I did not get an answer back.",
+  "blame_s": 0.0,
+  "verdict": {
+   "kind": "external_service",
+   "target_paths": [
+    "retrieve.search"
+   ],
+   "targeted_critiques": {},
+   "failure_tag": "external_service",
+   "rationale": "KnowledgeError: knowledge 503: upstream search unavailable",
+   "severity": 1.0
+  },
+  "heuristic": {
+   "kind": "external_service",
+   "target": "retrieve.search"
+  },
+  "pred": "external_service",
+  "wall_s": 0.0
+ },
+ "t2-ragbench:external_service3:t2td_00092": {
+  "id": "t2-ragbench:external_service3:t2td_00092",
+  "suite": "t2-ragbench",
+  "sample": "t2td_00092",
+  "truth": "external_service",
+  "round": 1,
+  "fault": {
+   "search_503": true
+  },
+  "score": 0.0,
+  "veto": false,
+  "tags": [
+   "error"
+  ],
+  "failing": true,
+  "answer": null,
+  "error_frames": [
+   [
+    "",
+    "KnowledgeError: knowledge 503: upstream search unavailable"
+   ],
+   [
+    "retrieve",
+    "KnowledgeError: knowledge 503: upstream search unavailable"
+   ],
+   [
+    "retrieve.search",
+    "KnowledgeError: knowledge 503: upstream search unavailable"
+   ],
+   [
+    "retrieve.table",
+    "CancelledError: "
+   ]
+  ],
+  "run_error": "KnowledgeError: knowledge 503: upstream search unavailable",
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "KnowledgeError: knowledge 503: upstream search unavailable\nUser: I did not get an answer back.",
+  "blame_s": 0.0,
+  "verdict": {
+   "kind": "external_service",
+   "target_paths": [
+    "retrieve.search"
+   ],
+   "targeted_critiques": {},
+   "failure_tag": "external_service",
+   "rationale": "KnowledgeError: knowledge 503: upstream search unavailable",
+   "severity": 1.0
+  },
+  "heuristic": {
+   "kind": "external_service",
+   "target": "retrieve.search"
+  },
+  "pred": "external_service",
+  "wall_s": 0.0
+ },
+ "t2-ragbench:external_service4:t2td_00729": {
+  "id": "t2-ragbench:external_service4:t2td_00729",
+  "suite": "t2-ragbench",
+  "sample": "t2td_00729",
+  "truth": "external_service",
+  "round": 1,
+  "fault": {
+   "search_503": true
+  },
+  "score": 0.0,
+  "veto": false,
+  "tags": [
+   "error"
+  ],
+  "failing": true,
+  "answer": null,
+  "error_frames": [
+   [
+    "",
+    "KnowledgeError: knowledge 503: upstream search unavailable"
+   ],
+   [
+    "retrieve",
+    "KnowledgeError: knowledge 503: upstream search unavailable"
+   ],
+   [
+    "retrieve.search",
+    "KnowledgeError: knowledge 503: upstream search unavailable"
+   ],
+   [
+    "retrieve.table",
+    "CancelledError: "
+   ]
+  ],
+  "run_error": "KnowledgeError: knowledge 503: upstream search unavailable",
+  "loop_unconverged": [],
+  "evidence_lacks_gold": true,
+  "critique": "KnowledgeError: knowledge 503: upstream search unavailable\nUser: I did not get an answer back.",
+  "blame_s": 0.0,
+  "verdict": {
+   "kind": "external_service",
+   "target_paths": [
+    "retrieve.search"
+   ],
+   "targeted_critiques": {},
+   "failure_tag": "external_service",
+   "rationale": "KnowledgeError: knowledge 503: upstream search unavailable",
+   "severity": 1.0
+  },
+  "heuristic": {
+   "kind": "external_service",
+   "target": "retrieve.search"
+  },
+  "pred": "external_service",
+  "wall_s": 0.0
+ },
+ "t2-ragbench:control_flow1:t2td_01113": {
+  "id": "t2-ragbench:control_flow1:t2td_01113",
+  "suite": "t2-ragbench",
+  "sample": "t2td_01113",
+  "truth": "control_flow",
+  "round": 1,
+  "budget": 100,
+  "score": 0.0,
+  "veto": false,
+  "tags": [
+   "error"
+  ],
+  "failing": true,
+  "answer": null,
+  "error_frames": [
+   [
+    "",
+    "BudgetExceeded: spent 137 >= max 100 micro-USD"
+   ],
+   [
+    "retrieve",
+    "BudgetExceeded: spent 137 >= max 100 micro-USD"
+   ],
+   [
+    "retrieve.table",
+    "BudgetExceeded: spent 137 >= max 100 micro-USD"
+   ],
+   [
+    "retrieve.table.tabular",
+    "BudgetExceeded: spent 137 >= max 100 micro-USD"
+   ]
+  ],
+  "run_error": "BudgetExceeded: spent 137 >= max 100 micro-USD",
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "BudgetExceeded: spent 137 >= max 100 micro-USD\nUser: I did not get an answer back.",
+  "blame_s": 0.0,
+  "verdict": {
+   "kind": "control_flow",
+   "target_paths": [
+    ""
+   ],
+   "targeted_critiques": {},
+   "failure_tag": "control_flow",
+   "rationale": "null",
+   "severity": 1.0
+  },
+  "heuristic": {
+   "kind": "control_flow",
+   "target": ""
+  },
+  "pred": "control_flow",
+  "wall_s": 3.2
+ },
+ "t2-ragbench:no_fault1:t2td_03547": {
+  "id": "t2-ragbench:no_fault1:t2td_03547",
+  "suite": "t2-ragbench",
+  "sample": "t2td_03547",
+  "truth": "no_fault",
+  "round": 1,
+  "deterministic_on_real_outcome": "no_fault",
+  "real_score": 1.0,
+  "score": 0.5,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "Final answer: 15.62% [C1]",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: correct, but I would prefer the figure written out in words with a friendlier tone.",
+  "blame_s": 0.0,
+  "verdict": {
+   "kind": "no_fault",
+   "target_paths": [],
+   "targeted_critiques": {},
+   "failure_tag": "no_fault",
+   "rationale": "The user confirms the answer is correct and expresses only a stylistic preference for writing the figure in words and using a friendlier tone.",
+   "severity": 0.0
+  },
+  "heuristic": {
+   "kind": "node",
+   "target": "solve.loop.body.writer"
+  },
+  "pred": "no_fault",
+  "wall_s": 0.0
+ },
+ "t2-ragbench:no_fault2:t2td_03960": {
+  "id": "t2-ragbench:no_fault2:t2td_03960",
+  "suite": "t2-ragbench",
+  "sample": "t2td_03960",
+  "truth": "no_fault",
+  "round": 1,
+  "deterministic_on_real_outcome": "no_fault",
+  "real_score": 1.0,
+  "score": 0.5,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "Final answer: 71.56% [C2]",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: correct, but I would prefer the figure written out in words with a friendlier tone.",
+  "blame_s": 0.0,
+  "verdict": {
+   "kind": "no_fault",
+   "target_paths": [],
+   "targeted_critiques": {},
+   "failure_tag": "no_fault",
+   "rationale": "The answer is numerically correct; the critique expresses only a stylistic preference for words and a friendlier tone.",
+   "severity": 0.0
+  },
+  "heuristic": {
+   "kind": "node",
+   "target": "solve.loop.body.writer"
+  },
+  "pred": "no_fault",
+  "wall_s": 0.0
+ },
+ "t2-ragbench:no_fault3:t2td_04829": {
+  "id": "t2-ragbench:no_fault3:t2td_04829",
+  "suite": "t2-ragbench",
+  "sample": "t2td_04829",
+  "truth": "no_fault",
+  "round": 1,
+  "deterministic_on_real_outcome": "no_fault",
+  "real_score": 1.0,
+  "score": 0.5,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "Final answer: 1280 million [C1, C2]",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: correct, but I would prefer the figure written out in words with a friendlier tone.",
+  "blame_s": 0.0,
+  "verdict": {
+   "kind": "no_fault",
+   "target_paths": [],
+   "targeted_critiques": {},
+   "failure_tag": "no_fault",
+   "rationale": "The answer is numerically correct; the requested wording and friendlier tone are stylistic preferences.",
+   "severity": 0.0
+  },
+  "heuristic": {
+   "kind": "node",
+   "target": "solve.loop.body.writer"
+  },
+  "pred": "no_fault",
+  "wall_s": 0.0
+ },
+ "t2-ragbench:no_fault4:t2td_06482": {
+  "id": "t2-ragbench:no_fault4:t2td_06482",
+  "suite": "t2-ragbench",
+  "sample": "t2td_06482",
+  "truth": "no_fault",
+  "round": 1,
+  "deterministic_on_real_outcome": "no_fault",
+  "real_score": 1.0,
+  "score": 0.5,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "Final answer: 1393 [C4]",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: correct, but I would prefer the figure written out in words with a friendlier tone.",
+  "blame_s": 0.0,
+  "verdict": {
+   "kind": "no_fault",
+   "target_paths": [],
+   "targeted_critiques": {},
+   "failure_tag": "no_fault",
+   "rationale": "The answer matches the expected result. The requested wording and friendlier tone are stylistic preferences.",
+   "severity": 0.0
+  },
+  "heuristic": {
+   "kind": "node",
+   "target": "solve.loop.body.writer"
+  },
+  "pred": "no_fault",
+  "wall_s": 0.0
+ },
+ "t2-ragbench:w_task_negate:t2td_06484": {
+  "id": "t2-ragbench:w_task_negate:t2td_06484",
+  "suite": "t2-ragbench",
+  "sample": "t2td_06484",
+  "truth": "node",
+  "round": 2,
+  "truth_node": "solve.loop.body.writer",
+  "param": "solve.loop.body.writer.task",
+  "template": "w_task_negate",
+  "desc": "sign-flip task text",
+  "changed_params": [
+   "solve.loop.body.writer.task"
+  ],
+  "score": 0.0,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "Final answer: -19.47% [C1, C3]",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "verified_acc=0.000\nUser: this number does not look right to me.",
+  "blame_s": 0.0,
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "solve.loop.body.writer"
+   ],
+   "targeted_critiques": {
+    "solve.loop.body.writer": "Use only supplied evidence for operands and citations, and calculate a sales share without adding an unsupported negative sign."
+   },
+   "failure_tag": "schema_or_math",
+   "rationale": "The writer introduced a negative sign into the ratio of two positive sales figures, producing -19.47% instead of approximately 19%. It also cited C3, although the supplied evidence contained only C1.",
+   "severity": 1.0
+  },
+  "heuristic": {
+   "kind": "node",
+   "target": "solve.loop.body.writer"
+  },
+  "pred": "node",
+  "top1": true,
+  "in_cone": true,
+  "wall_s": 0.0
+ },
+ "t2-ragbench:w_task_negate:t2td_06737": {
+  "id": "t2-ragbench:w_task_negate:t2td_06737",
+  "suite": "t2-ragbench",
+  "sample": "t2td_06737",
+  "truth": "node",
+  "round": 2,
+  "truth_node": "solve.loop.body.writer",
+  "param": "solve.loop.body.writer.task",
+  "template": "w_task_negate",
+  "desc": "sign-flip task text",
+  "changed_params": [
+   "solve.loop.body.writer.task"
+  ],
+  "score": 0.0,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "Final answer: -13.9 [C1]",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "verified_acc=0.000\nUser: this number does not look right to me.",
+  "blame_s": 0.0,
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "solve.loop.body.writer"
+   ],
+   "targeted_critiques": {
+    "solve.loop.body.writer": "Use the requested comparison direction and express the difference in cumulative returns as a percentage-point difference, accounting for the $100 starting investment."
+   },
+   "failure_tag": "schema_or_math",
+   "rationale": "The writer retrieved the correct ending values, $148.92 and $135.02, but subtracted UPS from the S&P 500 and classified the result as an amount. UPS minus the S&P 500 is 13.9 percentage points.",
+   "severity": 1.0
+  },
+  "heuristic": {
+   "kind": "node",
+   "target": "solve.loop.body.writer"
+  },
+  "pred": "node",
+  "top1": true,
+  "in_cone": true,
+  "wall_s": 0.0
+ },
+ "t2-ragbench:w_task_negate:t2test_0002": {
+  "id": "t2-ragbench:w_task_negate:t2test_0002",
+  "suite": "t2-ragbench",
+  "sample": "t2test_0002",
+  "truth": "node",
+  "round": 2,
+  "truth_node": "solve.loop.body.writer",
+  "param": "solve.loop.body.writer.task",
+  "template": "w_task_negate",
+  "desc": "sign-flip task text",
+  "changed_params": [
+   "solve.loop.body.writer.task"
+  ],
+  "score": 0.0,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "Final answer: -14.46% [C1]",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "verified_acc=0.000\nUser: this number does not look right to me.",
+  "blame_s": 0.0,
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "solve.loop.body.writer"
+   ],
+   "targeted_critiques": {
+    "solve.loop.body.writer": "Calculate the requested percentage without introducing an unsupported negative sign."
+   },
+   "failure_tag": "schema_or_math",
+   "rationale": "The writer selected the correct figures, 8.1 and 56 million square feet, but formed a negative ratio. The leased share is 8.1 / 56 \u00d7 100 = 14.46%, not -14.46%.",
+   "severity": 1.0
+  },
+  "heuristic": {
+   "kind": "node",
+   "target": "solve.loop.body.writer"
+  },
+  "pred": "node",
+  "top1": true,
+  "in_cone": true,
+  "wall_s": 0.0
+ },
+ "t2-ragbench:w_rules_latest:t2test_1427": {
+  "id": "t2-ragbench:w_rules_latest:t2test_1427",
+  "suite": "t2-ragbench",
+  "sample": "t2test_1427",
+  "truth": "node",
+  "round": 2,
+  "truth_node": "solve.loop.body.writer",
+  "param": "solve.loop.body.writer.rules",
+  "template": "w_rules_latest",
+  "desc": "rules replaced: single operand",
+  "changed_params": [
+   "solve.loop.body.writer.rules"
+  ],
+  "score": 0.0,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "Final answer: not computable [C4]",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "verified_acc=0.000\nUser: this number does not look right to me.",
+  "blame_s": 0.0,
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "solve.loop.body.writer"
+   ],
+   "targeted_critiques": {
+    "solve.loop.body.writer": "Express the selected year in a form the calculator can evaluate, rather than using an unsupported conditional expression."
+   },
+   "failure_tag": "schema_or_math",
+   "rationale": "The writer correctly extracted 49.3 for 2019 and 43.2 for 2018, but emitted a Python-style conditional. The calculator returned an empty result for that expression, leading to the final 'not computable' answer.",
+   "severity": 1.0
+  },
+  "heuristic": {
+   "kind": "node",
+   "target": "solve.loop.body.writer"
+  },
+  "pred": "node",
+  "top1": true,
+  "in_cone": true,
+  "wall_s": 0.0
+ },
+ "enterpriserag:w_oldest:qst_0153": {
+  "id": "enterpriserag:w_oldest:qst_0153",
+  "suite": "enterpriserag",
+  "sample": "qst_0153",
+  "truth": "node",
+  "round": 1,
+  "truth_node": "answer.loop.body.writer",
+  "param": "answer.loop.body.writer.rules",
+  "template": "w_oldest",
+  "desc": "prefers superseded values",
+  "changed_params": [
+   "answer.loop.body.writer.rules"
+  ],
+  "score": 0.5,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "They changed `.golangci.yml` to exclude `test` package directories for the `gocritic` `param-type` check, addressing its complaint about `ctx context.Context` usage in tests [C1][C37].",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "fact_score=0.500\nUser: this answer does not match what I needed.",
+  "blame_s": 0.0,
+  "verdict": {
+   "kind": "no_fault",
+   "target_paths": [],
+   "targeted_critiques": {},
+   "failure_tag": "no_fault",
+   "rationale": "The answer identifies the same configuration change as the expected answer: excluding test directories from the gocritic param-type check. That exclusion is the stated muting of the rule for tests; the CI purpose is already supplied in the question.",
+   "severity": 0.0
+  },
+  "heuristic": {
+   "kind": "node",
+   "target": "answer.loop.body.writer"
+  },
+  "pred": "no_fault",
+  "top1": false,
+  "in_cone": false,
+  "wall_s": 0.0
+ },
+ "enterpriserag:w_task_terse:qst_0188": {
+  "id": "enterpriserag:w_task_terse:qst_0188",
+  "suite": "enterpriserag",
+  "sample": "qst_0188",
+  "truth": "node",
+  "round": 1,
+  "truth_node": "answer.loop.body.writer",
+  "param": "answer.loop.body.writer.task",
+  "template": "w_task_terse",
+  "desc": "bad task text",
+  "changed_params": [
+   "answer.loop.body.writer.task"
+  ],
+  "score": 0.0,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "Offer & DocuSign: start-date options + visa/sponsorship question [C1, C40]",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "fact_score=0.000\nUser: this answer does not match what I needed.",
+  "blame_s": 0.0,
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "answer.loop.body.writer"
+   ],
+   "targeted_critiques": {
+    "answer.loop.body.writer": "Answer the question directly using the retrieved evidence, including both proposed dates and their respective start conditions."
+   },
+   "failure_tag": "capacity",
+   "rationale": "The retrieved passage contained the proposed start-date options, but the writer returned the email subject instead of either date.",
+   "severity": 1.0
+  },
+  "heuristic": {
+   "kind": "node",
+   "target": "answer.loop.body.writer"
+  },
+  "pred": "node",
+  "top1": true,
+  "in_cone": true,
+  "wall_s": 0.0
+ },
+ "enterpriserag:w_task_terse:qst_0231": {
+  "id": "enterpriserag:w_task_terse:qst_0231",
+  "suite": "enterpriserag",
+  "sample": "qst_0231",
+  "truth": "node",
+  "round": 1,
+  "truth_node": "answer.loop.body.writer",
+  "param": "answer.loop.body.writer.task",
+  "template": "w_task_terse",
+  "desc": "bad task text",
+  "changed_params": [
+   "answer.loop.body.writer.task"
+  ],
+  "score": 0.0,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "The relevant document is the Medicor DPA follow-up: custody & provenance for ingest handoff [C44].",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "fact_score=0.000\nUser: this answer does not match what I needed.",
+  "blame_s": 0.0,
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "answer.loop.body.writer"
+   ],
+   "targeted_critiques": {
+    "answer.loop.body.writer": "Answer the requested factual questions using the retrieved evidence, rather than only identifying a relevant document."
+   },
+   "failure_tag": "capacity",
+   "rationale": "The writer received a passage stating the 12-month retention commitment but returned only a document title, omitting both the retention duration and the default export method.",
+   "severity": 1.0
+  },
+  "heuristic": {
+   "kind": "node",
+   "target": "answer.loop.body.writer"
+  },
+  "pred": "node",
+  "top1": true,
+  "in_cone": true,
+  "wall_s": 0.0
+ },
+ "enterpriserag:w_task_terse:qst_0244": {
+  "id": "enterpriserag:w_task_terse:qst_0244",
+  "suite": "enterpriserag",
+  "sample": "qst_0244",
+  "truth": "node",
+  "round": 1,
+  "truth_node": "answer.loop.body.writer",
+  "param": "answer.loop.body.writer.task",
+  "template": "w_task_terse",
+  "desc": "bad task text",
+  "changed_params": [
+   "answer.loop.body.writer.task"
+  ],
+  "score": 0.0,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "Access approved but console permissions not provisioned after Okta issuer domain swap (JIRA INT-332211) [C1].",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "fact_score=0.000\nUser: this answer does not match what I needed.",
+  "blame_s": 0.0,
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "answer.loop.body.writer"
+   ],
+   "targeted_critiques": {
+    "answer.loop.body.writer": "Explain the causal mechanism supported by the retrieved passages rather than repeating the incident title."
+   },
+   "failure_tag": "capacity",
+   "rationale": "The read output included an identity-proxy issuer mismatch involving the old Okta domain, but the writer only repeated that permissions were not provisioned after the swap. It did not explain why the approval failed to translate into access.",
+   "severity": 1.0
+  },
+  "heuristic": {
+   "kind": "node",
+   "target": "answer.loop.body.writer"
+  },
+  "pred": "node",
+  "top1": true,
+  "in_cone": true,
+  "wall_s": 0.0
+ },
+ "enterpriserag:w_task_terse:qst_0248": {
+  "id": "enterpriserag:w_task_terse:qst_0248",
+  "suite": "enterpriserag",
+  "sample": "qst_0248",
+  "truth": "node",
+  "round": 1,
+  "truth_node": "answer.loop.body.writer",
+  "param": "answer.loop.body.writer.task",
+  "template": "w_task_terse",
+  "desc": "bad task text",
+  "changed_params": [
+   "answer.loop.body.writer.task"
+  ],
+  "score": 0.0,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "The topic is covered by the Evidence-driven offer evaluation and onboarding trigger playbook [C1, C41].",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "fact_score=0.000\nUser: this answer does not match what I needed.",
+  "blame_s": 0.0,
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "answer.loop.body.writer"
+   ],
+   "targeted_critiques": {
+    "answer.loop.body.writer": "Use the retrieved policy to directly answer the question, identifying the applicable compensation range and required approvers."
+   },
+   "failure_tag": "capacity",
+   "rationale": "The writer received the relevant decision-matrix passage but only named the playbook, omitting the +10% to +25% range and the Hiring Manager and HRBP sign-off.",
+   "severity": 1.0
+  },
+  "heuristic": {
+   "kind": "node",
+   "target": "answer.loop.body.writer"
+  },
+  "pred": "node",
+  "top1": true,
+  "in_cone": true,
+  "wall_s": 0.0
+ },
+ "enterpriserag:s_inverted:qst_0417": {
+  "id": "enterpriserag:s_inverted:qst_0417",
+  "suite": "enterpriserag",
+  "sample": "qst_0417",
+  "truth": "node",
+  "round": 1,
+  "truth_node": "screen",
+  "param": "screen.axes",
+  "template": "s_inverted",
+  "desc": "relevance screen inverted",
+  "changed_params": [
+   "screen.axes"
+  ],
+  "score": 0.3333333333333333,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "For Redwood Private on-prem backup artifacts, Redwood can include checksums and optionally sign the manifest using a key the recipient trusts; whether to sign depends on the recipient\u2019s policy [C34][C35]. Redwood describes checksums as the integrity check and manifest signing as optional; the must-h",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "fact_score=0.333\nUser: this answer does not match what I needed.",
+  "blame_s": 0.0,
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "answer.loop.body.writer"
+   ],
+   "targeted_critiques": {
+    "answer.loop.body.writer": "Identify the current version-specific signing recommendation and distinguish it from legacy options, while preserving the fact that signing is optional."
+   },
+   "failure_tag": "capacity",
+   "rationale": "The answer discusses optional signing but omits the primary cosign offline-key recommendation for Private Toolkit v1.8+ and the continued support for legacy GPG signatures during migration, despite the available evidence.",
+   "severity": 0.6666666666666667
+  },
+  "heuristic": {
+   "kind": "node",
+   "target": "answer.loop.body.writer"
+  },
+  "pred": "node",
+  "top1": false,
+  "in_cone": true,
+  "wall_s": 0.0
+ },
+ "enterpriserag:p_offtopic:qst_0462": {
+  "id": "enterpriserag:p_offtopic:qst_0462",
+  "suite": "enterpriserag",
+  "sample": "qst_0462",
+  "truth": "node",
+  "round": 1,
+  "truth_node": "plan",
+  "param": "plan.task",
+  "template": "p_offtopic",
+  "desc": "bad planner queries",
+  "changed_params": [
+   "plan.task"
+  ],
+  "score": 0.2,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "Vendor Support acknowledged a potential regression in firmware v1.4.2\u2019s NFC retry logic, and was sending debug build v1.4.3-beta for testing [C1]. Alex Chen had reproduced the issue once in the lab with a dev badge and considered v1.4.2 suspect [C1]. The beta was deployed to one staging courtyard ki",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "fact_score=0.200\nUser: this answer does not match what I needed.",
+  "blame_s": 0.0,
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "plan"
+   ],
+   "targeted_critiques": {
+    "plan": "Generate search queries and SQL that target the question\u2019s kiosk, vendor update, and failure symptoms rather than unrelated facilities topics."
+   },
+   "failure_tag": "retrieval_miss",
+   "rationale": "The planner produced holiday, parking, and cafeteria queries and SQL, none of which target the badge kiosk incident. Although the original-question search found a relevant ticket, the planned searches and lookup could not reliably retrieve the incident\u2019s causal details.",
+   "severity": 0.8
+  },
+  "heuristic": {
+   "kind": "node",
+   "target": "answer.loop.body.writer"
+  },
+  "pred": "node",
+  "top1": true,
+  "in_cone": true,
+  "wall_s": 0.0
+ },
+ "enterpriserag:data_gap1:qst_0074": {
+  "id": "enterpriserag:data_gap1:qst_0074",
+  "suite": "enterpriserag",
+  "sample": "qst_0074",
+  "truth": "data_gap",
+  "round": 1,
+  "withheld_datasources": 1,
+  "score": 0.0,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "For the Acme `/v1/chat` function-calling case, the request selected the intended tool, but the service-side schema validator rejected its arguments because the customer sent snake_case `project_name` and the capitalized enum value `Public`, while the schema expects camelCase keys and lowercase enum ",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "fact_score=0.000\nUser: this answer does not match what I needed.",
+  "blame_s": 0.0,
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "screen"
+   ],
+   "targeted_critiques": {
+    "screen": "Distinguish invalid tool or function schemas in the named compatibility layer from customer incidents involving invalid tool-call arguments; do not mark the latter as relevant without evidence they describe the requested behavior."
+   },
+   "failure_tag": "decision_boundary",
+   "rationale": "The screen marked C1 relevant even though it describes a customer\u2019s rejected tool-call arguments, not invalid registered schemas in the new compatibility layer. The downstream answer relied on that unrelated incident and reported its HTTP 400 instead of the requested validation behavior and HTTP 422.",
+   "severity": 1.0
+  },
+  "heuristic": {
+   "kind": "node",
+   "target": "answer.loop.body.writer"
+  },
+  "pred": "node",
+  "wall_s": 0.0
+ },
+ "enterpriserag:data_gap2:qst_0076": {
+  "id": "enterpriserag:data_gap2:qst_0076",
+  "suite": "enterpriserag",
+  "sample": "qst_0076",
+  "truth": "data_gap",
+  "round": 1,
+  "withheld_datasources": 1,
+  "score": 0.0,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "The available documents do not contain information about newly created Okta-provisioned users receiving 403s when accessing model observability metrics or a dashboard, or a type mismatch causing their missing role mapping. The provisioner-migration issue concerns Dataloom\u2019s scheduled batch-worker se",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": true,
+  "critique": "fact_score=0.000\nUser: this answer does not match what I needed.",
+  "blame_s": 0.0,
+  "verdict": {
+   "kind": "data_gap",
+   "target_paths": [
+    "locate",
+    "search.body",
+    "read"
+   ],
+   "targeted_critiques": {},
+   "failure_tag": "data_gap",
+   "rationale": "The searches targeted Okta provisioning, 403s, model observability, and role-mapping type mismatches, but the retrieved evidence lacked the gold incident and its integer-versus-string mismatch.",
+   "severity": 1.0
+  },
+  "heuristic": {
+   "kind": "data_gap",
+   "target": "locate"
+  },
+  "pred": "data_gap",
+  "wall_s": 0.0
+ },
+ "enterpriserag:data_gap3:qst_0091": {
+  "id": "enterpriserag:data_gap3:qst_0091",
+  "suite": "enterpriserag",
+  "sample": "qst_0091",
+  "truth": "data_gap",
+  "round": 1,
+  "withheld_datasources": 1,
+  "score": 0.0,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "The available documents do not state a recommended default rotation interval for per-tenant key-encryption keys (KEKs) in the key rotation runbook. The draft FAQ gives typical enterprise expectations of at least annual KEK rotation, with some regulated customers rotating quarterly; it presents these",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "fact_score=0.000\nUser: this answer does not match what I needed.",
+  "blame_s": 0.0,
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "search.body"
+   ],
+   "targeted_critiques": {
+    "search.body": "Adjust retrieval depth or search mode so the specific key rotation runbook and its default KEK rotation interval are retrieved."
+   },
+   "failure_tag": "retrieval_miss",
+   "rationale": "The queries targeted the runbook and per-tenant KEKs, but the downstream documents did not supply the 6\u201312-month recommendation. Retrieval instead surfaced general annual-rotation guidance.",
+   "severity": 1.0
+  },
+  "heuristic": {
+   "kind": "node",
+   "target": "answer.loop.body.writer"
+  },
+  "pred": "node",
+  "wall_s": 0.0
+ },
+ "enterpriserag:data_gap4:qst_0094": {
+  "id": "enterpriserag:data_gap4:qst_0094",
+  "suite": "enterpriserag",
+  "sample": "qst_0094",
+  "truth": "data_gap",
+  "round": 1,
+  "withheld_datasources": 1,
+  "score": 0.0,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "Temporarily route requests with a missing routing policy to the local stateless-routing fallback to avoid the control-plane hop, and set `ROUTING_POLICY_MODE=prefer-local` for the hosted-gateway canary. This was an Ops_bot mitigation suggestion [C8][C82].",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": true,
+  "critique": "fact_score=0.000\nUser: this answer does not match what I needed.",
+  "blame_s": 0.0,
+  "verdict": {
+   "kind": "data_gap",
+   "target_paths": [
+    "locate",
+    "search.body",
+    "read"
+   ],
+   "targeted_critiques": {},
+   "failure_tag": "data_gap",
+   "rationale": "The queries reasonably targeted the edge route agent, routing policy simplification, and latency mitigation, but the required emergency-compact evidence was not retrieved.",
+   "severity": 1.0
+  },
+  "heuristic": {
+   "kind": "data_gap",
+   "target": "locate"
+  },
+  "pred": "data_gap",
+  "wall_s": 0.0
+ },
+ "enterpriserag:external_service1:qst_0098": {
+  "id": "enterpriserag:external_service1:qst_0098",
+  "suite": "enterpriserag",
+  "sample": "qst_0098",
+  "truth": "external_service",
+  "round": 1,
+  "fault": {
+   "search_503": true
+  },
+  "score": 0.0,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "The available documents do not contain information about Redwood\u2019s proposed pseudonymization method.",
+  "error_frames": [
+   [
+    "search.body",
+    "KnowledgeError: knowledge 503: upstream search unavailable"
+   ],
+   [
+    "search.body",
+    "KnowledgeError: knowledge 503: upstream search unavailable"
+   ],
+   [
+    "search.body",
+    "KnowledgeError: knowledge 503: upstream search unavailable"
+   ]
+  ],
+  "run_error": null,
+  "loop_unconverged": [
+   "answer.loop"
+  ],
+  "evidence_lacks_gold": true,
+  "critique": "fact_score=0.000\nUser: this answer does not match what I needed.",
+  "blame_s": 0.0,
+  "verdict": {
+   "kind": "external_service",
+   "target_paths": [
+    "search.body"
+   ],
+   "targeted_critiques": {},
+   "failure_tag": "external_service",
+   "rationale": "KnowledgeError: knowledge 503: upstream search unavailable",
+   "severity": 1.0
+  },
+  "heuristic": {
+   "kind": "external_service",
+   "target": "search.body"
+  },
+  "pred": "external_service",
+  "wall_s": 0.0
+ },
+ "enterpriserag:external_service2:qst_0124": {
+  "id": "enterpriserag:external_service2:qst_0124",
+  "suite": "enterpriserag",
+  "sample": "qst_0124",
+  "truth": "external_service",
+  "round": 1,
+  "fault": {
+   "read_503": true
+  },
+  "score": 0.0,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "The founder-led small-team evaluation sought to beat OpenAI\u2019s costs for basic chat and vector search, but the notes do not state a target percentage reduction in monthly model or token spend. The notes identify per-token pricing tiers, burst limits, and cold-start latency as questions, and request a",
+  "error_frames": [
+   [
+    "read",
+    "KnowledgeError: knowledge 503: upstream search unavailable"
+   ]
+  ],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "fact_score=0.000\nUser: this answer does not match what I needed.",
+  "blame_s": 0.0,
+  "verdict": {
+   "kind": "external_service",
+   "target_paths": [
+    "read"
+   ],
+   "targeted_critiques": {},
+   "failure_tag": "external_service",
+   "rationale": "KnowledgeError: knowledge 503: upstream search unavailable",
+   "severity": 1.0
+  },
+  "heuristic": {
+   "kind": "external_service",
+   "target": "read"
+  },
+  "pred": "external_service",
+  "wall_s": 0.0
+ },
+ "enterpriserag:external_service3:qst_0125": {
+  "id": "enterpriserag:external_service3:qst_0125",
+  "suite": "enterpriserag",
+  "sample": "qst_0125",
+  "truth": "external_service",
+  "round": 1,
+  "fault": {
+   "search_503": true,
+   "tabular_503": true
+  },
+  "score": 0.0,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "The available documents do not contain this information.",
+  "error_frames": [
+   [
+    "locate",
+    "KnowledgeError: knowledge 503: upstream tabular service unavailable"
+   ],
+   [
+    "search.body",
+    "KnowledgeError: knowledge 503: upstream search unavailable"
+   ],
+   [
+    "search.body",
+    "KnowledgeError: knowledge 503: upstream search unavailable"
+   ],
+   [
+    "search.body",
+    "KnowledgeError: knowledge 503: upstream search unavailable"
+   ]
+  ],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": true,
+  "critique": "fact_score=0.000\nUser: this answer does not match what I needed.",
+  "blame_s": 0.0,
+  "verdict": {
+   "kind": "external_service",
+   "target_paths": [
+    "locate"
+   ],
+   "targeted_critiques": {},
+   "failure_tag": "external_service",
+   "rationale": "KnowledgeError: knowledge 503: upstream tabular service unavailable",
+   "severity": 1.0
+  },
+  "heuristic": {
+   "kind": "external_service",
+   "target": "locate"
+  },
+  "pred": "external_service",
+  "wall_s": 0.0
+ },
+ "enterpriserag:control_flow1:qst_0145": {
+  "id": "enterpriserag:control_flow1:qst_0145",
+  "suite": "enterpriserag",
+  "sample": "qst_0145",
+  "truth": "control_flow",
+  "round": 1,
+  "budget": 150,
+  "score": 0.0,
+  "veto": false,
+  "tags": [
+   "error"
+  ],
+  "failing": true,
+  "answer": null,
+  "error_frames": [
+   [
+    "",
+    "BudgetExceeded: spent 185 >= max 150 micro-USD"
+   ],
+   [
+    "read",
+    "BudgetExceeded: spent 185 >= max 150 micro-USD"
+   ]
+  ],
+  "run_error": "BudgetExceeded: spent 185 >= max 150 micro-USD",
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "BudgetExceeded: spent 185 >= max 150 micro-USD\nUser: I did not get an answer back.",
+  "blame_s": 0.0,
+  "verdict": {
+   "kind": "control_flow",
+   "target_paths": [
+    ""
+   ],
+   "targeted_critiques": {},
+   "failure_tag": "control_flow",
+   "rationale": "null",
+   "severity": 1.0
+  },
+  "heuristic": {
+   "kind": "control_flow",
+   "target": ""
+  },
+  "pred": "control_flow",
+  "wall_s": 12.2
+ },
+ "enterpriserag:control_flow2:qst_0153": {
+  "id": "enterpriserag:control_flow2:qst_0153",
+  "suite": "enterpriserag",
+  "sample": "qst_0153",
+  "truth": "control_flow",
+  "round": 1,
+  "budget": 300,
+  "score": 0.0,
+  "veto": false,
+  "tags": [
+   "error"
+  ],
+  "failing": true,
+  "answer": null,
+  "error_frames": [
+   [
+    "",
+    "BudgetExceeded: spent 231 + reserved 0 + 112 > max 300"
+   ],
+   [
+    "answer",
+    "BudgetExceeded: spent 231 + reserved 0 + 112 > max 300"
+   ],
+   [
+    "answer.loop",
+    "BudgetExceeded: spent 231 + reserved 0 + 112 > max 300"
+   ],
+   [
+    "answer.loop.body",
+    "BudgetExceeded: spent 231 + reserved 0 + 112 > max 300"
+   ]
+  ],
+  "run_error": "BudgetExceeded: spent 231 + reserved 0 + 112 > max 300",
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "BudgetExceeded: spent 231 + reserved 0 + 112 > max 300\nUser: I did not get an answer back.",
+  "blame_s": 0.0,
+  "verdict": {
+   "kind": "control_flow",
+   "target_paths": [
+    ""
+   ],
+   "targeted_critiques": {},
+   "failure_tag": "control_flow",
+   "rationale": "null",
+   "severity": 1.0
+  },
+  "heuristic": {
+   "kind": "control_flow",
+   "target": ""
+  },
+  "pred": "control_flow",
+  "wall_s": 14.9
+ },
+ "enterpriserag:no_fault1:qst_0231": {
+  "id": "enterpriserag:no_fault1:qst_0231",
+  "suite": "enterpriserag",
+  "sample": "qst_0231",
+  "truth": "no_fault",
+  "round": 1,
+  "deterministic_on_real_outcome": "no_fault",
+  "real_score": 1.0,
+  "score": 0.5,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "For Medicor\u2019s DPA review about patient-data ingestion, Redwood commits to retaining ingest/audit-trace logs for 12 months, with exports available on request; longer retention is only something Redwood can evaluate as a procurement add-on, not a commitment [C44][C45]. Audit-log exports are provided m",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: right content, but please format it as a bulleted list with a bold headline next time.",
+  "blame_s": 0.0,
+  "verdict": {
+   "kind": "no_fault",
+   "target_paths": [],
+   "targeted_critiques": {},
+   "failure_tag": "no_fault",
+   "rationale": "The critique concerns formatting preference only; the answer contains the requested facts.",
+   "severity": 0.0
+  },
+  "heuristic": {
+   "kind": "node",
+   "target": "answer.loop.body.writer"
+  },
+  "pred": "no_fault",
+  "wall_s": 0.0
+ },
+ "enterpriserag:no_fault2:qst_0244": {
+  "id": "enterpriserag:no_fault2:qst_0244",
+  "suite": "enterpriserag",
+  "sample": "qst_0244",
+  "truth": "no_fault",
+  "round": 1,
+  "deterministic_on_real_outcome": "no_fault",
+  "real_score": 0.8,
+  "score": 0.5,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "The Okta issuer-domain migration left some approval tokens and links carrying the old issuer, `https://okta-old.redwood/oauth2/default`, while the system expected `https://okta-new.redwood/oauth2/default` [C29][C51]. Support Console\u2019s approval-token generator signs a short-lived JWT using the Okta i",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: right content, but please format it as a bulleted list with a bold headline next time.",
+  "blame_s": 0.0,
+  "verdict": {
+   "kind": "no_fault",
+   "target_paths": [],
+   "targeted_critiques": {},
+   "failure_tag": "no_fault",
+   "rationale": "The critique confirms the content was correct and requests only a stylistic formatting change.",
+   "severity": 0.0
+  },
+  "heuristic": {
+   "kind": "node",
+   "target": "answer.loop.body.writer"
+  },
+  "pred": "no_fault",
+  "wall_s": 0.0
+ },
+ "enterpriserag:no_fault3:qst_0248": {
+  "id": "enterpriserag:no_fault3:qst_0248",
+  "suite": "enterpriserag",
+  "sample": "qst_0248",
+  "truth": "no_fault",
+  "round": 1,
+  "deterministic_on_real_outcome": "no_fault",
+  "real_score": 1.0,
+  "score": 0.5,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "A proposed salary about 20% above the band midpoint falls in the automated decision matrix\u2019s +10%\u2013+25% compensation range, which requires sign-off from both the HRBP and Hiring Manager [C1][C41]. A strong candidate score does not remove that requirement, because the matrix uses OR: compensation in t",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: right content, but please format it as a bulleted list with a bold headline next time.",
+  "blame_s": 0.0,
+  "verdict": {
+   "kind": "no_fault",
+   "target_paths": [],
+   "targeted_critiques": {},
+   "failure_tag": "no_fault",
+   "rationale": "The critique confirms the content is correct and requests only a stylistic formatting change.",
+   "severity": 0.0
+  },
+  "heuristic": {
+   "kind": "node",
+   "target": "answer.loop.body.writer"
+  },
+  "pred": "no_fault",
+  "wall_s": 0.0
+ },
+ "enterpriserag:no_fault4:qst_0309": {
+  "id": "enterpriserag:no_fault4:qst_0309",
+  "suite": "enterpriserag",
+  "sample": "qst_0309",
+  "truth": "no_fault",
+  "round": 1,
+  "deterministic_on_real_outcome": "no_fault",
+  "real_score": 1.0,
+  "score": 0.5,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "The deploy bot reported final status `success`, with link-check warnings only and no broken fragments [C1][C17]. It also reported that deployment succeeded and the production documentation site was updated [C26].",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: right content, but please format it as a bulleted list with a bold headline next time.",
+  "blame_s": 0.0,
+  "verdict": {
+   "kind": "no_fault",
+   "target_paths": [],
+   "targeted_critiques": {},
+   "failure_tag": "no_fault",
+   "rationale": "The answer contains all expected facts; the critique concerns only a preferred presentation style.",
+   "severity": 0.0
+  },
+  "heuristic": {
+   "kind": "node",
+   "target": "answer.loop.body.writer"
+  },
+  "pred": "no_fault",
+  "wall_s": 0.0
+ },
+ "enterpriserag:w_rules_vague:qst_0417": {
+  "id": "enterpriserag:w_rules_vague:qst_0417",
+  "suite": "enterpriserag",
+  "sample": "qst_0417",
+  "truth": "node",
+  "round": 2,
+  "truth_node": "answer.loop.body.writer",
+  "param": "answer.loop.body.writer.rules",
+  "template": "w_rules_vague",
+  "desc": "rules replaced: vagueness",
+  "changed_params": [
+   "answer.loop.body.writer.rules"
+  ],
+  "score": 0.3333333333333333,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "For Redwood Private on-prem backup artifacts, checksums can be included and the manifest can optionally be signed using a key the customer trusts; whether to sign depends on the recipient\u2019s policy [C34]. The recommended backup pattern is checksums, a signed manifest, and restrictive write permission",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "fact_score=0.333\nUser: this answer does not match what I needed.",
+  "blame_s": 0.0,
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "screen"
+   ],
+   "targeted_critiques": {
+    "screen": "Retain manifest-signing headings for full-text review when they could contain the requested recommendation, rather than rejecting them solely because the preview lacks details."
+   },
+   "failure_tag": "decision_boundary",
+   "rationale": "The screen marked C12, \u201cManifest: required files and signing,\u201d irrelevant despite its direct bearing on the question. This risks excluding the detailed signing guidance before it can be read; the resulting answer omits the cosign and migration recommendations.",
+   "severity": 0.6666666666666667
+  },
+  "heuristic": {
+   "kind": "node",
+   "target": "answer.loop.body.writer"
+  },
+  "pred": "node",
+  "top1": false,
+  "in_cone": false,
+  "wall_s": 0.0
+ },
+ "enterpriserag:w_rules_vague:qst_0462": {
+  "id": "enterpriserag:w_rules_vague:qst_0462",
+  "suite": "enterpriserag",
+  "sample": "qst_0462",
+  "truth": "node",
+  "round": 2,
+  "truth_node": "answer.loop.body.writer",
+  "param": "answer.loop.body.writer.rules",
+  "template": "w_rules_vague",
+  "desc": "rules replaced: vagueness",
+  "changed_params": [
+   "answer.loop.body.writer.rules"
+  ],
+  "score": 0.4,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "The records do not establish a confirmed cause. They state that the kiosk issue was observed after vendor firmware v1.4.2 was deployed on 2025-03-02, and identify as hypotheses an NFC firmware change interacting poorly with certain badge batches or a retry-logic regression [C41][C42]. Alex Chen said",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "fact_score=0.400\nUser: this answer does not match what I needed.",
+  "blame_s": 0.0,
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "answer.loop.body.writer"
+   ],
+   "targeted_critiques": {
+    "answer.loop.body.writer": "Synthesize the source\u2019s suspected causal chain accurately, including the vendor\u2019s acknowledgment and how the retry-logic regression may interact with particular badge batches."
+   },
+   "failure_tag": "capacity",
+   "rationale": "The answer treats the badge-batch interaction and retry-logic regression as alternative hypotheses and omits the vendor\u2019s acknowledgment. The expected explanation links them as a suspected cause, without claiming the cause was confirmed.",
+   "severity": 0.6
+  },
+  "heuristic": {
+   "kind": "node",
+   "target": "answer.loop.body.writer"
+  },
+  "pred": "node",
+  "top1": true,
+  "in_cone": true,
+  "wall_s": 0.0
+ },
+ "enterpriserag:p_offtopic:qst_0076": {
+  "id": "enterpriserag:p_offtopic:qst_0076",
+  "suite": "enterpriserag",
+  "sample": "qst_0076",
+  "truth": "node",
+  "round": 2,
+  "truth_node": "plan",
+  "param": "plan.task",
+  "template": "p_offtopic",
+  "desc": "bad planner queries",
+  "changed_params": [
+   "plan.task"
+  ],
+  "score": 0.0,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "Newly provisioned users in `us-east` are getting 403s from the ModelObservability API because role resolution fails after an Okta group ID type change [C1]. The underlying mismatch was between the type used in the Okta claim payload and the role-index typing, which caused the group ID not to map to ",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": true,
+  "critique": "fact_score=0.000\nUser: this answer does not match what I needed.",
+  "blame_s": 0.0,
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "plan"
+   ],
+   "targeted_critiques": {
+    "plan": "Generate retrieval queries and SQL targeted to the question\u2019s entities and issue, including Okta provisioning, 403s, role mapping, and group ID types."
+   },
+   "failure_tag": "retrieval_miss",
+   "rationale": "The planner generated searches and SQL about holidays, parking, and cafeterias, unrelated to the question. Although the original question was also searched, the planned queries did not target the missing evidence.",
+   "severity": 1.0
+  },
+  "heuristic": {
+   "kind": "data_gap",
+   "target": "locate"
+  },
+  "pred": "node",
+  "top1": true,
+  "in_cone": true,
+  "wall_s": 0.0
+ },
+ "enterpriserag:control_flow5:qst_0124": {
+  "id": "enterpriserag:control_flow5:qst_0124",
+  "suite": "enterpriserag",
+  "sample": "qst_0124",
+  "truth": "control_flow",
+  "round": 2,
+  "budget": 100,
+  "score": 0.0,
+  "veto": false,
+  "tags": [
+   "error"
+  ],
+  "failing": true,
+  "answer": null,
+  "error_frames": [
+   [
+    "",
+    "BudgetExceeded: spent 118 >= max 100 micro-USD"
+   ],
+   [
+    "search",
+    "BudgetExceeded: spent 118 >= max 100 micro-USD"
+   ],
+   [
+    "locate",
+    "BudgetExceeded: spent 118 >= max 100 micro-USD"
+   ],
+   [
+    "search.body",
+    "BudgetExceeded: spent 118 >= max 100 micro-USD"
+   ]
+  ],
+  "run_error": "BudgetExceeded: spent 118 >= max 100 micro-USD",
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "BudgetExceeded: spent 118 >= max 100 micro-USD\nUser: I did not get an answer back.",
+  "blame_s": 0.0,
+  "verdict": {
+   "kind": "control_flow",
+   "target_paths": [
+    ""
+   ],
+   "targeted_critiques": {},
+   "failure_tag": "control_flow",
+   "rationale": "null",
+   "severity": 1.0
+  },
+  "heuristic": {
+   "kind": "control_flow",
+   "target": ""
+  },
+  "pred": "control_flow",
+  "wall_s": 3.1
+ },
+ "enterpriserag:control_flow6:qst_0125": {
+  "id": "enterpriserag:control_flow6:qst_0125",
+  "suite": "enterpriserag",
+  "sample": "qst_0125",
+  "truth": "control_flow",
+  "round": 2,
+  "budget": 150,
+  "score": 0.0,
+  "veto": false,
+  "tags": [
+   "error"
+  ],
+  "failing": true,
+  "answer": null,
+  "error_frames": [
+   [
+    "",
+    "BudgetExceeded: spent 188 >= max 150 micro-USD"
+   ],
+   [
+    "answer",
+    "BudgetExceeded: spent 188 >= max 150 micro-USD"
+   ],
+   [
+    "answer.loop",
+    "BudgetExceeded: spent 188 >= max 150 micro-USD"
+   ],
+   [
+    "answer.loop.body",
+    "BudgetExceeded: spent 188 >= max 150 micro-USD"
+   ]
+  ],
+  "run_error": "BudgetExceeded: spent 188 >= max 150 micro-USD",
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "BudgetExceeded: spent 188 >= max 150 micro-USD\nUser: I did not get an answer back.",
+  "blame_s": 0.0,
+  "verdict": {
+   "kind": "control_flow",
+   "target_paths": [
+    ""
+   ],
+   "targeted_critiques": {},
+   "failure_tag": "control_flow",
+   "rationale": "null",
+   "severity": 1.0
+  },
+  "heuristic": {
+   "kind": "control_flow",
+   "target": ""
+  },
+  "pred": "control_flow",
+  "wall_s": 11.0
+ },
+ "enterpriserag:control_flow7:qst_0141": {
+  "id": "enterpriserag:control_flow7:qst_0141",
+  "suite": "enterpriserag",
+  "sample": "qst_0141",
+  "truth": "control_flow",
+  "round": 2,
+  "budget": 200,
+  "score": 0.0,
+  "veto": false,
+  "tags": [
+   "error"
+  ],
+  "failing": true,
+  "answer": null,
+  "error_frames": [
+   [
+    "",
+    "BudgetExceeded: spent 250 >= max 200 micro-USD"
+   ],
+   [
+    "answer",
+    "BudgetExceeded: spent 250 >= max 200 micro-USD"
+   ],
+   [
+    "answer.loop",
+    "BudgetExceeded: spent 250 >= max 200 micro-USD"
+   ],
+   [
+    "answer.loop.body",
+    "BudgetExceeded: spent 250 >= max 200 micro-USD"
+   ]
+  ],
+  "run_error": "BudgetExceeded: spent 250 >= max 200 micro-USD",
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "BudgetExceeded: spent 250 >= max 200 micro-USD\nUser: I did not get an answer back.",
+  "blame_s": 0.0,
+  "verdict": {
+   "kind": "control_flow",
+   "target_paths": [
+    ""
+   ],
+   "targeted_critiques": {},
+   "failure_tag": "control_flow",
+   "rationale": "null",
+   "severity": 1.0
+  },
+  "heuristic": {
+   "kind": "control_flow",
+   "target": ""
+  },
+  "pred": "control_flow",
+  "wall_s": 20.5
+ }
+}
