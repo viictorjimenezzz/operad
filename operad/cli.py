@@ -68,6 +68,7 @@ def _studio(a: argparse.Namespace) -> int:
 
 
 def _openapi(a: argparse.Namespace) -> int:
+    import contextlib
     import json
 
     try:
@@ -79,12 +80,8 @@ def _openapi(a: argparse.Namespace) -> int:
             raise
         print("operad: `operad openapi` needs FastAPI; run `pip install 'operad[dashboard]'`", file=sys.stderr)
         return 2
-    text = json.dumps(doc, indent=2, sort_keys=True) + "\n"
-    if a.out:
-        with open(a.out, "w", encoding="utf-8") as f:
-            f.write(text)
-    else:
-        sys.stdout.write(text)
+    with open(a.out, "w", encoding="utf-8") if a.out else contextlib.nullcontext(sys.stdout) as f:
+        f.write(json.dumps(doc, indent=2, sort_keys=True) + "\n")
     return 0
 
 

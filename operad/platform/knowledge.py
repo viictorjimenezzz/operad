@@ -193,10 +193,6 @@ class KnowledgeClient:
         body = {"query": query, "mode": mode, "limit": limit, **filters}
         return KnowledgeHits.from_wire(await self._db_post("/knowledge/search", database, publication_id, body))
 
-    async def read(self, database: str, request: dict[str, Any], *, publication_id: str | None = None) -> dict:
-        """Raw `/knowledge/read` (`request.operation` in object/provenance/relationships/hierarchy/...)."""
-        return await self._db_post("/knowledge/read", database, publication_id, {"request": request})
-
     async def read_objects(
         self, database: str, references: list[dict[str, Any]], *, publication_id: str | None = None
     ) -> KnowledgeHits:

@@ -125,22 +125,20 @@ def _node(spec: WorkflowSpec, n: NodeSpec, kids: dict[str, NodeSpec], ran: dict[
     is_decision = "confidence_threshold" in n.params and bool({"criteria", "axes"} & n.params.keys())
     decision = {"confidence_threshold": _value(n, "confidence_threshold"),
                 **{k: list(_value(n, k) or {}) for k in ("axes", "criteria") if k in n.params}} if is_decision else None  # fmt: skip
-    stats = None
-    if mine:
-        stats = {
-            "executions": len(mine),
-            "status": "error" if any(f.status == "error" for f in mine) else "ok",
-            "latency_ms": sum(f.latency_ms for f in mine),
-            "cost_microusd": sum(f.cost_microusd for f in mine),
-            "cached_input_tokens": sum(f.cached_input_tokens for f in mine),
-            "citations_minted": sum(len(f.minted_citations) for f in mine),
-            "fired_branches": list(dict.fromkeys(b for f in mine for b in f.fired_branches)),
-            "decision": _decision(mine) if is_decision else None,
-            # Loops: most iterations any execution ran; converged = `until` held in every execution (else max_iter hit).
-            "iterations": max((f.iteration_or_item_index or 0) + 1 for f in body) if body else None,
-            "converged": all(f.converged is not False for f in mine) if loop else None,
-            "verdicts": _verdicts(mine) if in_body and n.node_kind != "composite" else None,
-        }
+    stats = {
+        "executions": len(mine),
+        "status": "error" if any(f.status == "error" for f in mine) else "ok",
+        "latency_ms": sum(f.latency_ms for f in mine),
+        "cost_microusd": sum(f.cost_microusd for f in mine),
+        "cached_input_tokens": sum(f.cached_input_tokens for f in mine),
+        "citations_minted": sum(len(f.minted_citations) for f in mine),
+        "fired_branches": list(dict.fromkeys(b for f in mine for b in f.fired_branches)),
+        "decision": _decision(mine) if is_decision else None,
+        # Loops: most iterations any execution ran; converged = `until` held in every execution (else max_iter hit).
+        "iterations": max((f.iteration_or_item_index or 0) + 1 for f in body) if body else None,
+        "converged": all(f.converged is not False for f in mine) if loop else None,
+        "verdicts": _verdicts(mine) if in_body and n.node_kind != "composite" else None,
+    } if mine else None
     return {
         "path": n.path,
         "parent_path": n.parent,
