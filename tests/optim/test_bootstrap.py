@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 
 from operad.eval.seam import EvalOutcome, Sample
-from operad.optim import BootstrapExampleMiner
+from operad.optim import BootstrapExampleMiner, Demo
 from tests.optim.fakes import Frame, Trace
 
 OK, BAD = EvalOutcome(score=1.0), EvalOutcome(score=1.0, veto=True)
@@ -47,3 +47,16 @@ def test_hard_anchors_rank_score_then_entropy_then_jaccard() -> None:
     assert [a["input"]["q"] for a in hard_anchors("x", passing, fail, k=3)] == ["x", "zzz", "late fee"]
     demos = BootstrapExampleMiner(k=1, pass_threshold=0.8).mine("x", passing[:2], train_ids={"p1", "p2"})
     assert [d.sample_id for d in demos] == ["p2"]  # same coverage: the near-boundary (high-entropy) pass wins
+
+
+def test_over_budget_writer_demo_is_projected_onto_cited_evidence() -> None:
+    passages = [{"alias": f"C{i}", "text": "policy text " * 55} for i in range(1, 13)]  # 12 x ~165 tokens
+    docs = [{"source": f"d{j}", "passages": passages[3 * j : 3 * j + 3]} for j in range(4)]
+    evidence = "\n\n".join(f"[T{i}] rows\n" + "1 | 2 " * 20 for i in range(1, 4))  # rendered t2-style blocks
+    x = {"question": "q", "documents": docs, "evidence": evidence}
+    trace = Trace(frames=[Frame("writer", input_dump=x, output_dump={"answer": "Fee [C2]; window [C7, T3]."})])
+    assert Demo(sample_id="t1", input=x, output={}).tokens > 2000
+    (demo,) = BootstrapExampleMiner().mine("writer", [(Sample(id="t1", input="q"), trace, OK)], train_ids={"t1"})
+    assert [[p["alias"] for p in d["passages"]] for d in demo.input["documents"]] == [["C2"], ["C7"]]
+    assert demo.input["evidence"].startswith("[T3]") and "[T1]" not in demo.input["evidence"]
+    assert demo.tokens <= BootstrapExampleMiner().writer_max_tokens

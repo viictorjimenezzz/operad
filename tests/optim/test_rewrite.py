@@ -8,6 +8,7 @@ from operad.eval.seam import Sample
 from operad.optim import LeakageGuard, PinnedLock, RewriteRejected, apply_rewrite, propose
 from operad.optim.rewrite import _violations
 from operad.optim.gradient import TextualGradient
+from operad.train.repair import load, snapshot
 from tests.optim.fakes import FakeWorkflow, Out, Param, ScriptedLeaf, Trace
 
 TRAIN = [
@@ -65,10 +66,15 @@ def test_apply_rewrite_writes_and_returns_diff() -> None:
 def test_rule_cap_and_leak_rejected_without_write() -> None:
     w = wf()
     lock = PinnedLock.capture(w)
-    for bad in (["r"] * 9, ["x" * 161], ["Always use Northwind Traders data."]):
+    for bad in (["r"] * 9, ["x" * 281], ["Always use Northwind Traders data."]):
         with pytest.raises(RewriteRejected):
             apply_rewrite(w, "planner.rules", bad, guard=GUARD, lock=lock)
     assert w.params["planner.rules"].value == ["Be brief."]
+    events: list[dict] = []  # `load` reports every dropped edit; a 280-char rule (real seed length) fits
+    assert load(w, snapshot(w), {"planner.rules": ["x" * 281], "planner.task": "y" * 280}, guard=GUARD, lock=lock,
+                on_event=events.append) == {"planner.task": "y" * 280}  # fmt: skip
+    assert [(e["type"], e["reason"], e["path"]) for e in events] == [("rejected", "rewrite", "planner.rules")]
+    apply_rewrite(w, "planner.rules", ["x" * 280], guard=GUARD, lock=lock)
 
 
 def test_pinned_mutation_detected_and_rolled_back() -> None:

@@ -5,7 +5,9 @@ engine's `cassette_context(path, "record_missing")`, so effects upstream of the 
 from the run's cassette at $0 and only the patched node onward re-executes live.
 
 `on_event` (Studio hooks) receives small JSON-safe dicts `{"type": "blame" | "proposal" |
-"candidate" | "promoted" | "rejected" | "done", ...}`; `blame()` is the one-shot verdict hook.
+"candidate" | "promoted" | "rejected" | "done", ...}`; `blame()` is the one-shot verdict hook. Every
+edit dropped by the guards (`load`, `apply_rewrite`, `propose`) emits
+`{"type": "rejected", "reason": "rewrite", "path": ..., "error": ...}`: no silent drops.
 
 Also home of the candidate helpers shared with `fit`: a candidate is an *assignment*
 `{param_path: value}` over a base snapshot of the single live workflow; `load` resets to
@@ -29,7 +31,7 @@ from operad.eval.seam import Leaf, Workflow
 from operad.optim.blamer import Blamer, BlameVerdict
 from operad.optim.gradient import TextualGradient
 from operad.optim.pullback import pullback
-from operad.optim.rewrite import LeakageGuard, PinnedLock, Rewrite, RewriteRejected, apply_rewrite, propose
+from operad.optim.rewrite import LeakageGuard, PinnedLock, Rewrite, RewriteRejected, apply_rewrite, proposable, propose
 from operad.utils.cassette import cassette_context
 
 Assignment = dict[str, Any]
@@ -57,7 +59,14 @@ def restore(wf: Workflow, snap: Assignment) -> None:
             q.write(copy.deepcopy(snap[p]))
 
 
-def load(wf: Workflow, base: Assignment, assign: Assignment, *, guard: LeakageGuard, lock: PinnedLock) -> Assignment:
+def rejected(path: str, e: Exception) -> dict[str, Any]:
+    return {"type": "rejected", "reason": "rewrite", "path": path, "error": str(e)}
+
+
+def load(
+    wf: Workflow, base: Assignment, assign: Assignment, *, guard: LeakageGuard, lock: PinnedLock,
+    on_event: OnEvent | None = None,
+) -> Assignment:  # fmt: skip
     """Reset to `base`, write `assign` via `apply_rewrite`; returns the accepted subset."""
     restore(wf, base)
     lock.verify(wf)
@@ -65,7 +74,9 @@ def load(wf: Workflow, base: Assignment, assign: Assignment, *, guard: LeakageGu
     for path, value in assign.items():
         try:
             apply_rewrite(wf, path, value, guard=guard, lock=lock)
-        except RewriteRejected:
+        except RewriteRejected as e:
+            if on_event is not None:
+                on_event(rejected(path, e))
             continue
         applied[path] = value
     return applied
@@ -186,11 +197,14 @@ async def _repair(wf, sample, criterion, blamer, rewriter, guard, canary, critiq
     try:  # any exception (rewriter, provider, validation) propagates, but never leaves a partial patch live
         for path, grad in grads.items():
             node = grad.target_paths[0]
+            if not proposable(params[path]):  # e.g. `examples`: mined, never rewritten
+                continue
             try:
                 new = await propose(rewriter, params[path], grad, failures=node_views(before, node), anchors=[], path=path)
                 diff.append(apply_rewrite(wf, path, new, guard=guard, lock=lock))
                 emit({"type": "proposal", "path": path})
-            except RewriteRejected:  # non-rewritable kind, or leaking / over-long / invalid proposal
+            except RewriteRejected as e:  # leaking / over-long / invalid proposal
+                emit(rejected(path, e))
                 continue
         if not diff:
             return RepairReport(wf, verdict, [], before, None, None, abstained=False)

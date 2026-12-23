@@ -38,8 +38,8 @@ from operad.optim.blamer import STOPWORDS, as_text, gold_answer_text, numbers
 from operad.optim.gradient import TextualGradient
 from operad.optim.losses.grounding import _strings
 
-RULES_CONSTRAINT = ListConstraint(max_count=8, item=TextConstraint(max_length=160))
-_RULES_HINT = "At most 8 rules, each at most 160 characters; general instructions only."
+RULES_CONSTRAINT = ListConstraint(max_count=8, item=TextConstraint(max_length=280))
+_RULES_HINT = "At most 8 rules, each at most 280 characters; general instructions only."
 _CAP = r"[A-Z][\w&'-]*"
 _ENTITY = re.compile(rf"{_CAP}(?:\s+(?:(?:of|de|&)\s+)?{_CAP})+")  # connectors: of, de, &
 _ID = re.compile(

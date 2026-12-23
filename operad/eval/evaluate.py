@@ -25,7 +25,7 @@ class Scorecard(BaseModel):
     samples score 0.0 (tag `error`), and NaN-scored samples (tag `unrated`) are left out of
     `scores` and every mean but stay in `outcomes`. Cost means/latency cover every run whose workflow
     finished (ctx without `error`); `cost_microusd_total` is the spend of every run, errored included
-    (what `fit`'s `Budget` charges). `vs_baseline` pairs on the baseline's rated ids: an id the baseline
+    (`fit`'s `Budget` charges it minus cassette-replayed cost). `vs_baseline` pairs on the baseline's rated ids: an id the baseline
     rated but this run left unrated scores 0.0 there, so unrating a sample cannot hide a regression.
     """
 
