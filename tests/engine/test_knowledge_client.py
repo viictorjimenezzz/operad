@@ -82,6 +82,16 @@ async def test_search_body_and_parse(respx_mock, client):
     assert obj.content.startswith("12.2") and obj.context.endswith("Cause.") and obj.metadata == {"doc_start_char": 7}
 
 
+def test_per_source_groups_flatten_after_objects_deduped_by_reference():
+    ref2 = {**REF, "identity": {"id_datasource": "ds-2", "id": "knowledge-v1-def"}}
+    hit = {"reference": ref2, "record_kind": "element", "excerpt": "14.1 Notice.", "excerpt_complete": False}
+    groups = [{"source": "ds-1", "hits": [{**hit, "reference": REF}]}, {"source": "ds-2", "hits": [hit, hit]}]
+    for objects, want in (([], [REF, ref2]), ([OBJ], [REF, ref2])):
+        hits = knowledge.KnowledgeHits.from_wire({**HITS, "objects": objects, "groups": groups})
+        assert [o.reference for o in hits.objects] == want and hits.objects[-1].content == "14.1 Notice."
+    assert hits.objects[0].content.startswith("12.2") and hits.objects[-1].record_kind == "element"  # objects win
+
+
 @respx.mock(base_url=URL)
 async def test_503_retry_releases_slot_before_sleep(respx_mock, client, monkeypatch):
     route = respx_mock.post("/knowledge/read-objects").mock(

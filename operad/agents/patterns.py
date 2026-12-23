@@ -16,8 +16,8 @@ from pydantic import BaseModel
 
 from operad.core.build import PortProxy, Workflow, field_type
 from operad.core.module import Module
-from operad.core.operators import Fn, Guard, Loop, Map, MapIn, MapOut, Parallel, Router, Select, dynamic_model
-from operad.core.parameters import hyper
+from operad.core.operators import Fn, Guard, Loop, Map, MapIn, MapOut, Parallel, Router, Select, _same_port, dynamic_model
+from operad.core.parameters import HyperParameter, NumericConstraint, ParamField, hyper
 from operad.ir.expr import Const, PredicateExpr, RefExpr
 from operad.ir.spec import NodeSpec, import_path
 from operad.platform.sidecar import ArtifactSidecar, matches_quote
@@ -26,7 +26,7 @@ from operad.tools import Tool, ToolNode
 from operad.utils.text import extract_strings
 
 __all__ = [
-    "Audit", "BestOfN", "Debate", "DraftAuditor", "PatchIn", "ReAct", "SelfRefine", "Step", "VerifiedSynthesizer",
+    "Audit", "BestOfN", "ConfidenceCascade", "Debate", "DraftAuditor", "PatchIn", "ReAct", "SelfRefine", "Step", "VerifiedSynthesizer",
 ]  # fmt: skip
 
 I = TypeVar("I")  # noqa: E741
@@ -341,6 +341,21 @@ _ELLIPSIS = re.compile(r"\s*(?:\.\.\.|…)\s*")
 _MARKER = re.compile(r"\s*\[[CT]\d+(?:\s*,\s*[CT]\d+)*\]")
 
 
+def _grounding(draft: Any) -> tuple[ArtifactSidecar, list[str], list[str], list[str], list[Any]]:
+    """$0 check of every string in `draft` against `ctx.sidecar`: (sidecar, unknown markers, valid markers, quotes
+    (>= 20 chars, `...` splits) verbatim in no cited source, bound citations)."""
+    sc: ArtifactSidecar = current_context().sidecar  # type: ignore[union-attr]  # always inside invoke()
+    text = "\n".join(extract_strings(draft))
+    unknown, bound = sc.unknown_markers(text), sc.resolve_markers(text)
+    tables = [t for t in sc.tables() if f"[{t.alias}]" in text] or sc.tables()
+    sources = [b.text for b in bound or sc.citations()] + [" | ".join(map(str, r)) for t in tables for r in t.rows]
+    misquoted = [
+        q for q in _QUOTE.findall(text)
+        if sources and not all(any(matches_quote(f, s) for s in sources) for f in _ELLIPSIS.split(_MARKER.sub("", q)) if len(f) >= 12)
+    ]  # fmt: skip
+    return sc, unknown, [m for m in sc.markers(text) if m not in unknown], misquoted, bound
+
+
 class DraftAuditor(Module):
     """$0 grounding audit of a draft against `ctx.sidecar`: errors for fabricated markers, no citation while evidence
     exists, or quotes (>= 20 chars, `...` splits) verbatim in no cited source; warnings for typed conflicts."""
@@ -348,19 +363,11 @@ class DraftAuditor(Module):
     input, output = DraftIn, Audit
 
     async def forward(self, x: DraftIn) -> Audit:
-        sc: ArtifactSidecar = current_context().sidecar  # type: ignore[union-attr]  # always inside invoke()
-        text = "\n".join(extract_strings(x.draft))
-        unknown, bound = sc.unknown_markers(text), sc.resolve_markers(text)
-        cited = [m for m in sc.markers(text) if m not in unknown]
+        sc, unknown, cited, misquoted, bound = _grounding(x.draft)
         errors = [f"unknown citation {m}: cite only aliases present in the evidence" for m in unknown]
         if not cited and (sc.citations() or sc.tables()):
             errors.append("no [C#]/[T#] citation: cite the evidence behind every claim")
-        tables = [t for t in sc.tables() if f"[{t.alias}]" in text] or sc.tables()
-        sources = [b.text for b in bound or sc.citations()] + [" | ".join(map(str, r)) for t in tables for r in t.rows]
-        for q in _QUOTE.findall(text):
-            frags = [f for f in _ELLIPSIS.split(_MARKER.sub("", q)) if len(f) >= 12]
-            if sources and not all(any(matches_quote(f, s) for s in sources) for f in frags):
-                errors.append(f'quote not verbatim in the cited evidence: "{q[:120]}"')
+        errors += [f'quote not verbatim in the cited evidence: "{q[:120]}"' for q in misquoted]
         warnings = [f"[{b.alias}] {b.conflict}" for b in bound if b.conflict]
         return Audit(ok=not errors, errors=errors, warnings=warnings, cited=cited)
 
@@ -407,6 +414,89 @@ class VerifiedSynthesizer(_Pattern):
         loop = children["loop"]
         w = loop.body.writer
         return cls(*((w.otherwise, w.then) if isinstance(w, Guard) else (w,)), max_iter=loop.max_iter)
+
+
+# -- ConfidenceCascade ($0 escalation gate) ----------------------------------------------------
+class Grounding(BaseModel):
+    """`$0` check of the fast answer: fabricated markers, non-verbatim quotes, number of valid markers."""
+
+    unknown: list[str] = []
+    misquoted: list[str] = []
+    cited: int = 0
+
+
+class _Ground(Module):
+    input, output = DraftIn, Grounding
+
+    async def forward(self, x: DraftIn) -> Grounding:
+        _, unknown, cited, misquoted, _ = _grounding(x.draft)
+        return Grounding(unknown=unknown, misquoted=misquoted, cited=len(cited))
+
+
+class Cascade(BaseModel, Generic[I, O]):
+    question: I
+    answer: O
+    grounding: Grounding
+
+
+class _Escalate(_Graph):
+    def forward(self, s):
+        return self.frontier(s.question)  # the ORIGINAL input model, not a re-rendering
+
+
+class ConfidenceCascade(_Pattern):
+    """fast -> $0 `check` -> Guard `escalate` (then: frontier on the original input | otherwise: fast's answer).
+
+    `escalate`'s traced predicate (spec / Studio DAG) is an OR of: `audit_grounding` and `check` found an unknown
+    [C#]/[T#] marker or a non-verbatim quote; `answer.confidence < threshold` (only when `Out` has a numeric
+    `confidence`); `check.cited < min_citations` (only when > 0). The fast path costs 1 call: `frontier` sits under
+    the unfired branch (`trace.unfired == {"escalate": ["escalate.then"]}`). Paths: `fast`, `check`, `escalate`,
+    `escalate.then.frontier`. Trainable: `threshold` (hyper in [0, 1], `mark_trainable("threshold")`; writes rewire
+    the predicate), plus each side's own params (e.g. `fast.config`, `escalate.then.frontier.config`).
+    """
+
+    threshold = ParamField(HyperParameter, 0.8, NumericConstraint(min=0.0, max=1.0))
+
+    def __init__(
+        self, fast: Module, frontier: Module, *, threshold: float = 0.8, audit_grounding: bool = True, min_citations: int = 0
+    ) -> None:
+        super().__init__(threshold=threshold)
+        self.audit_grounding, self.min_citations = audit_grounding, min_citations
+        self.input, self.output = fast.input, fast.output
+        S = Cascade[fast.input, fast.output]  # type: ignore[name-defined]
+        self.fast, self.check = fast, _Ground()
+        answer = Select(S, fast.output, **{f: f"answer.{f}" for f in fast.output.model_fields})
+        self.escalate = Guard(self._rule(), then=_Escalate(S, fast.output, frontier=frontier), otherwise=answer)
+
+    def _rule(self) -> PredicateExpr:
+        def at(*path: str) -> RefExpr:
+            return RefExpr(source="input", path=path)
+
+        conf = self.output.model_fields.get("confidence")
+        rules = [PredicateExpr(op="truthy", args=[at("grounding", k)]) for k in ("unknown", "misquoted") if self.audit_grounding]
+        if conf is not None and conf.annotation in (int, float):
+            rules.append(PredicateExpr(op="lt", args=[at("answer", "confidence"), Const(value=self.threshold)]))
+        if self.min_citations > 0:
+            rules.append(PredicateExpr(op="lt", args=[at("grounding", "cited"), Const(value=self.min_citations)]))
+        return PredicateExpr(op="or", args=rules) if rules else _NEVER  # type: ignore[arg-type]
+
+    def _on_param_write(self, name: str) -> None:
+        self.escalate._predicate = self._rule()
+
+    def _build(self) -> None:
+        _same_port(self.fast, self.escalate.then.frontier, "escalate.then.frontier")
+        super()._build()
+
+    def forward(self, x):
+        a = self.fast(x)
+        return self.escalate(question=x, answer=a, grounding=self.check(draft=a))
+
+    def _spec_attrs(self) -> dict[str, Any]:
+        return {"audit_grounding": self.audit_grounding, "min_citations": self.min_citations}
+
+    @classmethod
+    def _from_spec(cls, node: NodeSpec, children: dict[str, Module]) -> Self:
+        return cls(children["fast"], children["escalate"].then.frontier, **node.attrs)
 
 
 def __getattr__(name: str) -> Any:

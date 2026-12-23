@@ -24,9 +24,9 @@ from operad.core.render import static_prefix
 from operad.ir.spec import WorkflowBundle, from_spec, load, type_spec
 from operad.runtime import WorkflowTrace, run_context
 from operad.runtime.context import current_context
-from operad.runtime.fanout import gather
+from operad.runtime.fanout import bounded, gather, grace
 from operad.utils.cassette import CassetteSession
-from operad.utils.errors import BuildError
+from operad.utils.errors import BuildError, CassetteMiss
 from operad.utils.hashing import canonical_json, sha256_hex
 from tests.engine.conftest import FakeLeaf
 
@@ -469,6 +469,31 @@ async def test_map_descendant_frames_inherit_item_index():
     for path in ("body.0", "body.1"):
         assert sorted(f.iteration_or_item_index for f in out.trace.by_path(path)) == [0, 1, 2]
     assert [f.node_path for f in out.trace.frames[:2]] == ["", "body"]  # parents start (and are listed) first
+
+
+async def _call(text: str, delay: float) -> str:  # "empty": a 0-hit result; "miss": a call never recorded
+    await asyncio.sleep(delay)
+    if text == "miss":
+        raise CassetteMiss("never recorded")
+    return "" if text == "empty" else text
+
+
+@pytest.mark.parametrize(("s", "calls", "got"), [
+    (0.05, [("hit", 0), ("hang", 30)], ["hit", None]),  # trimmed ~s after the first hit
+    (0.05, [("hang", 30), ("hit", 0)], [None, "hit"]),  # whichever started first
+    (0.05, [("hit", 0), ("slow", 0.01)], ["hit", "slow"]),  # finished within the grace
+    (0.05, [("empty", 0), ("slow", 0.2)], ["", "slow"]),  # a 0-hit result starts no grace
+    (None, [("hit", 0), ("slow", 0.2)], ["hit", "slow"]),  # unbounded
+    (0.05, [("miss", 0), ("hit", 0.01)], [None, "hit"]),  # replaying a run that trimmed the first call live
+])  # fmt: skip
+async def test_grace_trims_stragglers_after_a_sibling_hit(s, calls, got):
+    start = time.perf_counter()
+    with grace(s):
+        assert await gather(bounded(_call(*c)) for c in calls) == got
+        if s is not None:  # started after the hit: a whole grace from its own start
+            assert await bounded(_call("late", 0.03)) == "late"
+    assert time.perf_counter() - start < 0.5
+    assert asyncio.all_tasks() == {asyncio.current_task()}  # stragglers cancelled and awaited
 
 
 @pytest.mark.parametrize(("bound", "max_iter", "score", "iters"), [(3, 10, 3, 3), (100, 4, 4, 4)])

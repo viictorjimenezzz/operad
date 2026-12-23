@@ -6,7 +6,7 @@ from operad.agents.leaves import (
     QuestionIn, Reasoner, RouteClassifier, Safeguard, SafetyVerdict, ScoredBatchOut, ScoredItem, TextIn,
 )  # fmt: skip
 from operad.agents.patterns import (
-    Audit, BestOfN, Debate, DraftAuditor, PatchIn, ReAct, SelfRefine, Step, VerifiedSynthesizer,
+    Audit, BestOfN, ConfidenceCascade, Debate, DraftAuditor, PatchIn, ReAct, SelfRefine, Step, VerifiedSynthesizer,
 )  # fmt: skip
 from operad.agents.retrieval import (
     SCREEN_AXES, HopState, HybridTabularRetrieve, IterativeRetrieve, MechanismQueries, QueryPlanner,
@@ -14,7 +14,7 @@ from operad.agents.retrieval import (
 )  # fmt: skip
 
 __all__ = [
-    "Audit", "BestOfN", "Debate", "DraftAuditor", "HopState", "HybridTabularRetrieve", "IterativeRetrieve",
+    "Audit", "BestOfN", "ConfidenceCascade", "Debate", "DraftAuditor", "HopState", "HybridTabularRetrieve", "IterativeRetrieve",
     "MechanismQueries", "PatchIn", "QueryPlanner", "ReAct", "SCREEN_AXES", "SQLPlanner", "SearchScreenRead",
     "SelfRefine", "Step", "VerifiedSynthesizer", "rrf_fuse", "Axis", "BatchIn", "Classifier", "Critic", "Critique",
     "CritiqueIn", "DecisionAgent", "DecisionBatchScorer", "DecisionOut", "EvidencePlan", "EvidencePlanner",

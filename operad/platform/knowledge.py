@@ -36,7 +36,7 @@ from operad.platform.sidecar import (
 )
 from operad.runtime.context import current_context, current_frame, current_tenant
 from operad.runtime.effects import effect
-from operad.runtime.fanout import gather
+from operad.runtime.fanout import bounded, gather, grace, note_trimmed
 from operad.utils.errors import BuildError, KnowledgeError, error_text
 from operad.utils.files import atomic_write
 from operad.utils.hashing import canonical_json, sha256_hex
@@ -114,11 +114,18 @@ class KnowledgeHits(BaseModel):
 
     @classmethod
     def from_wire(cls, data: dict[str, Any]) -> KnowledgeHits:
+        """`objects`, then the `per_source` `groups[].hits` not among them (by reference; `excerpt` is `content`)."""
+        objects = [KnowledgeObject.from_wire(o) for o in data.get("objects") or ()]
+        seen = {canonical_json(o.reference) for o in objects}
+        for h in (h for g in data.get("groups") or () for h in g.get("hits") or ()):
+            if (key := canonical_json(h["reference"])) not in seen:
+                seen.add(key)
+                objects.append(KnowledgeObject.from_wire({**h, "content": h.get("excerpt")}))
         return cls(
             fallback_mode=data.get("fallback_mode"),
             revision=data["revision"],
             source_snapshot_sha256=data["source_snapshot_sha256"],
-            objects=[KnowledgeObject.from_wire(o) for o in data.get("objects") or ()],
+            objects=objects,
             truncated=bool(data.get("truncated")),
             warnings=data.get("warnings") or [],
             missing_references=data.get("missing_references") or [],
@@ -627,9 +634,12 @@ class _SearchNode(_KnowledgeNode):
         if self.source:
             kw["source"] = source_filter(self.source)
         kinds = [{"model": k} for k in self.kinds] if self.kinds else [{}]
-        parts = await gather(client.search(self.database, query, **kw, **k) for k in kinds)
+        parts = await bounded(gather(client.search(self.database, query, **kw, **k) for k in kinds),
+                              hit=lambda ps: any(p.objects for p in ps))  # None: a trimmed straggler (`grace`)
+        if parts is None:
+            note_trimmed(1)
         merged: dict[str, KnowledgeObject] = {}
-        for o in (o for rank in itertools.zip_longest(*(p.objects for p in parts)) for o in rank if o is not None):
+        for o in (o for rank in itertools.zip_longest(*(p.objects for p in parts or ())) for o in rank if o is not None):
             merged.setdefault(canonical_json(o.reference), o)
         return await self._bind(ticket, sc, pin, list(merged.values())[: self.top_k])
 
@@ -691,12 +701,21 @@ class KnowledgeExpand(_KnowledgeNode):
     record-type source, <= `FEW_ELEMENTS` short elements, also one unfiltered search). Hits bind as new `[C#]`s; each
     document returns <= `DOC_CHARS` (all <= `TOTAL_CHARS`) of <= `window_chars` windows (approved first, then by
     rank) in reading order. Other approved aliases get their plain focused window (as `KnowledgeRead`).
+    `grace_s`: document reads still running that long after one returned >= 1 hit are dropped (`fanout.grace`):
+    their approved aliases get plain windows too.
     """
 
     input, output = ReadRequest, VerbatimSet
     per_doc = hyper(12, (6, 12, 20))
     max_docs = hyper(6, (2, 3, 4, 6, 8))
     window_chars = hyper(2400, (1200, 2400, 4000))
+
+    def __init__(self, database: str, *, grace_s: float | None = None, **kw: Any) -> None:
+        super().__init__(database, **kw)
+        self.grace_s = grace_s
+
+    def _spec_attrs(self) -> dict[str, Any]:
+        return {**super()._spec_attrs(), **({"grace_s": self.grace_s} if self.grace_s is not None else {})}
 
     async def _answer(self, sc: ArtifactSidecar, ticket: BindTicket, x: ReadRequest) -> VerbatimSet:
         db, query, approved = self.database, x.focus or "*", self._approved(sc, x.aliases)
@@ -716,7 +735,11 @@ class KnowledgeExpand(_KnowledgeNode):
                 hits = [*hits, *(o for o in records if canonical_json(o.reference) not in seen)]
             return hits
 
-        found = await gather(read(d) for d in docs)  # a failed read cancels (and awaits) the others
+        with grace(self.grace_s):
+            found = await gather(bounded(read(d)) for d in docs)  # a failed read cancels (and awaits) the others
+        note_trimmed(found.count(None))
+        docs = {d: m for (d, m), hits in zip(docs.items(), found) if hits is not None}  # trimmed: plain windows
+        found = [hits for hits in found if hits is not None]
         objs = [o for h in found for o in h]
         bound = iter(await self._bind(ticket, sc, pin, objs) if docs else ())
         reading: dict[str, int | None] = {}

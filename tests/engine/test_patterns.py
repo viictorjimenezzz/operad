@@ -8,6 +8,7 @@ import re
 import time
 from typing import Any, Literal
 
+import httpx
 import pytest
 import respx
 from pydantic import BaseModel
@@ -16,22 +17,27 @@ from operad.agents import retrieval
 from operad.agents.leaves import (
     DecisionAgent, DecisionBatchScorer, DecisionOut, HopAudit, HopAuditor, ScoredBatchOut, ScoredItem,
 )  # fmt: skip
-from operad.agents.patterns import Audit, BestOfN, Debate, DraftAuditor, DraftIn, PatchIn, ReAct, SelfRefine, Step, VerifiedSynthesizer
+from operad.agents.patterns import (
+    Audit, BestOfN, ConfidenceCascade, Debate, DraftAuditor, DraftIn, PatchIn, ReAct, SelfRefine, Step, VerifiedSynthesizer,
+)  # fmt: skip
 from operad.agents.retrieval import (
     HybridTabularRetrieve, IterativeRetrieve, MechanismQueries, Screened, SearchScreenRead, approve, rrf_fuse,
 )  # fmt: skip
-from operad.core import Guard, Router, Workflow
+from operad.core import Configuration, Guard, Router, Workflow
 from operad.core.agent import Agent
 from operad.core.llm import LLMResponse
 from operad.core.render import user_message
 from operad.platform import knowledge
+from operad.platform.gateways import GatewaysAI
 from operad.platform.knowledge import Evidence, KnowledgeExpand, KnowledgeQuery, KnowledgeRead, KnowledgeRetrieve
 from operad.platform.sidecar import Pin
 from operad.runtime.context import run_context
 from operad.tools import tool
+from operad.utils.cassette import cassette_context
 from operad.utils.errors import BuildError
 from tests.engine.conftest import FakeLeaf
-from tests.engine.test_knowledge_modules import DB, HEAD, RELEASE, URL, hits, ref
+from tests.engine.test_gateways import URL as GW, message, responses_payload
+from tests.engine.test_knowledge_modules import DB, HEAD, RELEASE, URL, element, hits, ref
 
 
 class Q(BaseModel):
@@ -259,6 +265,75 @@ async def test_verified_synthesizer_patch_agent_round_trip():
     assert {n.path: n for n in spec.nodes}["loop.body.auditor"].node_kind == "transform"
 
 
+# -- ConfidenceCascade ------------------------------------------------------------------------
+class Conf(BaseModel):
+    text: str
+    confidence: float
+
+
+class Fast(FakeLeaf):  # answers its input text; `feedback` carries the confidence
+    input, output = Q, Conf
+    fn = staticmethod(lambda x: {"text": x.text, "confidence": float(x.feedback or 0.9)})
+
+
+class Frontier(FakeLeaf):
+    input, output = Q, Conf
+    fn = staticmethod(lambda x: {"text": f"frontier:{x.text}", "confidence": 1.0})
+
+
+@pytest.mark.parametrize(("text", "conf", "kw", "escalated"), [
+    ('Terminable "upon thirty days written notice" [C1].', "", {}, False),
+    ("Terminable [C1].", "0.5", {}, True),
+    ("Terminable on notice [C9].", "", {}, True),
+    ("Terminable on notice [C9].", "", {"audit_grounding": False}, False),
+    ('It says "upon ninety days written notice" [C1].', "", {}, True),
+    ("Terminable [C1].", "", {"min_citations": 2}, True),
+    ("Terminable [C1] [T1].", "", {"min_citations": 2}, False),
+])  # fmt: skip
+async def test_confidence_cascade_escalates_only_when_needed(text, conf, kw, escalated):
+    cc = ConfidenceCascade(fast := Fast(), frontier := Frontier(), **kw)
+    async with run_context() as ctx:
+        _bind(ctx)
+        out = await cc(Q(text=text, feedback=conf))
+    assert (fast._calls, frontier._calls) == (1, int(escalated))
+    assert out.response.text == (f"frontier:{text}" if escalated else text)  # frontier re-runs on the ORIGINAL input
+    assert out.trace.unfired == {"escalate": [f"escalate.{'otherwise' if escalated else 'then'}"]}
+    assert len(out.trace.by_path("escalate.then.frontier")) == escalated  # fast path: no frontier frame, $0
+
+
+async def test_confidence_cascade_threshold_is_trainable_and_round_trips(tmp_path):
+    cc = ConfidenceCascade(Fast(), Frontier(), threshold=0.6).mark_trainable("threshold")
+    cc.threshold = 0.95  # rewires the traced predicate: 0.9 now escalates
+    assert [n for n, p in cc.named_parameters() if p.requires_grad] == ["threshold"]
+    for back in (Workflow.load(cc.save(tmp_path / "cc.json")), Workflow.from_spec(cc.to_spec().model_dump_json())):
+        assert back.threshold == 0.95 and back._params["threshold"].requires_grad and back.spec_digest == cc.spec_digest
+        assert (await back(Q(text="t"))).response.text == "frontier:t"
+    with pytest.raises(ValueError, match="outside"):
+        cc.threshold = 1.5
+    with pytest.raises(BuildError):
+        ConfidenceCascade(Fast(), FakeLeaf(input=Q, output=A)).build()
+
+
+@respx.mock(base_url=GW)
+async def test_confidence_cascade_cassette_replay_is_byte_identical(respx_mock, tmp_path):
+    def reply(request):
+        conf = 0.4 if json.loads(request.content)["model"] == "gpt-5.4-nano" else 0.99
+        return httpx.Response(200, json=responses_payload([message(json.dumps({"text": "a", "confidence": conf}))]))
+
+    route = respx_mock.post("/v1/responses").mock(side_effect=reply)
+    fast = Agent(input=Q, output=Conf, config=Configuration(model="gpt-5.4-nano", reasoning_effort="none"))
+    frontier = Agent(input=Q, output=Conf, config=Configuration(model="gpt-6-terra"))
+    for a in (fast, frontier):
+        a.__dict__["_client"] = GatewaysAI(GW)
+    cc, path = ConfidenceCascade(fast, frontier), tmp_path / "c.jsonl"
+    runs = []
+    for mode in ("record", "replay"):
+        with cassette_context(path, mode):
+            out = await cc(Q(text="q"))
+        runs.append((out.response.model_dump_json(), [(f.node_path, f.output_dump) for f in out.trace.frames]))
+    assert runs[0] == runs[1] and route.call_count == 2 and json.loads(runs[0][0])["confidence"] == 0.99
+
+
 def test_macro_archetypes_build_round_trip_and_approve():
     for m in (SearchScreenRead("db"), HybridTabularRetrieve("db", catalog="table t: a, b")):
         back = Workflow.from_spec(m.to_spec())
@@ -385,6 +460,45 @@ async def test_search_screen_read_expand_screens_top_screen_k_fused(kn, monkeypa
     back = Workflow.load(m.save(tmp_path / "ssr.json"))
     assert back.spec_digest == m.spec_digest and back.merge.screen_k == 8
     assert SearchScreenRead(DB, expand=True).merge.screen_k == 16 and not hasattr(SearchScreenRead(DB), "merge")
+
+
+async def test_straggler_grace_trims_slow_searches_and_reads(kn, monkeypatch, tmp_path):
+    async def plan(self, req):
+        return LLMResponse(text=json.dumps({"lexical": "L", "conceptual": "C"}), model="f")
+
+    def mock(answer):  # `answer(body) -> objects`; the "slow" question and d2 reads straggle
+        async def search(r):
+            body = json.loads(r.content)
+            if body["query"] == "slow" or (body.get("source") or {}).get("id_datasource") == "d2":
+                await asyncio.sleep(0.3)
+            return respx.MockResponse(200, json={**RELEASE, "objects": answer(body)})
+
+        kn.post("/knowledge/search").mock(side_effect=search)
+
+    _screen(monkeypatch)
+    monkeypatch.setattr(Agent, "_generate", plan)
+    mock(lambda b: {"slow": hits(0, 1), "L": hits(2), "C": hits(3)}[b["query"]]["objects"])
+    ssr = SearchScreenRead(DB, expand=True, straggler_grace_s=0.05)
+    seed = [element("d1", 0, 5), element("d2", 0, 1)]
+    it = IterativeRetrieve(DB, max_hops=1, straggler_grace_s=0.05)
+    # the question's own search (first in bind order) straggles; a straggler document read gets plain windows
+    for m, q, want in ((ssr, "slow", ["C1", "C2"]), (it, "q", ["C1", "C3", "C2"])):
+        runs = []
+        for mode in ("record", "replay"):  # the trimmed call was never recorded: replay trims it too
+            start = time.perf_counter()
+            with cassette_context(tmp_path / f"{q}.jsonl", mode):
+                out = await m.invoke(KnowledgeQuery(query=q))
+            assert time.perf_counter() - start < 0.25
+            runs.append((out.response.model_dump_json(), [f.node_path for f in out.trace.frames if f.error == "trimmed stragglers: 1"]))
+        assert runs[0] == runs[1] and runs[0][1] == (["search.body"] if m is ssr else ["loop.body.read"])
+        windows = out.response.windows if m is ssr else out.response.evidence.windows
+        assert [w.alias for w in windows] == want
+        back = Workflow.from_spec(m.to_spec())
+        assert back.spec_digest == m.spec_digest and (back.straggler_grace_s if m is ssr else back.loop.body.read.grace_s) == 0.05
+        mock(lambda b: seed if "source" not in b else [element("d1", 1, 9)] if b.get("model") else [])
+    await asyncio.sleep(0.3)  # the client's shielded wire calls finish (and cache) on their own
+    plain = SearchScreenRead(DB, expand=True, deep=True).to_spec().nodes
+    assert all("grace" not in json.dumps(n.attrs) for n in plain)
 
 # -- IterativeRetrieve + gated HybridTabularRetrieve (respx knowledge, patched decisions) ----------
 def _decision(choice: str) -> DecisionOut:  # "label?" = an uncertain (needs_escalation) decision

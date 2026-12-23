@@ -38,6 +38,7 @@ from operad.platform.knowledge import (
 )
 from operad.platform.sidecar import ArtifactSidecar, FocusedVerbatimWindow
 from operad.runtime.context import current_context
+from operad.runtime.fanout import grace
 from operad.utils.errors import BuildError
 
 __all__ = [
@@ -293,6 +294,8 @@ class SearchScreenRead(_Pattern):
     clamped to [`approve.min_docs`, `read.max_docs`]) instead of windowing them (`KnowledgeRead`). Knobs live on the
     children (`search[.body].top_k`, `approve.keep_k`, `merge.screen_k`); `source` / `kinds` are `KnowledgeSearch`
     filters; `primary_axis` is the axis `approve` ranks on (checked against `screen.axes` at build).
+    `straggler_grace_s`: a search (the question's, the planned ones) still running that long after both its start and
+    another's first hit is trimmed: it adds no hits (`fanout.grace`); `deep` reads likewise (`read.grace_s`).
     """
 
     input, output = KnowledgeQuery, VerbatimSet
@@ -310,11 +313,12 @@ class SearchScreenRead(_Pattern):
         source: tuple[str, str] | None = None,
         kinds: tuple[str, ...] | None = None,
         primary_axis: str | None = None,
+        straggler_grace_s: float | None = None,
     ) -> None:
         super().__init__()
         expand = expand or reasoning
         self.database, self.exceptions, self.expand, self.deep = database, exceptions, expand, deep
-        self.reasoning = reasoning
+        self.reasoning, self.straggler_grace_s = reasoning, straggler_grace_s
         search = KnowledgeSearch(database, top_k=top_k, source=source, kinds=kinds)
         if expand:
             self.planner = QueryPlanner(reasoning=reasoning)
@@ -326,7 +330,7 @@ class SearchScreenRead(_Pattern):
         axes = ("transferable_mechanism" if reasoning else "relevance", *("authority_or_exception",) * exceptions)
         self.screen = DecisionBatchScorer(axes={a: SCREEN_AXES[a] for a in axes})
         self.approve = (_ApproveDocuments if deep else _Approve)(keep_k=keep_k, primary_axis=primary_axis)
-        self.read = KnowledgeExpand(database) if deep else KnowledgeRead(database)
+        self.read = KnowledgeExpand(database, grace_s=straggler_grace_s) if deep else KnowledgeRead(database)
 
     def build(self) -> Self:  # every build (a loaded spec skips `_build`): a trained-away axis fails before any call
         axis = self.approve.primary_axis
@@ -337,6 +341,10 @@ class SearchScreenRead(_Pattern):
             msg = f"merge.screen_k {self.merge.screen_k} < approve.keep_k {self.approve.keep_k}: approve keeps <= screen_k"
             raise BuildError("invalid_spec", msg, path="merge")
         return super().build()
+
+    async def _forward(self, x: Any, path: str) -> Any:
+        with grace(self.straggler_grace_s):  # every search of this run is one fan-out
+            return await super()._forward(x, path)
 
     def forward(self, x):
         if self.expand:  # static (constructor) choice: the traced graph has one shape
@@ -351,7 +359,7 @@ class SearchScreenRead(_Pattern):
 
     def _spec_attrs(self) -> dict[str, Any]:
         return {"database": self.database, "exceptions": self.exceptions, "expand": self.expand, "deep": self.deep,
-                "reasoning": self.reasoning}
+                "reasoning": self.reasoning, **({"straggler_grace_s": g} if (g := self.straggler_grace_s) is not None else {})}
 
 
 class SQLPlan(BaseModel):
@@ -708,6 +716,8 @@ class IterativeRetrieve(_Pattern):
     `table` (with `tabular`, the catalog; else the $0 empty table) is gated by `tabular_mode` (`table_gate`):
     `fallback` runs SQL after the loop only when hop 1 had no `confident` hit; `routed` / `always` run beside it.
     Knobs: `max_hops` (= `loop.max_iter`), `loop.body.{search.top_k,approve.keep_k,read.*,audit.otherwise.auditor}`.
+    `straggler_grace_s`: each hop's document reads drop those still running that long after one returned >= 1 hit
+    (`loop.body.read.grace_s`); a hop's single search has no sibling to trim against.
     """
 
     input, output = KnowledgeQuery, HybridEvidence
@@ -722,6 +732,7 @@ class IterativeRetrieve(_Pattern):
         per_hop_keep: int = 4,
         tabular: str | None = None,
         tabular_mode: TabularMode = "fallback",
+        straggler_grace_s: float | None = None,
     ) -> None:
         super().__init__(max_hops=max_hops)
         self.database, self.tabular_mode = database, tabular_mode
@@ -731,7 +742,7 @@ class IterativeRetrieve(_Pattern):
             fresh=Fn(fresh_hits, input=_Found, output=EvidenceSet),
             screen=DecisionBatchScorer(),
             approve=_ApproveRelevant(keep_k=per_hop_keep),
-            read=KnowledgeExpand(database, per_doc=6, max_docs=3, window_chars=2400),
+            read=KnowledgeExpand(database, per_doc=6, max_docs=3, window_chars=2400, grace_s=straggler_grace_s),
             merge=Fn(merge_read, input=_Read, output=_Merged),
             audit=Guard(lambda h: h.merged.final, then=Fn(last_hop, input=_Hopped, output=HopState),
                         otherwise=_Audit(_Hopped, HopState, auditor=HopAuditor(),
