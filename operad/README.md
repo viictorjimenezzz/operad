@@ -50,7 +50,7 @@ Prompt layout: the system prefix holds `role`, `pinned_rules`, `output_schema`, 
 `rules`, `examples` in this order. Its hash gives `prompt_cache_key` (`operad:<Class>:<sha16>`). The user
 message is `<input>{sorted JSON}</input>`. Fields that the input model lists in `render_last` go last.
 To run offline, override `async def forward(self, x)`; the root README quickstart does this.
-Output parsing: the reply text is cut to its first JSON object (`raw_decode` from the first `{`); markdown fences, preamble and trailing text are ignored. A reply that still fails validation gets one repair turn (the validation errors as a user message; a new, charged effect), then raises `ValidationError`.
+Output parsing: the first JSON object, decoded from the first `{` that decodes (a non-JSON brace in a preamble is skipped); markdown fences, preamble and trailing text are ignored. A reply that fails schema validation gets ONE repair turn through `_generate`: the last request sent (tool history, tools, a raised cap) plus the bad reply and its error `loc: type` list (no pydantic message text), a new effect key, charged, recorded in cassettes. With tools the repair may run its own tool rounds. A second failure raises `ValidationError`. A truncation retry (section 11) happens at most once per invocation and later calls keep the raised cap. Max LLM calls per `Agent` invocation: `2 x (1 + max_tool_rounds)`, + 1 when `config` sets `max_output_tokens` (section 16).
 
 ### Images (`ImagePart`)
 
@@ -222,7 +222,7 @@ Write a sync `def forward(self, x)`. `build()` calls it once with a `PortProxy`.
 | `FactFilter` | `FilterIn{query, facts}` -> `FilterOut{rationale, keep}` | `keep`: 0-based indices. |
 | `EvidencePlanner` | `QuestionIn` -> `EvidencePlan{rationale, queries}` | - |
 | `Critic` | `CritiqueIn{question, candidate}` -> `Critique{critique, score}` | `score` in [0, 1]. |
-| `HopAuditor` | `HopAuditIn{question, evidence, searched}` -> `HopAudit{missing_bridge, sufficient, next_query}` | `luna`, `reasoning_effort="none"`. A reply unparsable after the repair turn returns `sufficient=True` (the loop stops and keeps its evidence) and stamps the frame `external_service: hop audit unparsable` (status ok). |
+| `HopAuditor` | `HopAuditIn{question, evidence, searched}` -> `HopAudit{missing_bridge, sufficient, next_query}` | `luna`, `reasoning_effort="none"`. A reply unparsable after the repair turn returns `sufficient=True` (the loop stops and keeps its evidence) and stamps the frame `hop audit unparsable (fallback: stop)` (status ok; a node fault for blame, not `external_service:`). A flagged truncation (`OutputTruncated`) does the same. |
 | `Safeguard` | `TextIn` -> `SafetyVerdict{reason, category, allowed}` | - |
 | `DecisionAgent` | `TextIn` (or `input=`) -> `DecisionOut` | One `/v1/decisions` choice. Parameters: `task`, `rules`, `criteria` (label -> description), `confidence_threshold` (0.70), `config` (`decision`). |
 | `DecisionBatchScorer` | `BatchIn{items, context}` -> `ScoredBatchOut` | Items x `axes` (`{axis: {instructions, criteria}}`), <= 64 questions per call, chunks concurrent. |
@@ -268,7 +268,7 @@ Import every name from `operad.agents`. Retrieval patterns, `QueryPlanner`, `SQL
 | `enterpriserag`, 10 hard questions | base / `min_keep` / `min_keep` + `per_source` | `retrieved_recall` 1.00 on every arm; `min_keep` backfilled once in 20 runs; `fact_score` 0.564 / 0.573 / 0.491. |
 | `frames`, 10 questions (after the over-fetch fix) | base vs `per_source` | `gold_recall_r10` 0.617 -> 0.622; `all_support_r10` 0.40 -> 0.20; judge 4/10 -> 3/10. |
 
-| `tabular_mode` | SQL branch runs when |
+| `tabular_mode` (node `table_gate`) | SQL branch runs when |
 | --- | --- |
 | `always` | Always, concurrent with the text search. |
 | `routed` | A `DecisionAgent` labels the query `tabular`, or is uncertain. |
@@ -294,6 +294,11 @@ Import every name from `operad.agents`. Retrieval patterns, `QueryPlanner`, `SQL
 | Pitfall | A fast answer with no citation passes the grounding rule. Set `min_citations=1` for cited outputs. |
 
 Live (22 hard questions, `t2-ragbench` + `enterpriserag`, 5 wrong fast answers): the `verify` gate at 0.75 caught 2 (precision 0.29, recall 0.40); self-confidence < 0.75 caught 0. Its ranking was weak (AUROC 0.48 vs 0.87). Calibrate with `fit(mode="pareto")` on your own data before you rely on it.
+
+| Live result (`VerifiedSynthesizer`, writer) | Outcome |
+| --- | --- |
+| Patch-turn prompt cache | Draft and patch share ~98% of the prompt and one `prompt_cache_key`. The gateway returned 0 cached tokens on 6/6 patch calls. A byte-identical re-send hit 4,836 of 4,839. The gateway caches exact prompts only: a patch costs a full call. |
+| Evidence distillation before the writer (10 hardest `enterpriserag` questions, replayed retrieval) | 0.687 vs 0.662 (noise band ±0.05) at +29% cost. No lift; not shipped. |
 
 ```python
 import asyncio
@@ -376,7 +381,7 @@ Foundry mesh nodes (`from operad import PredictNode, SolveNode`; `OfficeNode` fr
 
 | Client | Timeouts and retries | Sharing and caches |
 | --- | --- | --- |
-| `knowledge_client()` | Search `KNOWLEDGE_TIMEOUT_S`, read 30 s, head/tabular 15 s. A 503 retries after 2, 5, 10, 10 ... s, for <= 60 s. Hybrid/dense: `OPERAD_HYBRID_DEADLINE_S`; a lexical hedge starts after `OPERAD_HEDGE_AFTER_S`. A lexical answer sets `fallback_mode="lexical"`. | Identical concurrent requests share one call. Pinned answers: LRU (256); disk cache with `OPERAD_KNOWLEDGE_CACHE_DIR`. |
+| `knowledge_client()` | Lanes: `knowledge` (search), `knowledge-hedge`, `knowledge-read` (read, harness), `knowledge-local` (head, tabular); limits in section 12 (Slots). Search `KNOWLEDGE_TIMEOUT_S`, read 30 s, head/tabular 15 s. A 503 retries after 2, 5, 10, 10 ... s, for <= 60 s. Hybrid/dense: `OPERAD_HYBRID_DEADLINE_S`; a lexical hedge starts after `OPERAD_HEDGE_AFTER_S`. A lexical answer sets `fallback_mode="lexical"`. | Identical concurrent requests share one call. Pinned answers: LRU (256); disk cache with `OPERAD_KNOWLEDGE_CACHE_DIR`. |
 | `client_for(config)` (GatewaysAI) | `timeout_s`; 429, 5xx and connect errors retry after 0.5 s and 1 s (3 attempts). | One client per (host, api, timeout, tenant, token fingerprint). |
 
 ## 10. `ArtifactSidecar` (per-run evidence ledger)
@@ -400,9 +405,9 @@ order, so live runs and replays mint the same aliases.
 | Stage | Cost | Detail |
 | --- | --- | --- |
 | 0. Catalog | $0 LLM | Head pin, tables and top enum values of each database (`catalog_digest`). |
-| 1. Architect | 1 call | `IntentArchitect` (`thinking_high`) returns a `WorkflowPlanSpec`. |
+| 1. Architect | 1 call (+ <= 1 parse repair, section 2) | `IntentArchitect` (`thinking_high`) returns a `WorkflowPlanSpec`. |
 | 2. Lint + compile | $0 | `lint_plan`, `compile_plan` to `PlannedWorkflow`. |
-| 3. Repair | <= 1 call | Errors go back verbatim. The repaired plan wins only if it compiles and lints no worse. |
+| 3. Repair | <= 1 call (+ <= 1 parse repair) | Errors go back verbatim. The repaired plan wins only if it compiles and lints no worse. |
 
 Archetypes: `SearchScreenRead`, `HybridTabularRetrieve`, `IterativeRetrieve`, `KnowledgeSearch`,
 `KnowledgeRetrieve`, `KnowledgeRead`, `KnowledgeTabular`, `KnowledgeAsk`, `DecisionBatchScorer`, `Agent`,
@@ -585,7 +590,7 @@ Example (no network): `operad openapi --out workflows-v1.json`.
 
 | Counting rule | Calls |
 | --- | --- |
-| Cognitive leaf | 1 LLM; + `max_tool_rounds` with tools; x 2 when `config` sets `max_output_tokens`. |
+| Cognitive leaf | `Agent`: `2 x (1 + max_tool_rounds)` LLM (draft + repair, section 2), + 1 when `config` sets `max_output_tokens` (one truncation retry per invocation). Decision leaves: 1. |
 | `DecisionBatchScorer` | `ceil(axes / 64)` LLM requests per item. |
 | Knowledge node | 1; a `kinds` search: 1 per kind; x 2 when `dual_search` (and `mode` is not `lexical`); `KnowledgeExpand`: 2 x `max_docs`; `KnowledgeAsk`: 2; `KnowledgeRead`: 0. Plus 1 head pin per database (once per run). |
 | `PredictNode`, `SolveNode`, `OfficeNode` | 1 service call. |
