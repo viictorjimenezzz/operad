@@ -7,6 +7,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
+from operad.utils.errors import error_code
 from operad.utils.hashing import REDACT, sha256_hex
 
 NodeKind = Literal["cognitive", "platform", "transform", "composite"]
@@ -117,7 +118,7 @@ class WorkflowTrace(BaseModel):
         `traceId` is `run_id` (sha256-derived unless 32 hex); `spanId` is sha256(run_id, seq or frame index)[:16];
         `parentSpanId` follows `parent_seq` (a frame without one is a root), wherever the parent sits in `frames`.
         `operad.*` attributes plus the Uthereal Foundry `uthereal.*` set (service, operation, model, outcome,
-        duration_ms, error.code, account).
+        duration_ms, error.code: `error_code`, account).
         """
         tid = self.run_id if re.fullmatch(r"[0-9a-f]{32}", self.run_id) else sha256_hex(self.run_id)[:32]
         sids = [sha256_hex([self.run_id, f.seq if f.seq is not None else f"#{i}"])[:16] for i, f in enumerate(self.frames)]
@@ -134,7 +135,7 @@ class WorkflowTrace(BaseModel):
                 "operad.iteration_or_item_index": f.iteration_or_item_index,
                 "uthereal.service": "workflows", "uthereal.operation": f.node_path or f.node_class,
                 "uthereal.model": f.model, "uthereal.outcome": f.status, "uthereal.duration_ms": round(f.latency_ms),
-                "uthereal.error.code": (f.error or "error").partition(":")[0] if error else None,
+                "uthereal.error.code": error_code(f.error or "") if error else None,
                 "uthereal.account": self.tenant,
             }  # fmt: skip
             start = int(f.started_at * 1e9)

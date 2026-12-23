@@ -7,18 +7,17 @@ from typing import Any, Literal
 
 from operad.runtime.context import current_context, current_frame
 from operad.utils.cassette import current_cassette
-from operad.utils.errors import BudgetExceeded, CassetteMiss, GatewayError, KnowledgeError, OutputTruncated
+from operad.utils.errors import BudgetExceeded, CassetteMiss, GatewayError, KnowledgeError
 from operad.utils.hashing import sha256_hex
 
 EffectKind = Literal["llm", "decision", "knowledge_query", "knowledge_ask", "tool"]
 # Priced kinds report `cost_microusd` (+ token usage); the rest are unmetered (a tool's nested calls meter themselves).
 PRICED: frozenset[str] = frozenset({"llm", "decision"})
 USAGE = ("cost_microusd", "input_tokens", "cached_input_tokens", "output_tokens")
-# Service errors a cassette records as `{"__error__": type name, "message", "status"}` (tool bodies record their own),
-# most specific first: another subclass records its base name here, so replay never needs it importable.
-RECORDED_ERRORS: dict[str, type[GatewayError | KnowledgeError]] = {
-    "OutputTruncated": OutputTruncated, "GatewayError": GatewayError, "KnowledgeError": KnowledgeError,
-}  # fmt: skip
+# Service errors a cassette records as `{"__error__": type name, "message", "status"}` (tool bodies record their own):
+# a subclass records its base name, so replay never needs it importable (`OutputTruncated` is raised by `Agent` after
+# its effects return, never inside one).
+RECORDED_ERRORS: dict[str, type[GatewayError | KnowledgeError]] = {"GatewayError": GatewayError, "KnowledgeError": KnowledgeError}
 
 
 def _replayed(err: dict[str, Any]) -> GatewayError | KnowledgeError:

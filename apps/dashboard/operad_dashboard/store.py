@@ -16,6 +16,7 @@ from typing import Any
 from operad import WorkflowOutput, WorkflowRegistry, WorkflowSpec, cassette_context, from_spec
 from operad.ir.spec import WorkflowBundle
 from operad.platform.registry import _check
+from operad.platform.service import jsonable
 from operad.runtime.context import BudgetMeter
 from operad.utils.errors import BuildError, error_text
 from operad.utils.files import atomic_write
@@ -214,6 +215,7 @@ class Store:
                     raise
                 error = e
             finally:
+                summary["last_seq"] = len(self._events[run_id]) + 1  # the `run_end` below (SSE resume past an evicted log)
                 try:
                     self.save(summary, out, x)
                 finally:
@@ -256,11 +258,13 @@ class Store:
 
     async def events(self, run_id: str, after: int = 0) -> Any:
         """Replay this run's events with `seq > after`, then follow live ones until `run_end`. A retired (or ingested)
-        run's log is gone: its only event is a `run_end` rebuilt from the summary, numbered `after + 1`."""
+        run's log is gone: a `run_end` rebuilt from the summary, numbered its `last_seq` (1 when ingested), only if
+        `after` precedes it."""
         if run_id not in self._events:
             s = self.run(run_id)["summary"]
-            yield {"seq": max(after, 0) + 1, "event": "run_end", "data": {"run_id": run_id, "node_path": "", "node_kind": None, "status": s["status"],
-                                                "latency_ms": s["latency_ms"], "cost_microusd": s["cost_microusd"]}}  # fmt: skip
+            if after < (seq := s.get("last_seq", 1)):
+                yield {"seq": seq, "event": "run_end", "data": {"run_id": run_id, "node_path": "", "node_kind": None, "status": s["status"],
+                                                 "latency_ms": s["latency_ms"], "cost_microusd": s["cost_microusd"]}}  # fmt: skip
             return
         async for ev in self.follow(run_id, after):
             yield ev
@@ -291,8 +295,3 @@ class Store:
         """The job with `events`: its log's payloads before `job_end` (KeyError if unknown or retired)."""
         return {**self.jobs[job_id], "events": [e["data"] for e in self._events[job_id] if e["event"] != "job_end"]}
 
-
-def jsonable(x: Any) -> Any:
-    """JSON-safe copy: pydantic models dumped, NaN/inf -> None (strict JSON responses reject them)."""
-    text = json.dumps(x, default=lambda o: o.model_dump(mode="json") if hasattr(o, "model_dump") else str(o))
-    return json.loads(text, parse_constant=lambda _: None)

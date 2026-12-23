@@ -20,6 +20,22 @@ def error_text(e: BaseException) -> str:
     return f"{type(e).__name__}: {e}"
 
 
+# The Foundry `ErrorResponse.code` set (`/workflows/v1`); `error_code` maps a failed run onto it.
+ErrorCode = Literal["invalid_request", "not_found", "conflict", "budget_exceeded", "upstream_unavailable", "internal_error"]
+_RUN_CODES: dict[str, ErrorCode] = {"BudgetExceeded": "budget_exceeded", "GatewayError": "upstream_unavailable",
+                                    "KnowledgeError": "upstream_unavailable", "OutputTruncated": "upstream_unavailable"}  # fmt: skip
+
+
+def error_code(e: BaseException | str) -> ErrorCode:
+    """Foundry code of a failed run (its request already validated), from the exception or its `error_text`:
+    budget_exceeded, upstream_unavailable (any Gateways / Knowledge failure, subclasses by their message) or
+    internal_error."""
+    name, _, msg = (e if isinstance(e, str) else error_text(e)).partition(": ")
+    if name in _RUN_CODES:
+        return _RUN_CODES[name]
+    return "upstream_unavailable" if msg.startswith(("gateways_ai ", "knowledge ")) else "internal_error"
+
+
 class BuildError(Exception):
     """Raised by zero-token `build()` checks and spec (de)serialization."""
 

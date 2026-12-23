@@ -23,7 +23,7 @@ from operad.ir.spec import WorkflowBundle
 from operad.utils.errors import BuildError
 from operad.ir import intent, to_io_graph, to_mermaid
 from operad.platform import gateways, knowledge
-from operad.platform.service import run_status, workflows_router
+from operad.platform.service import IMPORT_MAX_BYTES, add_error_handler, run_status, workflows_router
 from operad.runtime import run_context
 from operad.runtime.context import check_tenant
 from operad_dashboard import optimize
@@ -33,7 +33,6 @@ from operad_dashboard.scorecards import benchmarks as scorecards
 from operad_dashboard.store import Store
 
 DIST = Path(__file__).resolve().parents[1] / "frontend" / "dist"
-IMPORT_MAX_BYTES = 5 * 1024 * 1024  # bundle upload cap (413 beyond)
 TENANT_HEADER = "X-Uthereal-Tenant"  # per-request tenant (run_context(tenant=...)); absent: the env/default tenant
 
 
@@ -174,11 +173,12 @@ def create_app(data_dir: str | Path | None = None) -> FastAPI:
     async def import_bundle(request: Request, name: str | None = None) -> dict[str, Any]:
         """A `WorkflowBundle` body (<= `IMPORT_MAX_BYTES`). Without `?name=`, its metadata name (when registry-safe)
         or root class names it, and a name that already holds other workflows is a 409."""
-        raw = b""
+        raw = bytearray()
         async for chunk in request.stream():
-            if len(raw := raw + chunk) > IMPORT_MAX_BYTES:
+            raw += chunk
+            if len(raw) > IMPORT_MAX_BYTES:
                 raise HTTPException(413, f"bundle exceeds {IMPORT_MAX_BYTES} bytes")
-        bundle = WorkflowBundle.model_validate_json(raw)  # ValidationError is a ValueError: 422
+        bundle = WorkflowBundle.model_validate_json(bytes(raw))  # ValidationError is a ValueError: 422
         try:  # ValueError (422): schema_drift, untrusted/unloadable imports, an unsafe name
             name, digest = await run_in_threadpool(store.import_bundle, bundle, name)
         except FileExistsError as e:
@@ -378,12 +378,14 @@ def create_app(data_dir: str | Path | None = None) -> FastAPI:
         }
 
     app.include_router(workflows_router(store))  # Foundry `/workflows/v1` + `/healthz` `/readyz`, before the SPA catch-all
+    add_error_handler(app)  # their unmatched 404 / 405: ErrorResponse too
 
     # -- SPA (built by `pnpm build` into frontend/dist) ---------------------------------------
     @app.get("/{path:path}", include_in_schema=False)
     def spa(path: str) -> FileResponse:
         root = DIST.resolve()
-        if path.startswith("api/") or not (root / "index.html").is_file():
+        api = path.startswith(("api/", "workflows/v1/")) or path in ("workflows/v1", "healthz", "readyz")  # no SPA deep link
+        if api or not (root / "index.html").is_file():
             raise HTTPException(404)
         file = (root / path).resolve()
         return FileResponse(file if path and file.is_file() and file.is_relative_to(root) else root / "index.html")

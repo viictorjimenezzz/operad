@@ -264,8 +264,8 @@ _GAP = object()  # `rrf_fuse` padding past a list's end
 
 
 def as_items(x: KnowledgeQuery) -> dict[str, Any]:
-    """$0: the question as a one-item `Map` input (searched beside the planner)."""
-    return {"items": [x]}
+    """$0: the stripped question as a one-item `Map` input (searched beside the planner); a blank one: none."""
+    return {"items": [{"query": q}] if (q := x.query.strip()) else []}
 
 
 class _Hits(MapOut[EvidenceSet]):

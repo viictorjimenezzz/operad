@@ -39,6 +39,21 @@ async def app(tmp_path):
         yield app
 
 
+class Num(BaseModel):
+    x: float
+
+
+class Nan(Agent):
+    input, output = Q, Num
+
+    async def forward(self, x: Q) -> Num:
+        return Num(x=float("nan"))
+
+
+async def imported(c, agent: Agent) -> str:
+    return (await c.post(f"{V1}/import", json=WorkflowBundle(spec=agent.to_spec()).model_dump(mode="json"))).json()["digest"]
+
+
 def frames(sse: str) -> list[tuple[int, str]]:
     return [(int(b.split("\n")[0][4:]), b.split("\n")[1][7:]) for b in sse.strip().split("\n\n") if b.startswith("id:")]
 
@@ -92,6 +107,25 @@ async def test_invoke_sync_async_run_get_and_resumable_sse(app):
     got = await c.get(r.headers["location"])
     assert got.json()["status"] == "ok" and got.headers["x-uth-cost-microusd"] == "0"
     assert (await c.get(f"{V1}/runs/{run_id}/otel")).json()["resourceSpans"]
+    assert (await c.get(stream, headers={"Last-Event-ID": "3"})).status_code == 204  # finished: no reconnect loop
+    app.state.store._events.pop(run_id)  # log evicted: run_end rebuilt with its own seq, never after + 1
+    assert frames((await c.get(f"{stream}?after=1")).text) == [(3, "run_end")]
+    assert (await c.get(f"{stream}?after=3")).status_code == 204
+
+
+async def test_nan_output_and_post_run_failures_never_rerun(app, monkeypatch):
+    from operad.platform import service
+
+    c = app.state.client
+    nan = await imported(c, Nan())
+    r = await c.post(f"{V1}/{nan}/invoke", json={"input": {"text": "x"}})
+    assert r.status_code == 200 and r.json()["output"] == {"x": None}
+    assert (await c.get(f"{V1}/runs/{r.json()['run_id']}")).json()["output"] == {"x": None}
+    monkeypatch.setattr(service, "_result", lambda *a: (_ for _ in ()).throw(ValueError("late")))  # after the run
+    key = {"Idempotency-Key": "late"}
+    first, again = [await c.post(f"{V1}/{nan}/invoke", json={"input": {"text": "x"}}, headers=key) for _ in range(2)]
+    assert first.status_code == again.status_code == 500 and first.json() == again.json()
+    assert first.json()["code"] == "internal_error" and len((await c.get("/api/runs")).json()) == 2  # never re-run
 
 
 async def test_errors_are_closed_error_responses(app):
@@ -100,6 +134,11 @@ async def test_errors_are_closed_error_responses(app):
     cases = [(c.get(f"{V1}/runs/nope"), 404, "not_found"), (c.post(f"{V1}/{'0' * 64}/invoke", json={}), 404, "not_found"),
              (c.post(f"{V1}/{digest}/invoke", json={"input": []}), 422, "invalid_request"),
              (c.post(f"{V1}/{digest}/invoke", json={"input": {"txt": 1}}), 422, "invalid_request"),
+             (c.post(f"{V1}/{digest}/invoke", json={"input": {"text": "x"}}, headers={"tracestate": "a" * 513}), 422, "invalid_request"),
+             (c.post(f"{V1}/{digest}/invoke", json={"input": {"text": "x"}}, headers={"x-uthereal-caller": "\xc3\xa9".encode("latin-1")}), 422, "invalid_request"),
+             (c.post(f"{V1}/import", content=b" " * (5 * 1024 * 1024 + 1)), 413, "invalid_request"),
+             (c.get(f"{V1}/nope/deeper"), 404, "not_found"), (c.delete(f"{V1}/runs/x"), 405, "invalid_request"),
+             (c.post("/healthz"), 405, "invalid_request"),
              (c.post(f"{V1}/{digest}/invoke", json={"input": {"text": "x"}, "max_cost_microusd": 0}), 402, "budget_exceeded")]  # fmt: skip
     for req, status, code in cases:
         r = await req
@@ -117,3 +156,7 @@ def test_openapi_is_deterministic(tmp_path):
     ops = {(m, p): o["operationId"] for p, ms in doc["paths"].items() for m, o in ms.items()}
     assert doc["openapi"].startswith("3.1") and len([p for _, p in ops if p.startswith(V1)]) == 6
     assert all(v.startswith("workflows_") for v in ops.values()) and ops[("post", f"{V1}/{{digest}}/invoke")] == "workflows_runs_invoke"
+    params = {p["name"] for p in doc["paths"][f"{V1}/{{digest}}/invoke"]["post"]["parameters"] if p["in"] == "header"}
+    assert params == {"Idempotency-Key", "X-Uthereal-Tenant", "X-Uthereal-Caller-Scope", "x-uthereal-caller", "traceparent",
+                      "tracestate", "Prefer"}  # fmt: skip
+    assert doc["paths"][f"{V1}/runs/{{run_id}}/events/stream"]["get"]["parameters"][-1]["name"] == "Last-Event-ID"

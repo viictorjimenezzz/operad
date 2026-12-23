@@ -137,27 +137,29 @@ def current_tenant(default: str | None = None) -> str | None:
     return default if ctx is None or ctx.tenant is None else ctx.tenant
 
 
-_BAD_TENANT = re.compile(r"[;,=\s\x00-\x1f\x7f]")
+_BAD_TENANT = re.compile(r"[;,=]|[^\x21-\x7e]")  # printable non-space ASCII only
 
 
 def check_tenant(tenant: str | None) -> str | None:
-    """A per-request tenant: "" is None; `;` `,` `=`, whitespace or control characters (which could forge
-    `x-uth-attribution` fields) are a ValueError."""
-    if tenant and _BAD_TENANT.search(tenant):
-        raise ValueError(f"invalid tenant {tenant!r}: no ';', ',', '=', whitespace or control characters")
+    """A per-request tenant: "" is None; `;` `,` `=` (which could forge `x-uth-attribution` fields), whitespace,
+    control or non-ASCII characters (which fail outbound encoding) are a ValueError."""
+    if tenant and (_BAD_TENANT.search(tenant) or len(tenant) > 256):
+        raise ValueError(f"invalid tenant {tenant[:64]!r}: printable ASCII without ';', ',', '=' or spaces, <= 256 chars")
     return tenant or None
 
 
-_BAD_HEADER = re.compile(r"[\x00-\x1f\x7f]")
+_BAD_HEADER = re.compile(r"[^\x20-\x7e]")
+_HEADER_MAX = {"tracestate": 512}  # W3C tracestate cap; any other header value: 4096 characters
 # `ExecutionContext` field -> outbound HTTP header (sent only when set; never part of effect / cassette keys).
 _CALLER_HEADERS = {"caller_scope": "X-Uthereal-Caller-Scope", "caller": "x-uthereal-caller",
                   "traceparent": "traceparent", "tracestate": "tracestate"}  # fmt: skip
 
 
 def _check_header(name: str, value: str | None) -> str | None:
-    """A per-request header value: "" is None; control characters (CR/LF could inject headers) are a ValueError."""
-    if value and _BAD_HEADER.search(value):
-        raise ValueError(f"invalid {name} {value!r}: no control characters")
+    """A per-request header value: "" is None; anything but printable ASCII (CR/LF could inject headers, non-ASCII
+    fails outbound encoding) or over its length cap is a ValueError."""
+    if value and (_BAD_HEADER.search(value) or len(value) > _HEADER_MAX.get(name, 4096)):
+        raise ValueError(f"invalid {name} {value[:64]!r}: printable ASCII only, <= {_HEADER_MAX.get(name, 4096)} characters")
     return value or None
 
 

@@ -265,6 +265,7 @@ class Module(Generic[In, Out]):
                     await asyncio.wait([task])
                 except asyncio.CancelledError:
                     cancelled = True
+                    task.cancel()  # an external cancel always reaches the run, even one that swallowed the first
             if not task.cancelled():
                 task.exception()  # mark retrieved: no "exception was never retrieved" warning
             if cancelled:

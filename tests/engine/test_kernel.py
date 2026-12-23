@@ -608,14 +608,15 @@ async def test_stream_inherits_run_slots_cassette_identity_and_unwinds_under_rep
         [e async for e in probe.stream(Q(text="x"))]
     assert (seen[0].slots, seen[0].cassette, seen[0].caller) == (slots, sess, "u-1")
 
-    class Stubborn(FakeLeaf):  # takes a moment to unwind once cancelled
+    class Stubborn(FakeLeaf):  # swallows the first cancel: only the re-issued one ends the run
         input, output = Q, A
 
         async def forward(self, x):
             try:
+                with contextlib.suppress(asyncio.CancelledError):
+                    await asyncio.sleep(10)
                 await asyncio.sleep(10)
             finally:
-                await asyncio.shield(asyncio.sleep(0.01))
                 unwound.set()
 
     async def consume():
@@ -628,7 +629,7 @@ async def test_stream_inherits_run_slots_cassette_identity_and_unwinds_under_rep
         task.cancel()
         await asyncio.sleep(0)
     with pytest.raises(asyncio.CancelledError):
-        await task
+        await asyncio.wait_for(task, 1)
     assert unwound.is_set()
 
 
@@ -644,5 +645,5 @@ def test_otel_attrs_bools_late_parents_and_uthereal_fields():
     attrs = [{a["key"]: next(iter(a["value"].values())) for a in s["attributes"]} for s in spans]
     assert {k: v for k, v in attrs[0].items() if k.startswith("uthereal.")} == {
         "uthereal.service": "workflows", "uthereal.operation": "a", "uthereal.model": "m", "uthereal.outcome": "error",
-        "uthereal.duration_ms": "0", "uthereal.error.code": "GatewayError", "uthereal.account": "acme"}  # fmt: skip
+        "uthereal.duration_ms": "0", "uthereal.error.code": "upstream_unavailable", "uthereal.account": "acme"}  # fmt: skip
     assert attrs[1]["uthereal.operation"] == "Wf" and attrs[1]["uthereal.duration_ms"] == "12" and "uthereal.error.code" not in attrs[1]

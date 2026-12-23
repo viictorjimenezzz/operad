@@ -257,11 +257,11 @@ async def test_cassette_isolates_dicts_and_replays_truncation_and_unknown_errors
     path.write_text(path.read_text().replace('"__error__":"GatewayError"', '"__error__":"Weird"'))
     with cassette_context(path, "replay"):
         async with run_context():
-            with pytest.raises(OutputTruncated, match="truncated at max_output_tokens=100"):
-                await effect("tool", {"q": "truncated"}, truncated)
+            with pytest.raises(GatewayError, match="truncated at max_output_tokens=100") as cut:
+                await effect("tool", {"q": "truncated"}, truncated)  # a subclass replays as its recorded base
             with pytest.raises(GatewayError, match="^Weird: gateways_ai 7: boom$") as err:
                 await effect("tool", {"q": "fails"}, fails)
-    assert type(err.value) is GatewayError and err.value.status == 7
+    assert type(err.value) is type(cut.value) is GatewayError and err.value.status == 7
     s = CassetteSession(path, "record_missing")
     resp = {"text": "r", "items": [1]}
     s.put("k", "llm", resp)

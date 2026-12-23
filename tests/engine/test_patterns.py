@@ -358,6 +358,11 @@ def test_rrf_fuse_sums_reciprocal_ranks_ties_by_first_appearance():
     assert rrf_fuse([["A", "a", "b"], ["b"]], key=str.lower) == ["b", "A"]  # a repeat counts once; first kept
 
 
+def test_expand_baseline_query_is_stripped_and_blank_skipped():
+    assert retrieval.as_items(KnowledgeQuery(query=" q ")) == {"items": [{"query": "q"}]}  # same key as fan_out's
+    assert retrieval.as_items(KnowledgeQuery(query="  ")) == {"items": []}
+
+
 async def test_search_screen_read_expand_screens_top_screen_k_fused(kn, monkeypatch, tmp_path):
     screened: list[list[int]] = []
 
