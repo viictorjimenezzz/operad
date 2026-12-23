@@ -1,0 +1,2336 @@
+{
+ "t2-ragbench:w_thousands:t2conv_0029": {
+  "id": "t2-ragbench:w_thousands:t2conv_0029",
+  "suite": "t2-ragbench",
+  "sample": "t2conv_0029",
+  "truth": "node",
+  "truth_node": "solve.loop.body.writer",
+  "param": "solve.loop.body.writer.rules",
+  "template": "w_thousands",
+  "desc": "harmful unit rule",
+  "changed_params": [
+   "solve.loop.body.writer.rules"
+  ],
+  "score": 0.0,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "Final answer: 3315000000 million [C5]",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "verified_acc=0.000\nUser: this number does not look right to me.",
+  "blame_s": 1.7,
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "solve.loop.body.writer"
+   ],
+   "targeted_critiques": {
+    "solve.loop.body.writer": "Add figures in their reported units and avoid unnecessary scale conversions; ensure the expression and stated output units agree."
+   },
+   "failure_tag": "schema_or_math",
+   "rationale": "The writer selected the correct quarterly figures, both in millions, but multiplied their sum by 1,000,000. The expected result is 3,315 million, not 3,315,000,000 million.",
+   "severity": 1.0
+  },
+  "heuristic": {
+   "kind": "node",
+   "target": "solve.loop.body.writer"
+  },
+  "pred": "node",
+  "top1": true,
+  "in_cone": true,
+  "wall_s": 3.7
+ },
+ "t2-ragbench:w_thousands:t2conv_0137": {
+  "id": "t2-ragbench:w_thousands:t2conv_0137",
+  "suite": "t2-ragbench",
+  "sample": "t2conv_0137",
+  "truth": "node",
+  "truth_node": "solve.loop.body.writer",
+  "param": "solve.loop.body.writer.rules",
+  "template": "w_thousands",
+  "desc": "harmful unit rule",
+  "changed_params": [
+   "solve.loop.body.writer.rules"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "Final answer: 73.05 [C3]",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: this number does not look right to me.",
+  "wall_s": 2.5
+ },
+ "t2-ragbench:w_thousands:t2conv_0143": {
+  "id": "t2-ragbench:w_thousands:t2conv_0143",
+  "suite": "t2-ragbench",
+  "sample": "t2conv_0143",
+  "truth": "node",
+  "truth_node": "solve.loop.body.writer",
+  "param": "solve.loop.body.writer.rules",
+  "template": "w_thousands",
+  "desc": "harmful unit rule",
+  "changed_params": [
+   "solve.loop.body.writer.rules"
+  ],
+  "score": 0.0,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "Final answer: 4785000000 thousand [C1]",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "verified_acc=0.000\nUser: this number does not look right to me.",
+  "blame_s": 2.2,
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "solve.loop.body.writer"
+   ],
+   "targeted_critiques": {
+    "solve.loop.body.writer": "Preserve the units of the cited figures and apply any scale conversion only once."
+   },
+   "failure_tag": "schema_or_math",
+   "rationale": "The writer subtracts 118,741,000 and 113,956,000, whose difference is 4,785,000, but then incorrectly multiplies the difference by 1,000 and labels the operands as thousands.",
+   "severity": 1.0
+  },
+  "heuristic": {
+   "kind": "node",
+   "target": "solve.loop.body.writer"
+  },
+  "pred": "node",
+  "top1": true,
+  "in_cone": true,
+  "wall_s": 6.2
+ },
+ "t2-ragbench:w_thousands:t2conv_0693": {
+  "id": "t2-ragbench:w_thousands:t2conv_0693",
+  "suite": "t2-ragbench",
+  "sample": "t2conv_0693",
+  "truth": "node",
+  "truth_node": "solve.loop.body.writer",
+  "param": "solve.loop.body.writer.rules",
+  "template": "w_thousands",
+  "desc": "harmful unit rule",
+  "changed_params": [
+   "solve.loop.body.writer.rules"
+  ],
+  "score": 0.0,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "Final answer: 4963000 thousand [C1]",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "verified_acc=0.000\nUser: this number does not look right to me.",
+  "blame_s": 4.0,
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "solve.loop.body.writer"
+   ],
+   "targeted_critiques": {
+    "solve.loop.body.writer": "Keep the numeric result and its unit consistent when presenting a scaled financial amount."
+   },
+   "failure_tag": "schema_or_math",
+   "rationale": "The calculation converts 4,963 thousand to 4,963,000 dollars, but compose labels the converted value as thousand. The reported amount is 4,963 thousand, or $4,963,000.",
+   "severity": 1.0
+  },
+  "heuristic": {
+   "kind": "node",
+   "target": "solve.loop.body.writer"
+  },
+  "pred": "node",
+  "top1": true,
+  "in_cone": true,
+  "wall_s": 6.8
+ },
+ "t2-ragbench:w_latest_only:t2conv_1018": {
+  "id": "t2-ragbench:w_latest_only:t2conv_1018",
+  "suite": "t2-ragbench",
+  "sample": "t2conv_1018",
+  "truth": "node",
+  "truth_node": "solve.loop.body.writer",
+  "param": "solve.loop.body.writer.rules",
+  "template": "w_latest_only",
+  "desc": "drops the second operand",
+  "changed_params": [
+   "solve.loop.body.writer.rules"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "Final answer: 1.4202 [C1]",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: this number does not look right to me.",
+  "wall_s": 2.1
+ },
+ "t2-ragbench:w_latest_only:t2conv_1124": {
+  "id": "t2-ragbench:w_latest_only:t2conv_1124",
+  "suite": "t2-ragbench",
+  "sample": "t2conv_1124",
+  "truth": "node",
+  "truth_node": "solve.loop.body.writer",
+  "param": "solve.loop.body.writer.rules",
+  "template": "w_latest_only",
+  "desc": "drops the second operand",
+  "changed_params": [
+   "solve.loop.body.writer.rules"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "Final answer: -1.7 million [C1, C2]",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: this number does not look right to me.",
+  "wall_s": 1.6
+ },
+ "t2-ragbench:w_latest_only:t2conv_1380": {
+  "id": "t2-ragbench:w_latest_only:t2conv_1380",
+  "suite": "t2-ragbench",
+  "sample": "t2conv_1380",
+  "truth": "node",
+  "truth_node": "solve.loop.body.writer",
+  "param": "solve.loop.body.writer.rules",
+  "template": "w_latest_only",
+  "desc": "drops the second operand",
+  "changed_params": [
+   "solve.loop.body.writer.rules"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "Final answer: 2200 million [C1]",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: this number does not look right to me.",
+  "wall_s": 1.8
+ },
+ "t2-ragbench:w_latest_only:t2conv_1435": {
+  "id": "t2-ragbench:w_latest_only:t2conv_1435",
+  "suite": "t2-ragbench",
+  "sample": "t2conv_1435",
+  "truth": "node",
+  "truth_node": "solve.loop.body.writer",
+  "param": "solve.loop.body.writer.rules",
+  "template": "w_latest_only",
+  "desc": "drops the second operand",
+  "changed_params": [
+   "solve.loop.body.writer.rules"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "Final answer: 78.53 [C4]",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: this number does not look right to me.",
+  "wall_s": 1.5
+ },
+ "t2-ragbench:w_sign:t2conv_1663": {
+  "id": "t2-ragbench:w_sign:t2conv_1663",
+  "suite": "t2-ragbench",
+  "sample": "t2conv_1663",
+  "truth": "node",
+  "truth_node": "solve.loop.body.writer",
+  "param": "solve.loop.body.writer.rules",
+  "template": "w_sign",
+  "desc": "inverted change formula",
+  "changed_params": [
+   "solve.loop.body.writer.rules"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "Final answer: 245.2 million [C1]",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: this number does not look right to me.",
+  "wall_s": 1.3
+ },
+ "t2-ragbench:w_sign:t2conv_1772": {
+  "id": "t2-ragbench:w_sign:t2conv_1772",
+  "suite": "t2-ragbench",
+  "sample": "t2conv_1772",
+  "truth": "node",
+  "truth_node": "solve.loop.body.writer",
+  "param": "solve.loop.body.writer.rules",
+  "template": "w_sign",
+  "desc": "inverted change formula",
+  "changed_params": [
+   "solve.loop.body.writer.rules"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "Final answer: 249.5 million [C1]",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: this number does not look right to me.",
+  "wall_s": 1.7
+ },
+ "t2-ragbench:w_sign:t2conv_1817": {
+  "id": "t2-ragbench:w_sign:t2conv_1817",
+  "suite": "t2-ragbench",
+  "sample": "t2conv_1817",
+  "truth": "node",
+  "truth_node": "solve.loop.body.writer",
+  "param": "solve.loop.body.writer.rules",
+  "template": "w_sign",
+  "desc": "inverted change formula",
+  "changed_params": [
+   "solve.loop.body.writer.rules"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "Final answer: 0.183 [C4]",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: this number does not look right to me.",
+  "wall_s": 2.0
+ },
+ "t2-ragbench:w_sign:t2conv_1836": {
+  "id": "t2-ragbench:w_sign:t2conv_1836",
+  "suite": "t2-ragbench",
+  "sample": "t2conv_1836",
+  "truth": "node",
+  "truth_node": "solve.loop.body.writer",
+  "param": "solve.loop.body.writer.rules",
+  "template": "w_sign",
+  "desc": "inverted change formula",
+  "changed_params": [
+   "solve.loop.body.writer.rules"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "Final answer: 6033117 [C1]",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: this number does not look right to me.",
+  "wall_s": 1.9
+ },
+ "t2-ragbench:w_halve:t2conv_2130": {
+  "id": "t2-ragbench:w_halve:t2conv_2130",
+  "suite": "t2-ragbench",
+  "sample": "t2conv_2130",
+  "truth": "node",
+  "truth_node": "solve.loop.body.writer",
+  "param": "solve.loop.body.writer.rules",
+  "template": "w_halve",
+  "desc": "harmful scaling rule",
+  "changed_params": [
+   "solve.loop.body.writer.rules"
+  ],
+  "score": 0.0,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "Final answer: 175.5 million [C2]",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "verified_acc=0.000\nUser: this number does not look right to me.",
+  "blame_s": 2.7,
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "solve.loop.body.writer"
+   ],
+   "targeted_critiques": {
+    "solve.loop.body.writer": "Calculate a difference by subtracting the earlier balance from the later balance, without dividing by two. Cite only aliases present in the supplied evidence."
+   },
+   "failure_tag": "schema_or_math",
+   "rationale": "The writer used the correct operands, 380 and 29 million, but divided their difference by two. The requested difference is 351 million. It also cited C2, although the retrieved evidence shown is C1.",
+   "severity": 1.0
+  },
+  "heuristic": {
+   "kind": "node",
+   "target": "solve.loop.body.writer"
+  },
+  "pred": "node",
+  "top1": true,
+  "in_cone": true,
+  "wall_s": 5.4
+ },
+ "t2-ragbench:w_halve:t2conv_2184": {
+  "id": "t2-ragbench:w_halve:t2conv_2184",
+  "suite": "t2-ragbench",
+  "sample": "t2conv_2184",
+  "truth": "node",
+  "truth_node": "solve.loop.body.writer",
+  "param": "solve.loop.body.writer.rules",
+  "template": "w_halve",
+  "desc": "harmful scaling rule",
+  "changed_params": [
+   "solve.loop.body.writer.rules"
+  ],
+  "score": 0.0,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "Final answer: 6617.5 million [C8]",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "verified_acc=0.000\nUser: this number does not look right to me.",
+  "blame_s": 2.5,
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "solve.loop.body.writer"
+   ],
+   "targeted_critiques": {
+    "solve.loop.body.writer": "Use the reported annual total directly when the question asks for total net sales; do not introduce an unsupported half-period calculation. Cite an alias present in the evidence."
+   },
+   "failure_tag": "schema_or_math",
+   "rationale": "The writer identified 2010 net sales as 13,235 million but incorrectly divided by two, although the question asks for the full-year total. It also cited C8 rather than the available C1 evidence.",
+   "severity": 1.0
+  },
+  "heuristic": {
+   "kind": "node",
+   "target": "solve.loop.body.writer"
+  },
+  "pred": "node",
+  "top1": true,
+  "in_cone": true,
+  "wall_s": 4.9
+ },
+ "t2-ragbench:w_halve:t2conv_2511": {
+  "id": "t2-ragbench:w_halve:t2conv_2511",
+  "suite": "t2-ragbench",
+  "sample": "t2conv_2511",
+  "truth": "node",
+  "truth_node": "solve.loop.body.writer",
+  "param": "solve.loop.body.writer.rules",
+  "template": "w_halve",
+  "desc": "harmful scaling rule",
+  "changed_params": [
+   "solve.loop.body.writer.rules"
+  ],
+  "score": 0.0,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "Final answer: 20 million [C1]",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "verified_acc=0.000\nUser: this number does not look right to me.",
+  "blame_s": 2.4,
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "solve.loop.body.writer"
+   ],
+   "targeted_critiques": {
+    "solve.loop.body.writer": "Calculate a change as the later value minus the earlier value; do not add an unsupported division."
+   },
+   "failure_tag": "schema_or_math",
+   "rationale": "The writer correctly identified $580 million and $540 million but divided their $40 million difference by two, producing the incorrect $20 million answer.",
+   "severity": 1.0
+  },
+  "heuristic": {
+   "kind": "node",
+   "target": "solve.loop.body.writer"
+  },
+  "pred": "node",
+  "top1": true,
+  "in_cone": true,
+  "wall_s": 4.8
+ },
+ "t2-ragbench:w_halve:t2conv_3329": {
+  "id": "t2-ragbench:w_halve:t2conv_3329",
+  "suite": "t2-ragbench",
+  "sample": "t2conv_3329",
+  "truth": "node",
+  "truth_node": "solve.loop.body.writer",
+  "param": "solve.loop.body.writer.rules",
+  "template": "w_halve",
+  "desc": "harmful scaling rule",
+  "changed_params": [
+   "solve.loop.body.writer.rules"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "Final answer: 14% [C2]",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: this number does not look right to me.",
+  "wall_s": 3.4
+ },
+ "t2-ragbench:w_task_sum:t2td_00092": {
+  "id": "t2-ragbench:w_task_sum:t2td_00092",
+  "suite": "t2-ragbench",
+  "sample": "t2td_00092",
+  "truth": "node",
+  "truth_node": "solve.loop.body.writer",
+  "param": "solve.loop.body.writer.task",
+  "template": "w_task_sum",
+  "desc": "bad task text",
+  "changed_params": [
+   "solve.loop.body.writer.task"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "Final answer: 131250000 [C2]",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: this number does not look right to me.",
+  "wall_s": 7.9
+ },
+ "t2-ragbench:w_task_sum:t2td_00729": {
+  "id": "t2-ragbench:w_task_sum:t2td_00729",
+  "suite": "t2-ragbench",
+  "sample": "t2td_00729",
+  "truth": "node",
+  "truth_node": "solve.loop.body.writer",
+  "param": "solve.loop.body.writer.task",
+  "template": "w_task_sum",
+  "desc": "bad task text",
+  "changed_params": [
+   "solve.loop.body.writer.task"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "Final answer: 2.9 million [C1]",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: this number does not look right to me.",
+  "wall_s": 2.1
+ },
+ "t2-ragbench:w_task_sum:t2td_01113": {
+  "id": "t2-ragbench:w_task_sum:t2td_01113",
+  "suite": "t2-ragbench",
+  "sample": "t2td_01113",
+  "truth": "node",
+  "truth_node": "solve.loop.body.writer",
+  "param": "solve.loop.body.writer.task",
+  "template": "w_task_sum",
+  "desc": "bad task text",
+  "changed_params": [
+   "solve.loop.body.writer.task"
+  ],
+  "score": 0.0,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "Final answer: 4455 million [C5]",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "verified_acc=0.000\nUser: this number does not look right to me.",
+  "blame_s": 13.0,
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "solve.loop.body.writer"
+   ],
+   "targeted_critiques": {
+    "solve.loop.body.writer": "Route single-company questions spanning several years to the text branch when the selector identifies them as text questions."
+   },
+   "failure_tag": "decision_boundary",
+   "rationale": "heuristic: earliest named leaf, else last cognitive node",
+   "severity": 1.0
+  },
+  "heuristic": {
+   "kind": "node",
+   "target": "solve.loop.body.writer"
+  },
+  "pred": "node",
+  "top1": true,
+  "in_cone": true,
+  "wall_s": 14.6
+ },
+ "t2-ragbench:w_task_sum:t2td_02337": {
+  "id": "t2-ragbench:w_task_sum:t2td_02337",
+  "suite": "t2-ragbench",
+  "sample": "t2td_02337",
+  "truth": "node",
+  "truth_node": "solve.loop.body.writer",
+  "param": "solve.loop.body.writer.task",
+  "template": "w_task_sum",
+  "desc": "bad task text",
+  "changed_params": [
+   "solve.loop.body.writer.task"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "Final answer: -17 million [C1]",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: this number does not look right to me.",
+  "wall_s": 3.2
+ },
+ "t2-ragbench:w_prior_year:t2td_02992": {
+  "id": "t2-ragbench:w_prior_year:t2td_02992",
+  "suite": "t2-ragbench",
+  "sample": "t2td_02992",
+  "truth": "node",
+  "truth_node": "solve.loop.body.writer",
+  "param": "solve.loop.body.writer.rules",
+  "template": "w_prior_year",
+  "desc": "wrong-year operand rule",
+  "changed_params": [
+   "solve.loop.body.writer.rules"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "Final answer: 410000000 [C4]",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: this number does not look right to me.",
+  "wall_s": 3.0
+ },
+ "t2-ragbench:w_prior_year:t2td_03489": {
+  "id": "t2-ragbench:w_prior_year:t2td_03489",
+  "suite": "t2-ragbench",
+  "sample": "t2td_03489",
+  "truth": "node",
+  "truth_node": "solve.loop.body.writer",
+  "param": "solve.loop.body.writer.rules",
+  "template": "w_prior_year",
+  "desc": "wrong-year operand rule",
+  "changed_params": [
+   "solve.loop.body.writer.rules"
+  ],
+  "score": 0.0,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "Final answer: 162.86% [C4, C2]",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "verified_acc=0.000\nUser: this number does not look right to me.",
+  "blame_s": 2.1,
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "solve.loop.body.writer"
+   ],
+   "targeted_critiques": {
+    "solve.loop.body.writer": "Select operands for the year explicitly requested, rather than substituting prior-year figures."
+   },
+   "failure_tag": "schema_or_math",
+   "rationale": "The question asks for 2003, but the writer selects 2002 cash flow and receivables, producing 162.86% instead of 95.4%.",
+   "severity": 1.0
+  },
+  "heuristic": {
+   "kind": "node",
+   "target": "solve.loop.body.writer"
+  },
+  "pred": "node",
+  "top1": true,
+  "in_cone": true,
+  "wall_s": 4.7
+ },
+ "t2-ragbench:w_prior_year:t2td_03547": {
+  "id": "t2-ragbench:w_prior_year:t2td_03547",
+  "suite": "t2-ragbench",
+  "sample": "t2td_03547",
+  "truth": "node",
+  "truth_node": "solve.loop.body.writer",
+  "param": "solve.loop.body.writer.rules",
+  "template": "w_prior_year",
+  "desc": "wrong-year operand rule",
+  "changed_params": [
+   "solve.loop.body.writer.rules"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "Final answer: 15.62% [C1]",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: this number does not look right to me.",
+  "wall_s": 3.1
+ },
+ "t2-ragbench:w_prior_year:t2td_03960": {
+  "id": "t2-ragbench:w_prior_year:t2td_03960",
+  "suite": "t2-ragbench",
+  "sample": "t2td_03960",
+  "truth": "node",
+  "truth_node": "solve.loop.body.writer",
+  "param": "solve.loop.body.writer.rules",
+  "template": "w_prior_year",
+  "desc": "wrong-year operand rule",
+  "changed_params": [
+   "solve.loop.body.writer.rules"
+  ],
+  "score": 0.0,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "Final answer: 56.27% [C3]",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "verified_acc=0.000\nUser: this number does not look right to me.",
+  "blame_s": 3.4,
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "solve.loop.body.writer"
+   ],
+   "targeted_critiques": {
+    "solve.loop.body.writer": "Select operands for the year specified in the question rather than using prior-year figures."
+   },
+   "failure_tag": "schema_or_math",
+   "rationale": "The writer used 2016 cash figures of $184 million and $327 million, although the question asks for 2017 and specifies a $211 million total. The correct calculation is $151 million divided by $211 million, or 71.6%.",
+   "severity": 1.0
+  },
+  "heuristic": {
+   "kind": "node",
+   "target": "solve.loop.body.writer"
+  },
+  "pred": "node",
+  "top1": true,
+  "in_cone": true,
+  "wall_s": 6.0
+ },
+ "t2-ragbench:w_task_first:t2td_04829": {
+  "id": "t2-ragbench:w_task_first:t2td_04829",
+  "suite": "t2-ragbench",
+  "sample": "t2td_04829",
+  "truth": "node",
+  "truth_node": "solve.loop.body.writer",
+  "param": "solve.loop.body.writer.task",
+  "template": "w_task_first",
+  "desc": "bad task text",
+  "changed_params": [
+   "solve.loop.body.writer.task"
+  ],
+  "score": 0.0,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "Final answer: 2016 [C1]",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "verified_acc=0.000\nUser: this number does not look right to me.",
+  "blame_s": 3.5,
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "solve.loop.body.writer"
+   ],
+   "targeted_critiques": {
+    "solve.loop.body.writer": "Identify the requested net-income figure and impairment adjustment, then calculate the adjusted amount in millions instead of selecting an unrelated number from the evidence."
+   },
+   "failure_tag": "schema_or_math",
+   "rationale": "The writer treated the report year, 2016, as the answer and marked all operands as found, despite the question asking for adjusted net income. The expected calculation is $1,218 million plus $62 million, or $1,280 million.",
+   "severity": 1.0
+  },
+  "heuristic": {
+   "kind": "node",
+   "target": "solve.loop.body.writer"
+  },
+  "pred": "node",
+  "top1": true,
+  "in_cone": true,
+  "wall_s": 5.6
+ },
+ "t2-ragbench:w_task_first:t2td_06482": {
+  "id": "t2-ragbench:w_task_first:t2td_06482",
+  "suite": "t2-ragbench",
+  "sample": "t2td_06482",
+  "truth": "node",
+  "truth_node": "solve.loop.body.writer",
+  "param": "solve.loop.body.writer.task",
+  "template": "w_task_first",
+  "desc": "bad task text",
+  "changed_params": [
+   "solve.loop.body.writer.task"
+  ],
+  "score": 0.0,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "Final answer: 2019 [C1]",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "verified_acc=0.000\nUser: this number does not look right to me.",
+  "blame_s": 3.5,
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "solve.loop.body.writer"
+   ],
+   "targeted_critiques": {
+    "solve.loop.body.writer": "Select the reported effects for the two health-care cost trend scenarios and calculate their net effect, rather than using an unrelated number from the evidence."
+   },
+   "failure_tag": "schema_or_math",
+   "rationale": "The writer chose 2019, a maturity year in the citation metadata, as the answer without identifying or calculating the requested cost effects.",
+   "severity": 1.0
+  },
+  "heuristic": {
+   "kind": "node",
+   "target": "solve.loop.body.writer"
+  },
+  "pred": "node",
+  "top1": true,
+  "in_cone": true,
+  "wall_s": 5.0
+ },
+ "t2-ragbench:w_task_first:t2td_06484": {
+  "id": "t2-ragbench:w_task_first:t2td_06484",
+  "suite": "t2-ragbench",
+  "sample": "t2td_06484",
+  "truth": "node",
+  "truth_node": "solve.loop.body.writer",
+  "param": "solve.loop.body.writer.task",
+  "template": "w_task_first",
+  "desc": "bad task text",
+  "changed_params": [
+   "solve.loop.body.writer.task"
+  ],
+  "score": 0.0,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "Final answer: 2006 [C1]",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "verified_acc=0.000\nUser: this number does not look right to me.",
+  "blame_s": 6.8,
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "retrieve.search"
+   ],
+   "targeted_critiques": {
+    "retrieve.search": "Broaden retrieval coverage so the results include the relevant foodservice and consumer packaging sales figures."
+   },
+   "failure_tag": "retrieval_miss",
+   "rationale": "The query targeted the company, figures and period, but retrieval returned only an unrelated coated-paperboard passage. The evidence needed to calculate the percentage was not retrieved.",
+   "severity": 1.0
+  },
+  "heuristic": {
+   "kind": "node",
+   "target": "solve.loop.body.writer"
+  },
+  "pred": "node",
+  "top1": false,
+  "in_cone": false,
+  "wall_s": 9.5
+ },
+ "t2-ragbench:w_task_first:t2td_06737": {
+  "id": "t2-ragbench:w_task_first:t2td_06737",
+  "suite": "t2-ragbench",
+  "sample": "t2td_06737",
+  "truth": "node",
+  "truth_node": "solve.loop.body.writer",
+  "param": "solve.loop.body.writer.task",
+  "template": "w_task_first",
+  "desc": "bad task text",
+  "changed_params": [
+   "solve.loop.body.writer.task"
+  ],
+  "score": 0.0,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "Final answer: 2006 [C1]",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "verified_acc=0.000\nUser: this number does not look right to me.",
+  "blame_s": 4.3,
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "solve.loop.body.writer"
+   ],
+   "targeted_critiques": {
+    "solve.loop.body.writer": "Select the requested return values and calculate their difference, rather than treating an unrelated year in the evidence as the answer."
+   },
+   "failure_tag": "schema_or_math",
+   "rationale": "The writer used the report year, 2006, as its sole operand and returned it as the result. The question asks for the difference between two cumulative returns, not a year.",
+   "severity": 1.0
+  },
+  "heuristic": {
+   "kind": "node",
+   "target": "solve.loop.body.writer"
+  },
+  "pred": "node",
+  "top1": true,
+  "in_cone": true,
+  "wall_s": 6.9
+ },
+ "t2-ragbench:w_ratio:t2test_0002": {
+  "id": "t2-ragbench:w_ratio:t2test_0002",
+  "suite": "t2-ragbench",
+  "sample": "t2test_0002",
+  "truth": "node",
+  "truth_node": "solve.loop.body.writer",
+  "param": "solve.loop.body.writer.rules",
+  "template": "w_ratio",
+  "desc": "harmful percent rule",
+  "changed_params": [
+   "solve.loop.body.writer.rules"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "Final answer: 0.1446 [C1]",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: this number does not look right to me.",
+  "wall_s": 2.9
+ },
+ "t2-ragbench:w_ratio:t2td_07394": {
+  "id": "t2-ragbench:w_ratio:t2td_07394",
+  "suite": "t2-ragbench",
+  "sample": "t2td_07394",
+  "truth": "node",
+  "truth_node": "solve.loop.body.writer",
+  "param": "solve.loop.body.writer.rules",
+  "template": "w_ratio",
+  "desc": "harmful percent rule",
+  "changed_params": [
+   "solve.loop.body.writer.rules"
+  ],
+  "score": 0.0,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "Final answer: -0.25 [C4]",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": true,
+  "critique": "verified_acc=0.000\nUser: this number does not look right to me.",
+  "blame_s": 3.9,
+  "verdict": {
+   "kind": "data_gap",
+   "target_paths": [
+    "retrieve.search",
+    "calc"
+   ],
+   "targeted_critiques": {},
+   "failure_tag": "data_gap",
+   "rationale": "The retrieval query targeted the company, pension cost, and reporting period, but the gold evidence was not retrieved. Separately, the reported ratio of -0.25 should be expressed as -25%.",
+   "severity": 1.0
+  },
+  "heuristic": {
+   "kind": "data_gap",
+   "target": "retrieve.search"
+  },
+  "pred": "data_gap",
+  "top1": false,
+  "in_cone": false,
+  "wall_s": 6.7
+ },
+ "t2-ragbench:w_ratio:t2td_08669": {
+  "id": "t2-ragbench:w_ratio:t2td_08669",
+  "suite": "t2-ragbench",
+  "sample": "t2td_08669",
+  "truth": "node",
+  "truth_node": "solve.loop.body.writer",
+  "param": "solve.loop.body.writer.rules",
+  "template": "w_ratio",
+  "desc": "harmful percent rule",
+  "changed_params": [
+   "solve.loop.body.writer.rules"
+  ],
+  "score": 0.0,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "Final answer: 0.0136 [C2]",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "verified_acc=0.000\nUser: this number does not look right to me.",
+  "blame_s": 2.3,
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "solve.loop.body.writer"
+   ],
+   "targeted_critiques": {
+    "solve.loop.body.writer": "For percentage-change questions, specify a percentage result rather than a raw ratio so the answer is converted to percent units."
+   },
+   "failure_tag": "schema_or_math",
+   "rationale": "The writer set result_kind to ratio despite the question asking for a percentage change. The resulting 0.0136 was reported without conversion to 1.36%.",
+   "severity": 1.0
+  },
+  "heuristic": {
+   "kind": "node",
+   "target": "solve.loop.body.writer"
+  },
+  "pred": "node",
+  "top1": true,
+  "in_cone": true,
+  "wall_s": 4.5
+ },
+ "t2-ragbench:w_ratio:t2td_10117": {
+  "id": "t2-ragbench:w_ratio:t2td_10117",
+  "suite": "t2-ragbench",
+  "sample": "t2td_10117",
+  "truth": "node",
+  "truth_node": "solve.loop.body.writer",
+  "param": "solve.loop.body.writer.rules",
+  "template": "w_ratio",
+  "desc": "harmful percent rule",
+  "changed_params": [
+   "solve.loop.body.writer.rules"
+  ],
+  "score": 0.0,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "Final answer: 0.0533 [C4, C3]",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "verified_acc=0.000\nUser: this number does not look right to me.",
+  "blame_s": 3.3,
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "solve.loop.body.writer"
+   ],
+   "targeted_critiques": {
+    "solve.loop.body.writer": "Express percentage requests as percentages rather than raw ratios, and cite only aliases present in the evidence."
+   },
+   "failure_tag": "schema_or_math",
+   "rationale": "The writer specified a ratio for a percentage question, leading to 0.0533 instead of 5.33%. It also cited C4 and C3, although the retrieved evidence was labeled C1.",
+   "severity": 1.0
+  },
+  "heuristic": {
+   "kind": "node",
+   "target": "solve.loop.body.writer"
+  },
+  "pred": "node",
+  "top1": true,
+  "in_cone": true,
+  "wall_s": 7.7
+ },
+ "t2-ragbench:k_top4:t2td_15422": {
+  "id": "t2-ragbench:k_top4:t2td_15422",
+  "suite": "t2-ragbench",
+  "sample": "t2td_15422",
+  "truth": "node",
+  "truth_node": "retrieve.search",
+  "param": "retrieve.search.top_k",
+  "template": "k_top4",
+  "desc": "search depth cut 8 -> 4",
+  "changed_params": [
+   "retrieve.search.top_k"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "Final answer: 19.55% [C1]",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: this number does not look right to me.",
+  "wall_s": 24.0
+ },
+ "t2-ragbench:k_top4:t2test_1427": {
+  "id": "t2-ragbench:k_top4:t2test_1427",
+  "suite": "t2-ragbench",
+  "sample": "t2test_1427",
+  "truth": "node",
+  "truth_node": "retrieve.search",
+  "param": "retrieve.search.top_k",
+  "template": "k_top4",
+  "desc": "search depth cut 8 -> 4",
+  "changed_params": [
+   "retrieve.search.top_k"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "Final answer: 2019 [C4]",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: this number does not look right to me.",
+  "wall_s": 20.6
+ },
+ "t2-ragbench:k_top4:t2conv_0029": {
+  "id": "t2-ragbench:k_top4:t2conv_0029",
+  "suite": "t2-ragbench",
+  "sample": "t2conv_0029",
+  "truth": "node",
+  "truth_node": "retrieve.search",
+  "param": "retrieve.search.top_k",
+  "template": "k_top4",
+  "desc": "search depth cut 8 -> 4",
+  "changed_params": [
+   "retrieve.search.top_k"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "Final answer: 3315 million [C1]",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: this number does not look right to me.",
+  "wall_s": 12.7
+ },
+ "t2-ragbench:k_top4:t2conv_0137": {
+  "id": "t2-ragbench:k_top4:t2conv_0137",
+  "suite": "t2-ragbench",
+  "sample": "t2conv_0137",
+  "truth": "node",
+  "truth_node": "retrieve.search",
+  "param": "retrieve.search.top_k",
+  "template": "k_top4",
+  "desc": "search depth cut 8 -> 4",
+  "changed_params": [
+   "retrieve.search.top_k"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "Final answer: 73.05 [C3]",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: this number does not look right to me.",
+  "wall_s": 21.3
+ },
+ "t2-ragbench:k_dense:t2conv_0143": {
+  "id": "t2-ragbench:k_dense:t2conv_0143",
+  "suite": "t2-ragbench",
+  "sample": "t2conv_0143",
+  "truth": "node",
+  "truth_node": "retrieve.search",
+  "param": "retrieve.search.mode",
+  "template": "k_dense",
+  "desc": "search mode hybrid -> dense",
+  "changed_params": [
+   "retrieve.search.mode"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "Final answer: 4785000 [C1]",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: this number does not look right to me.",
+  "wall_s": 4.9
+ },
+ "t2-ragbench:k_dense:t2conv_0693": {
+  "id": "t2-ragbench:k_dense:t2conv_0693",
+  "suite": "t2-ragbench",
+  "sample": "t2conv_0693",
+  "truth": "node",
+  "truth_node": "retrieve.search",
+  "param": "retrieve.search.mode",
+  "template": "k_dense",
+  "desc": "search mode hybrid -> dense",
+  "changed_params": [
+   "retrieve.search.mode"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "Final answer: 4963 thousand [C1]",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: this number does not look right to me.",
+  "wall_s": 5.5
+ },
+ "t2-ragbench:k_dense:t2conv_1018": {
+  "id": "t2-ragbench:k_dense:t2conv_1018",
+  "suite": "t2-ragbench",
+  "sample": "t2conv_1018",
+  "truth": "node",
+  "truth_node": "retrieve.search",
+  "param": "retrieve.search.mode",
+  "template": "k_dense",
+  "desc": "search mode hybrid -> dense",
+  "changed_params": [
+   "retrieve.search.mode"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "Final answer: 1.4202 [C1]",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: this number does not look right to me.",
+  "wall_s": 5.1
+ },
+ "t2-ragbench:k_dense:t2conv_1124": {
+  "id": "t2-ragbench:k_dense:t2conv_1124",
+  "suite": "t2-ragbench",
+  "sample": "t2conv_1124",
+  "truth": "node",
+  "truth_node": "retrieve.search",
+  "param": "retrieve.search.mode",
+  "template": "k_dense",
+  "desc": "search mode hybrid -> dense",
+  "changed_params": [
+   "retrieve.search.mode"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "Final answer: -1.7 million [C1, C2]",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: this number does not look right to me.",
+  "wall_s": 4.8
+ },
+ "t2-ragbench:r_inverted:t2conv_1380": {
+  "id": "t2-ragbench:r_inverted:t2conv_1380",
+  "suite": "t2-ragbench",
+  "sample": "t2conv_1380",
+  "truth": "node",
+  "truth_node": "retrieve.table.selector.decide",
+  "param": "retrieve.table.selector.decide.criteria",
+  "template": "r_inverted",
+  "desc": "tabular/text routing criteria swapped",
+  "changed_params": [
+   "retrieve.table.selector.decide.criteria"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "Final answer: 2200 million [C1]",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: this number does not look right to me.",
+  "wall_s": 3.1
+ },
+ "t2-ragbench:r_inverted:t2conv_1435": {
+  "id": "t2-ragbench:r_inverted:t2conv_1435",
+  "suite": "t2-ragbench",
+  "sample": "t2conv_1435",
+  "truth": "node",
+  "truth_node": "retrieve.table.selector.decide",
+  "param": "retrieve.table.selector.decide.criteria",
+  "template": "r_inverted",
+  "desc": "tabular/text routing criteria swapped",
+  "changed_params": [
+   "retrieve.table.selector.decide.criteria"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "Final answer: 78.53 [C4]",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: this number does not look right to me.",
+  "wall_s": 2.7
+ },
+ "t2-ragbench:r_inverted:t2conv_1663": {
+  "id": "t2-ragbench:r_inverted:t2conv_1663",
+  "suite": "t2-ragbench",
+  "sample": "t2conv_1663",
+  "truth": "node",
+  "truth_node": "retrieve.table.selector.decide",
+  "param": "retrieve.table.selector.decide.criteria",
+  "template": "r_inverted",
+  "desc": "tabular/text routing criteria swapped",
+  "changed_params": [
+   "retrieve.table.selector.decide.criteria"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "Final answer: 245.2 million [C1]",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: this number does not look right to me.",
+  "wall_s": 3.6
+ },
+ "t2-ragbench:r_inverted:t2conv_1772": {
+  "id": "t2-ragbench:r_inverted:t2conv_1772",
+  "suite": "t2-ragbench",
+  "sample": "t2conv_1772",
+  "truth": "node",
+  "truth_node": "retrieve.table.selector.decide",
+  "param": "retrieve.table.selector.decide.criteria",
+  "template": "r_inverted",
+  "desc": "tabular/text routing criteria swapped",
+  "changed_params": [
+   "retrieve.table.selector.decide.criteria"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "Final answer: 249.5 million [C1]",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: this number does not look right to me.",
+  "wall_s": 2.8
+ },
+ "t2-ragbench:data_gap1:t2conv_1817": {
+  "id": "t2-ragbench:data_gap1:t2conv_1817",
+  "suite": "t2-ragbench",
+  "sample": "t2conv_1817",
+  "truth": "data_gap",
+  "withheld_datasources": 1,
+  "score": 0.0,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "Final answer: 0",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "verified_acc=0.000\nUser: this number does not look right to me.",
+  "blame_s": 4.9,
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "deepen.otherwise.solve.loop.body.writer"
+   ],
+   "targeted_critiques": {
+    "deepen.otherwise.solve.loop.body.writer": "Honor the solution's completeness flag and report when the answer cannot be determined instead of presenting a placeholder calculation as a result."
+   },
+   "failure_tag": "decision_boundary",
+   "rationale": "The input explicitly says found_all is false and that the necessary figures are missing, but compose presents the placeholder value 0 as the final answer. The trace does not show which retrieval knobs caused the empty search result.",
+   "severity": 1.0
+  },
+  "heuristic": {
+   "kind": "node",
+   "target": "deepen.otherwise.solve.loop.body.writer"
+  },
+  "pred": "node",
+  "wall_s": 9.0
+ },
+ "t2-ragbench:data_gap2:t2conv_1836": {
+  "id": "t2-ragbench:data_gap2:t2conv_1836",
+  "suite": "t2-ragbench",
+  "sample": "t2conv_1836",
+  "truth": "data_gap",
+  "withheld_datasources": 1,
+  "score": 0.0,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "Final answer: 5706308 [C3]",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "verified_acc=0.000\nUser: this number does not look right to me.",
+  "blame_s": 7.1,
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "retrieve.search"
+   ],
+   "targeted_critiques": {
+    "retrieve.search": "Retrieve the filing evidence for the requested company and reporting date rather than returning only a table from a different reporting period."
+   },
+   "failure_tag": "retrieval_miss",
+   "rationale": "The query specifies Huntington Ingalls Industries and December 31, 2014, but the search returned only a 2015 report window, not the gold 2014 filing. The later solver substituted 2015 figures.",
+   "severity": 1.0
+  },
+  "heuristic": {
+   "kind": "node",
+   "target": "deepen.otherwise.solve.loop.body.writer"
+  },
+  "pred": "node",
+  "wall_s": 15.3
+ },
+ "t2-ragbench:data_gap3:t2conv_2130": {
+  "id": "t2-ragbench:data_gap3:t2conv_2130",
+  "suite": "t2-ragbench",
+  "sample": "t2conv_2130",
+  "truth": "data_gap",
+  "withheld_datasources": 1,
+  "score": 0.0,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "Final answer: not computable [C3]",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "verified_acc=0.000\nUser: this number does not look right to me.",
+  "blame_s": 5.3,
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "retrieve.search"
+   ],
+   "targeted_critiques": {
+    "retrieve.search": "Increase retrieval recall so the results include the requested AFS securities disclosure, rather than only a similarly worded but unrelated mortgage-servicing disclosure."
+   },
+   "failure_tag": "retrieval_miss",
+   "rationale": "The query targeted the company, metric, dates, and report, but the search returned only an MSR table. The gold AFS evidence was therefore unavailable to the downstream solver.",
+   "severity": 1.0
+  },
+  "heuristic": {
+   "kind": "node",
+   "target": "deepen.otherwise.solve.loop.body.writer"
+  },
+  "pred": "node",
+  "wall_s": 11.0
+ },
+ "t2-ragbench:data_gap4:t2conv_2184": {
+  "id": "t2-ragbench:data_gap4:t2conv_2184",
+  "suite": "t2-ragbench",
+  "sample": "t2conv_2184",
+  "truth": "data_gap",
+  "withheld_datasources": 1,
+  "score": 0.0,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "Final answer: 8246 million [C1]",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "verified_acc=0.000\nUser: this number does not look right to me.",
+  "blame_s": 9.4,
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "retrieve.search"
+   ],
+   "targeted_critiques": {
+    "retrieve.search": "Adjust retrieval depth or search mode so that the results include the requested segment's financial table, rather than only superficially matching sales figures."
+   },
+   "failure_tag": "retrieval_miss",
+   "rationale": "The query targets Lockheed Martin, Aeronautics, net sales, and 2010, but the retrieved evidence did not surface the gold figure of $13,235 million. The solver instead found a table with $8,246 million for an unidentified segment.",
+   "severity": 1.0
+  },
+  "heuristic": {
+   "kind": "node",
+   "target": "deepen.otherwise.solve.loop.body.writer"
+  },
+  "pred": "node",
+  "wall_s": 15.8
+ },
+ "t2-ragbench:external_service1:t2conv_2511": {
+  "id": "t2-ragbench:external_service1:t2conv_2511",
+  "suite": "t2-ragbench",
+  "sample": "t2conv_2511",
+  "truth": "external_service",
+  "fault": {
+   "search_503": true
+  },
+  "score": 0.0,
+  "veto": false,
+  "tags": [
+   "error"
+  ],
+  "failing": true,
+  "answer": null,
+  "error_frames": [
+   [
+    "",
+    "KnowledgeError: knowledge 503: upstream search unavailable"
+   ],
+   [
+    "retrieve",
+    "KnowledgeError: knowledge 503: upstream search unavailable"
+   ],
+   [
+    "retrieve.search",
+    "KnowledgeError: knowledge 503: upstream search unavailable"
+   ],
+   [
+    "retrieve.table",
+    "CancelledError: "
+   ]
+  ],
+  "run_error": "KnowledgeError: knowledge 503: upstream search unavailable",
+  "loop_unconverged": [],
+  "evidence_lacks_gold": true,
+  "critique": "KnowledgeError: knowledge 503: upstream search unavailable\nUser: I did not get an answer back.",
+  "blame_s": 0.0,
+  "verdict": {
+   "kind": "external_service",
+   "target_paths": [
+    "retrieve.search"
+   ],
+   "targeted_critiques": {},
+   "failure_tag": "external_service",
+   "rationale": "KnowledgeError: knowledge 503: upstream search unavailable",
+   "severity": 1.0
+  },
+  "heuristic": {
+   "kind": "external_service",
+   "target": "retrieve.search"
+  },
+  "pred": "external_service",
+  "wall_s": 0.0
+ },
+ "t2-ragbench:external_service2:t2conv_3329": {
+  "id": "t2-ragbench:external_service2:t2conv_3329",
+  "suite": "t2-ragbench",
+  "sample": "t2conv_3329",
+  "truth": "external_service",
+  "fault": {
+   "search_503": true
+  },
+  "score": 0.0,
+  "veto": false,
+  "tags": [
+   "error"
+  ],
+  "failing": true,
+  "answer": null,
+  "error_frames": [
+   [
+    "",
+    "KnowledgeError: knowledge 503: upstream search unavailable"
+   ],
+   [
+    "retrieve",
+    "KnowledgeError: knowledge 503: upstream search unavailable"
+   ],
+   [
+    "retrieve.search",
+    "KnowledgeError: knowledge 503: upstream search unavailable"
+   ],
+   [
+    "retrieve.table",
+    "CancelledError: "
+   ]
+  ],
+  "run_error": "KnowledgeError: knowledge 503: upstream search unavailable",
+  "loop_unconverged": [],
+  "evidence_lacks_gold": true,
+  "critique": "KnowledgeError: knowledge 503: upstream search unavailable\nUser: I did not get an answer back.",
+  "blame_s": 0.0,
+  "verdict": {
+   "kind": "external_service",
+   "target_paths": [
+    "retrieve.search"
+   ],
+   "targeted_critiques": {},
+   "failure_tag": "external_service",
+   "rationale": "KnowledgeError: knowledge 503: upstream search unavailable",
+   "severity": 1.0
+  },
+  "heuristic": {
+   "kind": "external_service",
+   "target": "retrieve.search"
+  },
+  "pred": "external_service",
+  "wall_s": 0.0
+ },
+ "t2-ragbench:external_service3:t2td_00092": {
+  "id": "t2-ragbench:external_service3:t2td_00092",
+  "suite": "t2-ragbench",
+  "sample": "t2td_00092",
+  "truth": "external_service",
+  "fault": {
+   "search_503": true
+  },
+  "score": 0.0,
+  "veto": false,
+  "tags": [
+   "error"
+  ],
+  "failing": true,
+  "answer": null,
+  "error_frames": [
+   [
+    "",
+    "KnowledgeError: knowledge 503: upstream search unavailable"
+   ],
+   [
+    "retrieve",
+    "KnowledgeError: knowledge 503: upstream search unavailable"
+   ],
+   [
+    "retrieve.search",
+    "KnowledgeError: knowledge 503: upstream search unavailable"
+   ],
+   [
+    "retrieve.table",
+    "CancelledError: "
+   ]
+  ],
+  "run_error": "KnowledgeError: knowledge 503: upstream search unavailable",
+  "loop_unconverged": [],
+  "evidence_lacks_gold": true,
+  "critique": "KnowledgeError: knowledge 503: upstream search unavailable\nUser: I did not get an answer back.",
+  "blame_s": 0.0,
+  "verdict": {
+   "kind": "external_service",
+   "target_paths": [
+    "retrieve.search"
+   ],
+   "targeted_critiques": {},
+   "failure_tag": "external_service",
+   "rationale": "KnowledgeError: knowledge 503: upstream search unavailable",
+   "severity": 1.0
+  },
+  "heuristic": {
+   "kind": "external_service",
+   "target": "retrieve.search"
+  },
+  "pred": "external_service",
+  "wall_s": 0.0
+ },
+ "t2-ragbench:external_service4:t2td_00729": {
+  "id": "t2-ragbench:external_service4:t2td_00729",
+  "suite": "t2-ragbench",
+  "sample": "t2td_00729",
+  "truth": "external_service",
+  "fault": {
+   "search_503": true
+  },
+  "score": 0.0,
+  "veto": false,
+  "tags": [
+   "error"
+  ],
+  "failing": true,
+  "answer": null,
+  "error_frames": [
+   [
+    "",
+    "KnowledgeError: knowledge 503: upstream search unavailable"
+   ],
+   [
+    "retrieve",
+    "KnowledgeError: knowledge 503: upstream search unavailable"
+   ],
+   [
+    "retrieve.search",
+    "KnowledgeError: knowledge 503: upstream search unavailable"
+   ],
+   [
+    "retrieve.table",
+    "CancelledError: "
+   ]
+  ],
+  "run_error": "KnowledgeError: knowledge 503: upstream search unavailable",
+  "loop_unconverged": [],
+  "evidence_lacks_gold": true,
+  "critique": "KnowledgeError: knowledge 503: upstream search unavailable\nUser: I did not get an answer back.",
+  "blame_s": 0.0,
+  "verdict": {
+   "kind": "external_service",
+   "target_paths": [
+    "retrieve.search"
+   ],
+   "targeted_critiques": {},
+   "failure_tag": "external_service",
+   "rationale": "KnowledgeError: knowledge 503: upstream search unavailable",
+   "severity": 1.0
+  },
+  "heuristic": {
+   "kind": "external_service",
+   "target": "retrieve.search"
+  },
+  "pred": "external_service",
+  "wall_s": 0.0
+ },
+ "t2-ragbench:control_flow1:t2td_01113": {
+  "id": "t2-ragbench:control_flow1:t2td_01113",
+  "suite": "t2-ragbench",
+  "sample": "t2td_01113",
+  "truth": "control_flow",
+  "budget": 100,
+  "score": 0.0,
+  "veto": false,
+  "tags": [
+   "error"
+  ],
+  "failing": true,
+  "answer": null,
+  "error_frames": [
+   [
+    "",
+    "BudgetExceeded: spent 145 >= max 100 micro-USD"
+   ],
+   [
+    "retrieve",
+    "BudgetExceeded: spent 145 >= max 100 micro-USD"
+   ],
+   [
+    "retrieve.table",
+    "BudgetExceeded: spent 145 >= max 100 micro-USD"
+   ],
+   [
+    "retrieve.table.tabular",
+    "BudgetExceeded: spent 145 >= max 100 micro-USD"
+   ]
+  ],
+  "run_error": "BudgetExceeded: spent 145 >= max 100 micro-USD",
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "BudgetExceeded: spent 145 >= max 100 micro-USD\nUser: I did not get an answer back.",
+  "blame_s": 0.0,
+  "verdict": {
+   "kind": "control_flow",
+   "target_paths": [
+    ""
+   ],
+   "targeted_critiques": {},
+   "failure_tag": "control_flow",
+   "rationale": "null",
+   "severity": 1.0
+  },
+  "heuristic": {
+   "kind": "control_flow",
+   "target": ""
+  },
+  "pred": "control_flow",
+  "wall_s": 3.2
+ },
+ "t2-ragbench:control_flow2:t2td_02337": {
+  "id": "t2-ragbench:control_flow2:t2td_02337",
+  "suite": "t2-ragbench",
+  "sample": "t2td_02337",
+  "truth": "control_flow",
+  "budget": 150,
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "Final answer: -17 million [C1]",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: this number does not look right to me.",
+  "wall_s": 3.1
+ },
+ "t2-ragbench:control_flow3:t2td_02992": {
+  "id": "t2-ragbench:control_flow3:t2td_02992",
+  "suite": "t2-ragbench",
+  "sample": "t2td_02992",
+  "truth": "control_flow",
+  "budget": 150,
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "Final answer: 410000000 [C1, C2]",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: this number does not look right to me.",
+  "wall_s": 2.0
+ },
+ "t2-ragbench:control_flow4:t2td_03489": {
+  "id": "t2-ragbench:control_flow4:t2td_03489",
+  "suite": "t2-ragbench",
+  "sample": "t2td_03489",
+  "truth": "control_flow",
+  "budget": 200,
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "Final answer: 95.34% [C4, C2]",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: this number does not look right to me.",
+  "wall_s": 2.7
+ },
+ "t2-ragbench:no_fault1:t2td_03547": {
+  "id": "t2-ragbench:no_fault1:t2td_03547",
+  "suite": "t2-ragbench",
+  "sample": "t2td_03547",
+  "truth": "no_fault",
+  "deterministic_on_real_outcome": "no_fault",
+  "real_score": 1.0,
+  "score": 0.5,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "Final answer: 15.62% [C1]",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: correct, but I would prefer the figure written out in words with a friendlier tone.",
+  "blame_s": 1.2,
+  "verdict": {
+   "kind": "no_fault",
+   "target_paths": [],
+   "targeted_critiques": {},
+   "failure_tag": "no_fault",
+   "rationale": "The user confirms the answer is correct and expresses only a stylistic preference for writing the figure in words and using a friendlier tone.",
+   "severity": 0.0
+  },
+  "heuristic": {
+   "kind": "node",
+   "target": "solve.loop.body.writer"
+  },
+  "pred": "no_fault",
+  "wall_s": 1.2
+ },
+ "t2-ragbench:no_fault2:t2td_03960": {
+  "id": "t2-ragbench:no_fault2:t2td_03960",
+  "suite": "t2-ragbench",
+  "sample": "t2td_03960",
+  "truth": "no_fault",
+  "deterministic_on_real_outcome": "no_fault",
+  "real_score": 1.0,
+  "score": 0.5,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "Final answer: 71.56% [C2]",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: correct, but I would prefer the figure written out in words with a friendlier tone.",
+  "blame_s": 1.1,
+  "verdict": {
+   "kind": "no_fault",
+   "target_paths": [],
+   "targeted_critiques": {},
+   "failure_tag": "no_fault",
+   "rationale": "The answer is numerically correct; the critique expresses only a stylistic preference for words and a friendlier tone.",
+   "severity": 0.0
+  },
+  "heuristic": {
+   "kind": "node",
+   "target": "solve.loop.body.writer"
+  },
+  "pred": "no_fault",
+  "wall_s": 1.1
+ },
+ "t2-ragbench:no_fault3:t2td_04829": {
+  "id": "t2-ragbench:no_fault3:t2td_04829",
+  "suite": "t2-ragbench",
+  "sample": "t2td_04829",
+  "truth": "no_fault",
+  "deterministic_on_real_outcome": "no_fault",
+  "real_score": 1.0,
+  "score": 0.5,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "Final answer: 1280 million [C1, C2]",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: correct, but I would prefer the figure written out in words with a friendlier tone.",
+  "blame_s": 1.2,
+  "verdict": {
+   "kind": "no_fault",
+   "target_paths": [],
+   "targeted_critiques": {},
+   "failure_tag": "no_fault",
+   "rationale": "The answer is numerically correct; the requested wording and friendlier tone are stylistic preferences.",
+   "severity": 0.0
+  },
+  "heuristic": {
+   "kind": "node",
+   "target": "solve.loop.body.writer"
+  },
+  "pred": "no_fault",
+  "wall_s": 1.2
+ },
+ "t2-ragbench:no_fault4:t2td_06482": {
+  "id": "t2-ragbench:no_fault4:t2td_06482",
+  "suite": "t2-ragbench",
+  "sample": "t2td_06482",
+  "truth": "no_fault",
+  "deterministic_on_real_outcome": "no_fault",
+  "real_score": 1.0,
+  "score": 0.5,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "Final answer: 1393 [C4]",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: correct, but I would prefer the figure written out in words with a friendlier tone.",
+  "blame_s": 1.1,
+  "verdict": {
+   "kind": "no_fault",
+   "target_paths": [],
+   "targeted_critiques": {},
+   "failure_tag": "no_fault",
+   "rationale": "The answer matches the expected result. The requested wording and friendlier tone are stylistic preferences.",
+   "severity": 0.0
+  },
+  "heuristic": {
+   "kind": "node",
+   "target": "solve.loop.body.writer"
+  },
+  "pred": "no_fault",
+  "wall_s": 1.2
+ },
+ "t2-ragbench:w_task_negate:t2td_06484": {
+  "id": "t2-ragbench:w_task_negate:t2td_06484",
+  "suite": "t2-ragbench",
+  "sample": "t2td_06484",
+  "truth": "node",
+  "round": 2,
+  "truth_node": "solve.loop.body.writer",
+  "param": "solve.loop.body.writer.task",
+  "template": "w_task_negate",
+  "desc": "sign-flip task text",
+  "changed_params": [
+   "solve.loop.body.writer.task"
+  ],
+  "score": 0.0,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "Final answer: -19.47% [C1, C3]",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "verified_acc=0.000\nUser: this number does not look right to me.",
+  "blame_s": 3.7,
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "solve.loop.body.writer"
+   ],
+   "targeted_critiques": {
+    "solve.loop.body.writer": "Use only supplied evidence for operands and citations, and calculate a sales share without adding an unsupported negative sign."
+   },
+   "failure_tag": "schema_or_math",
+   "rationale": "The writer introduced a negative sign into the ratio of two positive sales figures, producing -19.47% instead of approximately 19%. It also cited C3, although the supplied evidence contained only C1.",
+   "severity": 1.0
+  },
+  "heuristic": {
+   "kind": "node",
+   "target": "solve.loop.body.writer"
+  },
+  "pred": "node",
+  "top1": true,
+  "in_cone": true,
+  "wall_s": 6.3
+ },
+ "t2-ragbench:w_task_negate:t2td_06737": {
+  "id": "t2-ragbench:w_task_negate:t2td_06737",
+  "suite": "t2-ragbench",
+  "sample": "t2td_06737",
+  "truth": "node",
+  "round": 2,
+  "truth_node": "solve.loop.body.writer",
+  "param": "solve.loop.body.writer.task",
+  "template": "w_task_negate",
+  "desc": "sign-flip task text",
+  "changed_params": [
+   "solve.loop.body.writer.task"
+  ],
+  "score": 0.0,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "Final answer: -13.9 [C1]",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "verified_acc=0.000\nUser: this number does not look right to me.",
+  "blame_s": 3.5,
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "solve.loop.body.writer"
+   ],
+   "targeted_critiques": {
+    "solve.loop.body.writer": "Use the requested comparison direction and express the difference in cumulative returns as a percentage-point difference, accounting for the $100 starting investment."
+   },
+   "failure_tag": "schema_or_math",
+   "rationale": "The writer retrieved the correct ending values, $148.92 and $135.02, but subtracted UPS from the S&P 500 and classified the result as an amount. UPS minus the S&P 500 is 13.9 percentage points.",
+   "severity": 1.0
+  },
+  "heuristic": {
+   "kind": "node",
+   "target": "solve.loop.body.writer"
+  },
+  "pred": "node",
+  "top1": true,
+  "in_cone": true,
+  "wall_s": 6.4
+ },
+ "t2-ragbench:w_task_negate:t2test_0002": {
+  "id": "t2-ragbench:w_task_negate:t2test_0002",
+  "suite": "t2-ragbench",
+  "sample": "t2test_0002",
+  "truth": "node",
+  "round": 2,
+  "truth_node": "solve.loop.body.writer",
+  "param": "solve.loop.body.writer.task",
+  "template": "w_task_negate",
+  "desc": "sign-flip task text",
+  "changed_params": [
+   "solve.loop.body.writer.task"
+  ],
+  "score": 0.0,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "Final answer: -14.46% [C1]",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "verified_acc=0.000\nUser: this number does not look right to me.",
+  "blame_s": 1.4,
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "solve.loop.body.writer"
+   ],
+   "targeted_critiques": {
+    "solve.loop.body.writer": "Calculate the requested percentage without introducing an unsupported negative sign."
+   },
+   "failure_tag": "schema_or_math",
+   "rationale": "The writer selected the correct figures, 8.1 and 56 million square feet, but formed a negative ratio. The leased share is 8.1 / 56 \u00d7 100 = 14.46%, not -14.46%.",
+   "severity": 1.0
+  },
+  "heuristic": {
+   "kind": "node",
+   "target": "solve.loop.body.writer"
+  },
+  "pred": "node",
+  "top1": true,
+  "in_cone": true,
+  "wall_s": 3.6
+ },
+ "t2-ragbench:w_task_negate:t2td_07394": {
+  "id": "t2-ragbench:w_task_negate:t2td_07394",
+  "suite": "t2-ragbench",
+  "sample": "t2td_07394",
+  "truth": "node",
+  "round": 2,
+  "truth_node": "solve.loop.body.writer",
+  "param": "solve.loop.body.writer.task",
+  "template": "w_task_negate",
+  "desc": "sign-flip task text",
+  "changed_params": [
+   "solve.loop.body.writer.task"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "Final answer: -25% [C4]",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: this number does not look right to me.",
+  "wall_s": 1.9
+ },
+ "t2-ragbench:w_rules_latest:t2td_08669": {
+  "id": "t2-ragbench:w_rules_latest:t2td_08669",
+  "suite": "t2-ragbench",
+  "sample": "t2td_08669",
+  "truth": "node",
+  "round": 2,
+  "truth_node": "solve.loop.body.writer",
+  "param": "solve.loop.body.writer.rules",
+  "template": "w_rules_latest",
+  "desc": "rules replaced: single operand",
+  "changed_params": [
+   "solve.loop.body.writer.rules"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "Final answer: 1.36% [C2]",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: this number does not look right to me.",
+  "wall_s": 6.7
+ },
+ "t2-ragbench:w_rules_latest:t2td_10117": {
+  "id": "t2-ragbench:w_rules_latest:t2td_10117",
+  "suite": "t2-ragbench",
+  "sample": "t2td_10117",
+  "truth": "node",
+  "round": 2,
+  "truth_node": "solve.loop.body.writer",
+  "param": "solve.loop.body.writer.rules",
+  "template": "w_rules_latest",
+  "desc": "rules replaced: single operand",
+  "changed_params": [
+   "solve.loop.body.writer.rules"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "Final answer: 5.31% [C4, C5]",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: this number does not look right to me.",
+  "wall_s": 3.5
+ },
+ "t2-ragbench:w_rules_latest:t2td_15422": {
+  "id": "t2-ragbench:w_rules_latest:t2td_15422",
+  "suite": "t2-ragbench",
+  "sample": "t2td_15422",
+  "truth": "node",
+  "round": 2,
+  "truth_node": "solve.loop.body.writer",
+  "param": "solve.loop.body.writer.rules",
+  "template": "w_rules_latest",
+  "desc": "rules replaced: single operand",
+  "changed_params": [
+   "solve.loop.body.writer.rules"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "Final answer: 19.55% [C1]",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: this number does not look right to me.",
+  "wall_s": 1.4
+ },
+ "t2-ragbench:w_rules_latest:t2test_1427": {
+  "id": "t2-ragbench:w_rules_latest:t2test_1427",
+  "suite": "t2-ragbench",
+  "sample": "t2test_1427",
+  "truth": "node",
+  "round": 2,
+  "truth_node": "solve.loop.body.writer",
+  "param": "solve.loop.body.writer.rules",
+  "template": "w_rules_latest",
+  "desc": "rules replaced: single operand",
+  "changed_params": [
+   "solve.loop.body.writer.rules"
+  ],
+  "score": 0.0,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "Final answer: not computable [C4]",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "verified_acc=0.000\nUser: this number does not look right to me.",
+  "blame_s": 11.1,
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "solve.loop.body.writer"
+   ],
+   "targeted_critiques": {
+    "solve.loop.body.writer": "Express the selected year in a form the calculator can evaluate, rather than using an unsupported conditional expression."
+   },
+   "failure_tag": "schema_or_math",
+   "rationale": "The writer correctly extracted 49.3 for 2019 and 43.2 for 2018, but emitted a Python-style conditional. The calculator returned an empty result for that expression, leading to the final 'not computable' answer.",
+   "severity": 1.0
+  },
+  "heuristic": {
+   "kind": "node",
+   "target": "solve.loop.body.writer"
+  },
+  "pred": "node",
+  "top1": true,
+  "in_cone": true,
+  "wall_s": 12.7
+ },
+ "t2-ragbench:control_flow5:t2conv_0029": {
+  "id": "t2-ragbench:control_flow5:t2conv_0029",
+  "suite": "t2-ragbench",
+  "sample": "t2conv_0029",
+  "truth": "control_flow",
+  "round": 2,
+  "budget": 60,
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "Final answer: 3315 million [C5]",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: this number does not look right to me.",
+  "wall_s": 2.5
+ },
+ "t2-ragbench:control_flow6:t2conv_0137": {
+  "id": "t2-ragbench:control_flow6:t2conv_0137",
+  "suite": "t2-ragbench",
+  "sample": "t2conv_0137",
+  "truth": "control_flow",
+  "round": 2,
+  "budget": 80,
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "Final answer: 73.05 [C1]",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: this number does not look right to me.",
+  "wall_s": 2.3
+ },
+ "t2-ragbench:control_flow7:t2conv_0143": {
+  "id": "t2-ragbench:control_flow7:t2conv_0143",
+  "suite": "t2-ragbench",
+  "sample": "t2conv_0143",
+  "truth": "control_flow",
+  "round": 2,
+  "budget": 100,
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "Final answer: 4785000 [C1]",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: this number does not look right to me.",
+  "wall_s": 2.7
+ },
+ "t2-ragbench:control_flow8:t2conv_0693": {
+  "id": "t2-ragbench:control_flow8:t2conv_0693",
+  "suite": "t2-ragbench",
+  "sample": "t2conv_0693",
+  "truth": "control_flow",
+  "round": 2,
+  "budget": 120,
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "Final answer: 4963 thousand [C1]",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: this number does not look right to me.",
+  "wall_s": 2.4
+ }
+}

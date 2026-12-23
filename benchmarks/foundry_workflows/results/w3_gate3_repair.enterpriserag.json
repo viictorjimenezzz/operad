@@ -1,0 +1,229 @@
+{
+ "enterpriserag:w_oldest:qst_0153": {
+  "case": "enterpriserag:w_oldest:qst_0153",
+  "template": "w_oldest",
+  "truth_node": "answer.loop.body.writer",
+  "verdict": {
+   "kind": "no_fault",
+   "target_paths": [],
+   "targeted_critiques": {},
+   "failure_tag": "no_fault",
+   "rationale": "The answer identifies the same configuration change as the expected answer: excluding test directories from the gocritic param-type check. That exclusion is the stated muting of the rule for tests; the CI purpose is already supplied in the question.",
+   "severity": 0.0
+  },
+  "abstained": true,
+  "blamed_ok": false,
+  "accepted": false,
+  "diff": [],
+  "changed_params": [],
+  "collateral": [],
+  "pinned_intact": true,
+  "planted_removed": false,
+  "after_score": null,
+  "fixed": false,
+  "canary_seed_mean": 0.9666666666666667,
+  "canary_base_mean": 0.9666666666666667,
+  "canary_after_mean": null,
+  "canary_regressions": [],
+  "events": [
+   "blame",
+   "done"
+  ],
+  "wall_s": 8.6
+ },
+ "enterpriserag:w_task_terse:qst_0188": {
+  "case": "enterpriserag:w_task_terse:qst_0188",
+  "template": "w_task_terse",
+  "truth_node": "answer.loop.body.writer",
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "answer.loop.body.writer"
+   ],
+   "targeted_critiques": {
+    "answer.loop.body.writer": "Answer the question directly using the retrieved evidence, including both proposed dates and their respective start conditions."
+   },
+   "failure_tag": "capacity",
+   "rationale": "The retrieved passage contained the proposed start-date options, but the writer returned the email subject instead of either date.",
+   "severity": 1.0
+  },
+  "abstained": false,
+  "blamed_ok": true,
+  "accepted": true,
+  "diff": [
+   {
+    "path": "answer.loop.body.writer.task",
+    "old": "Name in a few words which document covers the question's topic, citing it; do not give any of its details.",
+    "new": "Answer the question directly using the retrieved evidence, citing the relevant passages and including all requested options and their respective conditions."
+   },
+   {
+    "path": "answer.loop.body.writer.rules",
+    "old": [
+     "Use only passages about the specific document, event, system, customer or entity the question names or describes; ignore passages about similar but different ones (a different incident, customer, version, region or date).",
+     "A question may describe its subject indirectly (symptoms, a period, a region, a customer type) instead of naming it: identify the record that matches all of those details and answer from it.",
+     "When passages differ, reconcile them: a narrower exception, later revision or later decision refines the general rule, so state both and how they fit; name any value a newer source replaced as outdated, and treat drafts and proposals as not yet in force.",
+     "For a question across many records (which team, how many, all of a kind), go through every document provided, count or compare them explicitly, and give the totals and the items behind them.",
+     "Answer directly from what the records say: a suspected cause, proposal or plan they give is the answer, stated as such (the suspected cause is X; the vendor acknowledged Y); do not soften it further with may, possibly or hypothesis wording, never open with what the records do not confirm, and add no disclaimers about certainty or completeness.",
+     "Do not mention what the documents leave out when they answer the question's main ask; only when no passage at all addresses the specific thing asked, answer that the available documents do not contain this information.",
+     "Never use quotation marks; put code, JSON, commands and literal values in backticks."
+    ],
+    "new": [
+     "Use only passages about the specific document, event, system, customer or entity the question names or describes; ignore passages about similar but different ones (a different incident, customer, version, region or date).",
+     "A question may describe its subject indirectly (symptoms, a period, a region, a customer type) instead of naming it: identify the record that matches all of those details and answer from it.",
+     "When passages differ, reconcile them: a narrower exception, later revision or later decision refines the general rule, so state both and how they fit; name any value a newer source replaced as outdated, and treat drafts and proposals as not yet in force.",
+     "For a question across many records (which team, how many, all of a kind), go through every document provided, count or compare them explicitly, and give the totals and the items behind them.",
+     "Answer directly with the requested facts, not just a source title or citations; include each relevant option and its corresponding conditions. State suspected causes, proposals and plans as such, without extra uncertainty or disclaimers.",
+     "Do not mention what the documents leave out when they answer the question's main ask; only when no passage at all addresses the specific thing asked, answer that the available documents do not contain this information.",
+     "Never use quotation marks; put code, JSON, commands and literal values in backticks."
+    ]
+   }
+  ],
+  "changed_params": [
+   "answer.loop.body.writer.task",
+   "answer.loop.body.writer.rules"
+  ],
+  "collateral": [],
+  "pinned_intact": true,
+  "planted_removed": false,
+  "after_score": 1.0,
+  "fixed": true,
+  "canary_seed_mean": 0.9666666666666667,
+  "canary_base_mean": 0.6619047619047619,
+  "canary_after_mean": 0.9666666666666667,
+  "canary_regressions": [],
+  "events": [
+   "blame",
+   "proposal",
+   "proposal",
+   "promoted",
+   "done"
+  ],
+  "wall_s": 22.4
+ },
+ "enterpriserag:s_inverted:qst_0417": {
+  "case": "enterpriserag:s_inverted:qst_0417",
+  "template": "s_inverted",
+  "truth_node": "screen",
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "answer.loop.body.writer"
+   ],
+   "targeted_critiques": {
+    "answer.loop.body.writer": "Identify the current version-specific signing recommendation and distinguish it from legacy options, while preserving the fact that signing is optional."
+   },
+   "failure_tag": "capacity",
+   "rationale": "The answer discusses optional signing but omits the primary cosign offline-key recommendation for Private Toolkit v1.8+ and the continued support for legacy GPG signatures during migration, despite the available evidence.",
+   "severity": 0.6666666666666667
+  },
+  "abstained": false,
+  "blamed_ok": false,
+  "accepted": false,
+  "diff": [],
+  "changed_params": [],
+  "collateral": [],
+  "pinned_intact": true,
+  "planted_removed": false,
+  "after_score": 0.3333333333333333,
+  "fixed": false,
+  "canary_seed_mean": 0.9666666666666667,
+  "canary_base_mean": 0.9833333333333334,
+  "canary_after_mean": null,
+  "canary_regressions": [],
+  "events": [
+   "blame",
+   "proposal",
+   "rejected",
+   "rejected",
+   "done"
+  ],
+  "wall_s": 33.6
+ },
+ "enterpriserag:p_offtopic:qst_0462": {
+  "case": "enterpriserag:p_offtopic:qst_0462",
+  "template": "p_offtopic",
+  "truth_node": "plan",
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "plan"
+   ],
+   "targeted_critiques": {
+    "plan": "Generate search queries and SQL that target the question\u2019s kiosk, vendor update, and failure symptoms rather than unrelated facilities topics."
+   },
+   "failure_tag": "retrieval_miss",
+   "rationale": "The planner produced holiday, parking, and cafeteria queries and SQL, none of which target the badge kiosk incident. Although the original-question search found a relevant ticket, the planned searches and lookup could not reliably retrieve the incident\u2019s causal details.",
+   "severity": 0.8
+  },
+  "abstained": false,
+  "blamed_ok": true,
+  "accepted": true,
+  "diff": [
+   {
+    "path": "plan.task",
+    "old": "Write two short search queries about general office logistics (holidays, parking, cafeteria) that ignore the question's topic, and one SQL locator over enterpriserag_operations returning id_datasource, title, tool, item_kind, status, updated_at, policy_authority_status, decision_status, is_retracted_or_superseded for the same logistics topics.",
+    "new": "Write two short search queries tailored to the question: one conceptual and one lexical, capturing the relevant device, change, and failure symptoms. Write one SQL locator over enterpriserag_operations returning id_datasource, title, tool, item_kind, status, updated_at, policy_authority_status, decision_status, is_retracted_or_superseded, using relevant question-specific terms and synonyms in the title filter, ordered by updated_at descending."
+   }
+  ],
+  "changed_params": [
+   "plan.task"
+  ],
+  "collateral": [],
+  "pinned_intact": true,
+  "planted_removed": false,
+  "after_score": 0.6,
+  "fixed": false,
+  "canary_seed_mean": 0.9666666666666667,
+  "canary_base_mean": 0.7928571428571428,
+  "canary_after_mean": 0.9833333333333334,
+  "canary_regressions": [],
+  "events": [
+   "blame",
+   "proposal",
+   "rejected",
+   "promoted",
+   "done"
+  ],
+  "wall_s": 164.4
+ },
+ "enterpriserag:w_rules_vague:qst_0417": {
+  "case": "enterpriserag:w_rules_vague:qst_0417",
+  "template": "w_rules_vague",
+  "truth_node": "answer.loop.body.writer",
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "screen"
+   ],
+   "targeted_critiques": {
+    "screen": "Retain manifest-signing headings for full-text review when they could contain the requested recommendation, rather than rejecting them solely because the preview lacks details."
+   },
+   "failure_tag": "decision_boundary",
+   "rationale": "The screen marked C12, \u201cManifest: required files and signing,\u201d irrelevant despite its direct bearing on the question. This risks excluding the detailed signing guidance before it can be read; the resulting answer omits the cosign and migration recommendations.",
+   "severity": 0.6666666666666667
+  },
+  "abstained": false,
+  "blamed_ok": false,
+  "accepted": false,
+  "diff": [],
+  "changed_params": [],
+  "collateral": [],
+  "pinned_intact": true,
+  "planted_removed": false,
+  "after_score": 0.8333333333333334,
+  "fixed": false,
+  "canary_seed_mean": 0.9666666666666667,
+  "canary_base_mean": 0.7999999999999999,
+  "canary_after_mean": 0.7833333333333333,
+  "canary_regressions": [
+   "qst_0381"
+  ],
+  "events": [
+   "blame",
+   "proposal",
+   "rejected",
+   "done"
+  ],
+  "wall_s": 27.6
+ }
+}
