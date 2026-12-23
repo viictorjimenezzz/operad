@@ -49,6 +49,7 @@ from operad.platform.knowledge import (
 )
 from operad.platform.sidecar import ArtifactSidecar, BindTicket, VerifiedCitationBinding
 from operad.runtime.context import current_frame
+from operad.runtime.fanout import grace
 from operad.utils.errors import KnowledgeError
 
 DATABASE = "enterpriserag"
@@ -403,8 +404,10 @@ Variant = Literal["v2", "minimal"]
 
 
 class EnterprisePolicyWorkflow(Workflow[Question, Answer]):
-    def __init__(self, database: str = DATABASE, *, catalog: str = "", variant: Variant = "v2") -> None:
+    def __init__(self, database: str = DATABASE, *, catalog: str = "", variant: Variant = "v2",
+                 straggler_grace_s: float | None = None) -> None:
         super().__init__()
+        self.straggler_grace_s = straggler_grace_s
         plan_kw, answer_kw = MINIMAL if variant == "minimal" else ({}, {})
         self.plan = Planner(context=catalog, **plan_kw)
         self.fanout = Fn(fan_out, input=FanIn, output=MapIn[KnowledgeQuery])
@@ -418,7 +421,12 @@ class EnterprisePolicyWorkflow(Workflow[Question, Answer]):
         self.answer = VerifiedSynthesizer(Synthesizer(**answer_kw), max_iter=2)
 
     def _spec_attrs(self) -> dict[str, Any]:
-        return {"database": self.read.database}
+        g = self.straggler_grace_s  # None: spec digest unchanged
+        return {"database": self.read.database, **({} if g is None else {"straggler_grace_s": g})}
+
+    async def _forward(self, x: Any, path: str) -> Any:
+        with grace(self.straggler_grace_s):  # the <= 3 searches are one fan-out (`operad/README.md` "Straggler grace")
+            return await super()._forward(x, path)
 
     def forward(self, x):
         plan = self.plan(x)
@@ -431,9 +439,10 @@ class EnterprisePolicyWorkflow(Workflow[Question, Answer]):
         return self.answer(question=x.question, documents=dossier.documents)
 
 
-async def make(database: str = DATABASE, *, variant: Variant = "v2") -> EnterprisePolicyWorkflow:
+async def make(database: str = DATABASE, *, variant: Variant = "v2", straggler_grace_s: float | None = None) -> EnterprisePolicyWorkflow:
     """Workflow with the live enum-grounded catalog (the constructor itself stays offline)."""
-    return EnterprisePolicyWorkflow(database, catalog=await catalog_digest([database]), variant=variant)
+    return EnterprisePolicyWorkflow(database, catalog=await catalog_digest([database]), variant=variant,
+                                    straggler_grace_s=straggler_grace_s)
 
 
 # -- scorer record ----------------------------------------------------------------------------

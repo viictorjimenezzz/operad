@@ -197,7 +197,13 @@ def _ent_splits() -> tuple[dict[str, list[str]], dict[str, dict[str, Any]]]:
     holdout = _stratified(rest_by, _proportional(rest_by, 60), "enterpriserag:holdout")
     pool_by = {k: [q for q in v if q not in set(holdout)] for k, v in rest_by.items()}  # untouched: full - dev100 - holdout
     val60 = _stratified(pool_by, _proportional(pool_by, 60), "enterpriserag:val60")
-    return {"train": [q for q in dev100 if q not in set(val)], "val": val, "holdout": holdout, "val60": val60}, full
+    ids = {"train": [q for q in dev100 if q not in set(val)], "val": val, "holdout": holdout, "val60": val60}
+    # W6 fresh splits from the still-untouched pool (full - dev100 - holdout - val60 = 280); locked holdout drawn first
+    fresh_by = {k: [q for q in v if q not in set(val60)] for k, v in pool_by.items()}
+    for split, n in (("holdout_fresh", 80), ("val100", 100)):
+        ids[split] = _stratified(fresh_by, _proportional(fresh_by, n), f"enterpriserag:{split}")
+        fresh_by = {k: [q for q in v if q not in set(ids[split])] for k, v in fresh_by.items()}
+    return ids, full
 
 
 # ---------------------------------------------------------------------------------------------- frames

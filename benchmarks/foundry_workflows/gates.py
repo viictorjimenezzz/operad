@@ -2,6 +2,7 @@
 
     uv run --no-sync python -m benchmarks.foundry_workflows.gates probe --suite legalbench-rag   # one fresh search
     ... seed --suite enterpriserag --split val --variant minimal   # live seed arm (fit_runs.split_run, W5 cassette)
+    ... gate1-live --suite enterpriserag --split holdout_fresh     # live: seed and Baseline A interleaved (W6)
     ... gate1                                                      # $0: seed arm vs Baseline A per suite and split
     ... build | termination                                        # $0, offline: provider stub fails on any HTTP call
     ... abstention | baseline-c                                    # live, small n, W5 cassettes
@@ -10,7 +11,9 @@ Every evidence file has the envelope `{gate, wave, check, suite?, split?, pass, 
 `(gate, check, suite, split)` the highest `wave` is current. Studio does not scan `evidence/` (see `scorecards.py`).
 Gate 1 seed arms: the clean seeds (`t2` v2, enterprise v2 / minimal, frames stock); enterprise picks its variant on
 `val` only (highest primary mean) and `seed --split holdout` reuses that choice; `split_run` refuses a second holdout
-run. Baseline A arms: `baseline_a.py` per-sample rows (`baselines/day0_monolithic.<suite>.<split>.jsonl`).
+run. Baseline A arms: `baseline_a.py` per-sample rows (`baselines/<prefix>day0_monolithic.<suite>.<split>.jsonl`).
+W6 `gate1-live` runs both arms in one live window (`INTERLEAVE`), each in a fresh W6 cassette, seeds with
+`straggler_grace_s=GRACE_S`; it writes the seed arm, the Baseline A rows, then the `gate1` evidence.
 """
 
 from __future__ import annotations
@@ -21,6 +24,7 @@ import contextlib
 import json
 import time
 from collections.abc import Callable, Iterator
+from types import SimpleNamespace
 from typing import Any, Literal
 from unittest import mock
 
@@ -30,7 +34,7 @@ from pydantic import BaseModel
 from benchmarks.foundry_workflows import datasets, scorers
 from benchmarks.foundry_workflows.bridge import HEADERS, KNOWLEDGE, Bridge, Usage
 from operad import Agent, ApprovalGate, Fn, Guard, Loop, Map, Router, Sequential, Workflow
-from operad.eval.seam import Sample
+from operad.eval.seam import EvalOutcome, Sample
 from operad.eval.stats import paired_bootstrap, quantile
 from operad.ir.spec import allow_imports, from_spec
 from operad.runtime import run_context
@@ -44,10 +48,14 @@ WAVE, PREFIX = 6, "w6_"
 HERE = datasets.HERE
 RESULTS, EVIDENCE = HERE / "results", HERE / "evidence"
 CASSETTES, JUDGE = HERE / "cassettes", "w5_gates.judge.jsonl"
-VARIANTS = {"t2-ragbench": ("v2",), "enterpriserag": ("v2", "minimal"), "frames": ("stock",)}
-GATE1 = (("t2-ragbench", "val"), ("t2-ragbench", "holdout"), ("enterpriserag", "val"), ("enterpriserag", "holdout"),
-         ("frames", "val"))  # fmt: skip
+VARIANTS = {"t2-ragbench": ("v2",), "enterpriserag": ("v2", "minimal"), "frames": ("stock",), "graphrag-medical": ("stock",)}
+GATE1 = (("t2-ragbench", "holdout"), ("enterpriserag", "holdout_fresh"), ("graphrag-medical", "val"))  # W6 rows
 B = 2000
+HANG_S = 600.0  # seed watchdog (Knowledge-degraded seeds finish in < 300 s)
+GRACE_S = 5.0  # seeds' straggler grace (enterprise: its <= 3 searches; graphrag: SearchScreenRead searches + deep reads)
+INTERLEAVE = ("per sample, both arms start together (asyncio.gather); <= 2 samples in flight, so <= 2 per arm; "
+              "Knowledge lanes 2 per arm (seed SLOTS knowledge + knowledge-hedge, Baseline A Bridge.knowledge_slots); "
+              "fresh W6 cassettes, record_missing, replay_errors=True")  # fmt: skip
 
 
 def _write(name: str, doc: dict[str, Any]) -> None:
@@ -84,49 +92,64 @@ async def probe(suite: str) -> dict[str, Any]:
 
 
 # -- Gate 1 --------------------------------------------------------------------------------------
-def _arm(suite: str, variant: str, split: str) -> dict[str, Any] | None:
-    path = RESULTS / f"{PREFIX}seed_{variant}.{suite}.{split}.json"
+def _arm(suite: str, variant: str, split: str, prefix: str = PREFIX) -> dict[str, Any] | None:
+    path = RESULTS / f"{prefix}seed_{variant}.{suite}.{split}.json"
     return json.loads(path.read_text()) if path.exists() else None
+
+
+def _val_prefix(suite: str) -> str:
+    """This wave's val seed arms, else Wave 5's (W6 evaluates enterpriserag on holdout_fresh only: W5 val chose)."""
+    return PREFIX if any(_arm(suite, v, "val") for v in VARIANTS[suite]) else "w5_"
 
 
 def chosen(suite: str) -> str:
     """The suite's seed variant with the highest `val` primary mean (val only; ties: the first listed)."""
-    scored = [(a["primary_mean"], -i, v) for i, v in enumerate(VARIANTS[suite]) if (a := _arm(suite, v, "val"))]
+    pre = _val_prefix(suite)
+    scored = [(a["primary_mean"], -i, v) for i, v in enumerate(VARIANTS[suite]) if (a := _arm(suite, v, "val", pre))]
     if not scored:
         raise SystemExit(f"{suite}: no val seed arm yet; run `seed --split val` per variant first")
     return max(scored)[2]
 
 
-async def _fit_runs(suite: str, variant: str) -> Any:
-    """`fit_runs` pointed at this variant's own W5 cassette and judge memo (its seed and `split_run` read them)."""
+async def _fit_runs(suite: str, variant: str, cassette: str | None = None, judge: str = JUDGE) -> Any:
+    """`fit_runs` pointed at this variant's own cassette (default: W5's) and judge memo (its seed and `split_run` read them)."""
     from benchmarks.foundry_workflows import fit_runs
 
-    fit_runs.PREFIX, fit_runs.JUDGE, fit_runs.CASSETTE = PREFIX, JUDGE, f"w5.{suite}.{variant}.jsonl"
+    fit_runs.PREFIX, fit_runs.JUDGE, fit_runs.CASSETTE = PREFIX, judge, cassette or f"w5.{suite}.{variant}.jsonl"
     fit_runs.VARIANT = variant if suite == "enterpriserag" else None
     await fit_runs.prep(suite)
     return fit_runs
 
 
-def _a_card(suite: str, split: str) -> dict[str, Any]:
-    """Baseline A on the Scorecard conventions: means/quantiles over runs without errors, linear quantiles."""
-    from benchmarks.foundry_workflows.harness import baseline_a_scores
+def _a_path(suite: str, split: str) -> Any:
+    return HERE / f"baselines/{PREFIX}day0_monolithic.{suite}.{split}.jsonl"
 
-    path = HERE / f"baselines/day0_monolithic.{suite}.{split}.jsonl"
+
+def _q(xs: list[float]) -> dict[str, int] | None:
+    return {"p50": round(quantile(xs, 0.5)), "p95": round(quantile(xs, 0.95))} if xs else None
+
+
+def _a_card(suite: str, split: str) -> dict[str, Any]:
+    """Baseline A on the Scorecard conventions: means/quantiles over runs without errors, linear quantiles; scores
+    as `harness.baseline_a_scores` (items the scorer leaves unscored are omitted)."""
+    path, key = _a_path(suite, split), scorers.PRIMARY[suite]
     rows = [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
     ok = [r for r in rows if not r["errors"]]
-    scores = baseline_a_scores(suite, split)
+    scores = {r["id"]: float(r["score"][key]) for r in rows if r["score"].get(key) is not None}
     return {"arm": "baseline_a", "source": str(path.relative_to(HERE)), "n": len(scores), "errors": len(rows) - len(ok),
             "mean": round(sum(scores.values()) / len(scores), 4),
             "cost_microusd_mean": round(sum(r["cost_microusd"] for r in ok) / len(ok), 1),
             "p50_latency_ms": round(quantile([r["latency_ms"] for r in ok], 0.5)),
             "p95_latency_ms": round(quantile([r["latency_ms"] for r in ok], 0.95)),
-            "citation_grounding_rate": None, "scores": scores}  # fmt: skip
+            "model_latency_ms": _q([r["model_latency_ms"] for r in ok if "model_latency_ms" in r]),
+            "citation_grounding_rate": None, "judge_cost_microusd": sum(r["judge_cost_microusd"] for r in rows),
+            "scores": scores}  # fmt: skip
 
 
 async def gate1(a: argparse.Namespace) -> None:
     for suite, split in GATE1:
-        variant = chosen(suite) if any(_arm(suite, v, "val") for v in VARIANTS[suite]) else VARIANTS[suite][0]
-        seed, a_path = _arm(suite, variant, split), HERE / f"baselines/day0_monolithic.{suite}.{split}.jsonl"
+        variant = chosen(suite) if len(VARIANTS[suite]) > 1 else VARIANTS[suite][0]
+        seed, a_path = _arm(suite, variant, split), _a_path(suite, split)
         if seed is None or not a_path.exists():
             print(f"{suite} {split}: missing {'seed arm' if seed is None else 'Baseline A run'}", flush=True)
             continue
@@ -137,19 +160,188 @@ async def gate1(a: argparse.Namespace) -> None:
              "cost_microusd_mean": seed["cost_microusd_mean"], "p50_latency_ms": seed["latency_p50_ms"],
              "p95_latency_ms": seed["latency_p95_ms"], "citation_grounding_rate": seed["citation_grounding_rate"],
              "veto_rate": seed["veto_rate"], "live_spend_microusd": side["live_spend"]["microusd"],
-             "judge_cost_microusd": seed["judge_cost_microusd"]}  # fmt: skip
+             "judge_cost_microusd": seed["judge_cost_microusd"], "model_latency_ms": side["model_latency_ms"],
+             "straggler_grace_s": side.get("straggler_grace_s"), "trimmed_stragglers": side.get("trimmed_stragglers")}  # fmt: skip
+        base["live_spend_microusd"] = side.get("baseline_a_live_spend_microusd")
         boot = _boot(seed["scores"], base.pop("scores"))
         checks = {"quality": boot["verdict"] == "Green",
                   **{k: s[f] < base[f] for k, f in (("cost", "cost_microusd_mean"), ("p50", "p50_latency_ms"), ("p95", "p95_latency_ms"))}}
-        sel = {v: arm["primary_mean"] for v in VARIANTS[suite] if (arm := _arm(suite, v, "val"))}
+        pre = _val_prefix(suite)
+        sel = {v: arm["primary_mean"] for v in VARIANTS[suite] if (arm := _arm(suite, v, "val", pre))}
         _write(f"gate1_seed_vs_a.{suite}.{split}", {
             "gate": 1, "check": "seed_vs_baseline_a", "suite": suite, "split": split, "metric": scorers.PRIMARY[suite],
             "pass": all(checks.values()), "checks": checks, "bootstrap": {"B": B, "seed": 0, "of": "seed - baseline_a", **boot},
-            "seed": s, "baseline_a": base, "selection": {"rule": "highest val primary mean", "val_means": sel, "chosen": variant},
+            "seed": s, "baseline_a": base, "interleave": side.get("interleave"),
+            "selection": {"rule": f"highest val primary mean ({pre}seed_* arms)", "val_means": sel, "chosen": variant},
             "summary": f"{s['mean']:.3f} vs A {base['mean']:.3f}: {_pp(boot)}; µ$ {s['cost_microusd_mean']:,.0f} vs "
                        f"{base['cost_microusd_mean']:,.0f}; p50 {s['p50_latency_ms'] / 1000:.1f} vs {base['p50_latency_ms'] / 1000:.1f} s; "
                        f"p95 {s['p95_latency_ms'] / 1000:.1f} vs {base['p95_latency_ms'] / 1000:.1f} s",
         })  # fmt: skip
+
+
+_TRIM = "external_service: trimmed stragglers: "
+
+
+def _trims(ctx: Any) -> int:
+    """Searches/reads this sample trimmed under `grace` (frame note `external_service: trimmed stragglers: N`)."""
+    return sum(int(f.error.removeprefix(_TRIM)) for f in ctx.trace.frames if f.error and f.error.startswith(_TRIM))
+
+
+def _outages(ctx: Any) -> list[str]:
+    """Fail-soft upstream failures in this sample's trace (`external_service:` notes other than trims)."""
+    return [f"{f.node_path}: {f.error[:160]}" for f in ctx.trace.frames
+            if f.error and f.error.startswith("external_service:") and not f.error.startswith(_TRIM)]  # fmt: skip
+
+
+async def _graced_seed(fit_runs: Any, suite: str, variant: str) -> Any:
+    """The Gate 1 seed with `straggler_grace_s=GRACE_S` (t2: one search per question and a one-filing read, nothing
+    to trim, so the seed is unchanged); built inside its cassette (live catalog lookups record there)."""
+    if suite == "enterpriserag":
+        from benchmarks.foundry_workflows.workflows import enterprise as ent
+
+        with cassette_context(fit_runs._cassette(suite), "record_missing", replay_errors=True):
+            return await ent.make(variant=variant, straggler_grace_s=GRACE_S)
+    wf = await fit_runs.seed(suite)
+    if suite == "graphrag-medical":  # = SearchScreenRead(..., straggler_grace_s=GRACE_S): searches and deep reads
+        wf.retrieve.straggler_grace_s = wf.retrieve.read.grace_s = GRACE_S
+    return wf
+
+
+async def _interleaved(fit_runs: Any, suite: str, variant: str, samples: list[Sample], tag: str) -> dict[str, Any]:
+    """One live window over `samples` (`INTERLEAVE`) in fresh cassettes `<prefix>gate1.<suite>.<variant><tag>.jsonl` /
+    `<prefix>baseline_a.<suite><tag>.jsonl`: per sample, the seed's outcome, ctx fields, scorer details and trace
+    digests, and Baseline A's row; plus the run's spend and window."""
+    from benchmarks.foundry_workflows import baseline_a as ba
+    from operad.eval.evaluate import run_samples
+
+    fit_runs.CASSETTE = f"{PREFIX}gate1.{suite}.{variant}{tag}.jsonl"
+    await fit_runs.wait_for_search(suite)  # fresh question-shaped search; proceed only on 200
+    await fit_runs.prep(suite)
+    wf, sink, extra = await _graced_seed(fit_runs, suite, variant), {}, {}
+    await wf.abuild()
+    record = fit_runs.tap(fit_runs._module(suite).to_record, sink)
+
+    def to_record(ctx: Any) -> dict[str, Any]:
+        extra[ctx.sample_id] = {"trimmed": _trims(ctx), "outages": _outages(ctx)}
+        return record(ctx)
+
+    start, loop = fit_runs._lines(fit_runs._cassette(suite)), asyncio.get_running_loop()
+    grb0 = scorers._grb_gateway(loop).cost_microusd if suite == "graphrag-medical" else 0
+    async with httpx.AsyncClient(timeout=httpx.Timeout(150.0)) as http:
+        bridge = Bridge(http, knowledge_slots=asyncio.Semaphore(2))
+        rec = ba.Recorder(bridge, f"{PREFIX}baseline_a.{suite}{tag}.jsonl")
+        tools, instructions = await ba.tools_for(bridge, suite), ba.instructions_for(suite)
+        await ba.doc_ids(bridge, suite)
+        async with fit_runs.criterion(suite, to_record) as crit:
+            with cassette_context(fit_runs._cassette(suite), "record_missing", replay_errors=True):
+                slots = asyncio.Semaphore(2)
+
+                async def watched(x: Sample) -> tuple[Any, EvalOutcome]:
+                    """The seed on `x`; a run with no progress for HANG_S (an un-timed await: every network call has a
+                    timeout) prints every task's stack and becomes an error sample (`--rerun` repeats it)."""
+                    task = asyncio.ensure_future(run_samples(wf, [x], crit, concurrency=1))
+                    if (await asyncio.wait({task}, timeout=HANG_S))[0]:
+                        return task.result()[0]
+                    for t in asyncio.all_tasks():
+                        t.print_stack(limit=12)
+                    task.cancel()  # not awaited: a hung await may never finish its cancel
+                    msg = f"hang: seed run exceeded {HANG_S:.0f} s"
+                    return SimpleNamespace(error=msg, latency_ms=HANG_S * 1000, cost_microusd=0), EvalOutcome(score=0.0, tags=["error"])
+
+                async def pair(x: Sample) -> tuple[Any, dict[str, Any]]:
+                    async with slots:
+                        t = time.time()
+                        (ctx, o), row = await asyncio.gather(watched(x), ba.run_sample(rec, suite, x, tools, instructions))
+                    print(f"{x.id} seed={o.score:.3f} {'ERR ' if 'error' in o.tags else ''}"
+                          f"{'OUTAGE ' if extra.get(x.id, {}).get('outages') else ''}A={row['score']['primary']} "
+                          f"A_ms={row['latency_ms']} A_err={row['errors'][:1]}", flush=True)  # fmt: skip
+                    return {"outcome": o.model_dump(mode="json"), "started_at": round(t, 1),
+                            "ctx": {"error": ctx.error, "latency_ms": ctx.latency_ms, "cost_microusd": ctx.cost_microusd},
+                            **extra.get(x.id, {"trimmed": 0, "outages": []}), "details": crit.criteria[0].details.get(x.id),
+                            "trace": sink.get(x.id)}, {**row, "started_at": round(t, 1)}  # fmt: skip
+
+                async def heartbeat() -> None:  # a stalled log with live heartbeats is a hang, without them a paused process
+                    while True:
+                        await asyncio.sleep(60)
+                        print(f"heartbeat {time.strftime('%H:%M:%S')} tasks={len(asyncio.all_tasks())}", flush=True)
+
+                t0, w0, beat = time.monotonic(), time.time(), asyncio.ensure_future(heartbeat())
+                pairs = await asyncio.gather(*(pair(x) for x in samples))
+                wall_s = time.monotonic() - t0
+                beat.cancel()
+            judge = crit.criteria[0].judge_usage.cost_microusd
+        rec.tape.close()
+    return {"seed": {x.id: p[0] for x, p in zip(samples, pairs)}, "a": {x.id: p[1] for x, p in zip(samples, pairs)},
+            "spec_digest": wf._digest(), "run": {
+                "tag": tag, "ids": [x.id for x in samples], "window_epoch_s": [round(w0), round(w0 + wall_s)], "wall_s": round(wall_s, 1),
+                "cassettes": [fit_runs.CASSETTE, f"{PREFIX}baseline_a.{suite}{tag}.jsonl"], "seed_live_spend": fit_runs.live_spend(suite, start),
+                "seed_judge_cost_microusd": judge, "baseline_a_live_spend_microusd": rec.live_cost_microusd,
+                "baseline_a_judge_cost_microusd": sum(p[1]["judge_cost_microusd"] for p in pairs),
+                "graphrag_judge_cost_microusd_both_arms": scorers._grb_gateway(loop).cost_microusd - grb0 if suite == "graphrag-medical" else None}}  # fmt: skip
+
+
+def _affected(seed: dict[str, Any], a: dict[str, Any]) -> list[str]:
+    """Samples an outage touched in either arm: a seed error or fail-soft `external_service:` note, or a Baseline A
+    error row or tool error (Knowledge unavailable after `Bridge` retries)."""
+    return [i for i in seed if "error" in seed[i]["outcome"]["tags"] or seed[i]["outages"] or a[i]["errors"] or a[i]["tool_errors"]]
+
+
+async def gate1_live(a: argparse.Namespace) -> None:
+    """Seed vs Baseline A on one split, interleaved in one live window (`INTERLEAVE`): writes the seed arm
+    (`results/<prefix>seed_<variant>.*` + `.traces.json` with every sample's state), Baseline A's per-sample rows, then
+    every `gate1` evidence file. Each split is evaluated once (an existing arm is never re-run), except `--rerun`:
+    the samples an outage touched (`_affected`) run again for BOTH arms, in one new window and fresh cassettes."""
+    from benchmarks.foundry_workflows import harness
+    from operad.eval.evaluate import scorecard
+
+    suite, split = a.suite, a.split
+    variant = chosen(suite) if len(VARIANTS[suite]) > 1 else VARIANTS[suite][0]
+    name, a_path = f"{PREFIX}seed_{variant}", _a_path(suite, split)
+    side_path = RESULTS / f"{name}.{suite}.{split}.traces.json"
+    fit_runs = await _fit_runs(suite, variant, cassette=f"{PREFIX}gate1.{suite}.{variant}.jsonl", judge=f"{PREFIX}gate1.judge.jsonl")
+    SLOTS.limits.update({"knowledge": 2, "knowledge-hedge": 2})
+    samples = datasets.load(suite, split)
+    if a.rerun:
+        prior = json.loads(side_path.read_text())
+        state = {"seed": prior["per_sample"], "a": {r["id"]: r for r in map(json.loads, a_path.read_text().splitlines())},
+                 "spec_digest": prior["spec_digest"], "runs": prior["runs"]}  # fmt: skip
+        ids = _affected(state["seed"], state["a"])
+        print(f"{suite} {split}: re-running {len(ids)} outage-affected samples for both arms: {ids}", flush=True)
+        if not ids:
+            return
+        new = await _interleaved(fit_runs, suite, variant, [x for x in samples if x.id in set(ids)], f".rerun{len(state['runs'])}")
+        if new["spec_digest"] != state["spec_digest"]:
+            raise SystemExit(f"re-run seed digest {new['spec_digest']} != {state['spec_digest']}")
+        state["seed"].update(new["seed"]), state["a"].update(new["a"]), state["runs"].append(new["run"])
+    else:
+        if side_path.exists() or a_path.exists():
+            raise SystemExit(f"{suite} {split}: already evaluated once; refusing to re-run (outage repair: --rerun)")
+        new = await _interleaved(fit_runs, suite, variant, samples, "")
+        state = {**new, "runs": [new["run"]]}
+    per, runs = state["seed"], state["runs"]
+    sc = scorecard(samples, [(SimpleNamespace(**per[x.id]["ctx"]), EvalOutcome.model_validate(per[x.id]["outcome"])) for x in samples])
+    details = {i: p["details"] for i, p in per.items() if p["details"] is not None}
+    crit = SimpleNamespace(details=details, judge_usage=SimpleNamespace(cost_microusd=sum(r["seed_judge_cost_microusd"] for r in runs)))
+    out = harness.summary(sc, crit, suite=suite, split=split, name=name, wall_s=sum(r["wall_s"] for r in runs))
+    traces = {i: p["trace"] for i, p in sorted(per.items()) if p["trace"]}
+    spend = lambda k: sum(r[k] or 0 for r in runs)  # noqa: E731
+    side = {"name": name, "spec_digest": state["spec_digest"], "card": fit_runs.card(sc),
+            "live_spend": {"microusd": sum(r["seed_live_spend"]["microusd"] for r in runs)}, "judge_cost_microusd": out["judge_cost_microusd"],
+            "model_latency_ms": fit_runs._q([t["model_latency_ms"] for t in traces.values()]),
+            "straggler_grace_s": None if suite == "t2-ragbench" else GRACE_S, "trimmed_stragglers": sum(p["trimmed"] for p in per.values()),
+            "outage_samples": {"seed": sorted(i for i, p in per.items() if p["outages"] or "error" in p["outcome"]["tags"]),
+                               "baseline_a": sorted(i for i, r in state["a"].items() if r["errors"] or r["tool_errors"])},
+            "baseline_a_live_spend_microusd": spend("baseline_a_live_spend_microusd"),
+            "graphrag_judge_cost_microusd_both_arms": spend("graphrag_judge_cost_microusd_both_arms") if suite == "graphrag-medical" else None,
+            "interleave": {"scheme": INTERLEAVE, "runs": [{k: r[k] for k in ("tag", "window_epoch_s", "wall_s", "cassettes")} | {"n": len(r["ids"])} for r in runs],
+                           "rerun_ids": [i for r in runs[1:] for i in r["ids"]]},
+            "runs": runs, "traces": traces, "per_sample": per, "scorecard": sc.model_dump(mode="json")}  # fmt: skip
+    (RESULTS / f"{name}.{suite}.{split}.json").write_text(json.dumps(out, indent=1))
+    side_path.write_text(json.dumps(side, indent=1))
+    a_path.write_text("".join(json.dumps(state["a"][x.id], ensure_ascii=False) + "\n" for x in samples))
+    print(json.dumps({k: side[k] for k in ("card", "live_spend", "judge_cost_microusd", "model_latency_ms", "trimmed_stragglers",
+                                            "outage_samples", "baseline_a_live_spend_microusd", "graphrag_judge_cost_microusd_both_arms")}), flush=True)
+    await gate1(a)
 
 
 # -- Gate 2: offline fixtures (a provider stub fails on any HTTP request) --------------------------
@@ -553,7 +745,7 @@ async def seed_phase(a: argparse.Namespace) -> None:
     await fit_runs.split_run(await fit_runs.seed(a.suite), a.suite, a.split, f"seed_{variant}", concurrency=2)
 
 
-PHASES = {"probe": probe_phase, "seed": seed_phase, "gate1": gate1, "build": build, "termination": termination,
+PHASES = {"probe": probe_phase, "seed": seed_phase, "gate1": gate1, "gate1-live": gate1_live, "build": build, "termination": termination,
           "abstention": abstention, "baseline-c": baseline_c}  # fmt: skip
 
 if __name__ == "__main__":
@@ -562,6 +754,7 @@ if __name__ == "__main__":
     ap.add_argument("--suite", default="legalbench-rag")
     ap.add_argument("--split", default="val")
     ap.add_argument("--variant")
+    ap.add_argument("--rerun", action="store_true", help="gate1-live: re-run outage-affected samples (both arms)")
     args = ap.parse_args()
     SLOTS.limits["knowledge"] = 2  # shared Knowledge: <= 2 search lanes
     from benchmarks.foundry_workflows import gates  # the importable module, not `__main__`: spec import paths
