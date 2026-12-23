@@ -127,8 +127,11 @@ async def test_failed_effects_record_envelope_replay_reraises_record_missing_ret
             raise KnowledgeError(503, "hydrating")
         return {"text": "ok", "cost_microusd": 5}
 
+    class Throttled(GatewayError):  # a subclass records (and replays) as its base RECORDED_ERRORS type
+        pass
+
     async def fails() -> dict:
-        raise GatewayError(429, "slow down")
+        raise Throttled(429, "slow down")
 
     with cassette_context(path, "record"):
         async with run_context(max_cost_microusd=100) as ctx:
@@ -136,7 +139,7 @@ async def test_failed_effects_record_envelope_replay_reraises_record_missing_ret
                 with pytest.raises(RuntimeError):
                     await effect("llm", {"q": call.__name__}, call)
     assert ctx.budget.spent_microusd == 0 and ctx.budget.reserved_microusd == 0  # failures are never charged
-    assert '"__error__":"KnowledgeError"' in path.read_text()
+    assert '"__error__":"KnowledgeError"' in path.read_text() and '"__error__":"GatewayError"' in path.read_text()
     for _ in range(2):  # replay re-raises the recorded error (same type, status and message), never calls
         with cassette_context(path, "replay"):
             async with run_context():

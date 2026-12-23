@@ -46,6 +46,7 @@ from operad.platform.knowledge import (
     TOTAL_CHARS,
     TableOut,
     VerbatimSet,
+    empty_table,
     source_of,
 )
 from operad.platform.sidecar import ArtifactSidecar, FocusedVerbatimWindow, matches_quote
@@ -509,8 +510,8 @@ def approve(
 ) -> ReadRequest:
     """$0: relevant aliases, most probable first (<= keep_k; the top 2 when none passes, unless not `fallback`).
 
-    Hits rank on the `axis` verdict's `relevant` label (default: the first screened axis, `relevance` or
-    `transferable_mechanism`).
+    Hits rank on the `axis` verdict's `relevant` label (default: `transferable_mechanism` when screened, else
+    `relevance`; never the dict order, which a spec round trip sorts).
 
     With an `authority_or_exception` axis, exceptions rank ahead and a borderline one (p >= 0.3) is kept:
     a proviso or supersession changes the answer even when it reads as tangential.
@@ -521,7 +522,7 @@ def approve(
     """
 
     def verdict(s: ScoredItem) -> DecisionOut:
-        return s.scores[axis or next(iter(s.scores))]
+        return s.scores[axis or ("transferable_mechanism" if "transferable_mechanism" in s.scores else "relevance")]
 
     def p(s: ScoredItem) -> float:
         return verdict(s).probabilities.get("relevant", 0.0)
@@ -693,7 +694,7 @@ class SearchScreenRead(_Pattern):
     focused on the query. The knobs live once, on the children: `search.top_k` (`search.body.top_k` when
     expanded) and `approve.keep_k` (the constructor args set them). `source` / `kinds` restrict the search to one
     source document / object kinds (`KnowledgeSearch` filters); `primary_axis` is the screen axis `approve` ranks on
-    (default: the first, `relevance` or `transferable_mechanism`).
+    (default: `transferable_mechanism` when screened, else `relevance`; checked against `screen.axes` at build).
     """
 
     input, output = KnowledgeQuery, VerbatimSet
@@ -726,6 +727,13 @@ class SearchScreenRead(_Pattern):
         self.screen = DecisionBatchScorer(axes={a: SCREEN_AXES[a] for a in axes})
         self.approve = (_ApproveDocuments if deep else _Approve)(keep_k=keep_k, primary_axis=primary_axis)
         self.read = KnowledgeExpand(database) if deep else KnowledgeRead(database)
+
+    def build(self) -> Self:  # every build (a loaded spec skips `_build`): a trained-away axis fails before any call
+        axis = self.approve.primary_axis
+        if axis is not None and axis not in self.screen.axes:
+            msg = f"primary_axis {axis!r} is not a screened axis {sorted(self.screen.axes)}"
+            raise BuildError("invalid_spec", msg, path="approve")
+        return super().build()
 
     def forward(self, x):
         if self.expand:  # static (constructor) choice: the traced graph has one shape
@@ -797,7 +805,7 @@ class _Verdicts(BaseModel):
 
 def no_table(x: BaseModel) -> TableOut:
     """$0: the empty table of a text-only route (registered nowhere, so never citable)."""
-    return TableOut(alias="", columns=[], rows=[], truncated=False)
+    return empty_table()
 
 
 def route_label(d: DecisionOut) -> TableRoute:
@@ -809,15 +817,14 @@ def screen_windows(x: _Screen) -> BatchIn:
     return BatchIn(items=[w.text for w in x.evidence.windows], context=x.query)
 
 
+def confident(scores: Sequence[ScoredItem]) -> bool:
+    """$0: some item is confidently `relevant` (an uncertain `relevant` still runs the SQL fallback)."""
+    return any((d := s.scores["relevance"]).choice == "relevant" and not d.needs_escalation for s in scores)
+
+
 def any_relevant(x: _Verdicts) -> _Gate:
-    """$0: some window is confidently relevant (an uncertain `relevant` still runs the SQL fallback)."""
-    rel = [s.scores["relevance"] for s in x.scores]
-    return _Gate(query=x.query, relevant=any(d.choice == "relevant" and not d.needs_escalation for d in rel))
-
-
-def read_any(x: _Screen) -> _Gate:
-    """$0: the hops read some window (a hit passed a hop's relevance screen): `IterativeRetrieve`'s SQL fallback gate."""
-    return _Gate(query=x.query, relevant=bool(x.evidence.windows))
+    """$0: some window is confidently relevant (`confident`)."""
+    return _Gate(query=x.query, relevant=confident(x.scores))
 
 
 def schema_summary(catalog: str) -> str:
@@ -904,6 +911,7 @@ class HopState(BaseModel):
     hops: list[str] = []  # the query searched on each hop
     screened: list[str] = []  # handles screened so far (all but those cut by the budget): never screened again
     sufficient: bool = False  # also set when the auditor re-proposes a searched query (nothing new to find)
+    relevant: bool = False  # hop 1's screen had a `confident` hit: the SQL fallback gate (`tabular_mode="fallback"`)
 
 
 class _Found(BaseModel):
@@ -915,6 +923,7 @@ class _Read(BaseModel):
     state: HopState
     new: EvidenceSet  # this hop's screened hits
     read: VerbatimSet
+    scores: list[ScoredItem]  # their screen verdicts
 
 
 class _Merged(BaseModel):
@@ -923,6 +932,7 @@ class _Merged(BaseModel):
     screened: list[str]
     evidence: str  # the HopAuditor's compact view of `windows`
     spare: list[FocusedVerbatimWindow] = []  # read but over the hop's share: kept only if the loop stops here
+    relevant: bool = False  # `HopState.relevant`
 
 
 class _Audited(BaseModel):
@@ -1011,7 +1021,8 @@ def _fill(held: list[FocusedVerbatimWindow], new: list[FocusedVerbatimWindow], b
 def merge_read(x: _Read) -> _Merged:
     """$0: append the hop's windows not already held (by handle) while they fit hop i's cumulative share
     (i + 1) / max_hops of `TOTAL_CHARS` (unused share carries over). Rejected hits and kept windows count as screened;
-    windows over the share do not (a later hop may re-read them) and wait in `spare` in case the loop stops here."""
+    windows over the share do not (a later hop may re-read them) and wait in `spare` in case the loop stops here.
+    Hop 1 sets `relevant` from its screen (`confident`); later hops keep it."""
     held = {w.handle for w in x.state.windows}
     new = [w for w in x.read.windows if w.handle not in held]
     windows = _fill(x.state.windows, new, (len(x.state.hops) + 1) * TOTAL_CHARS // _MAX_HOPS.get())
@@ -1022,7 +1033,8 @@ def merge_read(x: _Read) -> _Merged:
                                    *(w.handle for w in new if w.handle in kept)]))  # fmt: skip
     hops = [*x.state.hops, x.state.next_query]
     digest = hop_digest(current_context().sidecar, windows, " ".join([x.state.question, *hops]))  # type: ignore[arg-type]
-    return _Merged(windows=windows, hops=hops, screened=screened, evidence=digest, spare=spare)
+    relevant = x.state.relevant if x.state.hops else confident(x.scores)
+    return _Merged(windows=windows, hops=hops, screened=screened, evidence=digest, spare=spare, relevant=relevant)
 
 
 def next_hop(x: _Audited) -> HopState:
@@ -1032,7 +1044,7 @@ def next_hop(x: _Audited) -> HopState:
     stop = a.sufficient or _norm(a.next_query) in {_norm(q) for q in m.hops}
     windows = _fill(m.windows, m.spare, TOTAL_CHARS) if stop else m.windows
     return HopState(question=x.question, next_query=a.next_query, windows=windows, hops=m.hops,
-                    screened=m.screened, sufficient=stop)  # fmt: skip
+                    screened=m.screened, sufficient=stop, relevant=m.relevant)  # fmt: skip
 
 
 class _Hop(_Graph):
@@ -1040,7 +1052,7 @@ class _Hop(_Graph):
         new = self.fresh(state=s, hits=self.search(query=s.next_query))
         scores = self.screen(items=new.receipts, context=s.next_query)
         read = self.read(self.approve(query=s.next_query, evidence=new.items, scores=scores.items))
-        m = self.merge(state=s, new=new, read=read)
+        m = self.merge(state=s, new=new, read=read, scores=scores.items)
         audit = self.auditor(question=s.question, evidence=m.evidence, searched=m.hops)
         return self.advance(question=s.question, merged=m, audit=audit)
 
@@ -1077,7 +1089,9 @@ class IterativeRetrieve(_Pattern):
     writes the next bridge-entity query (no reasoning effort). A loop exhausted before `sufficient` marks
     its frame `converged=False`. `evidence`: every window, in hop order. `table`: with `tabular` (the database's
     catalog), the question's rows gated by `tabular_mode` (`table_gate`): `fallback` (default) runs SQLPlanner only
-    when the hops read no window (`read_any`, $0); `routed` / `always` run concurrently with the hops. Without
+    when hop 1's screen has no `confident` hit (`HopState.relevant`, $0); it reads the final loop state (a Loop body
+    cannot emit mid-loop), so that SQL starts after the hops (latency traded for the gate), while `routed` / `always`
+    run concurrently with them. A spec without `tabular_mode` (pre-Wave 7) infers it from `table`. Without
     `tabular`, the empty table ($0), so the port is the same on every database. Knobs: `max_hops` (here;
     `loop.max_iter` reads and writes it), `loop.body.search.top_k`, `loop.body.approve.keep_k`,
     `loop.body.read.{per_doc,max_docs,window_chars}`, `loop.body.auditor` task/rules.
@@ -1109,18 +1123,25 @@ class IterativeRetrieve(_Pattern):
             auditor=HopAuditor(),
             advance=Fn(next_hop, input=_Audited, output=HopState),
         )  # fmt: skip
-        evidence = Select(HopState, VerbatimSet, windows="windows")
-        self.loop = _HopLoop(hop, until=lambda s: s.sufficient, max_iter=max_hops, finalize=evidence)
-        if tabular_mode == "fallback":
-            self.verdict = Fn(read_any, input=_Screen, output=_Gate)
+        self.loop = _HopLoop(hop, until=lambda s: s.sufficient, max_iter=max_hops)
+        self.evidence = Select(HopState, VerbatimSet, windows="windows")
         self.table = (Fn(no_table, input=_Gate if tabular_mode == "fallback" else KnowledgeQuery, output=TableOut)
                       if tabular is None else table_gate(database, tabular, tabular_mode))  # fmt: skip
 
     def forward(self, x):
-        evidence = self.loop(question=x.query, next_query=x.query)
+        s = self.loop(question=x.query, next_query=x.query)
         if self.tabular_mode == "fallback":  # static (constructor) choice: the traced graph has one shape
-            return {"evidence": evidence, "table": self.table(self.verdict(query=x.query, evidence=evidence))}
-        return {"evidence": evidence, "table": self.table(x)}
+            return {"evidence": self.evidence(s), "table": self.table(query=x.query, relevant=s.relevant)}
+        return {"evidence": self.evidence(s), "table": self.table(x)}
 
     def _spec_attrs(self) -> dict[str, Any]:
         return {"database": self.database, "tabular_mode": self.tabular_mode}
+
+    @classmethod
+    def _from_spec(cls, node: NodeSpec, children: dict[str, Module]) -> Self:
+        # pre-Wave 7 specs have no `tabular_mode`: a Router table was `routed`, the text-only empty table `always`
+        mode = node.attrs.get("tabular_mode") or ("routed" if isinstance(children["table"], Router) else "always")
+        m = cls(**{**node.attrs, "tabular_mode": mode})
+        for n, c in children.items():
+            setattr(m, n, c)
+        return m

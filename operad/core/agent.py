@@ -98,7 +98,10 @@ class Agent(Leaf[In, Out]):
     def _build(self) -> None:
         from operad.platform.gateways import strict_violation
 
-        check_reasoning(self.config.model, self.config.reasoning_effort)  # also catches `model_copy` configs
+        try:  # also catches `model_copy` configs
+            check_reasoning(self.config.model, self.config.reasoning_effort)
+        except ValueError as exc:
+            raise BuildError("invalid_spec", str(exc)) from exc
         bad = strict_violation(type_spec(self.output).json_schema)
         if bad is not None:
             msg = f"strict structured output cannot express {self.output.__name__}.{bad}; use list of pairs"

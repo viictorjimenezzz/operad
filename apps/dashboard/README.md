@@ -1,26 +1,107 @@
-# operad-dashboard (unified Studio)
+# operad Studio (`apps/dashboard`)
 
-One app: `operad_dashboard/` (FastAPI backend) + `frontend/` (React 19 + Vite SPA).
-The backend serves `frontend/dist/` at `/` with SPA fallback; all data lives under `/api`.
-The API and graph contract is [`studio-api-wave2.md`](../../.conductor/foundry-workflows/design/studio-api-wave2.md);
-the graph projection is `operad.ir.views.to_io_graph(spec, trace=None)`.
+One app: `operad_dashboard/` (FastAPI backend) and `frontend/` (React 19 + Vite SPA).
+The backend serves `frontend/dist/` at `/` with SPA fallback. All data is under `/api`.
+API and graph contract: [`studio-api-wave2.md`](../../.conductor/foundry-workflows/design/studio-api-wave2.md).
+Graph projection: `operad.ir.views.to_io_graph(spec, trace=None)`. SDK: [`operad/README.md`](../../operad/README.md).
 
-```bash
-uv sync --extra dashboard
-operad-dashboard --host 127.0.0.1 --port 7860 --data-dir .operad-studio
-```
+## Run
 
-| Module | Role |
+| Command (from the repo root) | Result |
 | --- | --- |
-| `app.py` | Routes: workflows/build (`from_intent`), runs + SSE events, trace + evidence, repair/fit hooks + job SSE events, benchmarks + Vision gates, cassettes, health, SPA |
-| `store.py` | Data dir: `registry/` (`WorkflowRegistry`), `runs/<run_id>.json` (`{summary, spec_digest, output}`), in-memory jobs and per-run/per-job SSE logs |
-| `evidence.py` | `[C#]` citations (receipt, verbatim window, `quote_verified`, conflict) and the grounding audit |
-| `cli.py` | `operad-dashboard --host --port --data-dir` |
+| `uv sync --extra dashboard` | Install the backend. |
+| `operad-dashboard --host 127.0.0.1 --port 7860 --data-dir .operad-studio` | Start the Studio (these are the defaults). |
+| `operad studio [--host H] [--port P] [--data-dir D]` | Same launcher; flags that you do not set keep the defaults above. |
+| `make dashboard` | Load `.env`, then start on `127.0.0.1:7860` with `./.operad-studio`. |
+| `make build-frontend` | Build the SPA into `frontend/dist` (required for `/`). |
 
-Runs execute in-process (`asyncio.create_task` inside `run_context(observers=[...])`, optionally under
-`cassette_context`). Blame/repair/fit delegate to `operad.train` (default $2 spend cap, one running job per kind).
-Environment: `OPERAD_DATA_DIR`, `OPERAD_BENCHMARKS_DIR` (default `benchmarks/foundry_workflows`),
-`OPERAD_CASSETTE_DIR` (default `<data-dir>/cassettes`), `GATEWAYS_AI_URL`, `KNOWLEDGE_QUERY_URL`, and
-`OPERAD_TRUSTED_IMPORTS` (comma-separated packages whose classes/functions specs may import; `operad` is always trusted).
+Runs execute in the server process: `asyncio.create_task` inside `run_context(observers=[...])`, under
+`cassette_context` when the request names a cassette.
 
-Tests (offline): `uv run --no-sync pytest apps/dashboard/tests -q` from the repo root.
+| Data path | Contents |
+| --- | --- |
+| `<data-dir>/registry/` | `WorkflowRegistry`: `<name>/<digest>.json` bundles and `@<alias>` files |
+| `<data-dir>/runs/<run_id>.json` | `{summary, spec_digest, output}` (`output` is the `WorkflowOutput` JSON) |
+| memory | Live runs, jobs and SSE event logs (the last 256 finished are kept) |
+
+## Environment variables
+
+| Variable | Default | Effect |
+| --- | --- | --- |
+| `OPERAD_DATA_DIR` | `.operad-studio` | Data directory of `create_app()` with no argument. The CLI always passes `--data-dir`. |
+| `OPERAD_CASSETTE_DIR` | `<data-dir>/cassettes` | Root of `GET /api/cassettes` and of run `cassette.path`. |
+| `OPERAD_BENCHMARKS_DIR` | `benchmarks/foundry_workflows` | Root of `GET /api/benchmarks` (`baselines/`, `results/`). |
+| `GATEWAYS_AI_URL` | `http://127.0.0.1:18443` | Model calls; shown by `/api/health`. |
+| `KNOWLEDGE_QUERY_URL` | `http://127.0.0.1:18500` | Knowledge calls, `/api/knowledge/databases` (`/healthz`, 2 s timeout); shown by `/api/health`. |
+| `OPERAD_TRUSTED_IMPORTS` | unset | Extra import prefixes that specs may load (`operad` is always trusted). |
+
+The engine variables (tokens, tenant, timeouts, caches) are in the [root README](../../README.md#environment-variables).
+
+## Rails (frontend)
+
+| Rail | Routes | Content |
+| --- | --- | --- |
+| Workflows | `/workflows`, `/workflows/:digest` | Registry list, build from intent (Knowledge database chips), bundle import/export, graph, run form, fit start. |
+| Runs | `/runs`, `/runs/:runId` | Run list; compound graph with fired/unfired edges; frame timeline grouped by Map/Loop item; lazy full prompt; `[C#]` evidence drawer; Blame -> Fix -> Verify. |
+| Optimize | `/fit`, `/fit/:jobId` | Fit job progress (SSE) and Pareto scatter (cost vs quality). |
+| Benchmarks | `/benchmarks` | Suite x arm scorecards, optimizer runs, Vision gates. |
+| Cassettes | `/cassettes` | Cassette list and entries. |
+
+## API
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| GET | `/api/workflows` | Registry rows `{name, digest, aliases, root, nodes, created_at}`. |
+| GET | `/api/workflows/{digest}` | `{spec, graph, mermaid}`. |
+| GET | `/api/workflows/{digest}/bundle` | Download a `Module.save`-format bundle (`<name>-<digest[:12]>.json`). |
+| POST | `/api/workflows/import[?name=]` | Import a bundle (<= 5 MiB). Rebuilds it with `from_spec`; publishes `@draft`; returns `{name, digest}`. |
+| POST | `/api/workflows/from_intent` | `{goal, knowledge, name?}` -> `{name, digest, graph}` (publishes `@draft`). |
+| POST | `/api/workflows` | `{name, spec}` -> `{name, digest}`. |
+| POST | `/api/workflows/{name}/promote` | `{ref="draft", to="stable"}` -> `{name, digest}`. |
+| POST | `/api/workflows/{digest}/runs` | `{input, max_cost_microusd?, cassette?: {path, mode}}` -> `202 {run_id}`. `mode`: `replay` (default) or `record_missing`. |
+| POST | `/api/runs` | Ingest an external run `{spec, output, name?}` -> `{run_id}`. |
+| GET | `/api/runs` | Run summaries, newest first. |
+| GET | `/api/runs/{run_id}` | Summary + `output` (the response). |
+| GET | `/api/runs/{run_id}/trace` | `{run_id, digest, status, totals, frames, graph, citations, grounding_audit, pinned_snapshots}`. |
+| GET | `/api/runs/{run_id}/frames/{index}/prompt` | `{full_prompt}` of one frame. |
+| GET | `/api/runs/{run_id}/events` | SSE: `node_start`, `node_end`, `run_end`. |
+| POST | `/api/runs/{run_id}/blame` | `RepairBody` -> blame verdict JSON. |
+| POST | `/api/runs/{run_id}/repair` | `RepairBody` -> `202 {job_id}`; publishes a patched workflow (non-empty diff) as `@repair`. |
+| POST | `/api/workflows/{digest}/fit` | `FitBody` (`train_run_ids`, `val_run_ids`, disjoint) -> `202 {job_id}`; publishes the best workflow as `@fit`. |
+| GET | `/api/jobs/{job_id}` | `{job_id, kind, status, events, result, error}`. |
+| GET | `/api/jobs/{job_id}/events` | SSE: `node_end`, `optim`, `job_end`. |
+| GET | `/api/benchmarks` | `{suites, gates, errors}`. |
+| GET | `/api/knowledge/databases` | `[{id, tables}]` from the bridge; `[]` when offline. |
+| GET | `/api/cassettes` | `[{name, size_bytes, modified_at}]` of `*.jsonl`. |
+| GET | `/api/cassettes/{name}` | `[{key, kind, response_preview}]`. |
+| GET | `/api/health` | `{ok, version, gateways_url, knowledge_url}`. |
+| GET | `/{path}` | SPA file, else `index.html`; 404 when `dist/` is missing. |
+
+| Status | Cause |
+| --- | --- |
+| 202 | Run, repair or fit started. |
+| 400 | Fit without train/val runs, or with a run in both; run without a recorded input. |
+| 404 | Unknown workflow, run, frame, job or cassette; path outside the configured directory. |
+| 409 | Run has no output yet; a job of the same kind runs; import name holds other workflows. |
+| 413 | Import body > 5 MiB. |
+| 422 | `ValueError` (unsafe name or digest, forged `spec_digest`, invalid output); import with `schema_drift` or untrusted imports. |
+
+Repair and fit jobs call `operad.train`. Each job has a spend cap: `max_cost_microusd`, else $2
+(`optimize.DEFAULT_CAP`). Default trainable globs: `task`, `rules`, `*.task`, `*.rules`.
+
+## Frontend
+
+| Command (in `frontend/`) | Purpose |
+| --- | --- |
+| `pnpm install --frozen-lockfile` | Install dependencies (`make frontend-install`). |
+| `pnpm dev` | Vite on `:5173`; proxies `/api` to `127.0.0.1:7860` (`make dev-frontend`). |
+| `pnpm typecheck` | `tsc --noEmit` (`make frontend-typecheck`). |
+| `pnpm lint` | `biome check src`. |
+| `pnpm build` | Build into `dist/` (`make build-frontend`). |
+
+## Tests
+
+| Command (from the repo root) | Scope |
+| --- | --- |
+| `uv run --no-sync pytest apps/dashboard/tests -q` | Offline backend tests (`make test-dashboard`). |
+| `bash scripts/verify.sh` | Engine + Studio tests, then frontend typecheck and build when `pnpm` and `node_modules` exist. |

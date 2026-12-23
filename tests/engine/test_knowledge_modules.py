@@ -26,7 +26,7 @@ from operad.platform.knowledge import (
 from operad.platform.registry import WorkflowRegistry
 from operad.platform.sidecar import citation_handle
 from operad.runtime.context import run_context
-from operad.utils.errors import KnowledgeError
+from operad.utils.errors import BuildError, KnowledgeError
 
 URL, DB = "http://kn.test", "legalbench-rag"
 RELEASE = {"revision": "rev1", "source_snapshot_sha256": "snap1"}
@@ -203,10 +203,14 @@ async def test_fail_soft_returns_empty_output_and_marks_frame(kn, monkeypatch):
         rows = await table.invoke({"sql": "SELECT 1"})
         with pytest.raises(KnowledgeError):  # off by default
             await KnowledgeSearch(DB, mode="lexical").invoke(KnowledgeQuery(query="q"))
+    msg = "external_service: KnowledgeError: knowledge 503: hydrating"  # a stable prefix for the Blamer
     assert found.response.items == [] and rows.response.rows == [] and rows.response.alias == ""
+    assert rows.response.error == msg  # the synthesizer sees why the table is empty
     frames = ctx.trace.frames[:2]
-    assert [f.status for f in frames] == ["error", "error"]
-    assert all(f.error == "KnowledgeError: knowledge 503: hydrating" for f in frames)  # Blamer: external_service
+    assert [f.status for f in frames] == ["error", "error"] and all(f.error == msg for f in frames)
+    kn.post("/knowledge/search").respond(400, text="bad filter")
+    with pytest.raises(KnowledgeError, match="knowledge 400"):  # a client error is a defect, never soft
+        await search.invoke(KnowledgeQuery(query="q"))
 
 
 def test_zero_prompt_params_and_spec_round_trip():
@@ -236,7 +240,8 @@ async def test_search_source_kinds_filters_and_metadata_title(kn):
     titled = {**obj(0), "serialized": {"metadata": {"title": "Master Agreement"}}}
     search = kn.post("/knowledge/search").mock(
         side_effect=[respx.MockResponse(200, json={**RELEASE, "objects": [titled, obj(1)]}),
-                     respx.MockResponse(200, json={**RELEASE, "objects": [obj(1), obj(2)]})]  # fmt: skip
+                     respx.MockResponse(200, json={**RELEASE, "objects": [obj(1), obj(2)]}),
+                     respx.MockResponse(200, json=hits(3, 4, 6, 7)), respx.MockResponse(200, json=hits(5))]  # fmt: skip
     )
     node = KnowledgeSearch(DB, top_k=4, source=("db-1", "ds-7"), kinds=("m.A", "m.B"))
     out = (await node.invoke(KnowledgeQuery(query="q"))).response
@@ -245,3 +250,8 @@ async def test_search_source_kinds_filters_and_metadata_title(kn):
     assert [e.alias for e in out.items] == ["C1", "C2", "C3"] and out.items[0].title == "Master Agreement"  # merged, deduped
     back = from_spec(node.to_spec())
     assert (back.source, back.kinds) == (("db-1", "ds-7"), ("m.A", "m.B")) and back.spec_digest == node.spec_digest
+    full = (await KnowledgeSearch(DB, top_k=4, kinds=("m.A", "m.B")).invoke(KnowledgeQuery(query="q"))).response
+    assert [e.receipt.split("Clause ")[1][0] for e in full.items] == list("3546")  # rank-interleaved: A never crowds B out
+    for bad in ("db-1", ("db-1",), ("a", "b", "c")):
+        with pytest.raises(BuildError, match="source must be"):
+            KnowledgeSearch(DB, source=bad)

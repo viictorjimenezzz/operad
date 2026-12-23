@@ -22,12 +22,12 @@ TIERS: dict[str, str] = {
 
 
 Effort = Literal["none", "low", "medium", "high", "xhigh", "max"]
-# Model-name prefix (first match wins) -> accepted `reasoning_effort` values, as the :18443 gateway reports them
-# (2026-12 probe; no model accepts "minimal"). Models matching no prefix take no effort: the gateway drops it.
+# Model family (a `-`-separated token of the model name, so `gpt-6.2-sol` is a sol) -> accepted `reasoning_effort`
+# values, as the :18443 gateway reports them (2026-12 probe; no model accepts "minimal"). Models of no listed family
+# take no effort: the gateway drops it.
+_ALL: tuple[str, ...] = ("none", "low", "medium", "high", "xhigh", "max")
 REASONING_EFFORTS: dict[str, tuple[str, ...]] = {
-    "gpt-6.1-sol": ("low", "medium", "high", "xhigh", "max"),
-    "gpt-6": ("none", "low", "medium", "high", "xhigh", "max"),
-    "gpt-5.4": ("none", "low", "medium", "high", "xhigh"),
+    "sol": _ALL[1:], "luna": _ALL, "terra": _ALL, "mini": _ALL[:-1], "nano": _ALL[:-1],
 }
 
 
@@ -38,7 +38,7 @@ def resolve_model(name: str) -> str:
 def reasoning_efforts(model: str) -> tuple[str, ...] | None:
     """Efforts `model` (tier alias or name) accepts; None: its requests carry no reasoning effort."""
     name = resolve_model(model)
-    return next((v for k, v in REASONING_EFFORTS.items() if name.startswith(k)), None)
+    return next((v for t in name.split("-") if (v := REASONING_EFFORTS.get(t)) is not None), None)
 
 
 def supports_reasoning(model: str) -> bool:

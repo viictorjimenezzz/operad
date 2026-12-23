@@ -32,7 +32,7 @@ from operad.agents.patterns import (
     VerifiedSynthesizer,
     approve,
 )
-from operad.core import Guard, Router, Workflow
+from operad.core import Fn, Guard, Router, Workflow
 from operad.core.agent import Agent
 from operad.core.llm import LLMResponse
 from operad.core.render import user_message
@@ -534,7 +534,11 @@ def test_search_screen_read_primary_axis_filters_and_planner_config_round_trip(m
     scores = [ScoredItem(index=0, scores={"transferable_mechanism": d("irrelevant", 0.2), "relevance": d("relevant", 0.9)}),
               ScoredItem(index=1, scores={"transferable_mechanism": d("relevant", 0.8), "relevance": d("irrelevant", 0.1)})]
     x = Screened(query="q", evidence=ev, scores=scores)
-    assert approve(x).aliases == ["C2"] and approve(x, axis="relevance").aliases == ["C1"]  # default: the first axis
+    assert approve(x).aliases == ["C2"] and approve(x, axis="relevance").aliases == ["C1"]  # default: the mechanism axis
+    resorted = [ScoredItem(index=s.index, scores=dict(sorted(s.scores.items()))) for s in scores]  # canonical_json order
+    assert approve(Screened(query="q", evidence=ev, scores=resorted)).aliases == ["C2"]  # never the dict order
+    with pytest.raises(BuildError, match=r"invalid_spec.*primary_axis 'relevance' is not a screened axis"):
+        SearchScreenRead("db", reasoning=True, primary_axis="relevance").build()
     m = SearchScreenRead("db", reasoning=True, primary_axis="transferable_mechanism")
     back = Workflow.load(m.save(tmp_path / "ssr.json"))
     assert back.spec_digest == m.spec_digest and back.approve.primary_axis == "transferable_mechanism"
@@ -552,25 +556,36 @@ def test_search_screen_read_primary_axis_filters_and_planner_config_round_trip(m
     assert seen == {"top_k": 16, "source": "src", "kinds": ("Element",)}
 
 
-@pytest.mark.parametrize(("relevant", "sql"), [("relevant", 0), ("irrelevant", 1)])
-async def test_iterative_retrieve_runs_sql_only_when_the_hops_read_nothing(kn, monkeypatch, tmp_path, relevant, sql):
-    _screen(monkeypatch, relevant)
-    plans = []
+@pytest.mark.parametrize(("per_hop", "sql"), [
+    (("relevant",), 0), (("irrelevant",), 1),
+    (("relevant?",), 1),  # an uncertain hop-1 hit still runs the SQL
+    (("irrelevant", "relevant"), 1),  # the gate is hop 1's screen: a later relevant hop does not skip the SQL
+])  # fmt: skip
+async def test_iterative_retrieve_runs_sql_only_when_hop_1_finds_no_relevant_text(kn, monkeypatch, tmp_path, per_hop, sql):
+    plans, choices = [], iter(per_hop)
+
+    async def screen(self, x):
+        c = next(choices)
+        return ScoredBatchOut(items=[ScoredItem(index=i, scores={"relevance": _decision(c)}) for i in range(len(x.items))])
 
     async def plan(self, req):
         plans.append(req)
         return LLMResponse(text=json.dumps({"rationale": "", "sql": "SELECT a FROM t"}), model="f")
 
     async def audit(self, x):
-        return HopAudit(missing_bridge="", sufficient=True, next_query="")
+        done = len(x.searched) >= len(per_hop)
+        return HopAudit(missing_bridge="", sufficient=done, next_query=f"q{len(x.searched)}")
 
+    monkeypatch.setattr(DecisionBatchScorer, "forward", screen)
     monkeypatch.setattr(Agent, "_generate", plan)
     monkeypatch.setattr(HopAuditor, "forward", audit)
-    kn.post("/knowledge/search").respond(200, json=hits(0))
+    by_query = {"q": hits(0), "q1": hits(1)}
+    kn.post("/knowledge/search").mock(side_effect=lambda r: respx.MockResponse(200, json=by_query[json.loads(r.content)["query"]]))
     kn.post("/knowledge/tabular/query").respond(200, json={"sql": "", "columns": [{"name": "a"}], "rows": [[1]]})
     m = IterativeRetrieve(DB, tabular="  table t (1 rows): a")
     out = await m.invoke(KnowledgeQuery(query="q"))
-    assert len(plans) == sql and out.response.table.rows == [[1]] * sql and len(out.response.evidence.windows) == 1 - sql
+    read = sum(c.startswith("relevant") for c in per_hop)
+    assert len(plans) == sql and out.response.table.rows == [[1]] * sql and len(out.response.evidence.windows) == read
     assert out.trace.by_path("table")[0].fired_branches == [["then", "otherwise"][sql]]
     back = Workflow.load(m.save(tmp_path / "it.json"))
     assert back.spec_digest == m.spec_digest and back.tabular_mode == "fallback" and isinstance(back.table, Guard)
@@ -578,3 +593,9 @@ async def test_iterative_retrieve_runs_sql_only_when_the_hops_read_nothing(kn, m
     routed = IterativeRetrieve(DB, tabular="  table t (1 rows): a", tabular_mode="routed")
     assert isinstance(Workflow.from_spec(routed.to_spec()).table, Router)
     assert IterativeRetrieve(DB).table.input.__name__ == "_Gate"  # text-only: the $0 empty table behind the gate
+    for mode, table in (("routed", Router), ("always", Fn)):  # a pre-Wave 7 spec (no `tabular_mode`) infers it
+        old = IterativeRetrieve(DB, tabular="  table t (1 rows): a" if mode == "routed" else None, tabular_mode=mode)
+        spec = old.to_spec().model_dump(mode="json")
+        next(n for n in spec["nodes"] if n["parent"] is None)["attrs"].pop("tabular_mode")
+        back = Workflow.from_spec({**spec, "spec_digest": ""})
+        assert back.tabular_mode == mode and isinstance(back.table, table)

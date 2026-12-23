@@ -162,16 +162,22 @@ async def test_tool_cassette_key_ignores_import_path(tmp_path):
     def double(a: int) -> int:
         return 2 * a
 
-    def as_main(a: int) -> int:  # same tool run as `python script.py`: another module and qualname
+    def as_main(a: int) -> int:  # same tool run as `python script.py`: another module, same qualname
         raise AssertionError("replayed, never called")
 
-    as_main.__module__ = "__main__"
+    as_main.__module__, as_main.__qualname__ = "__main__", double.__qualname__
     with cassette_context(tmp_path / "c.jsonl", "record"):
         assert (await Tool(double).run({"a": 2})).result == 4
     with cassette_context(tmp_path / "c.jsonl", "replay"):
         assert (await Tool(as_main, name="double").run({"a": 2})).result == 4
         with pytest.raises(CassetteMiss):  # a schema change is a different tool
             await Tool(lambda a: str(a), name="double").run({"a": 2})
+        def twice(a: int) -> int:
+            return 2 * a
+
+        for other in (Tool(double, description="Triples."), Tool(twice, name="double")):  # description, qualname
+            with pytest.raises(CassetteMiss):
+                await other.run({"a": 2})
 
 
 async def test_tool_node_zero_params_and_serialization():

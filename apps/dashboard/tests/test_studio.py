@@ -1,4 +1,4 @@
-"""Offline Studio API: ingest + trace evidence, live run + SSE, from_intent, registry, 501 hooks."""
+"""Offline Studio API: ingest + trace evidence, live run + SSE, from_intent, registry, optimizer jobs, bundles."""
 
 from __future__ import annotations
 

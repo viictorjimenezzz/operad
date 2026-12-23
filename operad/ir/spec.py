@@ -2,8 +2,7 @@
 
 Specs are code references, not data: `from_spec` imports every `class_path` (and `Fn`/tool import paths),
 which executes those modules' import-time code, so `load` only imports modules under trusted prefixes:
-`operad.`, those passed to `allow_imports`, and the comma-separated `OPERAD_TRUSTED_IMPORTS` env var
-(`Module`/`BaseModel` classes of an already-imported module are also allowed: no new code runs).
+`operad.`, those passed to `allow_imports`, and the comma-separated `OPERAD_TRUSTED_IMPORTS` env var.
 `spec_digest` is an integrity check (content matches the digest), not authentication of its author.
 """
 

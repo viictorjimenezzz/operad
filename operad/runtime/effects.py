@@ -14,7 +14,8 @@ EffectKind = Literal["llm", "decision", "knowledge_query", "knowledge_ask", "too
 # Priced kinds report `cost_microusd` (+ token usage); the rest are unmetered (a tool's nested calls meter themselves).
 PRICED: frozenset[str] = frozenset({"llm", "decision"})
 USAGE = ("cost_microusd", "input_tokens", "cached_input_tokens", "output_tokens")
-# Service errors a cassette records as `{"__error__": type, "message", "status"}` (tool bodies record their own).
+# Service errors a cassette records as `{"__error__": base type, "message", "status"}` (tool bodies record their own);
+# a subclass records its base name here, so replay never depends on the subclass being importable.
 RECORDED_ERRORS: dict[str, type[GatewayError | KnowledgeError]] = {"GatewayError": GatewayError, "KnowledgeError": KnowledgeError}
 
 
@@ -45,7 +46,7 @@ async def effect(
     response = cassette.get(digest) if cassette is not None and cassette.mode != "record" else None
     if response is not None and "__error__" in response:
         if cassette.mode == "replay":  # type: ignore[union-attr]
-            exc = RECORDED_ERRORS[response["__error__"]](response["status"], "")
+            exc = RECORDED_ERRORS[response["__error__"]](response.get("status", 0), "")
             exc.args = (response["message"],)  # the recorded `str(exc)`, verbatim
             raise exc
         response = None  # record_missing: retry live
@@ -63,7 +64,8 @@ async def effect(
             cost = response.get("cost_microusd")
         except (GatewayError, KnowledgeError) as exc:
             if cassette is not None:
-                cassette.put(digest, kind, {"__error__": type(exc).__name__, "message": str(exc), "status": exc.status})
+                name = next(n for n, c in RECORDED_ERRORS.items() if isinstance(exc, c))
+                cassette.put(digest, kind, {"__error__": name, "message": str(exc), "status": getattr(exc, "status", 0)})
             raise
         finally:
             if token is not None:

@@ -49,8 +49,10 @@ class Tool(Generic[Args, Out]):
         self._wrap = not (isinstance(ret, type) and issubclass(ret, BaseModel))
         self.output: type[BaseModel] = create_model(f"{stem}Result", result=(ret, ...)) if self._wrap else ret
         self.schema = {"name": self.name, "description": self.description, "parameters": self.args.model_json_schema()}
-        # Cassette identity: name + arg/output schemas, never the import path (`__main__` under `python script.py`).
-        self._schema_hash = sha256_hex({"args": self.schema["parameters"], "output": self.output.model_json_schema()})
+        # Cassette identity: name + description + qualname + arg/output schemas, never the module path (`__main__` under
+        # `python script.py`). Editing the docstring (the description, arg docs) therefore changes the keys: re-record.
+        self._schema_hash = sha256_hex({"args": self.schema["parameters"], "output": self.output.model_json_schema(),
+                                        "description": self.description, "qualname": fn.__qualname__})  # fmt: skip
         self.__module__, self.__qualname__ = fn.__module__, fn.__qualname__  # import path of the decorated name
 
     def __repr__(self) -> str:

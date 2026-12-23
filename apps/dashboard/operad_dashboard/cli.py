@@ -13,7 +13,7 @@ def main(argv: list[str] | None = None) -> None:
     p = argparse.ArgumentParser(prog="operad-dashboard", description=__doc__)
     p.add_argument("--host", default="127.0.0.1")
     p.add_argument("--port", type=int, default=7860)
-    p.add_argument("--data-dir", default=".operad-studio")
+    p.add_argument("--data-dir", default=None, help="default: $OPERAD_DATA_DIR or .operad-studio")
     a = p.parse_args(argv)
     uvicorn.run(create_app(a.data_dir), host=a.host, port=a.port)
 
