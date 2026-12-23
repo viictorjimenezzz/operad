@@ -23,6 +23,8 @@ class SlotRegistry:
 
     def __init__(self, limits: dict[str, int] | None = None) -> None:
         self.limits = dict(DEFAULT_LIMITS if limits is None else limits)
+        if "knowledge" in self.limits:  # hedges get the search lane's width unless set explicitly
+            self.limits.setdefault("knowledge-hedge", self.limits["knowledge"])
         self._by_loop: WeakKeyDictionary[asyncio.AbstractEventLoop, dict[tuple[str, str, str], asyncio.Semaphore]]
         self._by_loop = WeakKeyDictionary()
 

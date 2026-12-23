@@ -178,6 +178,10 @@ def test_reasoning_goal_selects_mechanism_retrieval_only_there():
                   "Answer enterprise questions from internal policies, procedures and tickets",
                   "Answer multi-hop questions that combine facts from several Wikipedia articles"):
         assert not compile_plan(plan, {DB: ""}, goal=other).r.reasoning, other
+    for weak in ("Answer questions on the TV programming schedule", "Explain the algorithmic trading policy",
+                 "Describe the problem-solving training program",
+                 "Apply the underlying principles of our code of conduct policy"):  # weak cues: not reasoning goals
+        assert not compile_plan(plan, {DB: ""}, goal=weak).r.reasoning, weak
     hop = _plan(_step("r", "IterativeRetrieve", q, database=DB), {**ans, "inputs": [{"field": "w", "source": "r.evidence"}]})
     assert any("reasoning-intensive" in e for e in lint_plan(hop, {DB: ""}, goal)) and lint_plan(plan, {DB: ""}, goal) == []
 

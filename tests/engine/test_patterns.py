@@ -396,9 +396,10 @@ async def test_iterative_retrieve_stops_when_sufficient_dedups_round_trips(kn, m
     monkeypatch.setattr(patterns, "TOTAL_CHARS", 1800)  # each hop's 600-char share fits one ~560-char window
     m = IterativeRetrieve(DB)
     out = await m.invoke(KnowledgeQuery(query="q"))
-    assert [w.alias for w in out.response.evidence.windows] == ["C1", "C3", "C4"][:hops]  # C2: screened, over budget
+    # hop 0 cuts C2 (over its share): a stopping hop keeps it, else hop 1 re-screens and re-reads it (C3 likewise)
+    assert [w.alias for w in out.response.evidence.windows] == ["C1", "C2", "C3"][: hops + 1 if hops == 1 else hops]
     assert out.response.table.rows == []  # text-only database: the $0 empty table
-    assert sizes == [2, 1, 1][:hops] and audits[-1].searched == ["q", "q1", "q2"][:hops]  # no handle re-screened
+    assert sizes == [2, 2, 2][:hops] and audits[-1].searched == ["q", "q1", "q2"][:hops]  # kept handles never re-screened
     assert "[C1] " in audits[0].evidence and ": Clause 0: notice" in audits[0].evidence  # unfocused: head digest
     assert len(out.trace.by_path("loop.body")) == hops
     assert out.trace.by_path("loop")[0].converged is (None if hops == 1 else False)  # exhausted: converged=False
@@ -413,6 +414,8 @@ async def test_iterative_retrieve_stops_when_sufficient_dedups_round_trips(kn, m
     assert isinstance(read, KnowledgeExpand) and (read.per_doc, read.max_docs, read.window_chars) == (6, 3, 2400)
     m.loop.max_iter = 4  # writes through to the one source of truth
     assert m.max_hops == 4 and Workflow.from_spec(m.to_spec()).loop.max_iter == 4
+    one = await IterativeRetrieve(DB, max_hops=1).invoke(KnowledgeQuery(query="q"))  # one hop: the whole budget,
+    assert [w.alias for w in one.response.evidence.windows] == ["C1", "C2"]  # even when exhausted (hops == 3)
 
 
 async def test_iterative_retrieve_reads_no_rejected_hit_screens_once_stops_on_repeat(kn, monkeypatch):
@@ -447,6 +450,12 @@ async def test_hop_digest_is_a_short_excerpt_plus_bridge_facts(kn, monkeypatch):
     head = patterns.excerpt("x " * 400, "q")  # no focus word: the clipped head
     assert head.endswith("…") and len(head) == patterns.DIGEST_CHARS
     assert facts.split("; ") == ["Tessaly Group", "March 1907", "12 km", "1911"]  # only what the excerpt lacks
+    text = "In March 3, 1950 Émile Zola met Victor Hugo and Anna Karenina."  # no stopword/month name, no `and` merge
+    assert patterns.bridge_facts(text) == ["March 3, 1950", "Émile Zola", "Victor Hugo", "Anna Karenina"]
+    for run in ("1," * 50_000, "A-" * 50_000, "Ab-" * 33_000):  # bounded quantifiers: linear, never quadratic
+        start = time.perf_counter()
+        patterns.bridge_facts(run)
+        assert time.perf_counter() - start < 0.05
 
 
 async def test_search_screen_read_reasoning_searches_mechanisms_screens_transferable(kn, monkeypatch):

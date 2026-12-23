@@ -64,8 +64,8 @@ _KEYWORDS = {  # $0 goal/plan heuristics; shared vocabulary is written once abov
              r"less than|exceed\w*"),
     # lint -> HybridTabularRetrieve (narrow: a false positive forces a needless, harmful repair)
     "tabular": (_AMOUNTS,),
-    "exceptions": (_CONFLICT, r"polic(?:y|ies)|legal\w*|laws?|statut\w*|regulat\w*|complian\w*|contract\w*|"
-                   r"exceptions?|exempt\w*|provisos?|amend\w*|overrid\w*|waive\w*|notwithstanding|authorit\w*|"
+    "exceptions": (_CONFLICT, r"polic(?:y|ies)|legal\w*|(?<!scientific )laws?|statut\w*|regulat\w*|complian\w*|"
+                   r"contract\w*|exceptions?|exempt\w*|provisos?|amend\w*|overrid\w*|waive\w*|notwithstanding|authorit\w*|"
                    r"precedence|governing"),
     "multi": (_COMPARE, _CONFLICT, r"across|each|both|multiple|several|inconsisten\w*|extract\w*|spans?|verbatim|"
               r"list (?:all|every)"),
@@ -76,9 +76,10 @@ _KEYWORDS = {  # $0 goal/plan heuristics; shared vocabulary is written once abov
     "hops": (r"multi[- ]?hop|bridge[- ]?entit(?:y|ies)|chained (?:facts|reasoning)|cross[- ]articles?|"
              r"(?:several|multiple) wikipedia (?:articles|pages)",),
     # SearchScreenRead searches mechanism-abstracted queries + screens `transferable_mechanism` (`reasoning`)
-    "reasoning": (r"reasoning[- ]intensive|(?:technical|scientific|mathematical|math) reasoning|problem[- ]solving|"
-                  r"theorems?|algorithm(?:s|ic)?|data structures?|programming|coding (?:problems?|questions?|tasks?)|"
-                  r"scientific (?:laws?|principles?)|(?:underlying|solution) (?:mechanisms?|principles?|concepts?)",),
+    # (strong cues only: "TV programming", "algorithmic trading", "problem-solving training" are not reasoning goals)
+    "reasoning": (r"reasoning[- ]intensive|(?:math|mathematical|scientific|technical) reasoning|theorems?|"
+                  r"coding (?:problems|questions|tasks)|data structures?|scientific (?:laws|principles)|"
+                  r"(?:solution|transferable) mechanisms?",),
 }  # fmt: skip
 _CALC, _TABULAR, _EXCEPTIONS, _MULTI, _DEEP, _SHALLOW, _HOPS, _REASONING = (
     re.compile(r"\b(?:" + "|".join(a) + r")\b", re.I) for a in _KEYWORDS.values()
@@ -298,14 +299,14 @@ def compile_plan(plan: WorkflowPlanSpec, tables: Mapping[str, str], *, goal: str
     screens policy/legal/conflict goals on an extra `authority_or_exception` axis (beside a `HybridTabularRetrieve`,
     whose rows carry the status flags, only for policy/conflict wording) and, for those and multi-part goals, searches
     <= 3 planned queries; for document/policy/procedure goals (not span extraction or numeric ones) it reads around
-    approved hits (`deep`); for reasoning-intensive goals (problem solving, theorems, algorithms, coding, scientific laws)
+    approved hits (`deep`); for reasoning-intensive goals (theorems, data structures, coding problems, scientific laws)
     it searches mechanism-abstracted queries and screens on `transferable_mechanism` (`reasoning`).
     `HybridTabularRetrieve` gates its SQL behind the s1-decision router (`routed`); `IterativeRetrieve` (multi-hop goals)
     gets the same routed rows on a database with tables, and its plan's synthesizer gets `HOP_RULE` + `calculate`.
     Every defect is a `BuildError` whose text is fed back for repair.
     """
     grounded = any(s.archetype in _DATABASE for s in plan.steps)
-    calc, policy = needs_calc(plan, goal), bool(_EXCEPTIONS.search(_REASONING.sub("", goal)))  # "scientific laws" != law
+    calc, policy = needs_calc(plan, goal), bool(_EXCEPTIONS.search(goal))
     hybrid = any(s.archetype == "HybridTabularRetrieve" for s in plan.steps)
     exceptions = policy and (not hybrid or bool(_AUTHORITY.search(goal)))
     expand = policy or bool(_MULTI.search(goal))

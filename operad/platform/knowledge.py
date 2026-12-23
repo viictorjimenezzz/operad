@@ -16,6 +16,7 @@ from __future__ import annotations
 import asyncio
 import itertools
 import json
+import math
 import os
 import re
 import time
@@ -49,9 +50,20 @@ DEFAULT_URL = "http://127.0.0.1:18500"
 # mode/limit, hybrid tail > 100 s; head/tabular p95 < 0.1 s. The bridge never cancels abandoned requests,
 # so the hedge and deadline guard the tail (together at most one extra lexical request), not the median.
 SEARCH_TIMEOUT_S = float(os.environ.get("KNOWLEDGE_TIMEOUT_S", "90"))
-# hybrid/dense attempt; timeout/503/504 -> one lexical retry (`fallback_mode`) unless a hedge is in flight
-HYBRID_DEADLINE_S = float(os.environ.get("OPERAD_HYBRID_DEADLINE_S", "18"))
-HEDGE_AFTER_S = float(os.environ.get("OPERAD_HEDGE_AFTER_S", "10"))  # hybrid/dense silent this long -> lexical hedge; 0 disables
+
+
+def _env_seconds(name: str, default: float) -> float:
+    """Seconds from `name`; unparsable, non-finite or negative -> `default`."""
+    try:
+        v = float(os.environ.get(name, default))
+    except ValueError:
+        return default
+    return v if math.isfinite(v) and v >= 0 else default
+
+
+# hybrid/dense attempt (0: none); timeout/503/504 -> one lexical retry (`fallback_mode`) unless a hedge is in flight
+HYBRID_DEADLINE_S = _env_seconds("OPERAD_HYBRID_DEADLINE_S", 18.0)
+HEDGE_AFTER_S = _env_seconds("OPERAD_HEDGE_AFTER_S", 10.0)  # hybrid/dense silent this long -> lexical hedge; 0 disables
 READ_TIMEOUT_S = 30.0
 LOCAL_TIMEOUT_S = 15.0
 LRU_MAX = 256
@@ -190,8 +202,10 @@ class KnowledgeClient:
         **filters: Any,
     ) -> KnowledgeHits:
         """`mode="hybrid"|"dense"` gets `HYBRID_DEADLINE_S` and a lexical hedge after `HEDGE_AFTER_S` (first
-        success wins); with no hedge in flight, a timeout/503/504 retries once lexically. A lexical answer to a
-        hybrid/dense search carries `fallback_mode="lexical"`."""
+        success wins; a client error (4xx) from the hybrid leg is raised, never masked); with no hedge in flight, a
+        timeout/503/504 retries once lexically. A lexical answer to a hybrid/dense search carries
+        `fallback_mode="lexical"`; pinned, it is cached under the lexical request only and answers later identical
+        hybrid/dense searches first (the hybrid request itself never caches a degraded answer)."""
         body = {"query": query, "mode": mode, "limit": limit, **filters}
         return KnowledgeHits.from_wire(await self._db_post("/knowledge/search", database, publication_id, body))
 
@@ -321,7 +335,9 @@ class KnowledgeClient:
                     done, pending = await asyncio.wait(pending, return_when=asyncio.FIRST_COMPLETED)
                     for t in sorted(done, key=lambda t: t is hedge):  # a tie goes to the primary
                         if t.exception() is None:
-                            return t.result() if t is primary else {**t.result(), "fallback_mode": "lexical"}
+                            return t.result() if t is primary else _fallback(t.result())
+                        if t is primary and _client_error(t.exception()):
+                            raise t.exception()  # type: ignore[misc]
             exc = primary.exception()
             if exc is None:
                 return primary.result()
@@ -335,7 +351,7 @@ class KnowledgeClient:
             for t in legs:
                 t.cancel()
             await asyncio.gather(*legs, return_exceptions=True)
-        return {**await self._send("POST", self.base_url, path, json=lexical), "fallback_mode": "lexical"}
+        return _fallback(await self._send("POST", self.base_url, path, json=lexical))
 
     async def _query(
         self,
@@ -349,15 +365,22 @@ class KnowledgeClient:
     ) -> dict:
         request = {"method": method, "path": path, "params": params, "json": json}
         key = self._key(path, database, publication_id, {"params": params, "json": json})
-        share = sha256_hex({"url": self.base_url, "tenant": self._tenant, "token": self._token.fingerprint(), **request})
+
+        def slot(req: dict[str, Any]) -> tuple[str, Path | None]:  # (coalescing/LRU key, disk cache path)
+            share = sha256_hex({"url": self.base_url, "tenant": self._tenant, "token": self._token.fingerprint(), **req})
+            return share, self._disk_path(path, publication_id, req)
 
         async def fetch() -> dict[str, Any]:
             if path == "/knowledge/search":
                 return await self._search_call(json or {})
             return await self._send(method, self.base_url, path, json=json, params=params)
 
-        disk = self._disk_path(path, publication_id, request)
-        return await effect("knowledge_query", request, lambda: self._shared(share, publication_id, fetch, disk), key=key)
+        lexical = None
+        if path == "/knowledge/search" and json and json["mode"] != "lexical":
+            lexical = slot({**request, "json": {**json, "mode": "lexical"}})
+        share, disk = slot(request)
+        call = lambda: self._shared(share, publication_id, fetch, disk, lexical)  # noqa: E731
+        return await effect("knowledge_query", request, call, key=key)
 
     def _disk_path(self, route: str, publication_id: str | None, request: dict[str, Any]) -> Path | None:
         """Cache file for a pinned immutable answer, keyed by the release `head` reported for the publication."""
@@ -372,35 +395,54 @@ class KnowledgeClient:
         return Path(root) / digest[:2] / f"{digest}.json"
 
     async def _shared(
-        self, key: str, pinned: str | None, fetch: Callable[[], Awaitable[dict]], disk: Path | None = None
+        self,
+        key: str,
+        pinned: str | None,
+        fetch: Callable[[], Awaitable[dict]],
+        disk: Path | None = None,
+        lexical: tuple[str, Path | None] | None = None,
     ) -> dict[str, Any]:
-        """One wire call per identical in-flight request; pinned non-fallback answers kept in the LRU.
+        """One wire call per identical in-flight request; pinned non-fallback answers kept in the LRU (+ disk).
 
-        The call runs in its own task that every caller (the first included) awaits through `shield`, so a
-        cancelled caller never cancels the others. Answers travel as JSON text: each caller parses a private copy.
+        A pinned `fallback_mode` answer is cached under its `lexical` request (key, disk path) instead, which a later
+        identical request reads first. The call runs in its own task that every caller (the first included) awaits
+        through `shield`, so a cancelled caller never cancels the others. Answers travel as JSON text: each caller
+        parses a private copy.
         """
+        if lexical and (hit := self._lru.get(lexical[0]) or (lexical[1] and _disk_read(lexical[1]))):
+            return _fallback(json.loads(hit))
         if (hit := self._lru.get(key)) is not None:
             self._lru.move_to_end(key)
             return json.loads(hit)
         task = self._inflight.get(key)
         if task is None or task.get_loop() is not asyncio.get_running_loop():
-            task = self._inflight[key] = asyncio.create_task(self._fetch_text(key, pinned, fetch, disk))
+            task = self._inflight[key] = asyncio.create_task(self._fetch_text(key, pinned, fetch, disk, lexical))
             task.add_done_callback(lambda t: self._settle(key, t))
         return json.loads(await asyncio.shield(task))
 
-    async def _fetch_text(self, key: str, pinned: str | None, fetch: Callable[[], Awaitable[dict]], disk: Path | None) -> str:
+    async def _fetch_text(
+        self, key: str, pinned: str | None, fetch: Callable[[], Awaitable[dict]], disk: Path | None,
+        lexical: tuple[str, Path | None] | None = None,
+    ) -> str:  # fmt: skip
         text = _disk_read(disk) if disk is not None else None
         if text is None:
             data = await fetch()
             text = json.dumps(data)
-            if not pinned or "fallback_mode" in data:  # degraded answers are never cached
+            if pinned and lexical and "fallback_mode" in data:  # the lexical answer it is, never this request's
+                self._keep(lexical[0], json.dumps({k: v for k, v in data.items() if k != "fallback_mode"}), lexical[1])
+            if not pinned or "fallback_mode" in data:  # degraded answers are never cached under their own key
                 return text
             if disk is not None:
                 _disk_write(disk, text)
+        self._keep(key, text)
+        return text
+
+    def _keep(self, key: str, text: str, disk: Path | None = None) -> None:
+        if disk is not None:
+            _disk_write(disk, text)
         self._lru[key] = text
         if len(self._lru) > LRU_MAX:
             self._lru.popitem(last=False)
-        return text
 
     def _settle(self, key: str, task: asyncio.Task[str]) -> None:
         if self._inflight.get(key) is task:
@@ -434,6 +476,7 @@ class KnowledgeClient:
 
         headers = {"Authorization": f"Bearer {self._token.get()}", "X-Uthereal-Tenant": self._tenant}
         route_lane, route_timeout = _route(path)
+        timeout = route_timeout if timeout is None else timeout or None  # explicit 0: no timeout
         lane = lane or route_lane
         deadline = time.monotonic() + COLD_START_BUDGET_S
         delays = itertools.chain(COLD_START_DELAYS, itertools.repeat(COLD_START_DELAYS[-1]))
@@ -441,7 +484,7 @@ class KnowledgeClient:
             async with current_slots().acquire("knowledge", base, lane):
                 try:
                     resp = await pool(base, _LIMITS).request(
-                        method, path, json=json, params=params, headers=headers, timeout=timeout or route_timeout
+                        method, path, json=json, params=params, headers=headers, timeout=timeout
                     )
                 except httpx.TransportError as exc:
                     raise KnowledgeError(0, f"{type(exc).__name__}: {exc}") from exc
@@ -451,6 +494,16 @@ class KnowledgeClient:
             if resp.status_code != 503 or not retry or time.monotonic() + delay > deadline:
                 raise KnowledgeError(resp.status_code, resp.text[:500])
             await asyncio.sleep(delay)
+
+
+def _fallback(data: dict[str, Any]) -> dict[str, Any]:
+    """A lexical answer to a hybrid/dense search."""
+    return {**data, "fallback_mode": "lexical"}
+
+
+def _client_error(exc: BaseException | None) -> bool:
+    """A non-retryable 4xx (not 408/429): the request itself is wrong, so no other leg may mask it."""
+    return isinstance(exc, KnowledgeError) and 400 <= exc.status < 500 and exc.status not in (408, 429)
 
 
 def _disk_read(path: Path) -> str | None:
