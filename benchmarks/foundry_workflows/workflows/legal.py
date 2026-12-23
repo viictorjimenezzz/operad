@@ -335,21 +335,7 @@ def to_record(ctx: EvalContext) -> dict[str, Any]:
     }
 
 
-def _interleave_strata(load: Any) -> Any:
-    """`harness.run` takes `load()[:limit]` and train is stratum-sorted: round-robin the strata so a dev limit
-    spreads over all four."""
-
-    def wrapped(suite: str, split: str) -> list[Any]:
-        rows = load(suite, split)
-        groups = [[r for r in rows if r.stratum == s] for s in dict.fromkeys(r.stratum for r in rows)]
-        return [g[i] for i in range(max(map(len, groups))) for g in groups if i < len(g)]
-
-    return wrapped
-
-
 async def main(split: str, limit: int | None, name: str, concurrency: int) -> None:
-    if split == "train":
-        harness.datasets.load = _interleave_strata(harness.datasets.load)
     sc = await harness.run(LegalSpanWorkflow(), SUITE, split, to_record=to_record, name=name, concurrency=concurrency, limit=limit)
     print(f"{name} {split} n={sc.n} union_char_f1={sc.mean:.4f} strata={sc.per_stratum} cost_mean={sc.cost_microusd_mean:.0f} "
           f"p50={sc.latency_p50_ms:.0f} p95={sc.latency_p95_ms:.0f} grounding={sc.citation_grounding_rate:.3f}")
