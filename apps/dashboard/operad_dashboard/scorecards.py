@@ -1,13 +1,15 @@
 """`GET /api/benchmarks`: result JSONs under `{baselines,results}/` as suite x arm rows, optimizer runs, Vision Gates.
 
-A file name may carry a wave prefix (`w3_`): arm names keep it; per (evidence kind, suite) the latest wave wins.
-Arm files: Baseline A per-suite summaries (`day0_monolithic.json` -> `baseline_a`), harness summaries
+A file name may carry a wave prefix (`w3_`, `w4b_`, or with a run variant `w4b_axes_`): arm names keep it; per
+(evidence kind, suite) the latest wave wins. Gate 4 pairs with the `fit_quality` run of its prefix, Gate 5 with the
+replays of its prefix. Arm files: Baseline A per-suite summaries (`day0_monolithic.json` -> `baseline_a`), harness summaries
 (`<name>.<suite>.<split>[.limitN].json`: `b_seed`, `baseline_c`, `pareto_front0`, ...) and raw `Scorecard` dumps.
-Optimizer runs: `fit_quality.<suite>.json` / `pareto_fit.<suite>.json` (on their declared `split`, else the chosen
-arm's lexicographically first holdout/val split, e.g. `val60`, else `val`). Gate evidence: `gate3_report[.after_fix].json`,
+Optimizer runs: `fit_quality.<suite>.json` / `pareto_fit.<suite>.json` (on their declared `split` / `val_split`, else the
+chosen arm's lexicographically first holdout/val split, e.g. `val60`, else `val`). Gate evidence: `gate3_report[.after_fix].json`,
 `holdout_gate4.<suite>.json`, `holdout_gate5.<suite>.json`, `replay_parity.*.json` (Gate 5: cross-seed replays of the
-`holdout_pareto_candidate` run). Sidecars (`*.traces.json`, other
-`gate3_*` Gate 3 inputs, other `replay_*` replayed scorecards) are skipped; anything else -> `errors`.
+`holdout_pareto_candidate` run). Sidecars (`*.traces.json`, other `gate3_*` Gate 3 inputs, other `replay_*` replayed
+scorecards), records without a result (`*.blocked.json` fit runs, `*_probe.json` service probes) are skipped;
+anything else -> `errors`.
 """
 
 from __future__ import annotations
@@ -35,7 +37,9 @@ _FIELDS = {
     "errors": ("errors",),  # errored samples: secondary means cover only the rest
 }
 GATE_METRIC = {"t2-ragbench": "verified_acc"}  # 09-WAVE3-FORENSICS §1: t2 accuracy gate; raw primary shown alongside
-SKIP = ("*.traces.json", "gate3_*", "replay_*")  # matched on the name without its wave prefix
+SKIP = ("*.traces.json", "gate3_*", "replay_*", "*.blocked.json", "*_probe.json")  # matched on the name without its wave prefix
+_KIND = r"(?:fit|holdout|pareto|replay|gate3)_"
+PREFIX = re.compile(rf"w\d+[a-z]?_(?:(?!{_KIND})[a-z0-9]+_(?={_KIND}))?")  # `w3_`, `w4b_`, `w4b_axes_` (a run variant)
 EVIDENCE = ("gate3_report", "holdout_gate4", "holdout_gate5", "replay_parity")
 CANDIDATE = "holdout_pareto_candidate"  # `fit_runs.py`: the Gate 5 candidate's holdout run; its replays are the parity evidence
 B_ARM = re.compile(r"b(\d*)_seed")  # protocol arm B (seed workflows); fit/pareto arms re-score from cassettes (replay latency)
@@ -52,12 +56,12 @@ Row = tuple[str, str, dict[str, Any]]  # suite, split, arm
 
 def _stem(name: str) -> tuple[str, str]:
     """(wave prefix, bare name): `w3_gate3_report.after_fix.json` -> ("w3_", "gate3_report.after_fix.json")."""
-    m = re.match(r"w\d+_", name)
+    m = PREFIX.match(name)
     return (m[0], name[m.end() :]) if m else ("", name)
 
 
 def _wave(name: str) -> int:
-    return int(_stem(name)[0][1:-1] or 0)
+    return int(re.match(r"w?(\d*)", _stem(name)[0])[1] or 0)  # `w4b_axes_` -> 4
 
 
 def _gen(arm: str) -> tuple[int, int] | None:
@@ -100,7 +104,7 @@ def _fit(doc: dict[str, Any], source: str) -> dict[str, Any]:
         vs, extra = {"seed": doc["val"].get("fit_vs_seed"), "baseline_a": doc["val"].get("fit_vs_a")}, {"diffs": [d["path"] for d in doc["diffs"]]}
     leaks = doc.get("leak_check_edited", doc.get("leak_check"))  # Wave 3+: the edited values only (not the seed's own)
     return {
-        "mode": doc["mode"], "split": doc.get("split"), "steps": doc.get("steps"), "source": source, "val_history": doc.get("val_history", []), "vs": vs,
+        "mode": doc["mode"], "split": doc.get("split") or doc.get("val_split"), "steps": doc.get("steps"), "source": source, "val_history": doc.get("val_history", []), "vs": vs,
         "live_spend_microusd": (doc.get("live_spend") or {}).get("microusd"),
         "leaks": None if leaks is None else sum(map(len, leaks.values())), "canary_rejections": doc.get("canary_rejections"), **extra,
     }  # fmt: skip
@@ -222,12 +226,12 @@ def _gate5(d: dict[str, Any], replays: list[dict[str, Any]]) -> list[dict[str, A
     ]  # fmt: skip
 
 
-def _latest(items: list[tuple[tuple[int, bool], dict[str, Any]]]) -> list[tuple[int, dict[str, Any]]]:
-    """(wave, doc) of the latest wave per suite."""
+def _latest(items: list[tuple[tuple[int, bool, str], dict[str, Any]]]) -> list[tuple[str, dict[str, Any]]]:
+    """(prefix, doc) of the latest wave per suite."""
     top: dict[str, int] = {}
-    for (w, _), d in items:
+    for (w, *_), d in items:
         top[d["suite"]] = max(w, top.get(d["suite"], w))
-    return [(w, d) for (w, _), d in items if w == top[d["suite"]]]
+    return [(pre, d) for (w, _, pre), d in items if w == top[d["suite"]]]
 
 
 def _status(checks: list[dict[str, Any]]) -> str:
@@ -240,15 +244,15 @@ def gates(suites: list[dict[str, Any]], fits: dict[str, list[dict[str, Any]]], e
     Gate 5 passes when one suite meets all its criteria; an evaluation error makes a gate pending, never a 500."""
     g3 = max(ev.get("gate3_report", []), key=lambda e: e[0], default=None)
     g4, g5 = _latest(ev.get("holdout_gate4", [])), _latest(ev.get("holdout_gate5", []))
-    replays = [d for _, d in _latest([e for e in ev.get("replay_parity", []) if e[1].get("name") == CANDIDATE])]
-    quality = lambda s, w: next((f for f in reversed(fits.get(s, [])) if f["mode"] == "quality" and _wave(Path(f["source"]).name) == w), None)  # noqa: E731
+    replays = [(k[2], d) for k, d in ev.get("replay_parity", []) if d.get("name") == CANDIDATE]
+    quality = lambda s, pre: next((f for f in reversed(fits.get(s, [])) if f["mode"] == "quality" and _stem(Path(f["source"]).name)[0] == pre), None)  # noqa: E731
     runs = lambda: [v for _, d in (*g4, *g5) for v in d.values() if isinstance(v, dict) and "grounding_vetoes" in v]  # noqa: E731
     groups = {  # gate -> its checks, grouped per suite for Gate 5
         1: lambda: [_gate1(suites)],
         2: lambda: [_gate2(suites, runs())],
         3: lambda: [_gate3(g3[1]) if g3 else []],
-        4: lambda: [[c for w, d in g4 for c in _gate4(d, quality(d["suite"], w))]],
-        5: lambda: [_gate5(d, [r for r in replays if r["suite"] == d["suite"]]) for _, d in g5],
+        4: lambda: [[c for pre, d in g4 for c in _gate4(d, quality(d["suite"], pre))]],
+        5: lambda: [_gate5(d, [r for p, r in replays if r["suite"] == d["suite"] and p == pre]) for pre, d in g5],
     }
     out = []
     for g, target in GATES.items():
@@ -265,7 +269,7 @@ def gates(suites: list[dict[str, Any]], fits: dict[str, list[dict[str, Any]]], e
 def benchmarks(root: Path) -> dict[str, Any]:
     suites: dict[tuple[str, str], dict[str, Any]] = {}
     fits: dict[str, list[dict[str, Any]]] = {}
-    ev: dict[str, list[tuple[tuple[int, bool], dict[str, Any]]]] = {}
+    ev: dict[str, list[tuple[tuple[int, bool, str], dict[str, Any]]]] = {}
     validate = {"gate3_report": _gate3, "holdout_gate4": lambda d: _gate4(d, None), "holdout_gate5": lambda d: _gate5(d, []),
                 "replay_parity": _parity}  # fmt: skip
     errors = []
@@ -282,7 +286,7 @@ def benchmarks(root: Path) -> dict[str, Any]:
                 if kind != "gate3_report" and not isinstance(doc.get("suite"), str):
                     raise ValueError("gate evidence without a `suite`")
                 validate[kind](doc)  # a malformed evidence file is an error here, not a broken gate later
-                ev.setdefault(kind, []).append(((_wave(path.name), ".after_fix." in bare), doc))
+                ev.setdefault(kind, []).append(((_wave(path.name), ".after_fix." in bare, _stem(path.name)[0]), doc))
                 continue
             if doc.get("mode") in ("quality", "pareto"):
                 fits.setdefault(doc["suite"], []).append(_fit(doc, source))

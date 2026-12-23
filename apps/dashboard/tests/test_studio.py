@@ -334,9 +334,9 @@ def test_gates_per_suite_latest_wave_gate5_any_suite_and_guarded():
     parity = lambda s: {"suite": s, "name": "holdout_pareto_candidate", "traces": 2, "traces_replayed": 2, "trace_digest_mismatches": [],  # noqa: E731
                         "scorecard_identical": True, "pythonhashseed": "7", "recorded_pythonhashseed": "1", "replay_live_spend": {"microusd": 0}}  # fmt: skip
     g4 = lambda s, v: {"suite": s, "fit_vs_seed": {**boot(0.05, 0.01), "verdict": v}, "fit_quality": card}  # noqa: E731
-    ev = {"holdout_gate5": [((3, False), g5("a", 0.0)), ((3, False), g5("b", -0.02))],  # b: mean +0.0 but CI low -2 pp
-          "replay_parity": [((3, False), parity("a")), ((3, False), parity("b"))],
-          "holdout_gate4": [((1, False), g4("a", "Green")), ((2, False), g4("a", "Red")), ((0, False), g4("b", "Green"))]}  # fmt: skip
+    ev = {"holdout_gate5": [((3, False, "w3_"), g5("a", 0.0)), ((3, False, "w3_"), g5("b", -0.02))],  # b: mean +0.0 but CI low -2 pp
+          "replay_parity": [((3, False, "w3_"), parity("a")), ((3, False, "w3_"), parity("b"))],
+          "holdout_gate4": [((1, False, "w1_"), g4("a", "Green")), ((2, False, "w2_"), g4("a", "Red")), ((0, False, ""), g4("b", "Green"))]}  # fmt: skip
     _, _, _, gate4, gate5 = gates([], {}, ev)
     assert [c["label"] for c in gate4["checks"] if c["ok"] is False] == ["a holdout fit vs Day-0 seed"]  # a: wave 2; b: its own wave 0
     assert len(gate4["checks"]) == 10 and gate5["status"] == "pass"  # suite a meets every Gate 5 criterion
@@ -385,6 +385,33 @@ def test_benchmarks_wave4_val60_beats_wave3_and_gate5_passes(tmp_path):
     put("w4_replay_parity.h1.enterpriserag.json", parity("1", False))  # replayed under the recording's own seed: no evidence
     g5 = benchmarks(tmp_path)["gates"][4]
     assert g5["status"] == "fail" and (g5["checks"][-1]["value"], g5["checks"][-1]["ok"]) == ("60/60 traces × 3 replays", False)
+
+
+def test_benchmarks_wave4b_variant_prefix_val_split_and_skipped_records(tmp_path):
+    """Real-shaped orch-optim W4/W4b names: `w4b_axes_` evidence pairs with its own fit run, `val_split` attaches the
+    fit to `val60`, a `.blocked.json` fit record and a `_probe.json` service log are skipped (not errors)."""
+    from operad_dashboard.scorecards import benchmarks
+
+    (tmp_path / "results").mkdir()
+    put = lambda name, doc: (tmp_path / "results" / name).write_text(json.dumps(doc))  # noqa: E731
+    boot = lambda d: {"mean_delta": d, "ci_low": d - 0.1, "ci_high": d + 0.1, "p_ge_zero": 0.8, "n": 20, "verdict": "Yellow"}  # noqa: E731
+    fit = lambda suite, split, d: {"suite": suite, "mode": "quality", "steps": 8, "val_split": split, "val": {"fit_vs_seed": boot(d)},  # noqa: E731
+                                   "diffs": [], "leak_check_edited": {}, "canary_rejections": 0}  # fmt: skip
+    card = {"n": 40, "mean": 0.725, "per_stratum": {}, "cost_microusd_mean": 1100.2, "grounding_vetoes": 0, "errors": 1}
+    put("w4b_axes_holdout_gate4.frames.json", {"suite": "frames", "n": 40, "seed": card, "fit_quality": card, "fit_vs_seed": boot(0.0)})
+    put("w4b_axes_fit_quality.frames.json", fit("frames", "val", 0.1))
+    put("w4b_run1_fit_quality.frames.json", fit("frames", "val", 0.0))  # same wave, another run: not the gate's fit
+    put("w4_fit_quality.enterpriserag.json", fit("enterpriserag", "val60", 0.174))
+    put("w4_fit_seed.enterpriserag.val60.json", {"name": "w4_fit_seed", "suite": "enterpriserag", "split": "val60", "n": 60,
+                                                 "primary_metric": "fact_score", "primary_mean": 0.5567})  # fmt: skip
+    put("w4_fit_quality.frames.blocked.json", {"suite": "frames", "mode": "quality", "status": "blocked: 0 proposals", "val": {}})
+    put("w4_legal_probe.json", {"rounds": 13, "healthy": False, "probes": []})
+    b = benchmarks(tmp_path)
+    assert b["errors"] == []
+    (row,) = b["suites"]
+    assert (row["split"], [f["source"] for f in row["fits"]]) == ("val60", ["results/w4_fit_quality.enterpriserag.json"])
+    (frames,) = [c for c in b["gates"][3]["checks"] if c["label"] == "frames holdout fit vs Day-0 seed"]
+    assert "(val +10.0 pp" in frames["value"]
 
 FIX = "Cite only provided markers."
 
