@@ -462,6 +462,27 @@ def test_macro_archetypes_build_round_trip_and_approve():
     assert approve(frags, docs=one, min_docs=3).aliases == ["C3", "C2", "C1"]
 
 
+def test_min_keep_backfills_by_score_dual_search_per_source_round_trip():
+    ev = [Evidence(alias=f"C{i + 1}", handle="h", title="", receipt="") for i in range(4)]
+    scores = [ScoredItem(index=i, scores={"relevance": DecisionOut(choice=c, confidence=p, probabilities={"relevant": p},
+                                                                     entropy=0.0, needs_escalation=False)})
+              for i, (c, p) in enumerate([("irrelevant", 0.2), ("relevant", 0.9), ("irrelevant", 0.4), ("irrelevant", 0.1)])]  # fmt: skip
+    x = Screened(query="q", evidence=ev, scores=scores)
+    assert approve(x).aliases == ["C2"] and approve(x, min_keep=3).aliases == ["C2", "C3", "C1"]  # score order
+    assert approve(x, keep_k=2, min_keep=3).aliases == ["C2", "C3"]  # never over keep_k
+    assert approve(Screened(query="q", evidence=ev, scores=[]), min_keep=3).aliases == []
+    assert approve(x, docs={}, min_keep=2).aliases == ["C2", "C3"]  # by document (`_ApproveDocuments`) likewise
+    with pytest.raises(BuildError, match=r"invalid_spec.*approve.min_keep 9 > approve.keep_k 8"):
+        SearchScreenRead("db", min_keep=9).build()
+    ssr, it = SearchScreenRead("db", deep=True, min_keep=3, per_source=2), IterativeRetrieve("db", dual_search=True, per_source=2)
+    b1, b2 = Workflow.from_spec(ssr.to_spec()), Workflow.from_spec(it.to_spec())
+    assert (b1.spec_digest, b2.spec_digest) == (ssr.spec_digest, it.spec_digest)
+    hop = b2.loop.body.search
+    assert (b1.approve.min_keep, b1.search.per_source, hop.dual_search, hop.per_source) == (3, 2, True, 2)
+    for m in (SearchScreenRead("db", expand=True, deep=True), IterativeRetrieve("db")):  # defaults: spec (digest) unchanged
+        assert not any({"min_keep", "dual_search", "per_source"} & n.attrs.keys() for n in m.to_spec().nodes)
+
+
 def test_search_screen_read_axes_hypers_round_trip():
     plain, legal = SearchScreenRead("db"), SearchScreenRead("db", exceptions=True)
     assert list(plain.screen.axes) == ["relevance"] and list(legal.screen.axes) == ["relevance", "authority_or_exception"]
@@ -815,8 +836,8 @@ def test_search_screen_read_primary_axis_filters_and_planner_config_round_trip(m
         return knowledge.KnowledgeSearch(db, top_k=kw["top_k"])
 
     monkeypatch.setattr(retrieval, "KnowledgeSearch", search)
-    SearchScreenRead("db", source="src", kinds=("Element",))
-    assert seen == {"top_k": 16, "source": "src", "kinds": ("Element",)}
+    SearchScreenRead("db", source="src", kinds=("Element",), per_source=2)
+    assert seen == {"top_k": 16, "source": "src", "kinds": ("Element",), "per_source": 2}
 
 
 @pytest.mark.parametrize(("per_hop", "sql"), [

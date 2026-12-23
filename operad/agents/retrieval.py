@@ -5,11 +5,11 @@ from __future__ import annotations
 
 import re
 from collections import Counter
-from collections.abc import Callable, Hashable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from contextvars import ContextVar
 from itertools import zip_longest
 from operator import attrgetter
-from typing import Any, Literal, Self, TypeVar, get_args
+from typing import Any, Literal, Self, get_args
 
 from pydantic import BaseModel, Field
 
@@ -34,6 +34,7 @@ from operad.platform.knowledge import (
     TableOut,
     VerbatimSet,
     empty_table,
+    rrf_fuse,
     source_of,
 )
 from operad.platform.sidecar import ArtifactSidecar, FocusedVerbatimWindow
@@ -45,9 +46,6 @@ __all__ = [
     "HopState", "HybridTabularRetrieve", "IterativeRetrieve", "MechanismQueries", "QueryPlanner", "SQLPlanner",
     "SCREEN_AXES", "SearchScreenRead", "rrf_fuse",
 ]  # fmt: skip
-
-T = TypeVar("T")
-
 
 class Screened(BaseModel):
     query: str
@@ -85,8 +83,10 @@ def approve(
     min_docs: int = 1,
     fallback: bool = True,
     axis: str | None = None,
+    min_keep: int = 0,
 ) -> ReadRequest:
-    """$0: relevant aliases, most probable first (<= keep_k; the top 2 when none passes, if `fallback`).
+    """$0: relevant aliases, most probable first (<= keep_k; the top 2 when none passes, if `fallback`; the best rest
+    backfill up to `min_keep`).
 
     Hits rank on the `axis` verdict's `relevant` p (default `transferable_mechanism` when screened, else `relevance`);
     `authority_or_exception` exceptions rank ahead and a borderline one (p >= 0.3) is kept. With `docs` (alias ->
@@ -128,6 +128,7 @@ def approve(
             have.add(doc(s))
             pad.add(s.index)
     keep = [s for s in ranked if passes(s) or s.index in pad] or (ranked[:2] if fallback else [])
+    keep += sorted((s for s in x.scores if s not in keep), key=score, reverse=True)[: max(0, min_keep - len(keep))]
     if docs is not None:  # round-robin over documents: stable sort on each hit's rank within its document
         seen: Counter[Any] = Counter()
         within = {}
@@ -144,15 +145,15 @@ class _Approve(Module):
     keep_k = hyper(8, (4, 8, 12, 16))
     fallback = True
 
-    def __init__(self, *, primary_axis: str | None = None, **hypers: Any) -> None:
+    def __init__(self, *, primary_axis: str | None = None, min_keep: int = 0, **hypers: Any) -> None:
         super().__init__(**hypers)
-        self.primary_axis = primary_axis
+        self.primary_axis, self.min_keep = primary_axis, min_keep
 
     async def forward(self, x: Screened) -> ReadRequest:
-        return approve(x, self.keep_k, fallback=self.fallback, axis=self.primary_axis)
+        return approve(x, self.keep_k, fallback=self.fallback, axis=self.primary_axis, min_keep=self.min_keep)
 
     def _spec_attrs(self) -> dict[str, Any]:
-        return {"primary_axis": self.primary_axis} if self.primary_axis else {}
+        return {**({"primary_axis": a} if (a := self.primary_axis) else {}), **({"min_keep": n} if (n := self.min_keep) else {})}
 
 
 class _ApproveRelevant(_Approve):
@@ -170,7 +171,7 @@ class _ApproveDocuments(_Approve):
     async def forward(self, x: Screened) -> ReadRequest:
         ctx = current_context()  # no run sidecar: plain per-hit `approve`
         docs = None if ctx is None else {e.alias: source_of(ctx.sidecar.get(e.alias)) for e in x.evidence}
-        return approve(x, self.keep_k, docs, self.min_docs, axis=self.primary_axis)
+        return approve(x, self.keep_k, docs, self.min_docs, axis=self.primary_axis, min_keep=self.min_keep)
 
 
 LEXICAL = "The question's key terms (names, identifiers, distinctive words) as one query."
@@ -243,24 +244,6 @@ def fan_out(x: Expansion) -> dict[str, Any]:
     return {"items": [{"query": q} for q in qs.values()]}
 
 
-def rrf_fuse(ranked_lists: Sequence[Sequence[T]], *, k: int = 60, key: Callable[[T], Hashable] = lambda x: x) -> list[T]:
-    """$0 Reciprocal Rank Fusion: unique items (by `key`) by descending sum of 1/(k + rank) over the lists (1-based; a
-    repeat within a list counts once); ties keep first appearance, read rank by rank across the lists."""
-    score: dict[Hashable, float] = {}
-    first: dict[Hashable, T] = {}
-    seen: list[set[Hashable]] = [set() for _ in ranked_lists]
-    for rank, row in enumerate(zip_longest(*ranked_lists, fillvalue=_GAP), 1):  # rank-major: tied sums add alike
-        for s, x in zip(seen, row, strict=True):
-            if x is not _GAP and (kx := key(x)) not in s:
-                s.add(kx)
-                first.setdefault(kx, x)
-                score[kx] = score.get(kx, 0.0) + 1 / (k + rank)
-    return [first[kx] for kx in sorted(first, key=score.__getitem__, reverse=True)]
-
-
-_GAP = object()  # `rrf_fuse` padding past a list's end
-
-
 def as_items(x: KnowledgeQuery) -> dict[str, Any]:
     """$0: the stripped question as a one-item `Map` input (searched beside the planner); a blank one: none."""
     return {"items": [{"query": q}] if (q := x.query.strip()) else []}
@@ -289,8 +272,8 @@ class SearchScreenRead(_Pattern):
     and screens the top `merge.screen_k` RRF-fused hits. `reasoning` (implies `expand`): mechanism queries, screened on
     `transferable_mechanism` instead of `relevance`. `deep`: reads around approved hits (`KnowledgeExpand`, documents
     clamped to [`approve.min_docs`, `read.max_docs`]) instead of windowing them (`KnowledgeRead`). Knobs live on the
-    children (`search[.body].top_k`, `approve.keep_k`, `merge.screen_k`); `source` / `kinds` are `KnowledgeSearch`
-    filters; `primary_axis` is the axis `approve` ranks on (checked against `screen.axes` at build).
+    children (`search[.body].{top_k,per_source}`, `approve.{keep_k,min_keep}`, `merge.screen_k`); `source` / `kinds`
+    are `KnowledgeSearch` filters; `primary_axis` is the axis `approve` ranks on (checked against `screen.axes` at build).
     `straggler_grace_s`: a search (the question's, the planned ones) still running that long after the first hit of
     another running alongside it is trimmed: it adds no hits (`fanout.grace`); `deep` reads likewise, in their own
     scope (`read.grace_s`).
@@ -312,12 +295,14 @@ class SearchScreenRead(_Pattern):
         kinds: tuple[str, ...] | None = None,
         primary_axis: str | None = None,
         straggler_grace_s: float | None = None,
+        per_source: int | None = None,
+        min_keep: int = 0,
     ) -> None:
         super().__init__()
         expand = expand or reasoning
         self.database, self.exceptions, self.expand, self.deep = database, exceptions, expand, deep
         self.reasoning, self.straggler_grace_s = reasoning, straggler_grace_s
-        search = KnowledgeSearch(database, top_k=top_k, source=source, kinds=kinds)
+        search = KnowledgeSearch(database, top_k=top_k, source=source, kinds=kinds, per_source=per_source)
         if expand:
             self.planner = QueryPlanner(reasoning=reasoning)
             if not reasoning:
@@ -327,7 +312,7 @@ class SearchScreenRead(_Pattern):
         self.search = Map(search) if expand else search
         axes = ("transferable_mechanism" if reasoning else "relevance", *("authority_or_exception",) * exceptions)
         self.screen = DecisionBatchScorer(axes={a: SCREEN_AXES[a] for a in axes})
-        self.approve = (_ApproveDocuments if deep else _Approve)(keep_k=keep_k, primary_axis=primary_axis)
+        self.approve = (_ApproveDocuments if deep else _Approve)(keep_k=keep_k, primary_axis=primary_axis, min_keep=min_keep)
         self.read = KnowledgeExpand(database, grace_s=straggler_grace_s) if deep else KnowledgeRead(database)
 
     def build(self) -> Self:  # every build (a loaded spec skips `_build`): a trained-away axis fails before any call
@@ -338,6 +323,9 @@ class SearchScreenRead(_Pattern):
         if self.expand and self.merge.screen_k < self.approve.keep_k:
             msg = f"merge.screen_k {self.merge.screen_k} < approve.keep_k {self.approve.keep_k}: approve keeps <= screen_k"
             raise BuildError("invalid_spec", msg, path="merge")
+        if self.approve.min_keep > self.approve.keep_k:
+            msg = f"approve.min_keep {self.approve.min_keep} > approve.keep_k {self.approve.keep_k}"
+            raise BuildError("invalid_spec", msg, path="approve")
         return super().build()
 
     async def _forward(self, x: Any, path: str) -> Any:
@@ -715,7 +703,8 @@ class IterativeRetrieve(_Pattern):
     `fallback` runs SQL after the loop only when hop 1 had no `confident` hit; `routed` / `always` run beside it.
     Knobs: `max_hops` (= `loop.max_iter`), `loop.body.{search.top_k,approve.keep_k,read.*,audit.otherwise.auditor}`.
     `straggler_grace_s`: each hop's document reads drop those still running that long after one returned >= 1 hit
-    (`loop.body.read.grace_s`); a hop's single search has no sibling to trim against.
+    (`loop.body.read.grace_s`). `dual_search` / `per_source`: each hop's search (`loop.body.search`) also runs
+    `lexical`, RRF-fused, and keeps <= `per_source` hits per source document (`KnowledgeSearch`).
     """
 
     input, output = KnowledgeQuery, HybridEvidence
@@ -731,12 +720,14 @@ class IterativeRetrieve(_Pattern):
         tabular: str | None = None,
         tabular_mode: TabularMode = "fallback",
         straggler_grace_s: float | None = None,
+        dual_search: bool = False,
+        per_source: int | None = None,
     ) -> None:
         super().__init__(max_hops=max_hops)
         self.database, self.tabular_mode = database, tabular_mode
         hop = _Hop(
             HopState, HopState,
-            search=KnowledgeSearch(database, top_k=top_k),
+            search=KnowledgeSearch(database, top_k=top_k, dual_search=dual_search, per_source=per_source),
             fresh=Fn(fresh_hits, input=_Found, output=EvidenceSet),
             screen=DecisionBatchScorer(),
             approve=_ApproveRelevant(keep_k=per_hop_keep),

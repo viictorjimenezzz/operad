@@ -17,10 +17,10 @@ import os
 import re
 import time
 import uuid
-from collections import OrderedDict
-from collections.abc import Awaitable, Callable, Sequence
+from collections import Counter, OrderedDict
+from collections.abc import Awaitable, Callable, Hashable, Sequence
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, TypeVar
 
 from pydantic import BaseModel, Field
 
@@ -546,6 +546,25 @@ def empty_table(error: str | None = None) -> TableOut:
     return TableOut.model_validate({**_EMPTY, "error": error})
 
 
+T = TypeVar("T")
+_GAP = object()  # `rrf_fuse` padding past a list's end
+
+
+def rrf_fuse(ranked_lists: Sequence[Sequence[T]], *, k: int = 60, key: Callable[[T], Hashable] = lambda x: x) -> list[T]:
+    """$0 Reciprocal Rank Fusion: unique items (by `key`) by descending sum of 1/(k + rank) over the lists (1-based; a
+    repeat within a list counts once); ties keep first appearance, read rank by rank across the lists."""
+    score: dict[Hashable, float] = {}
+    first: dict[Hashable, T] = {}
+    seen: list[set[Hashable]] = [set() for _ in ranked_lists]
+    for rank, row in enumerate(itertools.zip_longest(*ranked_lists, fillvalue=_GAP), 1):  # rank-major: tied sums add alike
+        for s, x in zip(seen, row, strict=True):
+            if x is not _GAP and (kx := key(x)) not in s:
+                s.add(kx)
+                first.setdefault(kx, x)
+                score[kx] = score.get(kx, 0.0) + 1 / (k + rank)
+    return [first[kx] for kx in sorted(first, key=score.__getitem__, reverse=True)]
+
+
 def source_filter(doc: Sequence[str]) -> dict[str, str]:
     """A source document `(id_database, id_datasource)` (`source_of`) as the search `source` filter."""
     return dict(zip(("id_database", "id_datasource"), doc, strict=True))
@@ -600,14 +619,17 @@ class _KnowledgeNode(ServiceNode):
 
 class _SearchNode(_KnowledgeNode):
     """Static filters: `source` (one `(id_database, id_datasource)` document, as `source_of`) and `kinds` (object
-    models; one search per kind, interleaved rank by rank, then cut to `top_k`)."""
+    models). One search per kind (x `mode` and `lexical` if `dual_search`), `rrf_fuse`d, cut to `top_k`. `per_source`:
+    sent to the bridge (its `groups` hits extend `objects`) and kept per source document (`source_of`) when fused."""
 
     top_k = hyper(8, (4, 8, 16, 32))
     mode = hyper("hybrid", ("hybrid", "lexical", "dense"))
 
     def __init__(self, database: str, *, source: Sequence[str] | None = None, kinds: Sequence[str] | None = None,
-                 fail_soft: bool = False, **hypers: Any) -> None:  # fmt: skip
+                 dual_search: bool = False, per_source: int | None = None, fail_soft: bool = False,
+                 **hypers: Any) -> None:  # fmt: skip
         super().__init__(database, fail_soft=fail_soft, **hypers)
+        self.dual_search, self.per_source = dual_search, per_source
         if source is not None and (isinstance(source, str) or len(source) != 2):
             raise BuildError("invalid_spec", f"source must be (id_database, id_datasource), got {source!r}")
         self.source = tuple(source) if source else None
@@ -615,22 +637,26 @@ class _SearchNode(_KnowledgeNode):
 
     def _spec_attrs(self) -> dict[str, Any]:
         return {**super()._spec_attrs(), **({"source": list(self.source)} if self.source else {}),
-                **({"kinds": list(self.kinds)} if self.kinds else {})}  # fmt: skip
+                **({"kinds": list(self.kinds)} if self.kinds else {}), **({"dual_search": True} if self.dual_search else {}),
+                **({"per_source": n} if (n := self.per_source) else {})}  # fmt: skip
 
     async def _search(self, sc: ArtifactSidecar, ticket: BindTicket, query: str) -> list[VerifiedCitationBinding]:
         pin, client = await self._pin(sc), knowledge_client()
-        kw: dict[str, Any] = {"mode": self.mode, "limit": self.top_k, "publication_id": pin.publication_id}
+        kw: dict[str, Any] = {"limit": self.top_k, "publication_id": pin.publication_id,
+                              **({"per_source": n} if (n := self.per_source) else {})}  # fmt: skip
         if self.source:
             kw["source"] = source_filter(self.source)
+        modes = dict.fromkeys((self.mode, "lexical") if self.dual_search else (self.mode,))
         kinds = [{"model": k} for k in self.kinds] if self.kinds else [{}]
-        parts = await bounded(gather(client.search(self.database, query, **kw, **k) for k in kinds),
+        parts = await bounded(gather(client.search(self.database, query, mode=m, **kw, **k) for m in modes for k in kinds),
                               hit=lambda ps: any(p.objects for p in ps))  # None: a trimmed straggler (`grace`)
         if parts is None:
             note_trimmed(1)
-        merged: dict[str, KnowledgeObject] = {}
-        for o in (o for rank in itertools.zip_longest(*(p.objects for p in parts or ())) for o in rank if o is not None):
-            merged.setdefault(canonical_json(o.reference), o)
-        return await self._bind(ticket, sc, pin, list(merged.values())[: self.top_k])
+        hits = rrf_fuse([p.objects for p in parts or ()], key=lambda o: canonical_json(o.reference))
+        if n:  # a source-less hit is its own source
+            taken: Counter[Any] = Counter()
+            hits = [o for o in hits if taken.update([s := source_of(o) or id(o)]) or taken[s] <= n]  # type: ignore[arg-type]
+        return await self._bind(ticket, sc, pin, hits[: self.top_k])
 
 
 class KnowledgeSearch(_SearchNode):

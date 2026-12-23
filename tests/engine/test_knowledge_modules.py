@@ -269,7 +269,7 @@ async def test_search_source_kinds_filters_and_metadata_title(kn):
     out = (await node.invoke(KnowledgeQuery(query="q"))).response
     bodies = [json.loads(c.request.content) for c in search.calls]
     assert [b["model"] for b in bodies] == ["m.A", "m.B"] and all(b["source"] == {"id_database": "db-1", "id_datasource": "ds-7"} for b in bodies)
-    assert [e.alias for e in out.items] == ["C1", "C2", "C3"] and out.items[0].title == "Master Agreement"  # merged, deduped
+    assert [e.alias for e in out.items] == ["C1", "C2", "C3"] and out.items[1].title == "Master Agreement"  # RRF: obj-1 (both) first
     back = from_spec(node.to_spec())
     assert (back.source, back.kinds) == (("db-1", "ds-7"), ("m.A", "m.B")) and back.spec_digest == node.spec_digest
     full = (await KnowledgeSearch(DB, top_k=4, kinds=("m.A", "m.B")).invoke(KnowledgeQuery(query="q"))).response
@@ -277,3 +277,20 @@ async def test_search_source_kinds_filters_and_metadata_title(kn):
     for bad in ("db-1", ("db-1",), ("a", "b", "c")):
         with pytest.raises(BuildError, match="source must be"):
             KnowledgeSearch(DB, source=bad)
+
+
+async def test_search_dual_search_rrf_fuses_modes_and_per_source_caps_sources(kn):
+    a0, a1, a2, b0, c0 = (element(d, i, i) for d, i in (("A", 0), ("A", 1), ("A", 2), ("B", 0), ("C", 0)))
+    group = {"source": {}, "hits": [{**b0, "excerpt": b0["content"], "excerpt_complete": True}]}
+    by_mode = {"hybrid": {**RELEASE, "objects": [a0, a1, a2], "groups": [group]}, "lexical": {**RELEASE, "objects": [c0, a0]}}
+    search = kn.post("/knowledge/search").mock(side_effect=lambda r: respx.MockResponse(200, json=by_mode[json.loads(r.content)["mode"]]))
+    for per_source, want in ((None, ["A-0", "C-0", "A-1", "A-2"]), (1, ["A-0", "C-0", "B-0"])):  # RRF; <= 1 per source
+        node = KnowledgeSearch(DB, top_k=4, dual_search=True, per_source=per_source)
+        async with run_context() as ctx:
+            out = (await node.invoke(KnowledgeQuery(query="q"))).response
+        assert [ctx.sidecar.get(e.alias).reference["identity"]["id"] for e in out.items] == want
+        back = from_spec(node.to_spec())
+        assert (back.dual_search, back.per_source, back.spec_digest) == (True, per_source, node.spec_digest)
+    bodies = [json.loads(c.request.content) for c in search.calls]
+    assert sorted((b.get("per_source") or 0, b["mode"]) for b in bodies) == [(0, "hybrid"), (0, "lexical"), (1, "hybrid"), (1, "lexical")]
+    assert KnowledgeSearch(DB).to_spec().nodes[0].attrs == {"database": DB}  # defaults: spec (digest) unchanged
