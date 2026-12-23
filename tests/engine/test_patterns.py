@@ -19,7 +19,7 @@ from operad.agents.patterns import Audit, BestOfN, Debate, DraftAuditor, DraftIn
 from operad.agents.retrieval import (
     HybridTabularRetrieve, IterativeRetrieve, MechanismQueries, Screened, SearchScreenRead, approve, rrf_fuse,
 )  # fmt: skip
-from operad.core import Fn, Guard, Router, Workflow
+from operad.core import Guard, Router, Workflow
 from operad.core.agent import Agent
 from operad.core.llm import LLMResponse
 from operad.core.render import user_message
@@ -615,9 +615,3 @@ async def test_iterative_retrieve_runs_sql_only_when_hop_1_finds_no_relevant_tex
     routed = IterativeRetrieve(DB, tabular="  table t (1 rows): a", tabular_mode="routed")
     assert isinstance(Workflow.from_spec(routed.to_spec()).table, Router)
     assert IterativeRetrieve(DB).table.input.__name__ == "_Gate"  # text-only: the $0 empty table behind the gate
-    for mode, table in (("routed", Router), ("always", Fn)):  # a pre-Wave 7 spec (no `tabular_mode`) infers it
-        old = IterativeRetrieve(DB, tabular="  table t (1 rows): a" if mode == "routed" else None, tabular_mode=mode)
-        spec = old.to_spec().model_dump(mode="json")
-        next(n for n in spec["nodes"] if n["parent"] is None)["attrs"].pop("tabular_mode")
-        back = Workflow.from_spec({**spec, "spec_digest": ""})
-        assert back.tabular_mode == mode and isinstance(back.table, table)

@@ -244,6 +244,7 @@ class See(BaseModel):
 async def test_image_inputs_wire_forms_hashed_keys_and_cassette_parity(respx_mock, tmp_path):
     from operad.core import Agent
     from operad.utils.errors import BuildError, CassetteMiss
+    from operad.utils.hashing import blob_ref
 
     with pytest.raises(ValueError, match="exactly one"):
         ImagePart(url="https://x/a.png", data_base64=B64)
@@ -268,6 +269,8 @@ async def test_image_inputs_wire_forms_hashed_keys_and_cassette_parity(respx_moc
         {"type": "input_image", "image_url": "https://x/a.png", "detail": "low"},
         {"type": "input_image", "image_url": f"data:image/png;base64,{B64}", "detail": "auto"}]  # fmt: skip
     assert B64[:64] not in path.read_text() and path.stat().st_size < 2000
+    assert out.trace.frames[0].input_dump["photo"]["data_base64"] == blob_ref(B64) and B64 not in out.trace.model_dump_json()
+    assert x.model_dump()["photo"]["data_base64"] == B64  # only trace dumps redact
     with cassette_context(path, "replay"):
         assert (await agent.invoke(x)).response == out.response and route.call_count == 1
         with pytest.raises(CassetteMiss):  # another image is another key

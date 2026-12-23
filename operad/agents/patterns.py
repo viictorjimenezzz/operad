@@ -1,15 +1,8 @@
-"""Higher-order patterns: nestable `Module[In, Out]` composites wired from the closed operators.
+"""Higher-order patterns: traced graphs (`composite_kind="pattern"`) of plain operators, 1:1 in `to_spec()`/traces.
 
-Every pattern is a traced graph (`composite_kind="pattern"`) whose structure is plain
-Loop/Guard/Router/Map/Parallel/Select/Fn nodes, so it appears 1:1 in `to_spec()` and traces.
-Leaves are never cloned; every decision is a leaf output or a predicate.
-
-Leaf contracts (FieldMaps, so any input model with exactly these fields fits):
-- critic / judge input: `{question: In, candidate: Out}`.
-- critic output: `{score: float, critique: str}` (e.g. `Critique`); judge output: `{score: float}`.
-- refiner input: `{question: In, candidate: Out, critique: str}` -> `Out`.
-- Debate proposers declare `feedback: str` on their input (the last critique).
-- a `VerifiedSynthesizer` writer's input subclasses `PatchIn[Out]` (`draft` + `audit`, set on a patch turn).
+Leaf contracts (FieldMaps): critic/judge in `{question, candidate}`, out `{score, critique}` / `{score}`; refiner in
+`{question, candidate, critique}` -> `Out`; Debate proposers take `feedback: str`; a `VerifiedSynthesizer` writer's
+input subclasses `PatchIn[Out]`.
 """
 
 from __future__ import annotations
@@ -291,12 +284,10 @@ class _Think(_Graph):
 
 
 class ReAct(_Pattern):
-    """Loop[max_steps](reasoner -> Router{tool..., finish} -> record) until label == "finish".
+    """Loop[max_steps](reasoner -> Router{tool..., finish} -> record) until label == "finish"; returns the last decision.
 
-    The reasoner maps `{question: In, steps: list[Step[D]]}` to a decision `D` with
-    `label: Literal[<tool names>, "finish"]` and `args_json: str` (a JSON object parsed into the chosen
-    tool's args; strict structured outputs cannot express a free-form `args`); the pattern returns the
-    last decision (the answer when `label == "finish"`).
+    The reasoner maps `{question, steps: list[Step[D]]}` to `D` with `label: Literal[<tools>, "finish"]` and
+    `args_json: str` (the chosen tool's args as JSON: strict structured outputs have no free-form `args`).
     """
 
     def __init__(self, reasoner: Module, tools: Sequence[Tool], *, max_steps: int = 4) -> None:
@@ -336,10 +327,7 @@ class DraftIn(BaseModel):
 
 
 class PatchIn(BaseModel, Generic[O]):
-    """Writer-input base for `VerifiedSynthesizer`: `draft` + `audit` are set only on a patch turn.
-
-    They render last (`render_last`), so a patch turn reuses the draft turn's cached prompt prefix.
-    """
+    """Writer-input base for `VerifiedSynthesizer`: `draft` + `audit`, set on a patch turn, render last (cache reuse)."""
 
     render_last: ClassVar[tuple[str, ...]] = ("draft", "audit")
     draft: O | None = None
@@ -361,12 +349,8 @@ def _strings(v: Any) -> Iterator[str]:
 
 
 class DraftAuditor(Module):
-    """$0 grounding audit of a draft against the run's evidence ledger (`ctx.sidecar`).
-
-    Errors: fabricated `[C#]`/`[T#]` markers, no citation while evidence exists, quoted spans
-    (>= 20 chars, `...` splits fragments) found verbatim in no cited source (passages or table rows). Warnings: typed
-    conflicts (retracted / superseded / amended) on cited bindings.
-    """
+    """$0 grounding audit of a draft against `ctx.sidecar`: errors for fabricated markers, no citation while evidence
+    exists, or quotes (>= 20 chars, `...` splits) verbatim in no cited source; warnings for typed conflicts."""
 
     input, output = DraftIn, Audit
 
@@ -413,12 +397,8 @@ class _Attempt(Workflow):
 
 
 class VerifiedSynthesizer(_Pattern):
-    """Loop[max_iter](write -> $0 DraftAuditor) until clean: 1 LLM call on a clean first draft.
-
-    On blocking errors the SAME evidence-holding `draft_agent` (or `patch_agent`, same input) re-runs on its
-    original input plus `draft` + `audit` (`PatchIn`): a targeted patch, never a fresh-context rewrite.
-    An exhausted loop marks its frame `converged=False` and returns the last draft.
-    """
+    """Loop[max_iter](write -> $0 DraftAuditor) until clean: 1 LLM call on a clean first draft. On errors the same
+    `draft_agent` (or `patch_agent`) re-runs on its input + `draft` + `audit` (`PatchIn`): a targeted patch."""
 
     def __init__(self, draft_agent: Module, patch_agent: Module | None = None, *, max_iter: int = 2) -> None:
         super().__init__()

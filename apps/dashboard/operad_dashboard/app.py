@@ -167,7 +167,7 @@ def create_app(data_dir: str | Path | None = None) -> FastAPI:
     @app.get("/api/workflows/{digest}/bundle")
     def export_bundle(digest: str) -> Response:
         name, spec = _get(lambda: store.find(digest), "workflow")
-        body = store.bundle(name, spec).model_dump_json(indent=2)
+        body = WorkflowBundle.stamped(spec, name=name).model_dump_json(indent=2)
         file = f"{name}-{spec.spec_digest[:12]}.json"  # RFC 6266/5987: ASCII fallback + UTF-8 `filename*`
         ascii_file = re.sub(r"[^\w.-]", "_", file, flags=re.ASCII)
         disposition = f"attachment; filename=\"{ascii_file}\"; filename*=UTF-8''{quote(file)}"

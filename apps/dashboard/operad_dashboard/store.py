@@ -8,8 +8,6 @@ import json
 import time
 import uuid
 from collections import deque
-from datetime import UTC, datetime
-from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from collections.abc import Coroutine
 from typing import Any
@@ -77,16 +75,6 @@ class Store:
             if (path := folder / f"{digest}.json").is_file():
                 return folder.name, WorkflowBundle.load(path).spec
         raise KeyError(digest)
-
-    @staticmethod
-    def bundle(name: str, spec: WorkflowSpec) -> WorkflowBundle:
-        """The `Module.save` bundle format (spec + operad_version/created_at/name metadata)."""
-        try:
-            operad_version = version("operad")
-        except PackageNotFoundError:
-            operad_version = "unknown"
-        meta = {"name": name, "operad_version": operad_version, "created_at": datetime.now(UTC).isoformat()}
-        return WorkflowBundle(spec=spec, metadata=meta)
 
     # -- runs ---------------------------------------------------------------------------------
     def _run_path(self, run_id: str) -> Path:

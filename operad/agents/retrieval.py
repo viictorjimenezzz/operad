@@ -1,8 +1,5 @@
-"""Retrieval macro-archetypes: `SearchScreenRead`, `HybridTabularRetrieve`, `IterativeRetrieve` and their $0 helpers.
-
-Each is a traced `_Pattern` graph over Knowledge nodes, s1-decision screens and $0 `Fn` transforms
-(`approve`, `rrf_fuse`, `merge_read`, ...), so it appears 1:1 in `to_spec()` and traces.
-"""
+"""Retrieval macro-archetypes (`SearchScreenRead`, `HybridTabularRetrieve`, `IterativeRetrieve`): traced `_Pattern`
+graphs over Knowledge nodes, s1-decision screens and $0 `Fn` transforms, 1:1 in `to_spec()` and traces."""
 
 from __future__ import annotations
 
@@ -23,7 +20,6 @@ from operad.core.config import Configuration
 from operad.core.module import Module
 from operad.core.operators import Fn, Guard, Loop, Map, MapIn, MapOut, Router, Select
 from operad.core.parameters import hyper
-from operad.ir.spec import NodeSpec
 from operad.platform.knowledge import (
     Evidence,
     EvidenceSet,
@@ -89,17 +85,12 @@ def approve(
     fallback: bool = True,
     axis: str | None = None,
 ) -> ReadRequest:
-    """$0: relevant aliases, most probable first (<= keep_k; the top 2 when none passes, unless not `fallback`).
+    """$0: relevant aliases, most probable first (<= keep_k; the top 2 when none passes, if `fallback`).
 
-    Hits rank on the `axis` verdict's `relevant` label (default: `transferable_mechanism` when screened, else
-    `relevance`; never the dict order, which a spec round trip sorts).
-
-    With an `authority_or_exception` axis, exceptions rank ahead and a borderline one (p >= 0.3) is kept:
-    a proviso or supersession changes the answer even when it reads as tangential.
-    With `docs` (alias -> source document), documents rank by their hits' summed score: a document reaching
-    `DOC_EVIDENCE` has its hits kept even when none passes alone (receipts are fragments of it); when fewer
-    than `min_docs` documents pass, the best hit of each next-ranked document is added if its p >= `PAD_P`. The kept aliases
-    interleave documents best-first, so a reader of the first documents gets the best-supported ones.
+    Hits rank on the `axis` verdict's `relevant` p (default `transferable_mechanism` when screened, else `relevance`);
+    `authority_or_exception` exceptions rank ahead and a borderline one (p >= 0.3) is kept. With `docs` (alias ->
+    source document), documents rank by summed hit score: one reaching `DOC_EVIDENCE` keeps all its hits, fewer than
+    `min_docs` passing documents pad with next documents' best hit (p >= `PAD_P`), and kept aliases interleave documents.
     """
 
     def verdict(s: ScoredItem) -> DecisionOut:
@@ -205,11 +196,8 @@ MECHANISM_CONFIG = Configuration(model="luna", reasoning_effort="low")  # the re
 
 
 class QueryPlanner(Agent):
-    """Question -> 1 lexical key-terms query + 1 conceptual/operational synonym query (searched beside the question).
-
-    `reasoning=True` (reasoning-intensive goals): 2-3 mechanism-abstracted queries + 1 lexical one (`MechanismQueries`),
-    on `MECHANISM_CONFIG` unless `config` is given.
-    """
+    """Question -> 1 lexical + 1 conceptual query; `reasoning=True`: 2-3 mechanism queries + 1 lexical one
+    (`MechanismQueries`, on `MECHANISM_CONFIG` unless `config` is given)."""
 
     input, output = KnowledgeQuery, Queries
     role = "You write search queries for a private document collection."
@@ -245,9 +233,8 @@ def _norm(q: str) -> str:
 
 
 def fan_out(x: Expansion) -> dict[str, Any]:
-    """$0: the question (it carries the dense-retrieval semantics), then the planner's lexical and conceptual
-    queries; with `mechanisms` (reasoning goals), <= MECHANISMS of them + the lexical query instead (a problem's surface
-    wording pulls restatements of it). Deduped case/whitespace-insensitively."""
+    """$0: the question + the planner's lexical and conceptual queries, or (reasoning goals) <= MECHANISMS mechanism
+    queries + the lexical one; deduped case/whitespace-insensitively."""
     qs: dict[str, str] = {}
     for q in (*x.mechanisms[:MECHANISMS], x.lexical) if x.mechanisms else (x.query, x.lexical, x.conceptual):
         if q.strip():
@@ -256,9 +243,8 @@ def fan_out(x: Expansion) -> dict[str, Any]:
 
 
 def rrf_fuse(ranked_lists: Sequence[Sequence[T]], *, k: int = 60, key: Callable[[T], Hashable] = lambda x: x) -> list[T]:
-    """$0 Reciprocal Rank Fusion: unique items (by `key`, first occurrence kept) by descending sum of 1/(k + rank)
-    over the lists ranking them (rank 1-based; a repeat within one list counts once). Ties keep first-appearance
-    order, read rank by rank across the lists (best rank first, then list order)."""
+    """$0 Reciprocal Rank Fusion: unique items (by `key`) by descending sum of 1/(k + rank) over the lists (1-based; a
+    repeat within a list counts once); ties keep first appearance, read rank by rank across the lists."""
     score: dict[Hashable, float] = {}
     first: dict[Hashable, T] = {}
     seen: list[set[Hashable]] = [set() for _ in ranked_lists]
@@ -275,8 +261,7 @@ _GAP = object()  # `rrf_fuse` padding past a list's end
 
 
 class _Fuse(Module):
-    """$0 transform `MapOut[EvidenceSet] -> EvidenceSet`: the per-query hit lists RRF-fused (`rrf_fuse`, deduped by
-    handle), capped to the top `screen_k` candidates (the screen's input size)."""
+    """$0: the per-query hit lists `rrf_fuse`d by handle, capped to the top `screen_k` (the screen's input size)."""
 
     input, output = MapOut[EvidenceSet], EvidenceSet
     screen_k = hyper(16, (8, 12, 16, 24, 32))
@@ -289,19 +274,12 @@ class _Fuse(Module):
 class SearchScreenRead(_Pattern):
     """top_k Tier-1 receipts -> one s1-decision screen (relevance [+ authority_or_exception]) -> keep_k focused windows.
 
-    `exceptions=True` adds the authority axis (policy/legal/conflict goals). `expand=True` (multi-part/policy goals)
-    searches the question plus 2 `QueryPlanner` queries (lexical + conceptual) concurrently and screens the top
-    `merge.screen_k` of their RRF-fused hits (`rrf_fuse`).
-    `reasoning=True` (reasoning-intensive goals; implies `expand`) searches 2-3 mechanism-abstracted queries + 1 lexical
-    one and screens on `transferable_mechanism` (explains the solving mechanism vs restates the surface question) in place
-    of `relevance`. `deep=True` (document/policy/procedure goals) reads around the approved hits (`KnowledgeExpand`: one
-    source-scoped search per document, bounded windows in reading order) instead of windowing the hits alone
-    (`KnowledgeRead`); it reads as many documents as pass the screen, clamped to [`approve.min_docs`, `read.max_docs`].
-    Search keeps `KnowledgeSearch`'s mode (`hybrid`, lexical fallback on timeout/503); windows are token-density
-    focused on the query. The knobs live once, on the children: `search.top_k` (`search.body.top_k` when
-    expanded) and `approve.keep_k` (the constructor args set them), and `merge.screen_k` when expanded. `source` /
-    `kinds` restrict the search to one source document / object kinds (`KnowledgeSearch` filters); `primary_axis` is the screen axis `approve` ranks on
-    (default: `transferable_mechanism` when screened, else `relevance`; checked against `screen.axes` at build).
+    `exceptions`: + the authority axis. `expand`: searches the question + 2 `QueryPlanner` queries and screens the top
+    `merge.screen_k` RRF-fused hits. `reasoning` (implies `expand`): mechanism queries, screened on
+    `transferable_mechanism` instead of `relevance`. `deep`: reads around approved hits (`KnowledgeExpand`, documents
+    clamped to [`approve.min_docs`, `read.max_docs`]) instead of windowing them (`KnowledgeRead`). Knobs live on the
+    children (`search[.body].top_k`, `approve.keep_k`, `merge.screen_k`); `source` / `kinds` are `KnowledgeSearch`
+    filters; `primary_axis` is the axis `approve` ranks on (checked against `screen.axes` at build).
     """
 
     input, output = KnowledgeQuery, VerbatimSet
@@ -483,11 +461,8 @@ def table_gate(database: str, catalog: str | None, mode: TabularMode) -> Module:
 class HybridTabularRetrieve(_Pattern):
     """Query-focused verbatim windows of the top hits [C#] beside SQLPlanner -> KnowledgeTabular rows [T#].
 
-    `tabular_mode` gates the SQL branch (`table`), never the text one (the output type is identical):
-    `always` runs it concurrently with the search; `routed` runs it only when an s1-decision router labels the
-    query `tabular` (cross-entity aggregation / filtering / ranking / schema lookup) or is uncertain (`text` = 0
-    SQLPlanner calls); `fallback` screens the text windows (1 s1-decision call) and runs it only when none is
-    confidently relevant.
+    `tabular_mode` gates the SQL branch only: `always` runs it beside the search; `routed` only when an s1-decision
+    router labels the query `tabular` or is uncertain; `fallback` only when no screened text window is confident.
     """
 
     input, output = KnowledgeQuery, HybridEvidence
@@ -631,10 +606,8 @@ def _fill(held: list[FocusedVerbatimWindow], new: list[FocusedVerbatimWindow], b
 
 
 def merge_read(x: _Read) -> _Merged:
-    """$0: append the hop's windows not already held (by handle) while they fit hop i's cumulative share
-    (i + 1) / max_hops of `TOTAL_CHARS` (unused share carries over). Rejected hits and kept windows count as screened;
-    windows over the share do not (a later hop may re-read them) and wait in `spare` in case the loop stops here.
-    Hop 1 sets `relevant` from its screen (`confident`); later hops keep it."""
+    """$0: append the hop's new windows (by handle) within hop i's cumulative share (i + 1) / max_hops of `TOTAL_CHARS`;
+    windows over it stay unscreened in `spare` (kept only if the loop stops here). Hop 1 sets `relevant`."""
     held = {w.handle for w in x.state.windows}
     new = [w for w in x.read.windows if w.handle not in held]
     windows = _fill(x.state.windows, new, (len(x.state.hops) + 1) * TOTAL_CHARS // _MAX_HOPS.get())
@@ -693,20 +666,12 @@ class _HopLoop(Loop):
 class IterativeRetrieve(_Pattern):
     """Multi-hop Loop(search -> screen -> read new [C#] -> gap audit) + gated SQL rows [T#] (tabular databases).
 
-    Loop[max_hops] until `HopAuditor` finds the evidence sufficient or re-proposes a searched query. Each hop searches
-    `next_query` (hop 0: the question), drops hits an earlier hop rejected or kept, screens the rest for relevance to
-    the hop's query and reads around the approved ones (<= `per_hop_keep`; none when none passes) with
-    `KnowledgeExpand` (<= 3 source documents, bounded windows: bridge facts beyond the hit survive); new windows merge
-    within the hop's budget share (`merge_read`). `HopAuditor` then judges the question against `hop_digest` and
-    writes the next bridge-entity query (no reasoning effort). A loop exhausted before `sufficient` marks
-    its frame `converged=False`. `evidence`: every window, in hop order. `table`: with `tabular` (the database's
-    catalog), the question's rows gated by `tabular_mode` (`table_gate`): `fallback` (default) runs SQLPlanner only
-    when hop 1's screen has no `confident` hit (`HopState.relevant`, $0); it reads the final loop state (a Loop body
-    cannot emit mid-loop), so that SQL starts after the hops (latency traded for the gate), while `routed` / `always`
-    run concurrently with them. A spec without `tabular_mode` (pre-Wave 7) infers it from `table`. Without
-    `tabular`, the empty table ($0), so the port is the same on every database. Knobs: `max_hops` (here;
-    `loop.max_iter` reads and writes it), `loop.body.search.top_k`, `loop.body.approve.keep_k`,
-    `loop.body.read.{per_doc,max_docs,window_chars}`, `loop.body.auditor` task/rules.
+    Each hop searches `next_query` (hop 0: the question), drops hits seen on earlier hops, screens the rest, reads
+    around <= `per_hop_keep` approved ones (`KnowledgeExpand`) and merges them within its budget share (`merge_read`);
+    `HopAuditor` then judges `hop_digest` and writes the next bridge query, until sufficient or a repeated query.
+    `table` (with `tabular`, the catalog; else the $0 empty table) is gated by `tabular_mode` (`table_gate`):
+    `fallback` runs SQL after the loop only when hop 1 had no `confident` hit; `routed` / `always` run beside it.
+    Knobs: `max_hops` (= `loop.max_iter`), `loop.body.{search.top_k,approve.keep_k,read.*,auditor}`.
     """
 
     input, output = KnowledgeQuery, HybridEvidence
@@ -747,12 +712,3 @@ class IterativeRetrieve(_Pattern):
 
     def _spec_attrs(self) -> dict[str, Any]:
         return {"database": self.database, "tabular_mode": self.tabular_mode}
-
-    @classmethod
-    def _from_spec(cls, node: NodeSpec, children: dict[str, Module]) -> Self:
-        # pre-Wave 7 specs have no `tabular_mode`: a Router table was `routed`, the text-only empty table `always`
-        mode = node.attrs.get("tabular_mode") or ("routed" if isinstance(children["table"], Router) else "always")
-        m = cls(**{**node.attrs, "tabular_mode": mode})
-        for n, c in children.items():
-            setattr(m, n, c)
-        return m

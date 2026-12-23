@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from typing import Any, Literal, Protocol, Self
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, SerializationInfo, field_serializer, model_validator
+
+from operad.utils.hashing import blob_ref
 
 
 class ImagePart(BaseModel):
@@ -21,6 +23,10 @@ class ImagePart(BaseModel):
         if (self.url is None) == (self.data_base64 is None):
             raise ValueError("ImagePart needs exactly one of url / data_base64")
         return self
+
+    @field_serializer("data_base64")
+    def _redact(self, v: str | None, info: SerializationInfo) -> str | None:
+        return blob_ref(v) if v is not None and (info.context or {}).get("redact_blobs") else v
 
     @property
     def src(self) -> str:
@@ -74,10 +80,5 @@ class ModelClient(Protocol):
     async def generate(self, req: LLMRequest) -> LLMResponse: ...
 
     async def decide(
-        self,
-        state: dict[str, Any],
-        questions: dict[str, Any],
-        *,
-        model: str = "s1-decision",
-        operation: str = "operad",
+        self, state: dict[str, Any], questions: dict[str, Any], *, model: str = "s1-decision", operation: str = "operad"
     ) -> DecisionResponse: ...

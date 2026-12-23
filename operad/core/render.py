@@ -1,9 +1,5 @@
-"""Prefix-stable prompt rendering: static system prefix (cached) + mutable user message.
-
-Provider prompt caches need a >= 1024-token identical prefix. Agent static prefixes are usually shorter, so a
-leaf's first call per input is uncached; its later calls on the same input (tool rounds, patch turns) reuse
-the whole earlier prompt, which `user_message` keeps byte-identical up to the per-turn fields.
-"""
+"""Prefix-stable prompt rendering: static system prefix (cached) + user message, byte-identical up to the per-turn
+fields, so tool rounds and patch turns reuse the earlier prompt in the provider cache (>= 1024 tokens)."""
 
 from __future__ import annotations
 

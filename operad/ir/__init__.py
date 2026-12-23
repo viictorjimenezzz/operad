@@ -5,19 +5,6 @@ from operad.ir.spec import EdgeSpec, NodeSpec, TypeSpec, WorkflowBundle, Workflo
 from operad.ir.views import to_io_graph, to_mermaid
 
 __all__ = [
-    "Const",
-    "EdgeSpec",
-    "FieldMap",
-    "NodeSpec",
-    "PredicateExpr",
-    "RefExpr",
-    "TypeSpec",
-    "WorkflowBundle",
-    "WorkflowSpec",
-    "evaluate",
-    "from_spec",
-    "resolve",
-    "to_io_graph",
-    "to_mermaid",
-    "to_spec",
-]
+    "Const", "EdgeSpec", "FieldMap", "NodeSpec", "PredicateExpr", "RefExpr", "TypeSpec", "WorkflowBundle",
+    "WorkflowSpec", "evaluate", "from_spec", "resolve", "to_io_graph", "to_mermaid", "to_spec",
+]  # fmt: skip

@@ -1,8 +1,7 @@
 """Task-scoped `ExecutionContext` (C3): run identity, trace, budget, observers, cassette, slots.
 
-Isolation comes from ContextVars only: concurrent runs never share frames or budgets, while child
-asyncio tasks inherit (copy) the context and append frames to the same trace. `trace_sink()` collects
-the frames of one `invoke` (and its descendants), so concurrent invokes in one run get separate traces.
+ContextVars isolate concurrent runs; child tasks inherit the context and append to the same trace, while
+`trace_sink()` gives each concurrent `invoke` in one run its own frames.
 """
 
 from __future__ import annotations
@@ -22,6 +21,7 @@ from operad.runtime.slots import SLOTS, SlotRegistry
 from operad.runtime.trace import TraceFrame, WorkflowTrace, new_frame
 from operad.utils.cassette import CassetteSession, current_cassette
 from operad.utils.errors import BudgetExceeded
+from operad.utils.hashing import REDACT
 
 if TYPE_CHECKING:
     from operad.platform.sidecar import ArtifactSidecar
@@ -34,11 +34,8 @@ BudgetToken = tuple[str, int, "asyncio.Event | None"]
 
 @dataclass
 class BudgetMeter:
-    """Fail-closed spend cap. Paid effects `reserve` before calling and `settle` after.
-
-    A reservation holds the largest cost seen so far for its kind, so concurrent calls cannot all pass at
-    `spent=0`. Until a kind has settled once, its first call runs alone (the probe) and same-kind calls wait.
-    """
+    """Fail-closed spend cap: paid effects `reserve` the largest cost seen for their kind, then `settle`; until a
+    kind has settled once, its first call runs alone (the probe) and same-kind calls wait."""
 
     max_cost_microusd: int | None = None
     spent_microusd: int = 0
@@ -152,11 +149,8 @@ async def run_context(
     slots: SlotRegistry | None = None,
     tenant: str | None = None,
 ) -> AsyncIterator[ExecutionContext]:
-    """Open a fresh run; `cassette` defaults to the active `cassette_context()` session, `slots` to `SLOTS`,
-    `tenant` to the enclosing run's (a nested run never falls back to the default tenant).
-
-    Enclosing `trace_sink()`s are hidden: a nested run's frames never feed an outer invoke's trace.
-    """
+    """Open a fresh run (defaults: the active cassette, `SLOTS`, the enclosing run's tenant); enclosing
+    `trace_sink()`s are hidden, so a nested run's frames never feed an outer invoke's trace."""
     ctx = ExecutionContext(
         run_id=run_id or uuid.uuid4().hex,
         budget=budget if budget is not None else BudgetMeter(max_cost_microusd),
@@ -186,11 +180,8 @@ def trace_sink() -> Iterator[list[TraceFrame]]:
 
 
 class node_frame:  # noqa: N801  # a context manager, used as `with node_frame(...) as frame`
-    """Record one node execution; appended at start (parents before children). Events only when observed.
-
-    `index` defaults to the enclosing frame's, so Map/Loop descendants stay attributable to their item.
-    A slotted class rather than `@contextmanager`: this runs once per node, and the generator protocol costs ~1 us.
-    """
+    """Record one node execution, appended at start; `index` defaults to the enclosing frame's. A slotted class, not
+    `@contextmanager`: it runs once per node and the generator protocol costs ~1 us."""
 
     __slots__ = ("_bus", "_ctx", "_t0", "_token", "frame")
 
@@ -203,7 +194,7 @@ class node_frame:  # noqa: N801  # a context manager, used as `with node_frame(.
             composite_kind=getattr(module, "composite_kind", None),
             node_class=type(module).__qualname__,
             iteration_or_item_index=index if index is not None or parent is None else parent.iteration_or_item_index,
-            input_dump=None if x is None else x.model_dump(mode="json"),
+            input_dump=None if x is None else x.model_dump(mode="json", context=REDACT),
             started_at=time.time(),
             seq=None if ctx is None else len(ctx.trace.frames),  # appended there by `__enter__`, right after
             parent_seq=None if parent is None else parent.seq,

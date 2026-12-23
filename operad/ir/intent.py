@@ -154,10 +154,8 @@ def _decls(fields: Sequence[Sequence[str]]) -> tuple[tuple[str, str, str], ...]:
 
 
 class PlannedAgent(Agent):
-    """Agent whose I/O models are rebuilt from JSON `[name, type, description]` declarations.
-
-    `verified=True`: the input also takes `PatchIn` (`draft` + `audit`), so it can write a `VerifiedSynthesizer`.
-    """
+    """Agent whose I/O models are rebuilt from JSON `[name, type, description]` declarations (`verified`: the input
+    also takes `PatchIn`, so it can write a `VerifiedSynthesizer`)."""
 
     role = "You are a precise analyst inside a larger workflow."
     pinned_rules = (
@@ -286,19 +284,12 @@ def numeric(plan: WorkflowPlanSpec, goal: str = "") -> bool:
 
 
 def compile_plan(plan: WorkflowPlanSpec, tables: Mapping[str, str], *, goal: str = "") -> PlannedWorkflow:
-    """Plan -> built workflow over `tables` (database -> its table digest, "" = text only).
+    """Plan -> built workflow over `tables` (database -> its table digest, "" = text only); defects are `BuildError`s.
 
-    The output Agent of a Knowledge-backed plan always compiles to a `VerifiedSynthesizer`; it gets the
-    `calculate` tool when `needs_calc`, and `SYNTHESIS_CONFIG` (`reasoning_effort="low"`, `max_output_tokens=3072`);
-    `SearchScreenRead` screens policy/legal/conflict goals on an extra `authority_or_exception` axis (beside a `HybridTabularRetrieve`,
-    whose rows carry the status flags, only for policy/conflict wording) and, for those and multi-part goals, searches
-    <= 3 planned queries; for document/policy/procedure goals (not span extraction or numeric ones) it reads around
-    approved hits (`deep`); for reasoning-intensive goals (theorems, data structures, coding problems, scientific laws)
-    it searches mechanism-abstracted queries and screens on `transferable_mechanism` (`reasoning`).
-    `HybridTabularRetrieve` gates its SQL behind the s1-decision router (`routed`); `IterativeRetrieve` (multi-hop goals)
-    does too for `numeric` goals, else runs its SQL on a database with tables only when hop 1 finds no confidently
-    relevant text (`fallback`), and its plan's synthesizer gets `HOP_RULE` + `calculate`.
-    Every defect is a `BuildError` whose text is fed back for repair.
+    A Knowledge-backed output Agent compiles to a `VerifiedSynthesizer` on `SYNTHESIS_CONFIG` (+ `calculate` when
+    `needs_calc`). Goal wording sets the `SearchScreenRead` flags (`exceptions`, `expand`, `deep`, `reasoning`: see
+    `_KEYWORDS`); `HybridTabularRetrieve` is `routed`; `IterativeRetrieve` is `routed` for `numeric` goals, else
+    `fallback`, and its synthesizer gets `HOP_RULE` + `calculate`.
     """
     grounded = any(s.archetype in _DATABASE for s in plan.steps)
     calc, policy = needs_calc(plan, goal), bool(_EXCEPTIONS.search(goal))
@@ -473,11 +464,8 @@ async def catalog_digest(databases: Sequence[str]) -> str:
 
 
 async def from_intent(goal: str, *, knowledge: Sequence[str] = (), config: Configuration | None = None) -> Module:
-    """Goal -> built, spec-round-trippable workflow: catalog digest, 1 architect call, $0 lint + compile.
-
-    Build and lint errors go (verbatim) into <= 1 repair call. The repaired plan wins only if it compiles and
-    lints no worse than the original; otherwise the original is returned when that one built.
-    """
+    """Goal -> built workflow: catalog digest, 1 architect call, $0 lint + compile; errors feed <= 1 repair call,
+    whose plan wins only if it compiles and lints no worse (else the original, when it built)."""
     catalog = await _catalog(list(knowledge))
     tables = {db: t for db, (_, t) in catalog.items()}
     architect = IntentArchitect(config=config)

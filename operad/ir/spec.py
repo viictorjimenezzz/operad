@@ -82,6 +82,18 @@ class WorkflowBundle(BaseModel):
     spec: WorkflowSpec
     metadata: dict[str, Any] = Field(default_factory=dict)
 
+    @classmethod
+    def stamped(cls, spec: WorkflowSpec, **metadata: Any) -> WorkflowBundle:
+        """A bundle whose `metadata` extends (never overrides) operad_version/created_at."""
+        from datetime import UTC, datetime
+        from importlib.metadata import PackageNotFoundError, version
+
+        try:
+            operad_version = version("operad")
+        except PackageNotFoundError:  # a source tree without installed metadata
+            operad_version = "unknown"
+        return cls(spec=spec, metadata={**metadata, "operad_version": operad_version, "created_at": datetime.now(UTC).isoformat()})
+
     def save(self, path: str | Path) -> Path:
         """Atomic: readers never see a partial bundle."""
         return atomic_write(path, self.model_dump_json(indent=2))

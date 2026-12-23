@@ -7,17 +7,17 @@ from __future__ import annotations
 
 import math
 from collections.abc import Sequence
-from typing import Any, Literal, Self
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
 from operad.core.agent import Agent, Leaf
 from operad.core.config import Configuration, resolve_model
 from operad.core.llm import DecisionResponse
-from operad.core.module import In, Module, Out
+from operad.core.module import In, Out
 from operad.core.operators import dynamic_model
 from operad.core.parameters import CriteriaParameter, ParamField, config, criteria, floating, rules, text
-from operad.ir.spec import NodeSpec, import_path, load
+from operad.ir.spec import import_path
 from operad.platform.gateways import MAX_QUESTIONS
 from operad.runtime.context import current_frame
 from operad.runtime.fanout import gather
@@ -221,6 +221,7 @@ class _DecisionLeaf(Leaf[In, Out]):
 
     confidence_threshold = floating(0.70, min=0.0, max=1.0)
     config = config(Configuration(model="decision"))
+    _spec_paths = ("input",)
 
     def __init__(self, *, input: type[BaseModel] | None = None, **params: Any) -> None:
         if input is not None:
@@ -244,11 +245,6 @@ class _DecisionLeaf(Leaf[In, Out]):
 
     def _spec_attrs(self) -> dict[str, Any]:
         return {"input": import_path(self.__dict__["input"])} if "input" in self.__dict__ else {}
-
-    @classmethod
-    def _from_spec(cls, node: NodeSpec, children: dict[str, Module]) -> Self:
-        attrs = {k: load(v) if k == "input" else v for k, v in node.attrs.items()}
-        return cls(**attrs, pinned_rules=node.pinned_rules)
 
 
 class DecisionAgent(_DecisionLeaf[In, Out]):

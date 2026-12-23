@@ -18,6 +18,7 @@ from pydantic import BaseModel, Field
 from operad.core.parameters import Parameter, ParamField
 from operad.ir.expr import PredicateExpr
 from operad.runtime.context import current_context, node_frame, run_context, trace_sink
+from operad.runtime.effects import USAGE
 from operad.runtime.trace import CompositeKind, NodeKind, WorkflowTrace
 from operad.utils.errors import BuildError
 from operad.utils.hashing import sha256_hex
@@ -76,7 +77,7 @@ class Module(Generic[In, Out]):
     composite_kind: ClassVar[CompositeKind | None] = None
     _param_fields: ClassVar[dict[str, ParamField]] = {}
     _back_edges: ClassVar[tuple[str, ...]] = ()
-    _spec_paths: ClassVar[tuple[str, ...]] = ()  # `_spec_attrs` keys holding import paths: the default `_from_spec` loads them
+    _spec_paths: ClassVar[tuple[str, ...]] = ()  # `_spec_attrs` keys holding import paths (or lists of them): loaded
     _predicate: PredicateExpr | None = None
 
     def __init_subclass__(cls, **kw: Any) -> None:
@@ -225,14 +226,9 @@ class Module(Generic[In, Out]):
         return await self._invoke(ctx, x)
 
     async def stream(self, x: Any, **ctx_kw: Any) -> AsyncIterator[dict[str, Any]]:
-        """`invoke(x)` in its own `run_context(**ctx_kw)`, yielding `node_start` / `node_end` events as nodes run and a
-        terminal `run_end` (`status` ok + `output`, or error + `error`); a failed run re-raises after `run_end`.
-
-        Closing the generator early (`break` then GC or `aclose()`, `contextlib.aclosing`, caller cancellation)
-        cancels and awaits the run task. `await wf(x)` has no observer, so its bus stays inactive. Inside a running
-        context, with neither `budget` nor `max_cost_microusd` given, the stream's run spends the enclosing `BudgetMeter`.
-        Invalid `ctx_kw` raise TypeError before the run starts (no `run_end`).
-        """
+        """`invoke(x)` in its own `run_context(**ctx_kw)`, yielding `node_start` / `node_end` events and a terminal
+        `run_end` (`output` or `error`; a failed run re-raises after it). Closing the generator early cancels the run;
+        without `budget` / `max_cost_microusd` it spends the enclosing run's `BudgetMeter`."""
         queue: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue()
         run_id = ctx_kw.pop("run_id", None) or uuid.uuid4().hex
         observers = [*ctx_kw.pop("observers", ()), lambda ev: queue.put_nowait(_stream_event(ev))]
@@ -275,19 +271,11 @@ class Module(Generic[In, Out]):
         sidecar = getattr(ctx, "_sidecar", None)
         artifacts = {"tables": list(sidecar.tables())} if sidecar is not None and sidecar.tables() else {}
         return WorkflowOutput(
-            response=y,
-            run_id=ctx.run_id,
-            spec_digest=digest,
+            response=y, run_id=ctx.run_id, spec_digest=digest, latency_ms=(time.perf_counter() - t0) * 1000,
             hash_content=sha256_hex(frames[0].output_dump),  # the root frame already holds y's JSON dump
-            latency_ms=(time.perf_counter() - t0) * 1000,
-            input_tokens=trace.input_tokens,
-            cached_input_tokens=trace.cached_input_tokens,
-            output_tokens=trace.output_tokens,
-            cost_microusd=trace.cost_microusd,
-            citations=list(sidecar.citations()) if sidecar is not None else [],
-            artifacts=artifacts,
-            trace=trace,
-        )
+            **{k: getattr(trace, k) for k in USAGE}, citations=list(sidecar.citations()) if sidecar is not None else [],
+            artifacts=artifacts, trace=trace,
+        )  # fmt: skip
 
     def _trace_graph(self, path: str = "") -> tuple[list[str], list[str], list[tuple[str, str]]]:
         """Return (entry_paths, exit_paths, dataflow_edges) for `WorkflowTrace.edges`."""
@@ -368,19 +356,10 @@ class Module(Generic[In, Out]):
         return "\n".join([head, "", "| path | class | kind | model | trainable | pinned |", "|---|---|---|---|---|---|", *rows])
 
     def save(self, path: str | Path, **metadata: Any) -> Path:
-        """Write a zero-pickle `WorkflowBundle` JSON atomically; `metadata` extends (never overrides)
-        operad_version/created_at."""
-        from datetime import UTC, datetime
-        from importlib.metadata import PackageNotFoundError, version
-
+        """Write a zero-pickle `WorkflowBundle.stamped` JSON atomically."""
         from operad.ir.spec import WorkflowBundle
 
-        try:
-            operad_version = version("operad")
-        except PackageNotFoundError:  # running from a source tree without installed metadata
-            operad_version = "unknown"
-        meta = {**metadata, "operad_version": operad_version, "created_at": datetime.now(UTC).isoformat()}
-        return WorkflowBundle(spec=self.to_spec(), metadata=meta).save(path)
+        return WorkflowBundle.stamped(self.to_spec(), **metadata).save(path)
 
     @staticmethod
     def load(path: str | Path) -> Module:
@@ -406,7 +385,8 @@ class Module(Generic[In, Out]):
     def _from_spec(cls, node: NodeSpec, children: dict[str, Module]) -> Self:
         from operad.ir.spec import load
 
-        m = cls(**{k: load(v) if k in cls._spec_paths else v for k, v in node.attrs.items()})
+        paths = cls._spec_paths
+        m = cls(**{k: ([*map(load, v)] if isinstance(v, list) else load(v)) if k in paths else v for k, v in node.attrs.items()})
         for n, c in children.items():
             setattr(m, n, c)
         return m

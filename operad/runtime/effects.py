@@ -26,14 +26,11 @@ async def effect(
     *,
     key: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Run `call` (or replay it). `key` is caller-chosen key material and must never hold secrets.
+    """Run `call` (or replay it); `key` is caller-chosen key material and must never hold secrets.
 
-    The cassette key is `sha256(base + ":" + n)` where `base = sha256({"kind", **key})` and `n` counts
-    earlier identical effects in this run (start order), so repeated identical calls replay distinctly.
-    Only real calls are budgeted (reserve -> call -> settle); a priced call that reports no cost under a
-    budget fails closed. Replays are $0 but still stamp the recorded usage on the frame.
-    A `RECORDED_ERRORS` failure is recorded as an error envelope and re-raised; `replay` re-raises the recorded
-    error, `record_missing` retries it live (a success overwrites it). Failures are never charged.
+    Cassette key: `sha256(base:n)`, `base = sha256({"kind", **key})`, `n` = earlier identical effects in the run.
+    Only live calls are budgeted (a priced one reporting no cost under a budget fails closed); replays stamp the
+    recorded usage at $0. `RECORDED_ERRORS` are recorded: `replay` re-raises them, `record_missing` retries live.
     """
     ctx = current_context()
     cassette = ctx.cassette if ctx is not None else current_cassette()

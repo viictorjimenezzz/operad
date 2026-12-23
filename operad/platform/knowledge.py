@@ -1,14 +1,9 @@
 """Knowledge + Harness HTTP client over the loopback bridge (`KNOWLEDGE_QUERY_URL`, `KNOWLEDGE_HARNESS_URL`).
 
-Every call is one `effect` (cassette-replayable; keys carry the pinned publication, never the token) and
-holds a lane slot only while a request is on the wire. Lanes split by upstream cost so a slow search never
-starves reads: `knowledge` (search; Cloud Compass, 4 slots), `knowledge-read` (read*/harness), and
-`knowledge-local` (head + tabular, answered by the bridge itself). Cold publications answer 503 while
-hydrating: retried with 2s -> 5s -> 10s -> 10s... backoff for up to 60s, slot released while sleeping.
-A hybrid/dense search unanswered after `HEDGE_AFTER_S` races a lexical hedge (own `knowledge-hedge` lane).
-Identical concurrent requests share one wire call; pinned responses also sit in a small per-client LRU,
-and pinned search/read-objects/tabular answers in an opt-in cross-process disk cache (`OPERAD_KNOWLEDGE_CACHE_DIR`).
-All live inside the effect's `call`, so cassettes still record every occurrence and replay never touches them.
+Every call is one `effect` (keys carry the pinned publication, never the token). Lanes split by upstream cost:
+`knowledge` (search), `knowledge-read` (read*/harness), `knowledge-local` (head + tabular). Cold publications
+503 while hydrating (retried 2s -> 5s -> 10s... for <= 60s). Coalescing, the pinned LRU and the opt-in disk cache
+(`OPERAD_KNOWLEDGE_CACHE_DIR`) live inside the effect's `call`, so cassettes record every occurrence.
 """
 
 from __future__ import annotations
@@ -30,7 +25,7 @@ from pydantic import BaseModel, Field
 
 from operad.core.module import Module
 from operad.core.parameters import hyper
-from operad.platform._http import Secret, credentials, pool, tenant_headers
+from operad.platform._http import Secret, credentials, headers, send
 from operad.platform.sidecar import (
     ArtifactSidecar,
     BindTicket,
@@ -38,7 +33,7 @@ from operad.platform.sidecar import (
     Pin,
     VerifiedCitationBinding,
 )
-from operad.runtime.context import current_context, current_frame, current_slots, current_tenant
+from operad.runtime.context import current_context, current_frame, current_tenant
 from operad.runtime.effects import effect
 from operad.runtime.fanout import gather
 from operad.utils.errors import BuildError, KnowledgeError
@@ -47,9 +42,8 @@ from operad.utils.hashing import canonical_json, sha256_hex
 SearchMode = Literal["hybrid", "lexical", "dense"]
 
 DEFAULT_URL = "http://127.0.0.1:18500"
-# Wave 2 profile (loaded host, saturated Cloud Compass: ~70% upstream 503s): search p50 ~55 s in every
-# mode/limit, hybrid tail > 100 s; head/tabular p95 < 0.1 s. The bridge never cancels abandoned requests,
-# so the hedge and deadline guard the tail (together at most one extra lexical request), not the median.
+
+
 def _env_seconds(name: str, default: float) -> float:
     """Seconds from `name`; unparsable, non-finite or negative -> `default`."""
     try:
@@ -59,12 +53,11 @@ def _env_seconds(name: str, default: float) -> float:
     return v if math.isfinite(v) and v >= 0 else default
 
 
+# Search tail guards (the bridge never cancels abandoned requests): a hybrid/dense attempt gets HYBRID_DEADLINE_S
+# (0: none) and races a lexical hedge after HEDGE_AFTER_S (0: never).
 SEARCH_TIMEOUT_S = _env_seconds("KNOWLEDGE_TIMEOUT_S", 90.0)
-
-
-# hybrid/dense attempt (0: none); timeout/503/504 -> one lexical retry (`fallback_mode`) unless a hedge is in flight
 HYBRID_DEADLINE_S = _env_seconds("OPERAD_HYBRID_DEADLINE_S", 18.0)
-HEDGE_AFTER_S = _env_seconds("OPERAD_HEDGE_AFTER_S", 10.0)  # hybrid/dense silent this long -> lexical hedge; 0 disables
+HEDGE_AFTER_S = _env_seconds("OPERAD_HEDGE_AFTER_S", 10.0)
 READ_TIMEOUT_S = 30.0
 LOCAL_TIMEOUT_S = 15.0
 LRU_MAX = 256
@@ -185,28 +178,15 @@ class KnowledgeClient:
         pub = data["scope"]["publication"]
         release = pub["release"]
         self._releases[pub["publication_id"]] = (release["revision"], release["source_snapshot_sha256"])
-        return Pin(
-            database_id=database,
-            publication_id=pub["publication_id"],
-            revision=release["revision"],
-            source_snapshot_sha256=release["source_snapshot_sha256"],
-        )
+        return Pin(database_id=database, publication_id=pub["publication_id"], revision=release["revision"],
+                   source_snapshot_sha256=release["source_snapshot_sha256"])  # fmt: skip
 
     async def search(
-        self,
-        database: str,
-        query: str,
-        *,
-        mode: SearchMode = "hybrid",
-        limit: int = 8,
-        publication_id: str | None = None,
+        self, database: str, query: str, *, mode: SearchMode = "hybrid", limit: int = 8, publication_id: str | None = None,
         **filters: Any,
     ) -> KnowledgeHits:
-        """`mode="hybrid"|"dense"` gets `HYBRID_DEADLINE_S` and a lexical hedge after `HEDGE_AFTER_S` (first
-        success wins; a client error (4xx) from the hybrid leg is raised, never masked); with no hedge in flight, a
-        timeout/503/504 retries once lexically. A lexical answer to a hybrid/dense search carries
-        `fallback_mode="lexical"`; pinned, it is cached under the lexical request only and answers later identical
-        hybrid/dense searches first (the hybrid request itself never caches a degraded answer)."""
+        """Hybrid/dense: deadline + lexical hedge (`_search_call`); a lexical answer carries `fallback_mode="lexical"`
+        and is cached only under the lexical request (which later identical hybrid/dense searches read first)."""
         body = {"query": query, "mode": mode, "limit": limit, **filters}
         return KnowledgeHits.from_wire(await self._db_post("/knowledge/search", database, publication_id, body))
 
@@ -221,13 +201,7 @@ class KnowledgeClient:
         return KnowledgeHits.from_wire(await self._db_post("/knowledge/read-objects", database, publication_id, body))
 
     async def read_source(
-        self,
-        database: str,
-        source: dict[str, Any],
-        start_order: int = 0,
-        limit: int = 20,
-        *,
-        publication_id: str | None = None,
+        self, database: str, source: dict[str, Any], start_order: int = 0, limit: int = 20, *, publication_id: str | None = None
     ) -> KnowledgeHits:
         body = {"source": source, "start_order": start_order, "limit": limit}
         return KnowledgeHits.from_wire(await self._db_post("/knowledge/read-source", database, publication_id, body))
@@ -241,12 +215,7 @@ class KnowledgeClient:
         return await self._query("GET", "/knowledge/tabular/schema", database, params={"database_id": database})
 
     async def tabular_query(
-        self,
-        database: str,
-        sql: str,
-        *,
-        parameters: tuple[Any, ...] | list[Any] = (),
-        max_rows: int = 200,
+        self, database: str, sql: str, *, parameters: tuple[Any, ...] | list[Any] = (), max_rows: int = 200,
         publication_id: str | None = None,
     ) -> TableResult:
         body = {"sql": sql, "parameters": list(parameters), "max_rows": max_rows}
@@ -278,13 +247,7 @@ class KnowledgeClient:
         )
 
     async def ask(
-        self,
-        database: str,
-        question: str,
-        *,
-        depth: str = "quick",
-        timeout_s: float = 180.0,
-        publication_id: str | None = None,
+        self, database: str, question: str, *, depth: str = "quick", timeout_s: float = 180.0, publication_id: str | None = None
     ) -> AskResult:
         """One grounded Harness turn: session -> run -> poll -> result, recorded as a single effect."""
         session = {"database_id": database, "tier": depth}
@@ -316,11 +279,8 @@ class KnowledgeClient:
         return await self._query("POST", path, database, publication_id, json=body)
 
     async def _search_call(self, body: dict[str, Any]) -> dict[str, Any]:
-        """Hybrid/dense attempt raced by a lexical hedge; runs inside the effect, so replay never races.
-
-        An error from one leg never wins while the other is pending; the loser is cancelled and awaited (each
-        leg holds its lane slot only inside `_send`, so cancellation frees it).
-        """
+        """Hybrid/dense attempt raced by a lexical hedge (first success wins; a 4xx from it is raised, never masked);
+        without a hedge, a timeout/503/504 retries once lexically. The loser is cancelled and awaited."""
         path = "/knowledge/search"
         if body["mode"] == "lexical":
             return await self._send("POST", self.base_url, path, json=body)
@@ -355,13 +315,7 @@ class KnowledgeClient:
         return _fallback(await self._send("POST", self.base_url, path, json=lexical))
 
     async def _query(
-        self,
-        method: str,
-        path: str,
-        database: str,
-        publication_id: str | None = None,
-        *,
-        json: dict | None = None,
+        self, method: str, path: str, database: str, publication_id: str | None = None, *, json: dict | None = None,
         params: dict | None = None,
     ) -> dict:
         request = {"method": method, "path": path, "params": params, "json": json}
@@ -397,20 +351,12 @@ class KnowledgeClient:
         return Path(root) / digest[:2] / f"{digest}.json"
 
     async def _shared(
-        self,
-        key: str,
-        pinned: str | None,
-        fetch: Callable[[], Awaitable[dict]],
-        disk: Path | None = None,
+        self, key: str, pinned: str | None, fetch: Callable[[], Awaitable[dict]], disk: Path | None = None,
         lexical: tuple[str, Path | None] | None = None,
     ) -> dict[str, Any]:
-        """One wire call per identical in-flight request; pinned non-fallback answers kept in the LRU (+ disk).
-
-        A pinned `fallback_mode` answer is cached under its `lexical` request (key, disk path) instead, which a later
-        identical request reads first. The call runs in its own task that every caller (the first included) awaits
-        through `shield`, so a cancelled caller never cancels the others. Answers travel as JSON text: each caller
-        parses a private copy.
-        """
+        """One wire call per identical in-flight request (a shielded task: a cancelled caller never cancels the others);
+        pinned answers kept in the LRU (+ disk), a `fallback_mode` one under its `lexical` (key, disk path) instead.
+        Answers travel as JSON text: each caller parses a private copy."""
         if lexical and (hit := self._lru.get(lexical[0]) or (lexical[1] and _disk_read(lexical[1]))):
             return _fallback(json.loads(hit))
         if (hit := self._lru.get(key)) is not None:
@@ -454,54 +400,32 @@ class KnowledgeClient:
 
     @staticmethod
     def _key(route: str, database: str, publication_id: str | None, material: Any) -> dict[str, Any]:
-        """Effect key; a per-request `run_context(tenant=...)` joins it (answers are tenant-scoped data), while
-        runs without one keep the client-default-tenant keys."""
-        key = {
-            "route": route,
-            "database": database,
-            "publication_or_snapshot": publication_id,
-            "input_hash": sha256_hex(material),
-        }
+        """Effect key; a per-request `run_context(tenant=...)` joins it (runs without one keep the default keys)."""
+        key = {"route": route, "database": database, "publication_or_snapshot": publication_id, "input_hash": sha256_hex(material)}
         ctx = current_context()
         if ctx is not None and ctx.tenant is not None:
             key["tenant"] = ctx.tenant
         return key
 
     async def _send(
-        self,
-        method: str,
-        base: str,
-        path: str,
-        *,
-        json: dict | None = None,
-        params: dict | None = None,
-        timeout: float | None = None,
-        retry: bool = True,
-        lane: str | None = None,
-    ) -> dict[str, Any]:
-        """One request on its route's lane (or `lane`); 503 retried when `retry` (slot released before each sleep)."""
-        import httpx
-
+        self, method: str, base: str, path: str, *, json: dict | None = None, params: dict | None = None,
+        timeout: float | None = None, retry: bool = True, lane: str | None = None,
+    ) -> dict[str, Any]:  # fmt: skip
+        """One request on its route's lane (or `lane`); a cold 503 is retried when `retry`. `timeout=0`: none."""
         route_lane, route_timeout = _route(path)
-        headers = {"Authorization": f"Bearer {self._token.get()}", **tenant_headers(self._tenant, route_lane)}
-        timeout = route_timeout if timeout is None else timeout or None  # explicit 0: no timeout
-        lane = lane or route_lane
         deadline = time.monotonic() + COLD_START_BUDGET_S
         delays = itertools.chain(COLD_START_DELAYS, itertools.repeat(COLD_START_DELAYS[-1]))
-        while True:
-            async with current_slots().acquire("knowledge", base, lane):
-                try:
-                    resp = await pool(base, _LIMITS).request(
-                        method, path, json=json, params=params, headers=headers, timeout=timeout
-                    )
-                except httpx.TransportError as exc:
-                    raise KnowledgeError(0, f"{type(exc).__name__}: {exc}") from exc
-            if resp.status_code < 400:
-                return resp.json()
+
+        def backoff(resp: Any, exc: Exception | None) -> float | None:
+            if resp is None or resp.status_code != 503 or not retry:
+                return None
             delay = next(delays)
-            if resp.status_code != 503 or not retry or time.monotonic() + delay > deadline:
-                raise KnowledgeError(resp.status_code, resp.text[:500])
-            await asyncio.sleep(delay)
+            return delay if time.monotonic() + delay <= deadline else None
+
+        resp = await send("knowledge", base, lane or route_lane, _LIMITS, method, path, json=json, params=params,
+                          headers=headers(self._token, self._tenant, route_lane), backoff=backoff, error=KnowledgeError,
+                          timeout=route_timeout if timeout is None else timeout or None)  # fmt: skip
+        return resp.json()
 
 
 def _fallback(data: dict[str, Any]) -> dict[str, Any]:
@@ -626,13 +550,9 @@ def source_filter(doc: Sequence[str]) -> dict[str, str]:
 
 
 class _KnowledgeNode(Module):
-    """Platform node over one database: `hyper` knobs only, offline constructor, run-pinned publication.
-
-    Binding subclasses implement `_answer`; their binds wait for the ticket taken at call start. `fail_soft`: a
-    terminal service `KnowledgeError` (status 0/408/429/5xx; a client 4xx still raises) marks the frame
-    `status="error"`, `error="external_service: KnowledgeError: ..."` (Blamer: external_service) and returns the
-    empty output (a `TableOut` carries the same `error`).
-    """
+    """Platform node over one database (run-pinned publication); subclasses implement `_answer`, binding on the
+    ticket taken at call start. `fail_soft`: a terminal service error (not a client 4xx) marks the frame
+    `error="external_service: ..."` and returns the empty output (a `TableOut` carries the same `error`)."""
 
     node_kind = "platform"
 
@@ -666,6 +586,11 @@ class _KnowledgeNode(Module):
     async def _answer(self, sc: ArtifactSidecar, ticket: BindTicket, x: Any) -> BaseModel:
         raise NotImplementedError
 
+    def _approved(self, sc: ArtifactSidecar, aliases: list[str]) -> list[VerifiedCitationBinding]:
+        """Distinct known aliases (not handles) bound from this database, in request order."""
+        cites, db = sc._citations, self.database
+        return [b for a in dict.fromkeys(aliases) if (b := cites.get(a)) is not None and b.alias == a and b.database_id == db]
+
     async def _bind(
         self, ticket: BindTicket, sc: ArtifactSidecar, pin: Pin, objects: list[KnowledgeObject]
     ) -> list[VerifiedCitationBinding]:
@@ -674,16 +599,14 @@ class _KnowledgeNode(Module):
             sc.bind(pin, o.reference, text=o.content, title=o.title, section_path=o.section_path, metadata=o.metadata)
             for o in objects
         ]
-        frame = current_frame()
-        if frame is not None:
+        if (frame := current_frame()) is not None:
             frame.minted_citations.extend(b.handle for b in bound)
         return bound
 
 
 class _SearchNode(_KnowledgeNode):
-    """`source`: one source document as `(id_database, id_datasource)` (what `source_of(binding)` returns); `kinds`:
-    object models to keep (one search per kind, interleaved rank by rank across kinds, first-seen, then cut to
-    `top_k`: every kind's best hits survive). Static filters, not trainable knobs."""
+    """Static filters: `source` (one `(id_database, id_datasource)` document, as `source_of`) and `kinds` (object
+    models; one search per kind, interleaved rank by rank, then cut to `top_k`)."""
 
     top_k = hyper(8, (4, 8, 16, 32))
     mode = hyper("hybrid", ("hybrid", "lexical", "dense"))
@@ -740,10 +663,8 @@ class KnowledgeRead(_KnowledgeNode):
     input, output = ReadRequest, VerbatimSet
 
     async def forward(self, x: ReadRequest) -> VerbatimSet:
-        sc, db = _sidecar(), self.database
-        cites = sc._citations  # alias (or handle) -> binding: O(1) per requested alias
-        known = [a for a in dict.fromkeys(x.aliases) if (b := cites.get(a)) is not None and b.alias == a and b.database_id == db]
-        return VerbatimSet(windows=[sc.window(a, x.focus) for a in known])
+        sc = _sidecar()
+        return VerbatimSet(windows=[sc.window(b.alias, x.focus) for b in self._approved(sc, x.aliases)])
 
 
 ELEMENT_MODEL = "uth.src.dbelement.document.element.DocumentElement"
@@ -768,14 +689,10 @@ def _reading_key(reading: dict[str, int | None], alias: str) -> tuple[bool, int]
 class KnowledgeExpand(_KnowledgeNode):
     """Approved aliases -> verbatim windows read around them: one source-scoped element search per document.
 
-    The first `max_docs` distinct source documents of the approved aliases (`source_of`) each get ONE
-    focus-ranked `DocumentElement` search (concurrent; pinned, so coalesced and cached by the client); a
-    record-type source (email, ticket: <= `FEW_ELEMENTS` elements and under half a window of element text) is
-    searched once more without the element filter, its record-level objects merged after the elements. Hits bind
-    as new `[C#]`s (documents in approval order, elements by search rank); each document returns <= `DOC_CHARS`
-    (all together <= `TOTAL_CHARS`) of windows of <= `window_chars` (its approved aliases first, then elements by
-    rank), emitted in reading order. Approved aliases without a source identity, or beyond `max_docs`, return their plain focused
-    window (as `KnowledgeRead`).
+    The first `max_docs` source documents (`source_of`) each get one focus-ranked `DocumentElement` search (a
+    record-type source, <= `FEW_ELEMENTS` short elements, also one unfiltered search). Hits bind as new `[C#]`s; each
+    document returns <= `DOC_CHARS` (all <= `TOTAL_CHARS`) of <= `window_chars` windows (approved first, then by
+    rank) in reading order. Other approved aliases get their plain focused window (as `KnowledgeRead`).
     """
 
     input, output = ReadRequest, VerbatimSet
@@ -784,8 +701,7 @@ class KnowledgeExpand(_KnowledgeNode):
     window_chars = hyper(2400, (1200, 2400, 4000))
 
     async def _answer(self, sc: ArtifactSidecar, ticket: BindTicket, x: ReadRequest) -> VerbatimSet:
-        cites, db, query = sc._citations, self.database, x.focus or "*"
-        approved = [b for a in dict.fromkeys(x.aliases) if (b := cites.get(a)) is not None and b.alias == a and b.database_id == db]
+        db, query, approved = self.database, x.focus or "*", self._approved(sc, x.aliases)
         docs: dict[tuple[str, str], list[str]] = {}
         for b in approved:
             if (doc := source_of(b)) is not None and (doc in docs or len(docs) < self.max_docs):
