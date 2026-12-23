@@ -66,7 +66,7 @@ POLL_S = 0.5
 COLD_START_DELAYS = (2.0, 5.0, 10.0)  # last delay repeats
 COLD_START_BUDGET_S = 60.0
 CACHE_DIR_ENV = "OPERAD_KNOWLEDGE_CACHE_DIR"
-# Immutable under a publication pin; `head` (moving), harness and read/read-source are never disk-cached.
+# Immutable under a publication pin; `head` (moving), harness and reads are never disk-cached.
 _DISK_ROUTES = frozenset({"/knowledge/search", "/knowledge/read-objects", "/knowledge/tabular/query", "/knowledge/tabular/values"})
 Slot = tuple[str, Path | None]  # (coalescing / LRU key, disk cache path)
 
@@ -97,7 +97,7 @@ class KnowledgeObject(BaseModel):
 
 
 class KnowledgeHits(BaseModel):
-    """Objects from search / read-objects / read-source, stamped with the snapshot that produced them."""
+    """Objects from search / read-objects, stamped with the snapshot that produced them."""
 
     revision: str
     source_snapshot_sha256: str
@@ -198,12 +198,6 @@ class KnowledgeClient:
     ) -> KnowledgeHits:
         body = {"references": references}
         return KnowledgeHits.from_wire(await self._db_post("/knowledge/read-objects", database, publication_id, body))
-
-    async def read_source(
-        self, database: str, source: dict[str, Any], start_order: int = 0, limit: int = 20, *, publication_id: str | None = None
-    ) -> KnowledgeHits:
-        body = {"source": source, "start_order": start_order, "limit": limit}
-        return KnowledgeHits.from_wire(await self._db_post("/knowledge/read-source", database, publication_id, body))
 
     async def tabular_overview(self, database: str) -> dict:
         """`{tables: [{name, row_count, column_count, grain, description}], snapshot_sha256, ...}`."""

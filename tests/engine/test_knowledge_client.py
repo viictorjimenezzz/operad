@@ -112,9 +112,9 @@ async def test_503_retry_releases_slot_before_sleep(respx_mock, client, monkeypa
 
 @respx.mock(base_url=URL)
 async def test_non_503_errors_raise_without_retry(respx_mock, client):
-    route = respx_mock.post("/knowledge/read-source").respond(502, json={"detail": "upstream"})
+    route = respx_mock.post("/knowledge/read-objects").respond(502, json={"detail": "upstream"})
     with pytest.raises(KnowledgeError) as err:
-        await client.read_source("legalbench-rag", {"id_database": "d", "id_datasource": "s"})
+        await client.read_objects("legalbench-rag", [{"id_database": "d", "id_datasource": "s"}])
     assert err.value.status == 502 and route.call_count == 1
 
 
