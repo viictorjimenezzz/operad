@@ -225,19 +225,24 @@ class ArtifactSidecar:
         text = b.text[start : start + max_chars]
         return FocusedVerbatimWindow(alias=b.alias, handle=b.handle, offset=start, text=text, total_chars=len(b.text))
 
-    def add_table(self, pin: Pin, sql: str, rows: list[list[Any]], columns: list[str]) -> KnowledgeTableRef:
+    def add_table(
+        self, pin: Pin, sql: str, rows: list[list[Any]], columns: list[str], snapshot_sha256: str | None = None
+    ) -> KnowledgeTableRef:
         handle = "knowledge-table-" + sha256_hex({"pin": pin.model_dump(), "sql": sql, "rows": rows})[:24]
         if (found := self._tables.get(handle)) is not None:
             return found
         ref = KnowledgeTableRef(
-            handle=handle, alias=f"T{len(self._table_order) + 1}", pin=pin, sql=sql, columns=columns, rows=rows
+            handle=handle, alias=f"T{len(self._table_order) + 1}", pin=pin, sql=sql, columns=columns, rows=rows,
+            snapshot_sha256=snapshot_sha256,
         )
         self._tables[handle] = self._tables[ref.alias] = ref
         self._table_order.append(ref)
         return ref
 
     def table(self, alias_or_handle: str) -> KnowledgeTableRef:
-        return self._tables[alias_or_handle]
+        if (ref := self._tables.get(alias_or_handle)) is None:
+            raise ValueError(f"unknown table {alias_or_handle!r}: pass a [T#] alias or handle bound in this run")
+        return ref
 
     def tables(self) -> list[KnowledgeTableRef]:
         return list(self._table_order)

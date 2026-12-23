@@ -55,9 +55,13 @@ async def foundry_call(kind: Literal["predict", "solve", "office"], path: str, b
     return await effect(kind, body, call, key=key)
 
 
+# A verified table: the ref itself, or its `[T#]` alias / handle bound in this run (resolved before the call).
+TableArg = KnowledgeTableRef | str
+
+
 class PredictIn(BaseModel):
     inputs: list[dict[str, Any]]  # one feature row per prediction
-    table_ref: KnowledgeTableRef | None = None
+    table_ref: TableArg | None = None
 
 
 class PredictOut(BaseModel):
@@ -69,7 +73,7 @@ class PredictOut(BaseModel):
 
 class SolveIn(BaseModel):
     payload: dict[str, Any]  # decision data for the sealed snapshot's model
-    table_refs: list[KnowledgeTableRef] = Field(default_factory=list)
+    table_refs: list[TableArg] = Field(default_factory=list)
 
 
 class SolveOut(BaseModel):
@@ -91,7 +95,7 @@ class OfficeIn(BaseModel):
     kind: Literal["docx", "pptx", "xlsx", "pdf"]
     sections: list[OfficeSection]
     citations: list[str] | None = None  # aliases / handles; None: the `[C#]` markers cited in `sections`
-    table_refs: list[KnowledgeTableRef] = Field(default_factory=list)
+    table_refs: list[TableArg] = Field(default_factory=list)
 
 
 class OfficeOut(BaseModel):
@@ -120,6 +124,10 @@ class _FoundryNode(Module):
         raise NotImplementedError
 
     async def forward(self, x: BaseModel) -> BaseModel:
+        sc = current_context().sidecar  # type: ignore[union-attr]  # nodes always run inside invoke()
+        ref = lambda t: sc.table(t) if isinstance(t, str) else t  # noqa: E731
+        x = x.model_copy(update={k: [ref(t) for t in v] if isinstance(v, list) else ref(v)
+                                 for k in ("table_ref", "table_refs") if (v := getattr(x, k, None))})  # fmt: skip
         try:
             return self.output.model_validate(await foundry_call(self.effect_kind, *self._request(x)))
         except GatewayError as exc:

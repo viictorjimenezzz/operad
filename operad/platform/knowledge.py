@@ -777,7 +777,7 @@ class KnowledgeTabular(_KnowledgeNode):
                 raise
             return empty_table(str(exc)[:300])
         await ticket.turn()
-        ref = sc.add_table(pin, res.sql, res.rows, res.columns)
+        ref = sc.add_table(pin, res.sql, res.rows, res.columns, res.snapshot_sha256)
         limit = _LIMIT.search(res.sql)
         truncated = res.truncated or (limit is not None and len(res.rows) >= int(limit[1]))
         return TableOut(alias=ref.alias, columns=res.columns, rows=res.rows, truncated=truncated)

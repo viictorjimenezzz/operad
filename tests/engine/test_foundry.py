@@ -100,3 +100,14 @@ def test_spec_round_trip():
         back = from_spec(spec)
         assert type(back) is type(node) and getattr(back, attr) == getattr(node, attr) and back.fail_soft == node.fail_soft
         assert back.spec_digest == node.spec_digest and spec.nodes[0].class_path.startswith("operad.platform.foundry:")
+
+
+async def test_table_alias_resolves_to_the_bound_ref_and_unknown_alias_fails(fx):
+    route = fx.post("/solve/snapshots/snap-9/runs").respond(200, json={"status": "optimal"})
+    async with run_context() as ctx:
+        ref = ctx.sidecar.add_table(PIN, REF.sql, REF.rows, REF.columns, "tab-snap")  # as KnowledgeTabular binds it
+        await SolveNode("snap-9").invoke({"payload": {}, "table_refs": [ref.alias]})
+        with pytest.raises(ValueError, match="unknown table"):
+            await SolveNode("snap-9").invoke({"payload": {}, "table_refs": ["T9"]})
+    sent = json.loads(route.calls[0].request.content)["table_refs"]
+    assert sent == [ref.model_dump(mode="json")] and sent[0]["snapshot_sha256"] == "tab-snap" and route.call_count == 1
