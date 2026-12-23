@@ -45,7 +45,7 @@ The engine variables (tokens, tenant, timeouts, caches) are in the [root README]
 | Rail | Routes | Content |
 | --- | --- | --- |
 | Workflows | `/workflows`, `/workflows/:digest` | Registry list with envelope chips, build from intent (Knowledge database chips), bundle import/export, graph, run form, fit start. |
-| Runs | `/runs`, `/runs/:runId` | Run list; compound graph with fired/unfired edges; frame timeline grouped by Map/Loop item; a `degraded` pill on ok frames that carry an `error` note (fallbacks, trimmed stragglers) and on fail-soft `external_service:` frames (the run continued), counted on the run header; lazy full prompt; `[C#]` evidence drawer; Blame -> Fix -> Verify. A paused run shows a `paused` pill, the gate prompt, a collapsible payload and citations, and Approve / Reject (sends the run's tenant, its caller scope and an `Idempotency-Key`; resumes in place). |
+| Runs | `/runs`, `/runs/:runId` | Run list; compound graph with fired/unfired edges; frame timeline grouped by Map/Loop item; a `degraded` pill on ok frames that carry an `error` note (fallbacks, trimmed stragglers) and on fail-soft `external_service:` frames (the run continued), counted on the run header; a failed or rejected run shows its frame waterfall; lazy full prompt; `[C#]` evidence drawer; Blame -> Fix -> Verify. A paused run shows a `paused` pill, the gate prompt, a collapsible payload and citations, and Approve / Reject (sends the run's tenant, its caller scope and an `Idempotency-Key`; resumes in place). |
 | Optimize | `/fit`, `/fit/:jobId` | Fit job progress (SSE) and Pareto scatter (cost vs quality). |
 | Benchmarks | `/benchmarks` | Suite x arm scorecards (`verified_acc` gate column for t2), optimizer runs, Pareto scatter per suite, Vision Gates 1–5 from the latest wave's evidence files; click a gate to expand its criteria (status, measured value, threshold, evidence files). Gate 5 replays must be cross-seed, miss-free and $0. See "Scorecard files". |
 | Cassettes | `/cassettes` | Cassette list and entries. |
@@ -96,10 +96,10 @@ A gate passes only when all its checks pass. It fails when one check fails. Othe
 | GET | `/api/runs[?tenant=T][&scoped=true]` | Run summaries, newest first. `tenant`: only runs stored under `T`. `scoped=true`: only runs of the request `X-Uthereal-Tenant` (no header: runs started without one). |
 | GET | `/api/runs/{run_id}` | Summary + `output` (the response). |
 | GET | `/api/runs/{run_id}/trace` | `{run_id, digest, status, totals, frames, graph, citations, grounding_audit, pinned_snapshots}`. |
-| GET | `/api/runs/{run_id}/otel` | OTLP/JSON `ExportTraceServiceRequest` of the run trace (`WorkflowTrace.to_otlp`). `404` unknown run; `409` run has no output (running or cancelled). A failed or rejected run has its partial trace. |
+| GET | `/api/runs/{run_id}/otel` | OTLP/JSON `ExportTraceServiceRequest` of the run trace (`WorkflowTrace.to_otlp`). `404` unknown run; `409` run has no output (running or cancelled). `ok`, paused, `error` and `rejected` runs answer `200` (a failed run: partial trace, `uthereal.outcome=error`). |
 | GET | `/api/runs/{run_id}/frames/{index}/prompt` | `{full_prompt}` of one frame. |
 | GET | `/api/runs/{run_id}/events` | SSE: `node_start`, `node_end`, `run_end`. |
-| POST | `/api/runs/{run_id}/blame` | `RepairBody` -> blame verdict JSON. |
+| POST | `/api/runs/{run_id}/blame` | `RepairBody` -> blame verdict JSON. Blame, repair and fit accept `error` and `rejected` runs; `409` for a run with no output. |
 | POST | `/api/runs/{run_id}/repair` | `RepairBody` -> `202 {job_id}`; publishes a patched workflow (non-empty diff) as `@repair`. |
 | POST | `/api/workflows/{digest}/fit` | `FitBody` (`train_run_ids`, `val_run_ids`, disjoint) -> `202 {job_id}`; publishes the best workflow as `@fit`. |
 | GET | `/api/jobs/{job_id}` | `{job_id, kind, status, events, result, error}`. |
@@ -185,5 +185,5 @@ Repair and fit jobs call `operad.train`. Each job has a spend cap: `max_cost_mic
 
 | Command (from the repo root) | Scope |
 | --- | --- |
-| `uv run --no-sync pytest apps/dashboard/tests -q` | Offline backend tests (`make test-dashboard`). |
+| `uv run --no-sync pytest apps/dashboard/tests -q` | Offline backend tests (`make test-dashboard`). `tests/test_store_contract.py` is the reusable `WorkflowStore` suite: a host adds its factory to `FACTORIES`. |
 | `bash scripts/verify.sh` | Engine + Studio tests, then frontend typecheck and build when `pnpm` and `node_modules` exist. |

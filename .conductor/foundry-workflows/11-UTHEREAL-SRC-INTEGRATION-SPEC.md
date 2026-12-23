@@ -110,7 +110,7 @@ Every `os.environ` / `os.getenv` read in `operad/` and `apps/dashboard/operad_da
 | `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` | `runtime/trace.py` : `post_otlp` | unset | OTLP/HTTP JSON endpoint. | Shared collector. |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | `runtime/trace.py` : `post_otlp` | unset | Base; `/v1/traces` is added. | Shared collector. |
 | `OTEL_EXPORTER_OTLP_TRACES_HEADERS`, `OTEL_EXPORTER_OTLP_HEADERS` | `runtime/trace.py` : `post_otlp` | unset | `k=v,k2=v2`, URL-encoded. | As platform. |
-| `OPERAD_OTLP_AUTO_EXPORT` | dashboard `store.py` : `AUTO_EXPORT_ENV` | unset (off) | `1` + an OTLP endpoint: each `ok` run pushes its trace. Error, rejected and cancelled runs carry no trace. Drained at shutdown (`DRAIN_S`). | Host `Store` does the same (section 6). |
+| `OPERAD_OTLP_AUTO_EXPORT` | dashboard `store.py` : `AUTO_EXPORT_ENV` | unset (off) | `1` + an OTLP endpoint: each `ok`, `error` and `rejected` run pushes its trace (a failed run: the partial trace; `uthereal.outcome=error`, `uthereal.error.code` = `budget_exceeded`, `upstream_unavailable` or `conflict` for a rejected approval). A cancelled run has no trace. Drained at shutdown (`DRAIN_S`). | Host `Store` does the same (section 6). |
 | `OPERAD_DATA_DIR` | dashboard `app.py` : `create_app` | `.operad-studio` | Local Store root. | Not used (D3). |
 | `OPERAD_MAX_RUNS` | dashboard `store.py` : `max_runs` | unset (no cap) | Finished runs kept on disk. | Not used; retention lives in D3. |
 | `OPERAD_CASSETTE_DIR`, `OPERAD_BENCHMARKS_DIR`, `OPERAD_STUDIO_HOSTS` | dashboard `app.py` (Studio routes only) | `<data>/cassettes`, `benchmarks/foundry_workflows`, unset | Studio only. | Not used. |
@@ -138,7 +138,7 @@ The host adds its own `FOUNDRY_WORKFLOWS_*` (shared `FoundryServiceSettings`: ho
 | --- | --- |
 | Server spans | Host `HttpTracingMiddleware` (OTel SDK) traces each request. |
 | Workflow spans | `WorkflowTrace.to_otlp()`: one span per frame, OTLP/JSON. Nothing exports them on its own. |
-| Push | CLOSED (`d09379c`): with `OPERAD_OTLP_AUTO_EXPORT=1` the Store calls `await output.trace.export_otlp()` after each `ok` run, in a tracked task (`False` on failure, never raises; drained at shutdown). Error, rejected and cancelled runs have no trace, so nothing is pushed. Remote: `WorkflowClient.export_otlp(run_id, endpoint=None, *, headers=None, timeout_s=5.0, **who)` = `get_otel` + POST. Pull: `GET /workflows/v1/runs/{run_id}/otel`. |
+| Push | CLOSED (`d09379c`): with `OPERAD_OTLP_AUTO_EXPORT=1` the Store calls `await output.trace.export_otlp()` after each `ok`, `error` or `rejected` run (the partial trace of a failed run), in a tracked task (`False` on failure, never raises; drained at shutdown). A cancelled run has no trace: nothing is pushed, and `/otel` answers `409`. `/otel` answers `200` for `ok`, paused, `error` and rejected runs; `409` only while running or cancelled. Remote: `WorkflowClient.export_otlp(run_id, endpoint=None, *, headers=None, timeout_s=5.0, **who)` = `get_otel` + POST. Pull: `GET /workflows/v1/runs/{run_id}/otel`. |
 | Endpoint | `endpoint` arg, else `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`, else `OTEL_EXPORTER_OTLP_ENDPOINT` + `/v1/traces`. No platform token is sent. The collector must accept OTLP/HTTP JSON. |
 | Trace join | `traceId` = the run's `traceparent` trace id (§3 sets it to the server span), else `run_id`. Root frames take the `traceparent` span id as parent. |
 | `uthereal.*` attributes | `service="workflows"`, `operation` (node path), `model`, `outcome`, `duration_ms`, `error.code`, `account` (run tenant). Plus `operad.*` cost, token and digest attributes (README §12). |
@@ -150,6 +150,7 @@ The host adds its own `FOUNDRY_WORKFLOWS_*` (shared `FoundryServiceSettings`: ho
 | --- | --- | --- |
 | Idempotency | `workflows_router` closure dict `seen`, `IDEMPOTENCY_MAX` = 1024, per process. | Shared table (Postgres `workflows.idempotency`, key = op + tenant + scope + key, fingerprint, response bytes, TTL) or Redis. Needs a router seam: today the dict is internal. |
 | Runs | Store run JSON files + LRU index (`INDEX_MAX` 4096). | Postgres rows (summary, status, `last_seq`) + blob (input, output, trace) in `foundry.workflows`. |
+| Store contract | `Store` passes `apps/dashboard/tests/test_store_contract.py` (tenant scope, run ownership, idempotency, erasure). | A host store passes the same suite: add its factory (`data_dir -> WorkflowStore`) to `FACTORIES`; run `uv run --no-sync pytest apps/dashboard/tests/test_store_contract.py -q`. |
 | Per-run cassettes | `runs/<run_id>.jsonl` for gated runs (`record_missing`). Resume replays it. | Blob per run. A resume on any replica must read the same cassette. |
 | Registry | `WorkflowRegistry` files: `registry/` (shared) and `tenants/<sha256(tenant)>/`. Digest files are immutable; `@alias` files move. | Postgres table (namespace, name, digest, aliases) + blob spec. Alias moves need a transaction. |
 | SSE logs | In-memory per run, `FINISHED_MAX` = 256 finished logs. | Sticky routing by `run_id` (affinity at ingress), or a shared ordered log (Postgres `LISTEN/NOTIFY` or Redis Streams) keyed by `seq`. Without either, a reconnect to another replica gets only `run_end`. |
@@ -196,5 +197,5 @@ The host adds its own `FOUNDRY_WORKFLOWS_*` (shared `FoundryServiceSettings`: ho
 | 8 | Identity: roles in `roles.json`, service in `local.services`, login `foundry_workflows`, schema `workflows`, bucket `foundry.workflows`. | `tofu plan` shows only the new identity, schema and bucket. |
 | 9 | Image + release target (`infra/image/server`, `infra/release/target.json`), one worker, termination grace >= 30 s. | Container starts; `/readyz` = 200 after admission loads. |
 | 10 | Staging: one replica, live Knowledge + `gateways-ai`. | `OPERAD_INTEGRATION=1` tests; invoke, pause/resume, SSE resume, `otel`; `X-Uth-Cost-Microusd` > 0. |
-| 11 | Multi-replica (§7) after shared idempotency, run store, erasure receipts and SSE affinity land. | Two replicas: same `Idempotency-Key` on both = one run; SSE reconnect on the other replica resumes by `seq`. |
+| 11 | Host store passes the conformance suite (§7, Store contract). Multi-replica (§7) after shared idempotency, run store, erasure receipts and SSE affinity land. | Two replicas: same `Idempotency-Key` on both = one run; SSE reconnect on the other replica resumes by `seq`. |
 | 12 | Register Cortex tools from `api/openapi.json`; add the consumer to `contract-consumers.json`. | Cortex tool call reaches `workflows_runs_invoke` with a verified tenant. |

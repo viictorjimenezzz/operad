@@ -10,7 +10,7 @@ Terms: a **module** is a `Module[In, Out]` instance; a **node** is one module in
 | Member | Behavior |
 | --- | --- |
 | `build() -> Self` | Recursive and idempotent. Does zero-token checks: port types, router labels, strict output schemas, reasoning effort. A `Workflow` traces its `forward` here. |
-| `await invoke(x)` | Calls `build()`, validates `x` (model or dict), runs in the current `run_context` (else opens one). Returns `WorkflowOutput`. A failure re-raises the exception with `.partial`: the run so far, as `WorkflowPaused.partial`. |
+| `await invoke(x)` | Calls `build()`, validates `x` (model or dict), runs in the current `run_context` (else opens one). Returns `WorkflowOutput`. Any exception out of `invoke` (budget, upstream, rejected approval, pause) carries `.partial`: the run so far, as `WorkflowPaused.partial`. |
 | `async for ev in m.stream(x, **ctx_kw)` | `invoke(x)` in its own `run_context(**ctx_kw)`; yields events as nodes run. See section 12. |
 | `await m(x)` / `await m(**fields)` | Outside a trace: same as `invoke`. Inside `Workflow.forward`: records a step and returns a `PortProxy`. |
 | `to_spec()` / `spec_digest` | Pure-JSON `WorkflowSpec`, SHA-256 `spec_digest`. Cached per change version. |
@@ -640,8 +640,9 @@ Example (no network): `operad openapi --out workflows-v1.json`.
 | `import_bundle(bundle, name, tenant)` | Publish `draft` in the tenant's namespace -> `(name, digest)`. |
 | `new_run(digest, x, cap, cassette, tenant, run_id=None, *, namespace=, **context)` | `(run_id, execute)`. `ValueError` before any run exists: input or `approvals` override rejected. Loads (registry, spec, `from_spec`, validation) run off the event loop. `run_id` set: resume that paused run, budget = its cap less its live spend; no longer paused: `409`. |
 | `spawn(coro)`, `events(run_id, after)` | Start a task tracked for shutdown; replay then follow the SSE log. |
-| `run(id)` | `{summary, output, ...}`. `output`: `WorkflowOutput` JSON (paused, `error`, `rejected`: the run so far); `None` while running or `cancelled`. Summary: `status`, `digest`, `tenant`, `caller_scope`, `budget_cap_microusd`, `cassette`, `approvals`, `checkpoint` (while paused), `last_seq`. |
+| `run(id)` | `{summary, output, ...}`. `output`: `WorkflowOutput` JSON (paused, `error`, `rejected`: the run so far); `None` while running or `cancelled`. Summary: `run_id`, `status`, `digest`, `tenant`, `caller_scope`, `budget_cap_microusd`, `cost_microusd`, `replayed_cost_microusd`, `latency_ms`, `error`, `cassette`, `approvals`, `checkpoint` (while paused), `last_seq`. |
 | `async erase(tenant)`, `erasure(erasure_id)` | Erase a tenant -> its receipt dict; read a receipt (`KeyError` if unknown). See "Tenant erasure". |
+| Conformance | A host store passes `apps/dashboard/tests/test_store_contract.py`: add its factory (`data_dir -> WorkflowStore`) to `FACTORIES`. The `WorkflowStore` docstring states exception -> status and dict shapes. |
 
 ### Tenant erasure
 
@@ -693,7 +694,7 @@ Each `/workflows/v1` error (request validation included) is `ErrorResponse{code,
 | --- | --- | --- |
 | `invalid_request` | 400, 405, 413, 415, 422 | Validation, unsafe digest, bad tenant or caller header, input the workflow rejects; body over 5 MiB (import) or 64 MiB (other POSTs). |
 | `not_found` | 404 | Unknown workflow or run. |
-| `conflict` | 409 | `Idempotency-Key` reuse, import name clash, otel of a run without output, resume of a run that is not paused, `checkpoint_drift`. |
+| `conflict` | 409 | `Idempotency-Key` reuse, import name clash, otel of a `running` or `cancelled` run, resume of a run that is not paused, `checkpoint_drift`. |
 | `budget_exceeded` | 402 | `BudgetExceeded`. |
 | `upstream_unavailable` | 502, 503 | `GatewayError` / `KnowledgeError`; readiness failure. |
 | `internal_error` | 500 | Any other failure, including a failure after the run started (the response stays cached for its `Idempotency-Key`). |
