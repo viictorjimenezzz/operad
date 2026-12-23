@@ -98,7 +98,7 @@ Bundles with classes outside `operad.` need `--trust PREFIX` or `OPERAD_TRUSTED_
 | `KNOWLEDGE_QUERY_URL` | `http://127.0.0.1:18500` | Knowledge client, Studio | Knowledge query bridge. |
 | `KNOWLEDGE_HARNESS_URL` | `http://127.0.0.1:18500` | Knowledge client | Harness for `KnowledgeAsk`. |
 | `KNOWLEDGE_TOKEN` | `local-benchmark-token` | Knowledge client | Bearer token. |
-| `UTHEREAL_TENANT` | `722917c9-4a07-8cea-8136-a856c1e7254c` | both clients | Tenant header. |
+| `UTHEREAL_TENANT` | `722917c9-4a07-8cea-8136-a856c1e7254c` | both clients | Default tenant header. `run_context(tenant=...)` overrides it per run. |
 | `KNOWLEDGE_TIMEOUT_S` | `90` | Knowledge client (import) | Timeout of one search attempt. |
 | `OPERAD_HYBRID_DEADLINE_S` | `18` | Knowledge client (import) | Hybrid/dense attempt deadline; `0`: no deadline. Invalid value: default. |
 | `OPERAD_HEDGE_AFTER_S` | `10` | Knowledge client (import) | Start a lexical hedge after this delay; `0`: no hedge. Invalid value: default. |
@@ -119,7 +119,7 @@ Bundles with classes outside `operad.` need `--trust PREFIX` or `OPERAD_TRUSTED_
 | `operad/ir` | `RefExpr`/`FieldMap`/`PredicateExpr`, `WorkflowSpec`/`WorkflowBundle`, views (`to_mermaid`, `to_io_graph`), `from_intent` |
 | `operad/runtime` | `run_context`, `BudgetMeter`, effects, `WorkflowTrace`, model-lane slots |
 | `operad/platform` | `GatewaysAI`, Knowledge client + nodes, `ArtifactSidecar`, `WorkflowRegistry` |
-| `operad/agents` | Leaves (`leaves.py`) and patterns (`patterns.py`) |
+| `operad/agents` | Leaves (`leaves.py`), patterns (`patterns.py`), retrieval patterns (`retrieval.py`) |
 | `operad/tools` | `Tool`, `@tool`, `ToolNode`, `calc.calculate` |
 | `operad/utils` | Cassettes, errors, hashing, atomic files |
 | `operad/eval`, `operad/optim`, `operad/train` | Evaluation, textual-gradient optimizer, `repair`/`fit` |
