@@ -299,7 +299,7 @@ Live (22 hard questions, `t2-ragbench` + `enterpriserag`, 5 wrong fast answers):
 
 | Live result (`VerifiedSynthesizer`, writer) | Outcome |
 | --- | --- |
-| Patch-turn prompt cache | Draft and patch share ~98% of the prompt and one `prompt_cache_key`. The gateway returned 0 cached tokens on 6/6 patch calls. A byte-identical re-send hit 4,836 of 4,839. The gateway caches exact prompts only: a patch costs a full call. |
+| Patch-turn prompt cache | The gateway reuses a cached prefix only at message boundaries: an earlier prompt + appended messages hits about 99%; a prompt that differs inside a message gets 0, even with a 6.6k-token identical prefix. Patch turns therefore send the exact draft prompt + one trailing `<update>` message: first-send cache 0% -> 93%, 836 -> 262 µ$ per patch on the 10 hardest enterpriserag questions, patch success 19/20 -> 20/20, fact_score unchanged within noise. |
 | Evidence distillation before the writer (10 hardest `enterpriserag` questions, replayed retrieval) | 0.687 vs 0.662 (noise band ±0.05) at +29% cost. No lift; not shipped. |
 
 ```python
@@ -458,9 +458,9 @@ slots=None, approvals=None, tenant=None, caller_scope=None, caller=None, tracepa
 
 | Span field | Rule |
 | --- | --- |
-| `traceId` | `run_id` if it is 32 hex characters, else `sha256(run_id)[:32]`. |
+| `traceId` | The caller's W3C `traceparent` trace id when the run has one; else `run_id` if it is 32 hex characters, else `sha256(run_id)[:32]`. |
 | `spanId` | `sha256([run_id, seq])[:16]` (a frame without `seq`: `sha256([run_id, "#<frame index>"])`). Same trace, same ids. |
-| `parentSpanId` | Span of the frame whose `seq` equals `parent_seq`. Absent for a root (a frame without `parent_seq`). |
+| `parentSpanId` | Span of the frame whose `seq` equals `parent_seq`. A root frame takes the caller's `traceparent` span id; without one it has none. |
 | `name`, `kind` | `node_path` (else `node_class`); `1` (internal). |
 | Time, `status` | Start = `started_at`, end = start + `latency_ms` (ns strings). `{"code": 1}` ok; `{"code": 2, "message": error}` error. |
 
