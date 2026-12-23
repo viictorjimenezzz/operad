@@ -489,6 +489,35 @@ def test_gate2_abstention_needs_answered_controls_and_a_stale_duplicate_never_de
     assert check()["ok"] is True and len([c for c in benchmarks(tmp_path)["gates"][1]["checks"] if c["label"] == check()["label"]]) == 1
 
 
+def test_gate1_latest_wave_per_suite_and_meta_bootstrap_row(tmp_path):
+    """Wave 6 Finding #4: a suite's newer-wave `gate1_seed_vs_a` drops all its older-wave splits (no point-means row
+    either); a suite with only older evidence keeps it; a `gate1_meta_bootstrap` file adds one pooled row."""
+    from operad_dashboard.scorecards import benchmarks
+
+    for sub in ("baselines", "results", "evidence"):
+        (tmp_path / sub).mkdir()
+    put = lambda name, doc: (tmp_path / name).write_text(json.dumps(doc))  # noqa: E731
+    boot = {"mean_delta": 0.02, "ci_low": -0.03, "ci_high": 0.07, "n": 10, "verdict": "Yellow"}
+    arm = {"arm": "seed", "n": 10, "errors": 0, "mean": 0.7, "cost_microusd_mean": 300, "p50_latency_ms": 2000, "p95_latency_ms": 5000}
+    a = {**arm, "arm": "baseline_a", "mean": 0.68, "cost_microusd_mean": 900, "p50_latency_ms": 3000, "p95_latency_ms": 9000}
+    g1 = lambda suite, split: {"suite": suite, "split": split, "metric": "m", "bootstrap": boot, "seed": arm, "baseline_a": a}  # noqa: E731
+    put("baselines/day0_monolithic.json", {"x": {"split": "val", "n": 10, "primary_metric": "m", "primary_mean": 0.6}})
+    put("results/w5_seed_v2.x.val.json", {"suite": "x", "split": "val", "n": 10, "primary_metric": "m", "primary_mean": 0.7, "errors": 0})
+    for name in ("w5_gate1_seed_vs_a.x.val", "w5_gate1_seed_vs_a.x.holdout", "w6_gate1_seed_vs_a.x.holdout_fresh", "w5_gate1_seed_vs_a.y.val"):
+        put(f"evidence/{name}.json", g1(*name.split(".")[1:]))
+    labels = lambda: [c["label"] for c in benchmarks(tmp_path)["gates"][0]["checks"] if c["label"].endswith("vs A")]  # noqa: E731
+    assert sorted(labels()) == ["x holdout_fresh m (seed) vs A", "y val m (seed) vs A"]
+    assert len(benchmarks(tmp_path)["gates"][0]["checks"]) == 8
+    suites = [{"suite": "x", "split": "holdout_fresh", "n": 10}, {"suite": "y", "split": "val", "n": 10}]
+    cuts = {"cost_cut": 0.6, "wall_p50_cut": 0.3, "wall_p95_cut": 0.4, "model_latency_p50_cut": 0.5, "model_latency_p95_cut": 0.7}
+    put("evidence/w7_gate1_meta_bootstrap.json", {"gate": 1, "suites": suites, "bootstrap": {**boot, "n": 20, "verdict": "Green"}, **cuts})
+    b = benchmarks(tmp_path)
+    assert b["errors"] == [] and labels()[-1] == "pooled meta-bootstrap (2 suites) vs A"
+    assert b["gates"][0]["checks"][-1]["ok"] is True and b["gates"][0]["checks"][-1]["value"] == (
+        "+2.0 pp [-3.0 pp, +7.0 pp] Green, n 20 (x holdout_fresh n 10, y val n 10); cost -60.0%, p50 / p95 -30.0% / -40.0% (model -50.0% / -70.0%)")
+    assert b["gates"][0]["status"] == "fail"  # the per-suite quality rows stay Yellow
+
+
 def test_gate2_w6_build_rejection_supersedes_w5_and_flips_gate2(tmp_path):
     """Real W5 Gate 2 (build rejection 20/21, 1 provider call: fail, the rest pass) until a `w6_gate2_build_rejection`
     with 21/21 lands: it replaces the W5 row, and Gate 2 passes. `w5a_` ranks after `w5_`, before `w6_`."""
