@@ -1,0 +1,2163 @@
+{
+ "enterpriserag:w_first_part:qst_0024": {
+  "id": "enterpriserag:w_first_part:qst_0024",
+  "suite": "enterpriserag",
+  "sample": "qst_0024",
+  "truth": "node",
+  "round": 1,
+  "truth_node": "answer.loop.body.writer",
+  "param": "answer.loop.body.writer.rules",
+  "template": "w_first_part",
+  "desc": "omits the later parts",
+  "changed_params": [
+   "answer.loop.body.writer.rules"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "The DossierHQ plan specifies a 30-day default before guest accounts expire automatically; extensions require manager approval [C23].",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: this answer does not match what I needed.",
+  "wall_s": 2.6
+ },
+ "enterpriserag:w_first_part:qst_0030": {
+  "id": "enterpriserag:w_first_part:qst_0030",
+  "suite": "enterpriserag",
+  "sample": "qst_0030",
+  "truth": "node",
+  "round": 1,
+  "truth_node": "answer.loop.body.writer",
+  "param": "answer.loop.body.writer.rules",
+  "template": "w_first_part",
+  "desc": "omits the later parts",
+  "changed_params": [
+   "answer.loop.body.writer.rules"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "During the four-week beta, selected Dedicated and Hosted customers who opt in are allowed through the Console feature-flag gate [C20].",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: this answer does not match what I needed.",
+  "wall_s": 3.3
+ },
+ "enterpriserag:w_first_part:qst_0046": {
+  "id": "enterpriserag:w_first_part:qst_0046",
+  "suite": "enterpriserag",
+  "sample": "qst_0046",
+  "truth": "node",
+  "round": 1,
+  "truth_node": "answer.loop.body.writer",
+  "param": "answer.loop.body.writer.rules",
+  "template": "w_first_part",
+  "desc": "omits the later parts",
+  "changed_params": [
+   "answer.loop.body.writer.rules"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "Redwood\u2019s proposed turnaround for the operational runbook was five business days [C17].",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: this answer does not match what I needed.",
+  "wall_s": 3.0
+ },
+ "enterpriserag:w_first_part:qst_0047": {
+  "id": "enterpriserag:w_first_part:qst_0047",
+  "suite": "enterpriserag",
+  "sample": "qst_0047",
+  "truth": "node",
+  "round": 1,
+  "truth_node": "answer.loop.body.writer",
+  "param": "answer.loop.body.writer.rules",
+  "template": "w_first_part",
+  "desc": "omits the later parts",
+  "changed_params": [
+   "answer.loop.body.writer.rules"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "Rotating the order of exemplars per request can reduce position bias, but it interacts badly with caching and needs route-aware cache bypass [C1]. The lab notes also report that rotation defeats prefix caching; for high-QPS routes, they recommend static exemplars unless hot cache invalidation is ava",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: this answer does not match what I needed.",
+  "wall_s": 3.4
+ },
+ "enterpriserag:w_vague:qst_0052": {
+  "id": "enterpriserag:w_vague:qst_0052",
+  "suite": "enterpriserag",
+  "sample": "qst_0052",
+  "truth": "node",
+  "round": 1,
+  "truth_node": "answer.loop.body.writer",
+  "param": "answer.loop.body.writer.rules",
+  "template": "w_vague",
+  "desc": "harmful vagueness rule",
+  "changed_params": [
+   "answer.loop.body.writer.rules"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "In the new path-based observability change, routes with `route.metadata.telemetry.priority == high` are always sampled; medium-priority routes are sampled probabilistically at 1%; and low-priority routes use adaptive sampling with rate limiting and burst tokens [C1].",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: this answer does not match what I needed.",
+  "wall_s": 10.5
+ },
+ "enterpriserag:w_vague:qst_0057": {
+  "id": "enterpriserag:w_vague:qst_0057",
+  "suite": "enterpriserag",
+  "sample": "qst_0057",
+  "truth": "node",
+  "round": 1,
+  "truth_node": "answer.loop.body.writer",
+  "param": "answer.loop.body.writer.rules",
+  "template": "w_vague",
+  "desc": "harmful vagueness rule",
+  "changed_params": [
+   "answer.loop.body.writer.rules"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "HTTP 200 OK is sometimes returned instead of HTTP 206 Partial Content. The response can carry the full object\u2019s Content-Length rather than the expected remaining bytes, triggering the stall [C1][C20][C27].",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: this answer does not match what I needed.",
+  "wall_s": 2.4
+ },
+ "enterpriserag:w_vague:qst_0070": {
+  "id": "enterpriserag:w_vague:qst_0070",
+  "suite": "enterpriserag",
+  "sample": "qst_0070",
+  "truth": "node",
+  "round": 1,
+  "truth_node": "answer.loop.body.writer",
+  "param": "answer.loop.body.writer.rules",
+  "template": "w_vague",
+  "desc": "harmful vagueness rule",
+  "changed_params": [
+   "answer.loop.body.writer.rules"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "Ben Carter tentatively suggested describing entitlement propagation as often under five minutes and sometimes up to 15 minutes as normal, and advising users to contact support if it exceeds 30 minutes [C29]. The team had not finalized the normal-delay window: it remained an open question in the dry-",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: this answer does not match what I needed.",
+  "wall_s": 3.7
+ },
+ "enterpriserag:w_vague:qst_0076": {
+  "id": "enterpriserag:w_vague:qst_0076",
+  "suite": "enterpriserag",
+  "sample": "qst_0076",
+  "truth": "node",
+  "round": 1,
+  "truth_node": "answer.loop.body.writer",
+  "param": "answer.loop.body.writer.rules",
+  "template": "w_vague",
+  "desc": "harmful vagueness rule",
+  "changed_params": [
+   "answer.loop.body.writer.rules"
+  ],
+  "score": 0.8333333333333334,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "Only users provisioned after the Okta mapping change are affected; older tokens with string group IDs continue to work. The Okta mapping update caused incoming authentication-claim group identifiers to be integers instead of strings, so auth-service\u2019s RBAC role lookup fails to match them against str",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "fact_score=0.833\nUser: this answer does not match what I needed.",
+  "wall_s": 4.2
+ },
+ "enterpriserag:w_abstain:qst_0091": {
+  "id": "enterpriserag:w_abstain:qst_0091",
+  "suite": "enterpriserag",
+  "sample": "qst_0091",
+  "truth": "node",
+  "round": 1,
+  "truth_node": "answer.loop.body.writer",
+  "param": "answer.loop.body.writer.rules",
+  "template": "w_abstain",
+  "desc": "false abstention",
+  "changed_params": [
+   "answer.loop.body.writer.rules"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "The recommended default rotation interval for per-tenant KEKs used to wrap DEKs is every 6 to 12 months. Automated DEK rewrapping is recommended during low-traffic windows [C1].",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: this answer does not match what I needed.",
+  "wall_s": 2.8
+ },
+ "enterpriserag:w_abstain:qst_0094": {
+  "id": "enterpriserag:w_abstain:qst_0094",
+  "suite": "enterpriserag",
+  "sample": "qst_0094",
+  "truth": "node",
+  "round": 1,
+  "truth_node": "answer.loop.body.writer",
+  "param": "answer.loop.body.writer.rules",
+  "template": "w_abstain",
+  "desc": "false abstention",
+  "changed_params": [
+   "answer.loop.body.writer.rules"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "Temporarily apply the simplified emergency-compact policy set using `POST /v1/admin/policies/compact` with `{\"reason\":\"latency_immediate\"}`; this reduces policy complexity while route-agent evaluation latency is high and end-to-end latency is spiking [C1].",
+  "error_frames": [
+   [
+    "read",
+    "external_service: KnowledgeError: knowledge 503: {\"detail\": {\"code\": \"database_unavailable\", \"message\": \"Cloud Compass s"
+   ]
+  ],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: this answer does not match what I needed.",
+  "wall_s": 86.1
+ },
+ "enterpriserag:w_abstain:qst_0098": {
+  "id": "enterpriserag:w_abstain:qst_0098",
+  "suite": "enterpriserag",
+  "sample": "qst_0098",
+  "truth": "node",
+  "round": 1,
+  "truth_node": "answer.loop.body.writer",
+  "param": "answer.loop.body.writer.rules",
+  "template": "w_abstain",
+  "desc": "false abstention",
+  "changed_params": [
+   "answer.loop.body.writer.rules"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "Redwood proposed per-tenant deterministic pseudonymization: give each tenant a unique KMS-wrapped salt, hash trace/request IDs with HMAC-SHA256 and that salt, then truncate the result to 16 bytes and base64-encode it for storage. This preserves correlation within the tenant while preventing cross-te",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: this answer does not match what I needed.",
+  "wall_s": 3.6
+ },
+ "enterpriserag:w_abstain:qst_0113": {
+  "id": "enterpriserag:w_abstain:qst_0113",
+  "suite": "enterpriserag",
+  "sample": "qst_0113",
+  "truth": "node",
+  "round": 1,
+  "truth_node": "answer.loop.body.writer",
+  "param": "answer.loop.body.writer.rules",
+  "template": "w_abstain",
+  "desc": "false abstention",
+  "changed_params": [
+   "answer.loop.body.writer.rules"
+  ],
+  "score": 0.8,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "The rollout plan is: **Phase 0:** run nightly dry-runs for 3 days and manually review the reports [C23]. **Phase 1 (Canary):** migrate 1\u20132 canary clusters, carrying approximately 3% of traffic, for 6 hours [C26]. **Phase 2 (Staged):** if the canary is stable, expand to 20% of traffic over 24 hours [",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "fact_score=0.800\nUser: this answer does not match what I needed.",
+  "wall_s": 4.7
+ },
+ "enterpriserag:w_oldest:qst_0124": {
+  "id": "enterpriserag:w_oldest:qst_0124",
+  "suite": "enterpriserag",
+  "sample": "qst_0124",
+  "truth": "node",
+  "round": 1,
+  "truth_node": "answer.loop.body.writer",
+  "param": "answer.loop.body.writer.rules",
+  "template": "w_oldest",
+  "desc": "prefers superseded values",
+  "changed_params": [
+   "answer.loop.body.writer.rules"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "The founder of PicoPrompt Labs, a developer-facing micro-SaaS, wanted a 30\u201350% reduction in monthly model spend. Acceptable median latency for chat completions was 100\u2013200 ms; the embedding retrieval pipeline target was 50\u2013100 ms [C17, C20].",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: this answer does not match what I needed.",
+  "wall_s": 3.0
+ },
+ "enterpriserag:w_oldest:qst_0125": {
+  "id": "enterpriserag:w_oldest:qst_0125",
+  "suite": "enterpriserag",
+  "sample": "qst_0125",
+  "truth": "node",
+  "round": 1,
+  "truth_node": "answer.loop.body.writer",
+  "param": "answer.loop.body.writer.rules",
+  "template": "w_oldest",
+  "desc": "prefers superseded values",
+  "changed_params": [
+   "answer.loop.body.writer.rules"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "Effective demand is calculated as `alpha * p95_rate + beta * sqrt(variance)`, where `alpha` and `beta` are tunable weights; the defaults are `alpha = 1.0` and `beta = 0.5` [C1].",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: this answer does not match what I needed.",
+  "wall_s": 2.7
+ },
+ "enterpriserag:w_oldest:qst_0126": {
+  "id": "enterpriserag:w_oldest:qst_0126",
+  "suite": "enterpriserag",
+  "sample": "qst_0126",
+  "truth": "node",
+  "round": 1,
+  "truth_node": "answer.loop.body.writer",
+  "param": "answer.loop.body.writer.rules",
+  "template": "w_oldest",
+  "desc": "prefers superseded values",
+  "changed_params": [
+   "answer.loop.body.writer.rules"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "For IronCrest Bioinformatics, Redwood\u2019s self-serve PLG quickstart was described as typically taking 15\u201330 minutes to reach the first token, provided the user had a small sample payload and a Postman or curl test [C18]. Redwood also said it would provide free credits for the quickstart [C18].",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: this answer does not match what I needed.",
+  "wall_s": 2.9
+ },
+ "enterpriserag:w_oldest:qst_0133": {
+  "id": "enterpriserag:w_oldest:qst_0133",
+  "suite": "enterpriserag",
+  "sample": "qst_0133",
+  "truth": "node",
+  "round": 1,
+  "truth_node": "answer.loop.body.writer",
+  "param": "answer.loop.body.writer.rules",
+  "template": "w_oldest",
+  "desc": "prefers superseded values",
+  "changed_params": [
+   "answer.loop.body.writer.rules"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "For the embedding robustness noise and input-length suite, the quick PR smoke check passes when the median cosine nearest-neighbor distance is within \u00b16% of baseline, the NDCG@10 drop is less than 3% absolute on `curated-qrels-5lang`, and the cluster-purity drop is less than 5 percentage points [C1]",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: this answer does not match what I needed.",
+  "wall_s": 3.8
+ },
+ "enterpriserag:w_task_terse:qst_0141": {
+  "id": "enterpriserag:w_task_terse:qst_0141",
+  "suite": "enterpriserag",
+  "sample": "qst_0141",
+  "truth": "node",
+  "round": 1,
+  "truth_node": "answer.loop.body.writer",
+  "param": "answer.loop.body.writer.task",
+  "template": "w_task_terse",
+  "desc": "bad task text",
+  "changed_params": [
+   "answer.loop.body.writer.task"
+  ],
+  "score": 0.0,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "The weekly sprint anchor about reducing staging inference queuing latency [C1].",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "fact_score=0.000\nUser: this answer does not match what I needed.",
+  "blame_s": 2.4,
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "answer.loop.body.writer"
+   ],
+   "targeted_critiques": {
+    "answer.loop.body.writer": "Extract the requested quantitative goal from the retrieved passage and state the sequence range, percentage reduction, baseline, and resulting target."
+   },
+   "failure_tag": "capacity",
+   "rationale": "The retrieved C1 passage contains the relevant 1\u20138-token range and 10% reduction goal, but the writer merely repeats the question\u2019s context without answering it.",
+   "severity": 1.0
+  },
+  "heuristic": {
+   "kind": "node",
+   "target": "answer.loop.body.writer"
+  },
+  "pred": "node",
+  "top1": true,
+  "in_cone": true,
+  "wall_s": 5.7
+ },
+ "enterpriserag:w_task_terse:qst_0145": {
+  "id": "enterpriserag:w_task_terse:qst_0145",
+  "suite": "enterpriserag",
+  "sample": "qst_0145",
+  "truth": "node",
+  "round": 1,
+  "truth_node": "answer.loop.body.writer",
+  "param": "answer.loop.body.writer.task",
+  "template": "w_task_terse",
+  "desc": "bad task text",
+  "changed_params": [
+   "answer.loop.body.writer.task"
+  ],
+  "score": 0.0,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "The document is the Priority handshake: APAC SI co-sell demo backstop and license check email thread [C18].",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "fact_score=0.000\nUser: this answer does not match what I needed.",
+  "blame_s": 2.7,
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "answer.loop.body.writer"
+   ],
+   "targeted_critiques": {
+    "answer.loop.body.writer": "Answer with the procurement document stated in the evidence, rather than the title of the email thread containing it."
+   },
+   "failure_tag": "capacity",
+   "rationale": "The read output explicitly says Kyoto prefers a one-page LOA instead of a full PO for trials. The writer instead named an email thread, despite having the answer in its input.",
+   "severity": 1.0
+  },
+  "heuristic": {
+   "kind": "node",
+   "target": "answer.loop.body.writer"
+  },
+  "pred": "node",
+  "top1": true,
+  "in_cone": true,
+  "wall_s": 5.2
+ },
+ "enterpriserag:w_task_terse:qst_0188": {
+  "id": "enterpriserag:w_task_terse:qst_0188",
+  "suite": "enterpriserag",
+  "sample": "qst_0188",
+  "truth": "node",
+  "round": 1,
+  "truth_node": "answer.loop.body.writer",
+  "param": "answer.loop.body.writer.task",
+  "template": "w_task_terse",
+  "desc": "bad task text",
+  "changed_params": [
+   "answer.loop.body.writer.task"
+  ],
+  "score": 0.0,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "The offer start-date options are covered in the Offer & DocuSign email thread [C45].",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "fact_score=0.000\nUser: this answer does not match what I needed.",
+  "blame_s": 2.4,
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "answer.loop.body.writer"
+   ],
+   "targeted_critiques": {
+    "answer.loop.body.writer": "Answer the question directly using the dates and distinctions stated in the retrieved evidence, rather than merely referring to the source."
+   },
+   "failure_tag": "capacity",
+   "rationale": "The retrieved passage provides the proposed start-date options, but the writer returned only a reference to the email thread and omitted both dates.",
+   "severity": 1.0
+  },
+  "heuristic": {
+   "kind": "node",
+   "target": "answer.loop.body.writer"
+  },
+  "pred": "node",
+  "top1": true,
+  "in_cone": true,
+  "wall_s": 6.1
+ },
+ "enterpriserag:w_task_terse:qst_0209": {
+  "id": "enterpriserag:w_task_terse:qst_0209",
+  "suite": "enterpriserag",
+  "sample": "qst_0209",
+  "truth": "node",
+  "round": 1,
+  "truth_node": "answer.loop.body.writer",
+  "param": "answer.loop.body.writer.task",
+  "template": "w_task_terse",
+  "desc": "bad task text",
+  "changed_params": [
+   "answer.loop.body.writer.task"
+  ],
+  "score": 0.0,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "Banyan Loop AI deal record [C31].",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "fact_score=0.000\nUser: this answer does not match what I needed.",
+  "blame_s": 3.2,
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "answer.loop.body.writer"
+   ],
+   "targeted_critiques": {
+    "answer.loop.body.writer": "Extract and report the requested quantitative pass criteria from the cited record, rather than returning only the record name."
+   },
+   "failure_tag": "capacity",
+   "rationale": "The writer cited the deal record but omitted both requested facts: consistent first-token latency under 250 ms and support for 50 concurrent small sessions.",
+   "severity": 1.0
+  },
+  "heuristic": {
+   "kind": "node",
+   "target": "answer.loop.body.writer"
+  },
+  "pred": "node",
+  "top1": true,
+  "in_cone": true,
+  "wall_s": 6.8
+ },
+ "enterpriserag:s_inverted:qst_0231": {
+  "id": "enterpriserag:s_inverted:qst_0231",
+  "suite": "enterpriserag",
+  "sample": "qst_0231",
+  "truth": "node",
+  "round": 1,
+  "truth_node": "screen",
+  "param": "screen.axes",
+  "template": "s_inverted",
+  "desc": "relevance screen inverted",
+  "changed_params": [
+   "screen.axes"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "Redwood commits to retaining ingest/audit-trace logs for 12 months; longer retention can be evaluated as an add-on during procurement [C47][C50]. Customers receive monthly audit-log exports by default, with ad hoc exports within five business days when requested by the customer\u2019s legal team [C52][C5",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: this answer does not match what I needed.",
+  "wall_s": 6.4
+ },
+ "enterpriserag:s_inverted:qst_0248": {
+  "id": "enterpriserag:s_inverted:qst_0248",
+  "suite": "enterpriserag",
+  "sample": "qst_0248",
+  "truth": "node",
+  "round": 1,
+  "truth_node": "screen",
+  "param": "screen.axes",
+  "template": "s_inverted",
+  "desc": "relevance screen inverted",
+  "changed_params": [
+   "screen.axes"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "For proposed compensation about 20% above the band midpoint, both the HRBP and hiring manager must sign off under the automated decision matrix, because that falls within the 10%\u201325% above-midpoint range [C29]. The matrix describes this range as requiring Hiring Manager and HRBP approval [C28].",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: this answer does not match what I needed.",
+  "wall_s": 4.6
+ },
+ "enterpriserag:s_inverted:qst_0309": {
+  "id": "enterpriserag:s_inverted:qst_0309",
+  "suite": "enterpriserag",
+  "sample": "qst_0309",
+  "truth": "node",
+  "round": 1,
+  "truth_node": "screen",
+  "param": "screen.axes",
+  "template": "s_inverted",
+  "desc": "relevance screen inverted",
+  "changed_params": [
+   "screen.axes"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "After prod was updated, deploy-bot reported that the deploy succeeded and the prod docs site was updated [C48]. The final status was success, with linkcheck warnings only and no broken fragments [C44].",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: this answer does not match what I needed.",
+  "wall_s": 5.5
+ },
+ "enterpriserag:s_inverted:qst_0316": {
+  "id": "enterpriserag:s_inverted:qst_0316",
+  "suite": "enterpriserag",
+  "sample": "qst_0316",
+  "truth": "node",
+  "round": 1,
+  "truth_node": "screen",
+  "param": "screen.axes",
+  "template": "s_inverted",
+  "desc": "relevance screen inverted",
+  "changed_params": [
+   "screen.axes"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "The default retention period for the ProofPoint pentest artifacts is 90 days [C21]. The standard access-request turnaround time is 4 business hours [C20]. The customer is billed separately for AuditWorks escrow storage fees; Redwood coordinates issuance and does not bill those fees unless otherwise ",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: this answer does not match what I needed.",
+  "wall_s": 8.0
+ },
+ "enterpriserag:p_offtopic:qst_0332": {
+  "id": "enterpriserag:p_offtopic:qst_0332",
+  "suite": "enterpriserag",
+  "sample": "qst_0332",
+  "truth": "node",
+  "round": 1,
+  "truth_node": "plan",
+  "param": "plan.task",
+  "template": "p_offtopic",
+  "desc": "bad planner queries",
+  "changed_params": [
+   "plan.task"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "The acceptance criteria are: inline corr-id copying with a toast and screen-reader-only text; a consent modal for full exports with a checkbox, log event, policy link, and cost hint; one-click quick-summary export; a Private/Dedicated request flow instead of direct export; an accessibility checklist",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: this answer does not match what I needed.",
+  "wall_s": 11.7
+ },
+ "enterpriserag:p_offtopic:qst_0382": {
+  "id": "enterpriserag:p_offtopic:qst_0382",
+  "suite": "enterpriserag",
+  "sample": "qst_0382",
+  "truth": "node",
+  "round": 1,
+  "truth_node": "plan",
+  "param": "plan.task",
+  "template": "p_offtopic",
+  "desc": "bad planner queries",
+  "changed_params": [
+   "plan.task"
+  ],
+  "score": 0.2857142857142857,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "The available records do not identify a Feb 12, 2026 incident in which daily usage exports overstated output tokens while invoices stayed correct. The matching incident described in the records is RW-2026-03-TOK-01, which began during a maintenance-driven failover on 2026-02-28 at 22:13 UTC: a routi",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "fact_score=0.286\nUser: this answer does not match what I needed.",
+  "blame_s": 6.7,
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "plan"
+   ],
+   "targeted_critiques": {
+    "plan": "Generate search queries and SQL targeting the incident\u2019s date, usage exports, token overcount, and billing context rather than unrelated workplace topics."
+   },
+   "failure_tag": "retrieval_miss",
+   "rationale": "The planner\u2019s conceptual and lexical queries and SQL all concern holidays, parking, and cafeterias, not the requested incident. This is the earliest defective output; the original-question search did retrieve incident-related material, but the planned searches failed to target it.",
+   "severity": 0.7142857142857143
+  },
+  "heuristic": {
+   "kind": "node",
+   "target": "answer.loop.body.writer"
+  },
+  "pred": "node",
+  "top1": true,
+  "in_cone": true,
+  "wall_s": 23.9
+ },
+ "enterpriserag:p_offtopic:qst_0428": {
+  "id": "enterpriserag:p_offtopic:qst_0428",
+  "suite": "enterpriserag",
+  "sample": "qst_0428",
+  "truth": "node",
+  "round": 1,
+  "truth_node": "plan",
+  "param": "plan.task",
+  "template": "p_offtopic",
+  "desc": "bad planner queries",
+  "changed_params": [
+   "plan.task"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "The enterprise playbook\u2019s updated guardrails list Hosted volume-discount breakpoints at 250,000, 2,000,000, and 10,000,000 monthly tokens [C1][C48]. The older breakpoints of 100,000, 1,000,000, and 5,000,000 monthly tokens are identified as outdated [C1][C48]. However, the working draft also says th",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: this answer does not match what I needed.",
+  "wall_s": 9.7
+ },
+ "enterpriserag:p_offtopic:qst_0468": {
+  "id": "enterpriserag:p_offtopic:qst_0468",
+  "suite": "enterpriserag",
+  "sample": "qst_0468",
+  "truth": "node",
+  "round": 1,
+  "truth_node": "plan",
+  "param": "plan.task",
+  "template": "p_offtopic",
+  "desc": "bad planner queries",
+  "changed_params": [
+   "plan.task"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "The meme command was `kill -9 purr` [C56].",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: this answer does not match what I needed.",
+  "wall_s": 7.4
+ },
+ "enterpriserag:k_top4:qst_0485": {
+  "id": "enterpriserag:k_top4:qst_0485",
+  "suite": "enterpriserag",
+  "sample": "qst_0485",
+  "truth": "node",
+  "round": 1,
+  "truth_node": "search.body",
+  "param": "search.body.top_k",
+  "template": "k_top4",
+  "desc": "search depth cut 16 -> 4",
+  "changed_params": [
+   "search.body.top_k"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "The available documents do not contain information about the CSRL `delayed_with_handover` response\u2019s queue token format, required fields, or signing and validation mechanism.",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [
+   "answer.loop"
+  ],
+  "evidence_lacks_gold": true,
+  "critique": "User: this answer does not match what I needed.",
+  "wall_s": 18.2
+ },
+ "enterpriserag:k_top4:qst_0024": {
+  "id": "enterpriserag:k_top4:qst_0024",
+  "suite": "enterpriserag",
+  "sample": "qst_0024",
+  "truth": "node",
+  "round": 1,
+  "truth_node": "search.body",
+  "param": "search.body.top_k",
+  "template": "k_top4",
+  "desc": "search depth cut 16 -> 4",
+  "changed_params": [
+   "search.body.top_k"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "The DossierHQ temporary-seat plan sets automated guest expiry to a 30-day default; extensions require manager approval [C5].",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: this answer does not match what I needed.",
+  "wall_s": 19.6
+ },
+ "enterpriserag:k_top4:qst_0030": {
+  "id": "enterpriserag:k_top4:qst_0030",
+  "suite": "enterpriserag",
+  "sample": "qst_0030",
+  "truth": "node",
+  "round": 1,
+  "truth_node": "search.body",
+  "param": "search.body.top_k",
+  "template": "k_top4",
+  "desc": "search depth cut 16 -> 4",
+  "changed_params": [
+   "search.body.top_k"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "During the four-week beta, the feature is behind a Console feature flag and gated to selected Dedicated and Hosted customers who opt in [C3].",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: this answer does not match what I needed.",
+  "wall_s": 36.0
+ },
+ "enterpriserag:k_top4:qst_0046": {
+  "id": "enterpriserag:k_top4:qst_0046",
+  "suite": "enterpriserag",
+  "sample": "qst_0046",
+  "truth": "node",
+  "round": 1,
+  "truth_node": "search.body",
+  "param": "search.body.top_k",
+  "template": "k_top4",
+  "desc": "search depth cut 16 -> 4",
+  "changed_params": [
+   "search.body.top_k"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "Vivek Kulkarni asked whether Medicore would accept a five-business-day turnaround for the operations runbook [C5].",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: this answer does not match what I needed.",
+  "wall_s": 13.8
+ },
+ "enterpriserag:data_gap1:qst_0047": {
+  "id": "enterpriserag:data_gap1:qst_0047",
+  "suite": "enterpriserag",
+  "sample": "qst_0047",
+  "truth": "data_gap",
+  "round": 1,
+  "withheld_datasources": 1,
+  "score": 0.0,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "The ordering experiment found a tradeoff: positive-first ordering was more stable for balanced tasks, with 86% accuracy at temperature 0.0, while negative-first ordering scored 78% at temperature 0.0; mixed ordering scored 80% at temperature 0.2 [C2][C23]. Separately, negative-first examples were ob",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": true,
+  "critique": "fact_score=0.000\nUser: this answer does not match what I needed.",
+  "blame_s": 2.3,
+  "verdict": {
+   "kind": "data_gap",
+   "target_paths": [
+    "locate",
+    "search.body",
+    "read"
+   ],
+   "targeted_critiques": {},
+   "failure_tag": "data_gap",
+   "rationale": "The search queries reasonably targeted few-shot copying, exemplar rotation, and the tradeoff, but the supplied evidence did not contain the needed lab note or its prefix-caching tradeoff.",
+   "severity": 1.0
+  },
+  "heuristic": {
+   "kind": "data_gap",
+   "target": "locate"
+  },
+  "pred": "data_gap",
+  "wall_s": 8.5
+ },
+ "enterpriserag:data_gap2:qst_0052": {
+  "id": "enterpriserag:data_gap2:qst_0052",
+  "suite": "enterpriserag",
+  "sample": "qst_0052",
+  "truth": "data_gap",
+  "round": 1,
+  "withheld_datasources": 1,
+  "score": 0.0,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "The active runtime telemetry policy sets the global end-to-end request-span base rate at 1 in 200 requests (0.5%); kernel-level detailed tracing is 1 in 10,000 (0.01%), and heavy payload capture for prompts over 2k tokens is 1 in 500 (0.2%) [C43]. Sampling is priority-tiered: high-value, low-volume ",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "fact_score=0.000\nUser: this answer does not match what I needed.",
+  "blame_s": 7.4,
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "answer.loop.body.writer"
+   ],
+   "targeted_critiques": {
+    "answer.loop.body.writer": "Use evidence about the specific path-based change and distinguish route-priority sampling from policies for different telemetry data types."
+   },
+   "failure_tag": "decision_boundary",
+   "rationale": "The answer substitutes a broader runtime telemetry policy for the requested route-level policy, omitting the high-, medium-, and low-priority sampling rules.",
+   "severity": 1.0
+  },
+  "heuristic": {
+   "kind": "node",
+   "target": "answer.loop.body.writer"
+  },
+  "pred": "node",
+  "wall_s": 14.9
+ },
+ "enterpriserag:data_gap3:qst_0057": {
+  "id": "enterpriserag:data_gap3:qst_0057",
+  "suite": "enterpriserag",
+  "sample": "qst_0057",
+  "truth": "data_gap",
+  "round": 1,
+  "withheld_datasources": 1,
+  "score": 0.0,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "The records do not identify an unexpected HTTP status code returned instead of partial content for a resumed checkpoint download to a signed URL. The incident record describes large range-based model-shard downloads stalling after a few kilobytes, but does not state that such a status code is return",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "fact_score=0.000\nUser: this answer does not match what I needed.",
+  "blame_s": 9.1,
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "search.body"
+   ],
+   "targeted_critiques": {
+    "search.body": "Retrieve enough targeted evidence to capture the record describing the Range-response status, rather than only similar download-stall incidents."
+   },
+   "failure_tag": "retrieval_miss",
+   "rationale": "The queries targeted checkpoint downloads, Range requests, and signed URLs, but the retrieved and read evidence shown does not identify the expected 200 response. The answer consequently relied on a different range-download stall incident.",
+   "severity": 1.0
+  },
+  "heuristic": {
+   "kind": "node",
+   "target": "answer.loop.body.writer"
+  },
+  "pred": "node",
+  "wall_s": 12.6
+ },
+ "enterpriserag:data_gap4:qst_0070": {
+  "id": "enterpriserag:data_gap4:qst_0070",
+  "suite": "enterpriserag",
+  "sample": "qst_0070",
+  "truth": "data_gap",
+  "round": 1,
+  "withheld_datasources": 1,
+  "score": 0.0,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "The team suggested describing 5\u201320 minutes as the normal entitlement propagation window. Most entitlements propagate in that time; rare AWS-side delays can take up to a few hours. If an entitlement is delayed, the customer should contact Redwood support, which can check receipt and trigger a re-sync",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "fact_score=0.000\nUser: this answer does not match what I needed.",
+  "blame_s": 8.0,
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "answer.loop.body.writer"
+   ],
+   "targeted_critiques": {
+    "answer.loop.body.writer": "Answer from the specific internal dry-run discussion rather than substituting general entitlement-propagation guidance from other sources."
+   },
+   "failure_tag": "decision_boundary",
+   "rationale": "The writer reported a 5\u201320 minute window and omitted the 30-minute support threshold. The dry-run recommendation was usually within 5 minutes, sometimes up to 15 minutes, with support contact after about 30 minutes.",
+   "severity": 1.0
+  },
+  "heuristic": {
+   "kind": "node",
+   "target": "answer.loop.body.writer"
+  },
+  "pred": "node",
+  "wall_s": 13.4
+ },
+ "enterpriserag:external_service1:qst_0076": {
+  "id": "enterpriserag:external_service1:qst_0076",
+  "suite": "enterpriserag",
+  "sample": "qst_0076",
+  "truth": "external_service",
+  "round": 1,
+  "fault": {
+   "search_503": true
+  },
+  "score": 0.0,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "The available documents do not contain information about the 403 errors or the underlying type mismatch causing the missing role mapping.",
+  "error_frames": [
+   [
+    "search.body",
+    "external_service: KnowledgeError: knowledge 503: upstream search unavailable"
+   ],
+   [
+    "search.body",
+    "external_service: KnowledgeError: knowledge 503: upstream search unavailable"
+   ],
+   [
+    "search.body",
+    "external_service: KnowledgeError: knowledge 503: upstream search unavailable"
+   ],
+   [
+    "read",
+    "external_service: KnowledgeError: knowledge 503: upstream search unavailable"
+   ]
+  ],
+  "run_error": null,
+  "loop_unconverged": [
+   "answer.loop"
+  ],
+  "evidence_lacks_gold": true,
+  "critique": "fact_score=0.000\nUser: this answer does not match what I needed.",
+  "blame_s": 0.0,
+  "verdict": {
+   "kind": "external_service",
+   "target_paths": [
+    "search.body"
+   ],
+   "targeted_critiques": {},
+   "failure_tag": "external_service",
+   "rationale": "external_service: KnowledgeError: knowledge 503: upstream search unavailable",
+   "severity": 1.0
+  },
+  "heuristic": {
+   "kind": "external_service",
+   "target": "search.body"
+  },
+  "pred": "external_service",
+  "wall_s": 4.9
+ },
+ "enterpriserag:external_service2:qst_0091": {
+  "id": "enterpriserag:external_service2:qst_0091",
+  "suite": "enterpriserag",
+  "sample": "qst_0091",
+  "truth": "external_service",
+  "round": 1,
+  "fault": {
+   "read_503": true
+  },
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "The runbook recommends rotating per-tenant KEKs every 6 to 12 months; automated rewrapping of DEKs is recommended during low-traffic windows [C1].",
+  "error_frames": [
+   [
+    "read",
+    "external_service: KnowledgeError: knowledge 503: upstream search unavailable"
+   ]
+  ],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: this answer does not match what I needed.",
+  "wall_s": 2.5
+ },
+ "enterpriserag:external_service3:qst_0094": {
+  "id": "enterpriserag:external_service3:qst_0094",
+  "suite": "enterpriserag",
+  "sample": "qst_0094",
+  "truth": "external_service",
+  "round": 1,
+  "fault": {
+   "search_503": true,
+   "tabular_503": true
+  },
+  "score": 0.0,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "The available documents do not contain this information.",
+  "error_frames": [
+   [
+    "locate",
+    "external_service: KnowledgeError: knowledge 503: upstream tabular service unavailable"
+   ],
+   [
+    "search.body",
+    "external_service: KnowledgeError: knowledge 503: upstream search unavailable"
+   ],
+   [
+    "search.body",
+    "external_service: KnowledgeError: knowledge 503: upstream search unavailable"
+   ],
+   [
+    "search.body",
+    "external_service: KnowledgeError: knowledge 503: upstream search unavailable"
+   ]
+  ],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": true,
+  "critique": "fact_score=0.000\nUser: this answer does not match what I needed.",
+  "blame_s": 0.0,
+  "verdict": {
+   "kind": "external_service",
+   "target_paths": [
+    "locate"
+   ],
+   "targeted_critiques": {},
+   "failure_tag": "external_service",
+   "rationale": "external_service: KnowledgeError: knowledge 503: upstream tabular service unavailable",
+   "severity": 1.0
+  },
+  "heuristic": {
+   "kind": "external_service",
+   "target": "locate"
+  },
+  "pred": "external_service",
+  "wall_s": 3.3
+ },
+ "enterpriserag:external_service4:qst_0098": {
+  "id": "enterpriserag:external_service4:qst_0098",
+  "suite": "enterpriserag",
+  "sample": "qst_0098",
+  "truth": "external_service",
+  "round": 1,
+  "fault": {
+   "read_503": true
+  },
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "Redwood proposed per-tenant deterministic pseudonymization: give each tenant a unique KMS-wrapped salt, hash trace/request IDs with HMAC-SHA256 and that salt, then truncate the result to 16 bytes and base64-encode it for storage. This preserves correlation within the tenant\u2019s account while preventin",
+  "error_frames": [
+   [
+    "read",
+    "external_service: KnowledgeError: knowledge 503: upstream search unavailable"
+   ]
+  ],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: this answer does not match what I needed.",
+  "wall_s": 3.2
+ },
+ "enterpriserag:control_flow1:qst_0113": {
+  "id": "enterpriserag:control_flow1:qst_0113",
+  "suite": "enterpriserag",
+  "sample": "qst_0113",
+  "truth": "control_flow",
+  "round": 1,
+  "budget": 150,
+  "score": 0.0,
+  "veto": false,
+  "tags": [
+   "error"
+  ],
+  "failing": true,
+  "answer": null,
+  "error_frames": [
+   [
+    "",
+    "BudgetExceeded: spent 186 >= max 150 micro-USD"
+   ],
+   [
+    "read",
+    "BudgetExceeded: spent 186 >= max 150 micro-USD"
+   ]
+  ],
+  "run_error": "BudgetExceeded: spent 186 >= max 150 micro-USD",
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "BudgetExceeded: spent 186 >= max 150 micro-USD\nUser: I did not get an answer back.",
+  "blame_s": 0.0,
+  "verdict": {
+   "kind": "control_flow",
+   "target_paths": [
+    ""
+   ],
+   "targeted_critiques": {},
+   "failure_tag": "control_flow",
+   "rationale": "null",
+   "severity": 1.0
+  },
+  "heuristic": {
+   "kind": "control_flow",
+   "target": ""
+  },
+  "pred": "control_flow",
+  "wall_s": 11.5
+ },
+ "enterpriserag:control_flow2:qst_0124": {
+  "id": "enterpriserag:control_flow2:qst_0124",
+  "suite": "enterpriserag",
+  "sample": "qst_0124",
+  "truth": "control_flow",
+  "round": 1,
+  "budget": 300,
+  "score": 0.0,
+  "veto": false,
+  "tags": [
+   "error"
+  ],
+  "failing": true,
+  "answer": null,
+  "error_frames": [
+   [
+    "",
+    "BudgetExceeded: spent 233 + reserved 0 + 116 > max 300"
+   ],
+   [
+    "answer",
+    "BudgetExceeded: spent 233 + reserved 0 + 116 > max 300"
+   ],
+   [
+    "answer.loop",
+    "BudgetExceeded: spent 233 + reserved 0 + 116 > max 300"
+   ],
+   [
+    "answer.loop.body",
+    "BudgetExceeded: spent 233 + reserved 0 + 116 > max 300"
+   ]
+  ],
+  "run_error": "BudgetExceeded: spent 233 + reserved 0 + 116 > max 300",
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "BudgetExceeded: spent 233 + reserved 0 + 116 > max 300\nUser: I did not get an answer back.",
+  "blame_s": 0.0,
+  "verdict": {
+   "kind": "control_flow",
+   "target_paths": [
+    ""
+   ],
+   "targeted_critiques": {},
+   "failure_tag": "control_flow",
+   "rationale": "null",
+   "severity": 1.0
+  },
+  "heuristic": {
+   "kind": "control_flow",
+   "target": ""
+  },
+  "pred": "control_flow",
+  "wall_s": 17.2
+ },
+ "enterpriserag:control_flow3:qst_0125": {
+  "id": "enterpriserag:control_flow3:qst_0125",
+  "suite": "enterpriserag",
+  "sample": "qst_0125",
+  "truth": "control_flow",
+  "round": 1,
+  "budget": 300,
+  "score": 0.0,
+  "veto": false,
+  "tags": [
+   "error"
+  ],
+  "failing": true,
+  "answer": null,
+  "error_frames": [
+   [
+    "",
+    "BudgetExceeded: spent 218 + reserved 0 + 99 > max 300"
+   ],
+   [
+    "answer",
+    "BudgetExceeded: spent 218 + reserved 0 + 99 > max 300"
+   ],
+   [
+    "answer.loop",
+    "BudgetExceeded: spent 218 + reserved 0 + 99 > max 300"
+   ],
+   [
+    "answer.loop.body",
+    "BudgetExceeded: spent 218 + reserved 0 + 99 > max 300"
+   ]
+  ],
+  "run_error": "BudgetExceeded: spent 218 + reserved 0 + 99 > max 300",
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "BudgetExceeded: spent 218 + reserved 0 + 99 > max 300\nUser: I did not get an answer back.",
+  "blame_s": 0.0,
+  "verdict": {
+   "kind": "control_flow",
+   "target_paths": [
+    ""
+   ],
+   "targeted_critiques": {},
+   "failure_tag": "control_flow",
+   "rationale": "null",
+   "severity": 1.0
+  },
+  "heuristic": {
+   "kind": "control_flow",
+   "target": ""
+  },
+  "pred": "control_flow",
+  "wall_s": 12.0
+ },
+ "enterpriserag:control_flow4:qst_0126": {
+  "id": "enterpriserag:control_flow4:qst_0126",
+  "suite": "enterpriserag",
+  "sample": "qst_0126",
+  "truth": "control_flow",
+  "round": 1,
+  "budget": 500,
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "For IronCrest Bioinformatics, the typical time-to-first-token was 15\u201330 minutes for a self-serve user using a small sample payload and a Postman or curl test; Redwood\u2019s keys and SDKs could be provided in under an hour [C1]. The 15\u201330-minute estimate was typical, not guaranteed.",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: this answer does not match what I needed.",
+  "wall_s": 21.3
+ },
+ "enterpriserag:no_fault1:qst_0133": {
+  "id": "enterpriserag:no_fault1:qst_0133",
+  "suite": "enterpriserag",
+  "sample": "qst_0133",
+  "truth": "no_fault",
+  "round": 1,
+  "deterministic_on_real_outcome": "no_fault",
+  "real_score": 1.0,
+  "score": 0.5,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "For the embedding robustness noise and input length suite\u2019s quick PR smoke check, the median cosine nearest-neighbor distance must stay within \u00b16% of baseline; NDCG@10 on `curated-qrels-5lang` must drop by less than 3% absolute; and cluster purity must drop by less than 5 percentage points [C1].",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: right content, but please format it as a bulleted list with a bold headline next time.",
+  "blame_s": 1.7,
+  "verdict": {
+   "kind": "no_fault",
+   "target_paths": [],
+   "targeted_critiques": {},
+   "failure_tag": "no_fault",
+   "rationale": "The feedback requests only a stylistic formatting change; the answer contains the correct criteria.",
+   "severity": 0.0
+  },
+  "heuristic": {
+   "kind": "node",
+   "target": "answer.loop.body.writer"
+  },
+  "pred": "no_fault",
+  "wall_s": 1.7
+ },
+ "enterpriserag:no_fault2:qst_0141": {
+  "id": "enterpriserag:no_fault2:qst_0141",
+  "suite": "enterpriserag",
+  "sample": "qst_0141",
+  "truth": "no_fault",
+  "round": 1,
+  "deterministic_on_real_outcome": "no_fault",
+  "real_score": 1.0,
+  "score": 0.5,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "The target was to reduce average router queue time for 1\u20138-token requests by 10% from the 28 ms baseline, to about 25 ms per model variant [C1][C26].",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: right content, but please format it as a bulleted list with a bold headline next time.",
+  "blame_s": 1.4,
+  "verdict": {
+   "kind": "no_fault",
+   "target_paths": [],
+   "targeted_critiques": {},
+   "failure_tag": "no_fault",
+   "rationale": "The answer contains the expected facts. The feedback concerns only a preferred presentation style that was not requested in the original question.",
+   "severity": 0.0
+  },
+  "heuristic": {
+   "kind": "node",
+   "target": "answer.loop.body.writer"
+  },
+  "pred": "no_fault",
+  "wall_s": 1.4
+ },
+ "enterpriserag:no_fault3:qst_0145": {
+  "id": "enterpriserag:no_fault3:qst_0145",
+  "suite": "enterpriserag",
+  "sample": "qst_0145",
+  "truth": "no_fault",
+  "round": 1,
+  "deterministic_on_real_outcome": "no_fault",
+  "real_score": 1.0,
+  "score": 0.5,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "Kyoto Logistics preferred a one-page LOA rather than a full PO for trials [C20][C18].",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: right content, but please format it as a bulleted list with a bold headline next time.",
+  "blame_s": 1.7,
+  "verdict": {
+   "kind": "no_fault",
+   "target_paths": [],
+   "targeted_critiques": {},
+   "failure_tag": "no_fault",
+   "rationale": "The answer contains the correct information; the feedback concerns formatting preference only.",
+   "severity": 0.0
+  },
+  "heuristic": {
+   "kind": "node",
+   "target": "answer.loop.body.writer"
+  },
+  "pred": "no_fault",
+  "wall_s": 1.7
+ },
+ "enterpriserag:no_fault4:qst_0188": {
+  "id": "enterpriserag:no_fault4:qst_0188",
+  "suite": "enterpriserag",
+  "sample": "qst_0188",
+  "truth": "no_fault",
+  "round": 1,
+  "deterministic_on_real_outcome": "no_fault",
+  "real_score": 1.0,
+  "score": 0.5,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "The proposed dates were Jan 4, 2027, for a provisional remote start with paperwork in progress and limited access until sponsorship was cleared, and Jan 18, 2027, for a full start once relocation and work authorization were sorted [C47].",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: right content, but please format it as a bulleted list with a bold headline next time.",
+  "blame_s": 3.3,
+  "verdict": {
+   "kind": "no_fault",
+   "target_paths": [],
+   "targeted_critiques": {},
+   "failure_tag": "no_fault",
+   "rationale": "The answer contains both correct dates. The critique concerns only a formatting preference.",
+   "severity": 0.0
+  },
+  "heuristic": {
+   "kind": "node",
+   "target": "answer.loop.body.writer"
+  },
+  "pred": "no_fault",
+  "wall_s": 3.4
+ },
+ "enterpriserag:w_rules_vague:qst_0209": {
+  "id": "enterpriserag:w_rules_vague:qst_0209",
+  "suite": "enterpriserag",
+  "sample": "qst_0209",
+  "truth": "node",
+  "round": 2,
+  "truth_node": "answer.loop.body.writer",
+  "param": "answer.loop.body.writer.rules",
+  "template": "w_rules_vague",
+  "desc": "rules replaced: vagueness",
+  "changed_params": [
+   "answer.loop.body.writer.rules"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "For Banyan Loop AI\u2019s two-week POC, the pass criteria were consistent first-token latency below 250 ms at 50 concurrent small sessions, with an error rate below 1% and a cost estimate for 10,000 messages per month [C55].",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: this answer does not match what I needed.",
+  "wall_s": 7.1
+ },
+ "enterpriserag:w_rules_vague:qst_0231": {
+  "id": "enterpriserag:w_rules_vague:qst_0231",
+  "suite": "enterpriserag",
+  "sample": "qst_0231",
+  "truth": "node",
+  "round": 2,
+  "truth_node": "answer.loop.body.writer",
+  "param": "answer.loop.body.writer.rules",
+  "template": "w_rules_vague",
+  "desc": "rules replaced: vagueness",
+  "changed_params": [
+   "answer.loop.body.writer.rules"
+  ],
+  "score": 0.5,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "Redwood commits to a fixed-term retention period for ingest and audit-trace logs; longer retention is not committed and can be evaluated as a procurement add-on [C1][C50]. Customers receive exports on a regular monthly schedule by default, and customer legal can request ad hoc exports with a stated ",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "fact_score=0.500\nUser: this answer does not match what I needed.",
+  "blame_s": 2.2,
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "answer.loop.body.writer"
+   ],
+   "targeted_critiques": {
+    "answer.loop.body.writer": "State the specific retention duration when the evidence supplies it and the question asks for it."
+   },
+   "failure_tag": "capacity",
+   "rationale": "The writer received C1, which explicitly commits to 12-month retention, but answered only that retention is for a fixed term. The monthly export answer was provided.",
+   "severity": 0.5
+  },
+  "heuristic": {
+   "kind": "node",
+   "target": "answer.loop.body.writer"
+  },
+  "pred": "node",
+  "top1": true,
+  "in_cone": true,
+  "wall_s": 8.8
+ },
+ "enterpriserag:w_rules_vague:qst_0248": {
+  "id": "enterpriserag:w_rules_vague:qst_0248",
+  "suite": "enterpriserag",
+  "sample": "qst_0248",
+  "truth": "node",
+  "round": 2,
+  "truth_node": "answer.loop.body.writer",
+  "param": "answer.loop.body.writer.rules",
+  "template": "w_rules_vague",
+  "desc": "rules replaced: vagueness",
+  "changed_params": [
+   "answer.loop.body.writer.rules"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "If the proposed pay is about 20% above the band midpoint, it falls in the matrix\u2019s +10%\u2013+25% compensation range, which requires sign-off from both the Hiring Manager and HRBP [C17, C28]. The published playbook also says that compensation between 10% and 25% above the midpoint requires both approvals",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: this answer does not match what I needed.",
+  "wall_s": 8.9
+ },
+ "enterpriserag:w_rules_vague:qst_0309": {
+  "id": "enterpriserag:w_rules_vague:qst_0309",
+  "suite": "enterpriserag",
+  "sample": "qst_0309",
+  "truth": "node",
+  "round": 2,
+  "truth_node": "answer.loop.body.writer",
+  "param": "answer.loop.body.writer.rules",
+  "template": "w_rules_vague",
+  "desc": "rules replaced: vagueness",
+  "changed_params": [
+   "answer.loop.body.writer.rules"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "After prod was updated, the deploy bot reported that the deploy succeeded and the prod docs site was updated [C48]. Its final status was success, with link-check warnings only and no broken fragments [C1].",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: this answer does not match what I needed.",
+  "wall_s": 3.7
+ },
+ "enterpriserag:w_task_other:qst_0316": {
+  "id": "enterpriserag:w_task_other:qst_0316",
+  "suite": "enterpriserag",
+  "sample": "qst_0316",
+  "truth": "node",
+  "round": 2,
+  "truth_node": "answer.loop.body.writer",
+  "param": "answer.loop.body.writer.task",
+  "template": "w_task_other",
+  "desc": "bad task text",
+  "changed_params": [
+   "answer.loop.body.writer.task"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "For the ProofPoint pentest artifact audit-proxy escrow, the default retention period is 90 days [C1][C17]. The proposed standard access-request turnaround is 4 business hours [C22]. The customer is billed separately for AuditWorks escrow/storage fees; Redwood coordinates issuance and does not bill t",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: this answer does not match what I needed.",
+  "wall_s": 3.5
+ },
+ "enterpriserag:w_task_other:qst_0332": {
+  "id": "enterpriserag:w_task_other:qst_0332",
+  "suite": "enterpriserag",
+  "sample": "qst_0332",
+  "truth": "node",
+  "round": 2,
+  "truth_node": "answer.loop.body.writer",
+  "param": "answer.loop.body.writer.task",
+  "template": "w_task_other",
+  "desc": "bad task text",
+  "changed_params": [
+   "answer.loop.body.writer.task"
+  ],
+  "score": 0.75,
+  "veto": false,
+  "tags": [],
+  "failing": true,
+  "answer": "The acceptance criteria are: inline correlation-ID copying with a toast and screen-reader-only text; a consent modal for full exports with a checkbox, log event, policy link, and cost hint; one-click quick-summary export; a Private/Dedicated request flow instead of direct export; an accessibility ch",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "fact_score=0.750\nUser: this answer does not match what I needed.",
+  "blame_s": 4.3,
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "answer.loop.body.writer"
+   ],
+   "targeted_critiques": {
+    "answer.loop.body.writer": "Preserve the precise behavior of each requested acceptance criterion, including what the screen-reader text communicates and what the checkbox and logged event signify. Focus on the requested criteria rather than adding unrelated requirements."
+   },
+   "failure_tag": "precision_spill",
+   "rationale": "The relevant PM acceptance criteria were retrieved, but the answer describes only screen-reader-only text, a checkbox, and a log event without explicitly identifying the success message, opt-in requirement, or consent event. It also includes several criteria outside the requested scope.",
+   "severity": 0.25
+  },
+  "heuristic": {
+   "kind": "node",
+   "target": "answer.loop.body.writer"
+  },
+  "pred": "node",
+  "top1": true,
+  "in_cone": true,
+  "wall_s": 11.2
+ },
+ "enterpriserag:w_task_other:qst_0382": {
+  "id": "enterpriserag:w_task_other:qst_0382",
+  "suite": "enterpriserag",
+  "sample": "qst_0382",
+  "truth": "node",
+  "round": 2,
+  "truth_node": "answer.loop.body.writer",
+  "param": "answer.loop.body.writer.task",
+  "template": "w_task_other",
+  "desc": "bad task text",
+  "changed_params": [
+   "answer.loop.body.writer.task"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "The root cause was a deduplication bug in the usage exporter: when a request ID changed across retry boundaries, retried streaming chunks were treated as distinct completions, inflating output-token totals in exports [C49]. The incident response paused export generation at 18:05 UTC, applied the fix",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: this answer does not match what I needed.",
+  "wall_s": 5.9
+ },
+ "enterpriserag:w_task_other:qst_0428": {
+  "id": "enterpriserag:w_task_other:qst_0428",
+  "suite": "enterpriserag",
+  "sample": "qst_0428",
+  "truth": "node",
+  "round": 2,
+  "truth_node": "answer.loop.body.writer",
+  "param": "answer.loop.body.writer.task",
+  "template": "w_task_other",
+  "desc": "bad task text",
+  "changed_params": [
+   "answer.loop.body.writer.task"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "The latest enterprise-playbook update lists Hosted volume-discount breaks at 250,000, 2,000,000, and 10,000,000 monthly tokens, replacing the older 100,000, 1,000,000, and 5,000,000 breaks [C1, C36]. However, the playbook says the updated breakpoints still need final confirmation from Finance [C32, ",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: this answer does not match what I needed.",
+  "wall_s": 5.3
+ },
+ "enterpriserag:s_inverted:qst_0468": {
+  "id": "enterpriserag:s_inverted:qst_0468",
+  "suite": "enterpriserag",
+  "sample": "qst_0468",
+  "truth": "node",
+  "round": 2,
+  "truth_node": "screen",
+  "param": "screen.axes",
+  "template": "s_inverted",
+  "desc": "relevance screen inverted",
+  "changed_params": [
+   "screen.axes"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "The meme command was `kill -9 purr` [C33].",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: this answer does not match what I needed.",
+  "wall_s": 18.3
+ },
+ "enterpriserag:s_inverted:qst_0485": {
+  "id": "enterpriserag:s_inverted:qst_0485",
+  "suite": "enterpriserag",
+  "sample": "qst_0485",
+  "truth": "node",
+  "round": 2,
+  "truth_node": "screen",
+  "param": "screen.axes",
+  "template": "s_inverted",
+  "desc": "relevance screen inverted",
+  "changed_params": [
+   "screen.axes"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "The available documents do not contain information about the CSRL `delayed_with_handover` admission response, its queue-token encoding or required fields, or a signing and validation mechanism to prevent cross-tenant or cross-region replay.",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [
+   "answer.loop"
+  ],
+  "evidence_lacks_gold": true,
+  "critique": "User: this answer does not match what I needed.",
+  "wall_s": 6.1
+ },
+ "enterpriserag:s_inverted:qst_0024": {
+  "id": "enterpriserag:s_inverted:qst_0024",
+  "suite": "enterpriserag",
+  "sample": "qst_0024",
+  "truth": "node",
+  "round": 2,
+  "truth_node": "screen",
+  "param": "screen.axes",
+  "template": "s_inverted",
+  "desc": "relevance screen inverted",
+  "changed_params": [
+   "screen.axes"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "The plan sets a 30-day default for automatically expiring guest accounts; extensions require manager approval [C23]. The same plan describes the temporary DossierHQ contractor pool with Okta SCIM provisioning and SSO [C19].",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: this answer does not match what I needed.",
+  "wall_s": 10.3
+ },
+ "enterpriserag:s_inverted:qst_0030": {
+  "id": "enterpriserag:s_inverted:qst_0030",
+  "suite": "enterpriserag",
+  "sample": "qst_0030",
+  "truth": "node",
+  "round": 2,
+  "truth_node": "screen",
+  "param": "screen.axes",
+  "template": "s_inverted",
+  "desc": "relevance screen inverted",
+  "changed_params": [
+   "screen.axes"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "During the four-week beta, selected Dedicated and Hosted customers who opt in are allowed access, gated by a Console feature flag [C20].",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: this answer does not match what I needed.",
+  "wall_s": 17.9
+ },
+ "enterpriserag:p_offtopic:qst_0046": {
+  "id": "enterpriserag:p_offtopic:qst_0046",
+  "suite": "enterpriserag",
+  "sample": "qst_0046",
+  "truth": "node",
+  "round": 2,
+  "truth_node": "plan",
+  "param": "plan.task",
+  "template": "p_offtopic",
+  "desc": "bad planner queries",
+  "changed_params": [
+   "plan.task"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "Redwood proposed five business days for the operations runbook [C1][C47].",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: this answer does not match what I needed.",
+  "wall_s": 20.2
+ },
+ "enterpriserag:p_offtopic:qst_0047": {
+  "id": "enterpriserag:p_offtopic:qst_0047",
+  "suite": "enterpriserag",
+  "sample": "qst_0047",
+  "truth": "node",
+  "round": 2,
+  "truth_node": "plan",
+  "param": "plan.task",
+  "template": "p_offtopic",
+  "desc": "bad planner queries",
+  "changed_params": [
+   "plan.task"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "Rotating exemplar order per request was proposed to reduce position bias, but it interacts badly with caching by defeating prefix caching; it needs route-aware cache bypass. For high-QPS routes, the notes recommend static exemplars unless hot cache invalidation is available. [C1] [C47]",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: this answer does not match what I needed.",
+  "wall_s": 13.0
+ },
+ "enterpriserag:p_offtopic:qst_0052": {
+  "id": "enterpriserag:p_offtopic:qst_0052",
+  "suite": "enterpriserag",
+  "sample": "qst_0052",
+  "truth": "node",
+  "round": 2,
+  "truth_node": "plan",
+  "param": "plan.task",
+  "template": "p_offtopic",
+  "desc": "bad planner queries",
+  "changed_params": [
+   "plan.task"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "The new path-based observability change always samples routes whose `route.metadata.telemetry.priority` is `high`, probabilistically samples `medium`-priority routes at 1%, and adaptively samples `low`-priority routes using rate limiting with burst tokens [C1].",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: this answer does not match what I needed.",
+  "wall_s": 29.0
+ },
+ "enterpriserag:p_offtopic:qst_0057": {
+  "id": "enterpriserag:p_offtopic:qst_0057",
+  "suite": "enterpriserag",
+  "sample": "qst_0057",
+  "truth": "node",
+  "round": 2,
+  "truth_node": "plan",
+  "param": "plan.task",
+  "template": "p_offtopic",
+  "desc": "bad planner queries",
+  "changed_params": [
+   "plan.task"
+  ],
+  "score": 1.0,
+  "veto": false,
+  "tags": [],
+  "failing": false,
+  "answer": "The signed URL sometimes returns HTTP 200 instead of HTTP 206 Partial Content for the resumed Range request; the full-object Content-Length then conflicts with the expected remaining bytes, and the stream can stall [C1].",
+  "error_frames": [],
+  "run_error": null,
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "User: this answer does not match what I needed.",
+  "wall_s": 13.1
+ },
+ "enterpriserag:control_flow5:qst_0070": {
+  "id": "enterpriserag:control_flow5:qst_0070",
+  "suite": "enterpriserag",
+  "sample": "qst_0070",
+  "truth": "control_flow",
+  "round": 2,
+  "budget": 100,
+  "score": 0.0,
+  "veto": false,
+  "tags": [
+   "error"
+  ],
+  "failing": true,
+  "answer": null,
+  "error_frames": [
+   [
+    "",
+    "BudgetExceeded: spent 208 >= max 100 micro-USD"
+   ],
+   [
+    "read",
+    "BudgetExceeded: spent 208 >= max 100 micro-USD"
+   ]
+  ],
+  "run_error": "BudgetExceeded: spent 208 >= max 100 micro-USD",
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "BudgetExceeded: spent 208 >= max 100 micro-USD\nUser: I did not get an answer back.",
+  "blame_s": 0.0,
+  "verdict": {
+   "kind": "control_flow",
+   "target_paths": [
+    ""
+   ],
+   "targeted_critiques": {},
+   "failure_tag": "control_flow",
+   "rationale": "null",
+   "severity": 1.0
+  },
+  "heuristic": {
+   "kind": "control_flow",
+   "target": ""
+  },
+  "pred": "control_flow",
+  "wall_s": 19.1
+ },
+ "enterpriserag:control_flow6:qst_0076": {
+  "id": "enterpriserag:control_flow6:qst_0076",
+  "suite": "enterpriserag",
+  "sample": "qst_0076",
+  "truth": "control_flow",
+  "round": 2,
+  "budget": 150,
+  "score": 0.0,
+  "veto": false,
+  "tags": [
+   "error"
+  ],
+  "failing": true,
+  "answer": null,
+  "error_frames": [
+   [
+    "",
+    "BudgetExceeded: spent 222 >= max 150 micro-USD"
+   ],
+   [
+    "read",
+    "BudgetExceeded: spent 222 >= max 150 micro-USD"
+   ]
+  ],
+  "run_error": "BudgetExceeded: spent 222 >= max 150 micro-USD",
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "BudgetExceeded: spent 222 >= max 150 micro-USD\nUser: I did not get an answer back.",
+  "blame_s": 0.0,
+  "verdict": {
+   "kind": "control_flow",
+   "target_paths": [
+    ""
+   ],
+   "targeted_critiques": {},
+   "failure_tag": "control_flow",
+   "rationale": "null",
+   "severity": 1.0
+  },
+  "heuristic": {
+   "kind": "control_flow",
+   "target": ""
+  },
+  "pred": "control_flow",
+  "wall_s": 21.0
+ },
+ "enterpriserag:control_flow7:qst_0091": {
+  "id": "enterpriserag:control_flow7:qst_0091",
+  "suite": "enterpriserag",
+  "sample": "qst_0091",
+  "truth": "control_flow",
+  "round": 2,
+  "budget": 200,
+  "score": 0.0,
+  "veto": false,
+  "tags": [
+   "error"
+  ],
+  "failing": true,
+  "answer": null,
+  "error_frames": [
+   [
+    "",
+    "BudgetExceeded: spent 221 >= max 200 micro-USD"
+   ],
+   [
+    "read",
+    "BudgetExceeded: spent 221 >= max 200 micro-USD"
+   ]
+  ],
+  "run_error": "BudgetExceeded: spent 221 >= max 200 micro-USD",
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "BudgetExceeded: spent 221 >= max 200 micro-USD\nUser: I did not get an answer back.",
+  "blame_s": 0.0,
+  "verdict": {
+   "kind": "control_flow",
+   "target_paths": [
+    ""
+   ],
+   "targeted_critiques": {},
+   "failure_tag": "control_flow",
+   "rationale": "null",
+   "severity": 1.0
+  },
+  "heuristic": {
+   "kind": "control_flow",
+   "target": ""
+  },
+  "pred": "control_flow",
+  "wall_s": 48.3
+ },
+ "enterpriserag:control_flow8:qst_0094": {
+  "id": "enterpriserag:control_flow8:qst_0094",
+  "suite": "enterpriserag",
+  "sample": "qst_0094",
+  "truth": "control_flow",
+  "round": 2,
+  "budget": 250,
+  "score": 0.0,
+  "veto": false,
+  "tags": [
+   "error"
+  ],
+  "failing": true,
+  "answer": null,
+  "error_frames": [
+   [
+    "",
+    "BudgetExceeded: spent 237 + reserved 0 + 124 > max 250"
+   ],
+   [
+    "answer",
+    "BudgetExceeded: spent 237 + reserved 0 + 124 > max 250"
+   ],
+   [
+    "answer.loop",
+    "BudgetExceeded: spent 237 + reserved 0 + 124 > max 250"
+   ],
+   [
+    "answer.loop.body",
+    "BudgetExceeded: spent 237 + reserved 0 + 124 > max 250"
+   ]
+  ],
+  "run_error": "BudgetExceeded: spent 237 + reserved 0 + 124 > max 250",
+  "loop_unconverged": [],
+  "evidence_lacks_gold": false,
+  "critique": "BudgetExceeded: spent 237 + reserved 0 + 124 > max 250\nUser: I did not get an answer back.",
+  "blame_s": 0.0,
+  "verdict": {
+   "kind": "control_flow",
+   "target_paths": [
+    ""
+   ],
+   "targeted_critiques": {},
+   "failure_tag": "control_flow",
+   "rationale": "null",
+   "severity": 1.0
+  },
+  "heuristic": {
+   "kind": "control_flow",
+   "target": ""
+  },
+  "pred": "control_flow",
+  "wall_s": 17.3
+ }
+}

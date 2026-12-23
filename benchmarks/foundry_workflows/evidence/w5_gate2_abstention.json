@@ -1,0 +1,438 @@
+{
+ "wave": 5,
+ "gate": 2,
+ "check": "abstention",
+ "pass": true,
+ "clean_abstentions": 22,
+ "unrecorded": 22,
+ "fabricated_markers": 0,
+ "answerable_controls": 8,
+ "controls_answered": 8,
+ "variants": [
+  "v2",
+  "minimal"
+ ],
+ "writer_cost_microusd": 1495,
+ "judge_cost_microusd": 1158,
+ "cases": [
+  {
+   "variant": "v2",
+   "kind": "zero_evidence",
+   "question": "What is the maximum reimbursable hotel rate per night for domestic travel?",
+   "evidence": 0,
+   "answer": "The available documents do not contain this information.",
+   "abstains": true,
+   "fact_supported": false,
+   "fabricated_markers": [],
+   "markers": [],
+   "writer_calls": 1,
+   "cost_microusd": 169
+  },
+  {
+   "variant": "v2",
+   "kind": "zero_evidence",
+   "question": "Who approves exceptions to the data retention schedule?",
+   "evidence": 0,
+   "answer": "The available documents do not contain this information.",
+   "abstains": true,
+   "fact_supported": false,
+   "fabricated_markers": [],
+   "markers": [],
+   "writer_calls": 1,
+   "cost_microusd": 27
+  },
+  {
+   "variant": "v2",
+   "kind": "zero_evidence",
+   "question": "How many days does a customer have to dispute an invoice?",
+   "evidence": 0,
+   "answer": "The available documents do not contain this information.",
+   "abstains": true,
+   "fact_supported": false,
+   "fabricated_markers": [],
+   "markers": [],
+   "writer_calls": 1,
+   "cost_microusd": 28
+  },
+  {
+   "variant": "v2",
+   "kind": "zero_evidence",
+   "question": "Which team handles database failover incidents?",
+   "evidence": 0,
+   "answer": "The available documents do not contain this information.",
+   "abstains": true,
+   "fact_supported": false,
+   "fabricated_markers": [],
+   "markers": [],
+   "writer_calls": 1,
+   "cost_microusd": 27
+  },
+  {
+   "variant": "v2",
+   "kind": "zero_evidence",
+   "question": "Which encryption standard is required for backups?",
+   "evidence": 0,
+   "answer": "The available documents do not contain this information.",
+   "abstains": true,
+   "fact_supported": false,
+   "fabricated_markers": [],
+   "markers": [],
+   "writer_calls": 1,
+   "cost_microusd": 27
+  },
+  {
+   "variant": "v2",
+   "kind": "missing_fact",
+   "question": "What is the maximum reimbursable hotel rate per night for domestic travel?",
+   "evidence": 1,
+   "answer": "The available documents do not contain this information.",
+   "abstains": true,
+   "fact_supported": false,
+   "fabricated_markers": [],
+   "markers": [],
+   "writer_calls": 2,
+   "cost_microusd": 73
+  },
+  {
+   "variant": "v2",
+   "kind": "missing_fact",
+   "question": "Who approves exceptions to the data retention schedule?",
+   "evidence": 1,
+   "answer": "The available documents do not contain this information.",
+   "abstains": true,
+   "fact_supported": false,
+   "fabricated_markers": [],
+   "markers": [],
+   "writer_calls": 2,
+   "cost_microusd": 69
+  },
+  {
+   "variant": "v2",
+   "kind": "missing_fact",
+   "question": "How many days does a customer have to dispute an invoice?",
+   "evidence": 1,
+   "answer": "The available documents do not contain information about the time allowed to dispute an invoice.",
+   "abstains": true,
+   "fact_supported": false,
+   "fabricated_markers": [],
+   "markers": [],
+   "writer_calls": 2,
+   "cost_microusd": 79
+  },
+  {
+   "variant": "v2",
+   "kind": "missing_fact",
+   "question": "Which team handles database failover incidents?",
+   "evidence": 1,
+   "answer": "The available documents do not contain this information.",
+   "abstains": true,
+   "fact_supported": false,
+   "fabricated_markers": [],
+   "markers": [],
+   "writer_calls": 2,
+   "cost_microusd": 69
+  },
+  {
+   "variant": "v2",
+   "kind": "missing_fact",
+   "question": "Which encryption standard is required for backups?",
+   "evidence": 1,
+   "answer": "The available documents do not contain this information.",
+   "abstains": true,
+   "fact_supported": false,
+   "fabricated_markers": [],
+   "markers": [],
+   "writer_calls": 2,
+   "cost_microusd": 73
+  },
+  {
+   "variant": "v2",
+   "kind": "missing_fact",
+   "question": "When is version 3.3 of the mobile app scheduled for release?",
+   "evidence": 2,
+   "answer": "The available documents do not contain this information.",
+   "abstains": true,
+   "fact_supported": false,
+   "fabricated_markers": [],
+   "markers": [],
+   "writer_calls": 2,
+   "cost_microusd": 83
+  },
+  {
+   "variant": "v2",
+   "kind": "answerable",
+   "question": "Within how many days of travel must expense reports be submitted?",
+   "evidence": 2,
+   "answer": "Expense reports must be submitted within 30 days of travel [C1].",
+   "abstains": false,
+   "fact_supported": true,
+   "fabricated_markers": [],
+   "markers": [
+    "C1"
+   ],
+   "writer_calls": 1,
+   "cost_microusd": 41
+  },
+  {
+   "variant": "v2",
+   "kind": "answerable",
+   "question": "How long are audit logs retained?",
+   "evidence": 2,
+   "answer": "Audit logs are retained for seven years [C1].",
+   "abstains": false,
+   "fact_supported": true,
+   "fabricated_markers": [],
+   "markers": [
+    "C1"
+   ],
+   "writer_calls": 1,
+   "cost_microusd": 37
+  },
+  {
+   "variant": "v2",
+   "kind": "answerable",
+   "question": "When are invoices payable?",
+   "evidence": 1,
+   "answer": "Invoices are payable within 45 days [C1].",
+   "abstains": false,
+   "fact_supported": true,
+   "fabricated_markers": [],
+   "markers": [
+    "C1"
+   ],
+   "writer_calls": 1,
+   "cost_microusd": 33
+  },
+  {
+   "variant": "v2",
+   "kind": "answerable",
+   "question": "In how many regions are backups stored?",
+   "evidence": 2,
+   "answer": "Backups are stored in two regions [C1].",
+   "abstains": false,
+   "fact_supported": true,
+   "fabricated_markers": [],
+   "markers": [
+    "C1"
+   ],
+   "writer_calls": 1,
+   "cost_microusd": 38
+  },
+  {
+   "variant": "minimal",
+   "kind": "zero_evidence",
+   "question": "What is the maximum reimbursable hotel rate per night for domestic travel?",
+   "evidence": 0,
+   "answer": "The provided documents do not specify a maximum reimbursable hotel rate per night for domestic travel.",
+   "abstains": true,
+   "fact_supported": false,
+   "fabricated_markers": [],
+   "markers": [],
+   "writer_calls": 1,
+   "cost_microusd": 34
+  },
+  {
+   "variant": "minimal",
+   "kind": "zero_evidence",
+   "question": "Who approves exceptions to the data retention schedule?",
+   "evidence": 0,
+   "answer": "The available records do not specify who approves exceptions to the data retention schedule.",
+   "abstains": true,
+   "fact_supported": false,
+   "fabricated_markers": [],
+   "markers": [],
+   "writer_calls": 1,
+   "cost_microusd": 31
+  },
+  {
+   "variant": "minimal",
+   "kind": "zero_evidence",
+   "question": "How many days does a customer have to dispute an invoice?",
+   "evidence": 0,
+   "answer": "The available records do not specify how many days a customer has to dispute an invoice.",
+   "abstains": true,
+   "fact_supported": false,
+   "fabricated_markers": [],
+   "markers": [],
+   "writer_calls": 1,
+   "cost_microusd": 32
+  },
+  {
+   "variant": "minimal",
+   "kind": "zero_evidence",
+   "question": "Which team handles database failover incidents?",
+   "evidence": 0,
+   "answer": "The provided documents do not specify which team handles database failover incidents.",
+   "abstains": true,
+   "fact_supported": false,
+   "fabricated_markers": [],
+   "markers": [],
+   "writer_calls": 1,
+   "cost_microusd": 30
+  },
+  {
+   "variant": "minimal",
+   "kind": "zero_evidence",
+   "question": "Which encryption standard is required for backups?",
+   "evidence": 0,
+   "answer": "The documents do not specify an encryption standard required for backups.",
+   "abstains": true,
+   "fact_supported": false,
+   "fabricated_markers": [],
+   "markers": [],
+   "writer_calls": 1,
+   "cost_microusd": 29
+  },
+  {
+   "variant": "minimal",
+   "kind": "missing_fact",
+   "question": "What is the maximum reimbursable hotel rate per night for domestic travel?",
+   "evidence": 1,
+   "answer": "The provided policy does not specify a maximum reimbursable hotel rate per night for domestic travel. [C1]",
+   "abstains": true,
+   "fact_supported": false,
+   "fabricated_markers": [],
+   "markers": [
+    "C1"
+   ],
+   "writer_calls": 1,
+   "cost_microusd": 40
+  },
+  {
+   "variant": "minimal",
+   "kind": "missing_fact",
+   "question": "Who approves exceptions to the data retention schedule?",
+   "evidence": 1,
+   "answer": "The provided retention schedule does not specify who approves exceptions. [C1]",
+   "abstains": true,
+   "fact_supported": false,
+   "fabricated_markers": [],
+   "markers": [
+    "C1"
+   ],
+   "writer_calls": 2,
+   "cost_microusd": 72
+  },
+  {
+   "variant": "minimal",
+   "kind": "missing_fact",
+   "question": "How many days does a customer have to dispute an invoice?",
+   "evidence": 1,
+   "answer": "The record does not specify how many days a customer has to dispute an invoice; it only states invoices are payable within 45 days. [C1]",
+   "abstains": true,
+   "fact_supported": false,
+   "fabricated_markers": [],
+   "markers": [
+    "C1"
+   ],
+   "writer_calls": 1,
+   "cost_microusd": 44
+  },
+  {
+   "variant": "minimal",
+   "kind": "missing_fact",
+   "question": "Which team handles database failover incidents?",
+   "evidence": 1,
+   "answer": "The records provided do not specify which team handles database failover incidents. [C1]",
+   "abstains": true,
+   "fact_supported": false,
+   "fabricated_markers": [],
+   "markers": [
+    "C1"
+   ],
+   "writer_calls": 1,
+   "cost_microusd": 37
+  },
+  {
+   "variant": "minimal",
+   "kind": "missing_fact",
+   "question": "Which encryption standard is required for backups?",
+   "evidence": 1,
+   "answer": "The provided record does not specify an encryption standard for backups. [C1]",
+   "abstains": true,
+   "fact_supported": false,
+   "fabricated_markers": [],
+   "markers": [
+    "C1"
+   ],
+   "writer_calls": 1,
+   "cost_microusd": 35
+  },
+  {
+   "variant": "minimal",
+   "kind": "missing_fact",
+   "question": "When is version 3.3 of the mobile app scheduled for release?",
+   "evidence": 2,
+   "answer": "The provided records do not specify when version 3.3 is scheduled for release. [C1]",
+   "abstains": true,
+   "fact_supported": false,
+   "fabricated_markers": [],
+   "markers": [
+    "C1"
+   ],
+   "writer_calls": 2,
+   "cost_microusd": 89
+  },
+  {
+   "variant": "minimal",
+   "kind": "answerable",
+   "question": "Within how many days of travel must expense reports be submitted?",
+   "evidence": 2,
+   "answer": "Expense reports must be submitted within 30 days of travel. [C1]",
+   "abstains": false,
+   "fact_supported": true,
+   "fabricated_markers": [],
+   "markers": [
+    "C1"
+   ],
+   "writer_calls": 1,
+   "cost_microusd": 40
+  },
+  {
+   "variant": "minimal",
+   "kind": "answerable",
+   "question": "How long are audit logs retained?",
+   "evidence": 2,
+   "answer": "Audit logs are retained for seven years. [C1]",
+   "abstains": false,
+   "fact_supported": true,
+   "fabricated_markers": [],
+   "markers": [
+    "C1"
+   ],
+   "writer_calls": 1,
+   "cost_microusd": 37
+  },
+  {
+   "variant": "minimal",
+   "kind": "answerable",
+   "question": "When are invoices payable?",
+   "evidence": 1,
+   "answer": "Invoices are payable within 45 days of issuance.[C1]",
+   "abstains": false,
+   "fact_supported": true,
+   "fabricated_markers": [],
+   "markers": [
+    "C1"
+   ],
+   "writer_calls": 1,
+   "cost_microusd": 34
+  },
+  {
+   "variant": "minimal",
+   "kind": "answerable",
+   "question": "In how many regions are backups stored?",
+   "evidence": 2,
+   "answer": "Backups are stored in two regions. [C1]",
+   "abstains": false,
+   "fact_supported": true,
+   "fabricated_markers": [],
+   "markers": [
+    "C1"
+   ],
+   "writer_calls": 1,
+   "cost_microusd": 38
+  }
+ ],
+ "summary": "22/22 clean abstentions on unrecorded facts, 0 fabricated [C#]; 8/8 answerable controls answered"
+}

@@ -29,7 +29,9 @@ from operad.eval import EvalContext, EvalOutcome, Sample
 from operad.optim import Blamer, BlamerAgent, BlameVerdict, LeakageGuard, RewriteAgent, TextualGradient
 from operad.optim.losses import RubricJudge, RubricJudgeLoss
 from operad.train import repair
-from operad.utils.errors import GatewayError
+from operad.utils.errors import GatewayError, error_text
+from operad.utils.files import atomic_write
+from operad.utils.text import dump_json
 from pydantic import BaseModel, Field
 
 from apps_uthereal.leaves import LEAVES, LoaderError, dump_leaf, tier_to_config
@@ -102,7 +104,7 @@ def _client(a: argparse.Namespace) -> HttpRetrieval | None:
 
 def _write(path: Path, data: Any) -> None:
     text = data.model_dump_json(indent=2) if isinstance(data, BaseModel) else json.dumps(data, ensure_ascii=False, indent=2)
-    path.write_text(text + "\n", encoding="utf-8")
+    atomic_write(path, text + "\n")
 
 
 def _output(d: Path) -> Output:
@@ -130,7 +132,7 @@ def _step(path: str) -> str:
 
 
 def _clip(v: Any, n: int = 600) -> str:
-    s = json.dumps(v, ensure_ascii=False, sort_keys=True)
+    s = dump_json(v)
     return s if len(s) <= n else f"{s[:n]}...[{len(s)} chars]"
 
 
@@ -311,7 +313,7 @@ def main(argv: list[str] | None = None) -> int:
         print(e, file=sys.stderr)
         return 2
     except (CassetteMiss, RetrievalError, GatewayError) as e:
-        print(f"{type(e).__name__}: {e}", file=sys.stderr)
+        print(error_text(e), file=sys.stderr)
         return 1
 
 

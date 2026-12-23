@@ -35,7 +35,7 @@ A criterion is any `async (EvalContext) -> EvalOutcome`. It has `name` and `veto
 
 | Name | What it does | Key arguments |
 |---|---|---|
-| `CitationGroundingLoss` | Finds fabricated `[C#]` markers and quotes that drift from their source. Vetoes by default. | `veto=True`, `text_of` |
+| `CitationGroundingLoss` | Finds fabricated `[C#]` / `[T#]` markers and quotes that drift from their source. A `[T#]` source is one table row. If `ctx.tables` is None, it does not check `[T#]`. Vetoes by default. | `veto=True`, `text_of` |
 | `RubricJudgeLoss` | Scores with an LLM judge against a rubric. | `judge`, `rubric`, `pass_threshold=0.8` |
 | `draft_rubric_loss` | Drafts a rubric with `RubricDrafter`, then returns a `RubricJudgeLoss`. | `task`, `examples`, `drafter`, `judge` |
 | `HumanFeedbackLoss` | Reads ratings from a JSONL file. | `path` |
@@ -68,13 +68,18 @@ Most callers use [`operad.train`](../train/README.md) instead. It does these ste
 
 | Rule | Behavior |
 |---|---|
-| Pinned rules | `apply_rewrite` re-checks the pinned-rules digest after each write. It restores the old value if the digest changed. |
+| Pinned rules | `apply_rewrite` re-checks `wf.pinned_rules_digest()` after each write. It restores the old value if the digest changed. |
+| Valid values | If `Param.write` raises `ValueError` (or a pydantic `ValidationError`), `apply_rewrite` restores the old value and raises `RewriteRejected`. |
+| General rules | `RewriteAgent` writes general procedural or structural rules. It must not write facts, names, IDs or numbers from the cases. |
+| Images | Helper prompts (judge, blamer, rewriter) and `LeakageGuard` read inputs with `ImagePart` data redacted. The miner skips frames whose input holds an `ImagePart`. |
 | Leakage | `LeakageGuard` rejects train entities, ID-like tokens, gold numbers and 5-word question n-grams. It skips `config`. |
 | Examples | An `examples` value is accepted only if each item carries a train `sample_id`. `propose` never rewrites `examples` or `config`. |
 | Rule cap | A `rules` value has at most 8 rules of at most 280 characters. |
 | Demos | The miner uses passing train runs only. It raises on a sample id outside `train_ids`. |
-| Abstention | Only a `node` verdict yields gradients. Other kinds give `{}`. |
+| Abstention | Only a `node` verdict yields gradients. Other kinds give `{}`. A run paused at an `ApprovalGate` is `control_flow`, never a node fault. |
 | Sparse blame | A parameter gets a gradient only if its node is blamed and `requires_grad` is true. |
+| Guard blame | Blame on a `Guard` or its unfired branch goes to the node that made the choice: the latest cognitive or platform node that feeds the guard (`ConfidenceCascade`: `verify`, else `fast`). |
+| Evidence | The data-gap screen reads retrieval outputs only. `PredictNode` and `SolveNode` outputs are not evidence. |
 | Determinism | The miner and `pullback` have no randomness. Replay through a cassette gives the same blame, given the same helper outputs. |
 
 ## See also

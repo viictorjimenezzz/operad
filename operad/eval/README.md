@@ -9,16 +9,17 @@
 | `evaluate` | async function | Runs a workflow on samples. Applies the criterion. Returns a `Scorecard`. | `wf`, `samples`, `criterion`, `baseline`, `concurrency=8`, `B=2000`, `seed=0` |
 | `Scorecard` | frozen model | Holds the aggregates of one run. | `n`, `mean`, `scores`, `outcomes`, `per_stratum`, `veto_rate`, `citation_grounding_rate`, `cost_microusd_mean`, `cost_microusd_total`, `latency_p50_ms`, `latency_p95_ms`, `vs_baseline`, `verdict` |
 | `Sample` | frozen model | One dataset row. `id` is the pairing key. | `id`, `input`, `expected`, `stratum="all"`, `tags` |
-| `EvalContext` | frozen model | Gives a criterion everything about one run. | `sample_id`, `input`, `predicted`, `expected`, `trace`, `citations`, `cost_microusd`, `latency_ms`, `error` |
+| `EvalContext` | frozen model | Gives a criterion everything about one run. | `sample_id`, `input`, `predicted`, `expected`, `trace`, `citations`, `tables` (`[T#]` tables; None if not recorded), `cost_microusd`, `latency_ms`, `error` |
 | `EvalOutcome` | model | The result of one criterion call. | `score`, `gradient`, `veto=False`, `tags` |
 | `paired_bootstrap` | function | Compares two score maps on shared ids. Returns a `Bootstrap`. | `a`, `b`, `B=2000`, `seed=0` |
+| `stats.bootstrap_means` | function | Returns the resampled mean deltas that `paired_bootstrap` reads. | `a`, `b`, `B=2000`, `seed=0` |
 | `Bootstrap` | frozen model | Holds the paired difference `a - b`. | `mean_delta`, `ci_low`, `ci_high`, `p_ge_zero`, `n`, `verdict` |
 | `Verdict` | type alias | `"Green"`, `"Yellow"` or `"Red"`. | none |
 | `assert_disjoint` | function | Raises if two splits share an id. | one keyword per split, for example `train=ids, val=ids` |
 | `SplitIntegrityError` | exception | Names the first overlapping pair and the shared ids. | none |
 | `matches_quote` | function | Checks that a quote occurs verbatim in a source text. | `quote`, `source_text` |
 
-Helpers in `operad.eval.evaluate`: `run_samples` (per-sample `(ctx, outcome)` pairs) and `scorecard` (aggregates those pairs). Use them to evaluate a split in stages.
+Helpers in `operad.eval.evaluate`: `run_samples` (per-sample `(ctx, outcome)` pairs) and `scorecard` (aggregates those pairs). Use them to evaluate a split in stages. Helpers in `operad.eval.grounding`: `markers` and `quoted` parse `[C#]` / `[T#]` markers and attributed quotes. Helpers in `operad.eval.seam`: `as_text` and `all_text` give the text of a value, with `ImagePart` data redacted.
 
 A criterion is any `async (EvalContext) -> EvalOutcome`. Ready-made criteria live in [`operad.optim.losses`](../optim/README.md).
 
@@ -50,7 +51,8 @@ print(card.verdict, card.vs_baseline.p_ge_zero, card.citation_grounding_rate)
 | Ties | A tie counts half in `p_ge_zero`. |
 | Pairing | `vs_baseline` pairs on the baseline's rated ids. An id the baseline rated, but this run left unrated, scores 0.0. |
 | Veto | A vetoed sample scores 0.0. |
-| Failure | A workflow that raises scores 0.0 with tag `error`. The run does not stop. The partial trace stays in `EvalContext.trace`. |
+| Failure | A workflow that raises scores 0.0 with tag `error`. The run does not stop. The partial trace stays in `EvalContext.trace`. A run that pauses at an `ApprovalGate` fails the same way, with the message `workflow paused at <node_path>`. |
+| Priming | As in `Map`: if the workflow has agent prompts that are not warm in this process, the first sample runs alone. The other samples wait for it, at most `OPERAD_PRIMER_MS` (default 400; 0 turns it off). There is no wait for one sample or in cassette replay. |
 | Unrated | A NaN score has tag `unrated`. It stays out of `scores` and every mean. |
 | Cost | `cost_microusd_total` counts every run, including errored runs. Cassette-replayed cost is included. |
 | Grounding | `citation_grounding_rate` is the share of non-errored samples without a grounding tag. |

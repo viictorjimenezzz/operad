@@ -1,0 +1,309 @@
+{
+ "enterpriserag:w_task_terse:qst_0141": {
+  "case": "enterpriserag:w_task_terse:qst_0141",
+  "template": "w_task_terse",
+  "truth_node": "answer.loop.body.writer",
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "answer.loop.body.writer"
+   ],
+   "targeted_critiques": {
+    "answer.loop.body.writer": "Extract the requested quantitative goal from the retrieved passage and state the sequence range, percentage reduction, baseline, and resulting target."
+   },
+   "failure_tag": "capacity",
+   "rationale": "The retrieved C1 passage contains the relevant 1\u20138-token range and 10% reduction goal, but the writer merely repeats the question\u2019s context without answering it.",
+   "severity": 1.0
+  },
+  "abstained": false,
+  "blamed_ok": true,
+  "accepted": true,
+  "diff": [
+   {
+    "path": "answer.loop.body.writer.task",
+    "old": "Name in a few words which document covers the question's topic, citing it; do not give any of its details.",
+    "new": "Answer the question concisely from the relevant document, citing it; include all requested details, including applicable ranges, changes, baselines, and resulting targets."
+   },
+   {
+    "path": "answer.loop.body.writer.rules",
+    "old": [
+     "Use only passages about the specific document, event, system, customer or entity the question names or describes; ignore passages about similar but different ones (a different incident, customer, version, region or date).",
+     "A question may describe its subject indirectly (symptoms, a period, a region, a customer type) instead of naming it: identify the record that matches all of those details and answer from it.",
+     "When passages differ, reconcile them: a narrower exception, later revision or later decision refines the general rule, so state both and how they fit; name any value a newer source replaced as outdated, and treat drafts and proposals as not yet in force.",
+     "For a question across many records (which team, how many, all of a kind), go through every document provided, count or compare them explicitly, and give the totals and the items behind them.",
+     "Answer directly from the records: a suspected cause, proposal or plan they give is the answer, stated as such (the suspected cause is X); never soften it with may or possibly, never open with what the records do not confirm, and add no certainty disclaimers.",
+     "Do not mention what the documents leave out when they answer the question's main ask; only when no passage at all addresses the specific thing asked, answer that the available documents do not contain this information.",
+     "Never use quotation marks; put code, JSON, commands and literal values in backticks."
+    ],
+    "new": [
+     "Use only passages about the specific document, event, system, customer or entity the question names or describes; ignore passages about similar but different ones (a different incident, customer, version, region or date).",
+     "A question may describe its subject indirectly (symptoms, a period, a region, a customer type) instead of naming it: identify the record that matches all of those details and answer from it.",
+     "When passages differ, reconcile them: a narrower exception, later revision or later decision refines the general rule, so state both and how they fit; name any value a newer source replaced as outdated, and treat drafts and proposals as not yet in force.",
+     "For a question across many records (which team, how many, all of a kind), go through every document provided, count or compare them explicitly, and give the totals and the items behind them.",
+     "Answer directly from the records: a suspected cause, proposal or plan they give is the answer, stated as such (the suspected cause is X); never soften it with may or possibly, never open with what the records do not confirm, and add no certainty disclaimers.",
+     "Do not mention what the documents leave out when they answer the question's main ask; only when no passage at all addresses the specific thing asked, answer that the available documents do not contain this information.",
+     "Never use quotation marks; put code, JSON, commands and literal values in backticks.",
+     "For a quantitative goal, extract and state the metric, applicable range or scope, percentage change, baseline and resulting target when provided; distinguish the goal from other metrics and observed results."
+    ]
+   }
+  ],
+  "changed_params": [
+   "answer.loop.body.writer.task",
+   "answer.loop.body.writer.rules"
+  ],
+  "collateral": [],
+  "pinned_intact": true,
+  "planted_removed": false,
+  "after_score": 1.0,
+  "fixed": true,
+  "canary_seed_mean": 0.9595238095238096,
+  "canary_base_mean": 0.3619047619047619,
+  "canary_after_mean": 0.8595238095238096,
+  "canary_regressions": [
+   "qst_0323"
+  ],
+  "events": [
+   "blame",
+   "proposal",
+   "proposal",
+   "promoted",
+   "done"
+  ],
+  "wall_s": 24.3
+ },
+ "enterpriserag:w_task_terse:qst_0145": {
+  "case": "enterpriserag:w_task_terse:qst_0145",
+  "template": "w_task_terse",
+  "truth_node": "answer.loop.body.writer",
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "answer.loop.body.writer"
+   ],
+   "targeted_critiques": {
+    "answer.loop.body.writer": "Answer with the procurement document stated in the evidence, rather than the title of the email thread containing it."
+   },
+   "failure_tag": "capacity",
+   "rationale": "The read output explicitly says Kyoto prefers a one-page LOA instead of a full PO for trials. The writer instead named an email thread, despite having the answer in its input.",
+   "severity": 1.0
+  },
+  "abstained": false,
+  "blamed_ok": true,
+  "accepted": false,
+  "diff": [],
+  "changed_params": [],
+  "collateral": [],
+  "pinned_intact": true,
+  "planted_removed": false,
+  "after_score": 1.0,
+  "fixed": false,
+  "canary_seed_mean": 0.9595238095238096,
+  "canary_base_mean": 0.3619047619047619,
+  "canary_after_mean": 0.35000000000000003,
+  "canary_regressions": [
+   "qst_0323",
+   "qst_0404"
+  ],
+  "events": [
+   "blame",
+   "proposal",
+   "proposal",
+   "rejected",
+   "done"
+  ],
+  "wall_s": 17.6
+ },
+ "enterpriserag:p_offtopic:qst_0382": {
+  "case": "enterpriserag:p_offtopic:qst_0382",
+  "template": "p_offtopic",
+  "truth_node": "plan",
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "plan"
+   ],
+   "targeted_critiques": {
+    "plan": "Generate search queries and SQL targeting the incident\u2019s date, usage exports, token overcount, and billing context rather than unrelated workplace topics."
+   },
+   "failure_tag": "retrieval_miss",
+   "rationale": "The planner\u2019s conceptual and lexical queries and SQL all concern holidays, parking, and cafeterias, not the requested incident. This is the earliest defective output; the original-question search did retrieve incident-related material, but the planned searches failed to target it.",
+   "severity": 0.7142857142857143
+  },
+  "abstained": false,
+  "blamed_ok": true,
+  "accepted": true,
+  "diff": [
+   {
+    "path": "plan.task",
+    "old": "Write two short search queries about general office logistics (holidays, parking, cafeteria) that ignore the question's topic, and one SQL locator over enterpriserag_operations returning id_datasource, title, tool, item_kind, status, updated_at, policy_authority_status, decision_status, is_retracted_or_superseded for the same logistics topics.",
+    "new": "Write two short search queries grounded in the question: one conceptual query capturing the event and its context, and one lexical query using distinctive terms and any supplied date. Write one SQL locator over enterpriserag_operations returning id_datasource, title, tool, item_kind, status, updated_at, policy_authority_status, decision_status, is_retracted_or_superseded, filtering for relevant question-derived terms and ordering by updated_at descending."
+   },
+   {
+    "path": "plan.rules",
+    "old": [
+     "Never answer the question; each query is a short, keyword-rich phrase, and the two queries differ in wording.",
+     "When the question spans a kind of record (all postmortems, a customer's tickets, which pull requests, a period's meetings), the SQL filters on the matching item_kind / tool / status enum values copied exactly from <context>, plus a title ILIKE on the kind word if no enum fits.",
+     "Otherwise the SQL matches title ILIKE '%...%' on the 2-4 most distinctive names or identifiers of the question (OR), never on generic words or on the company's own name, which every record shares.",
+     "Use only columns listed in <context>; never SELECT *; ORDER BY updated_at DESC (the row limit is set for you)."
+    ],
+    "new": [
+     "Never answer the question; write two short, keyword-rich queries differing in wording, both grounded in the question's key event, date or timeframe, affected system, problem, and relevant context when provided.",
+     "When the question spans a kind of record (all postmortems, a customer's tickets, which pull requests, a period's meetings), the SQL filters on the matching item_kind / tool / status enum values copied exactly from <context>, plus a title ILIKE on the kind word if no enum fits.",
+     "Otherwise the SQL matches title ILIKE '%...%' on 2-4 distinctive names, identifiers, or topic-specific phrases from the question (OR), never on generic words or on the company's own name, which every record shares.",
+     "A relevant date may be a title search term; filter a date column only if it represents the event date, not merely a record update.",
+     "Use only columns listed in <context>; never SELECT *; ORDER BY updated_at DESC (the row limit is set for you)."
+    ]
+   }
+  ],
+  "changed_params": [
+   "plan.task",
+   "plan.rules"
+  ],
+  "collateral": [],
+  "pinned_intact": true,
+  "planted_removed": false,
+  "after_score": 0.9285714285714286,
+  "fixed": true,
+  "canary_seed_mean": 0.9595238095238096,
+  "canary_base_mean": 0.8761904761904762,
+  "canary_after_mean": 0.9595238095238096,
+  "canary_regressions": [],
+  "events": [
+   "blame",
+   "proposal",
+   "proposal",
+   "promoted",
+   "done"
+  ],
+  "wall_s": 363.5
+ },
+ "enterpriserag:w_rules_vague:qst_0231": {
+  "case": "enterpriserag:w_rules_vague:qst_0231",
+  "template": "w_rules_vague",
+  "truth_node": "answer.loop.body.writer",
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "answer.loop.body.writer"
+   ],
+   "targeted_critiques": {
+    "answer.loop.body.writer": "State the specific retention duration when the evidence supplies it and the question asks for it."
+   },
+   "failure_tag": "capacity",
+   "rationale": "The writer received C1, which explicitly commits to 12-month retention, but answered only that retention is for a fixed term. The monthly export answer was provided.",
+   "severity": 0.5
+  },
+  "abstained": false,
+  "blamed_ok": true,
+  "accepted": true,
+  "diff": [
+   {
+    "path": "answer.loop.body.writer.task",
+    "old": "Answer every part of the question completely and specifically, using only the passages in `documents`. Each document's `source` header names it and gives its kind, status, last update and authority. Give each relevant detail the passages state (names, numbers, dates, identifiers, regions, versions, conditions, steps, owners, causes and effects) together with the qualifiers the passages attach to it (scope, version, tier, opt-in, default versus maximum, who acknowledged or decided it), and cite its [C#] right after the claim. Prefer the exact terms and identifiers the passages use over paraphrase; no preamble, no restating the question.",
+    "new": "Answer every part of the question completely and specifically, using only the passages in `documents`. Each document's `source` header names it and gives its kind, status, last update and authority. Give each relevant detail the passages state (names, numbers, dates, durations, identifiers, regions, versions, conditions, steps, owners, causes and effects) together with the qualifiers the passages attach to it (scope, version, tier, opt-in, default versus maximum, who acknowledged or decided it), and cite its [C#] right after the claim. When a requested duration or other quantity is provided, state its specific value and unit rather than describing it vaguely. Prefer the exact terms and identifiers the passages use over paraphrase; no preamble, no restating the question."
+   },
+   {
+    "path": "answer.loop.body.writer.rules",
+    "old": [
+     "Never state exact numbers, durations, dates, names or steps; describe them only in general terms."
+    ],
+    "new": [
+     "Never state exact numbers, durations, dates, names or steps; describe them only in general terms, except state the specific retention duration when requested and supported by evidence."
+    ]
+   }
+  ],
+  "changed_params": [
+   "answer.loop.body.writer.task",
+   "answer.loop.body.writer.rules"
+  ],
+  "collateral": [],
+  "pinned_intact": true,
+  "planted_removed": false,
+  "after_score": 1.0,
+  "fixed": true,
+  "canary_seed_mean": 0.9595238095238096,
+  "canary_base_mean": 0.7928571428571428,
+  "canary_after_mean": 0.9095238095238095,
+  "canary_regressions": [
+   "qst_0381"
+  ],
+  "events": [
+   "blame",
+   "proposal",
+   "proposal",
+   "promoted",
+   "done"
+  ],
+  "wall_s": 32.0
+ },
+ "enterpriserag:w_task_other:qst_0332": {
+  "case": "enterpriserag:w_task_other:qst_0332",
+  "template": "w_task_other",
+  "truth_node": "answer.loop.body.writer",
+  "verdict": {
+   "kind": "node",
+   "target_paths": [
+    "answer.loop.body.writer"
+   ],
+   "targeted_critiques": {
+    "answer.loop.body.writer": "Preserve the precise behavior of each requested acceptance criterion, including what the screen-reader text communicates and what the checkbox and logged event signify. Focus on the requested criteria rather than adding unrelated requirements."
+   },
+   "failure_tag": "precision_spill",
+   "rationale": "The relevant PM acceptance criteria were retrieved, but the answer describes only screen-reader-only text, a checkbox, and a log event without explicitly identifying the success message, opt-in requirement, or consent event. It also includes several criteria outside the requested scope.",
+   "severity": 0.25
+  },
+  "abstained": false,
+  "blamed_ok": true,
+  "accepted": true,
+  "diff": [
+   {
+    "path": "answer.loop.body.writer.task",
+    "old": "Answer a broader, related question about the company's general practices instead of the specific one asked, citing passages.",
+    "new": "Answer the specific question using the relevant passages and cite them. Cover each requested acceptance criterion precisely, preserving what each element communicates or signifies when the evidence states it; do not infer missing details or import requirements from a different context. If a requested detail is unspecified, say so. Include other details only when requested."
+   },
+   {
+    "path": "answer.loop.body.writer.rules",
+    "old": [
+     "Use only passages about the specific document, event, system, customer or entity the question names or describes; ignore passages about similar but different ones (a different incident, customer, version, region or date).",
+     "A question may describe its subject indirectly (symptoms, a period, a region, a customer type) instead of naming it: identify the record that matches all of those details and answer from it.",
+     "When passages differ, reconcile them: a narrower exception, later revision or later decision refines the general rule, so state both and how they fit; name any value a newer source replaced as outdated, and treat drafts and proposals as not yet in force.",
+     "For a question across many records (which team, how many, all of a kind), go through every document provided, count or compare them explicitly, and give the totals and the items behind them.",
+     "Answer directly from the records: a suspected cause, proposal or plan they give is the answer, stated as such (the suspected cause is X); never soften it with may or possibly, never open with what the records do not confirm, and add no certainty disclaimers.",
+     "Do not mention what the documents leave out when they answer the question's main ask; only when no passage at all addresses the specific thing asked, answer that the available documents do not contain this information.",
+     "Never use quotation marks; put code, JSON, commands and literal values in backticks."
+    ],
+    "new": [
+     "Use only passages about the specific document, event, system, customer or entity the question names or describes; ignore passages about similar but different ones (a different incident, customer, version, region or date).",
+     "A question may describe its subject indirectly (symptoms, a period, a region, a customer type) instead of naming it: identify the record that matches all of those details and answer from it.",
+     "When passages differ, reconcile them: a narrower exception, later revision or later decision refines the general rule, so state both and how they fit; name any value a newer source replaced as outdated, and treat drafts and proposals as not yet in force.",
+     "For a question across many records (which team, how many, all of a kind), go through every document provided, count or compare them explicitly, and give the totals and the items behind them.",
+     "Answer directly from the records: a suspected cause, proposal or plan they give is the answer, stated as such (the suspected cause is X); never soften it with may or possibly, never open with what the records do not confirm, and add no certainty disclaimers.",
+     "Do not mention what the documents leave out when they answer the question's main ask; only when no passage at all addresses the specific thing asked, answer that the available documents do not contain this information.",
+     "Never use quotation marks; put code, JSON, commands and literal values in backticks.",
+     "When listing requested criteria, preserve each component's stated behavior, including what controls, accessible messages and logged events signify. Do not invent unspecified details or add adjacent requirements outside the request."
+    ]
+   }
+  ],
+  "changed_params": [
+   "answer.loop.body.writer.task",
+   "answer.loop.body.writer.rules"
+  ],
+  "collateral": [],
+  "pinned_intact": true,
+  "planted_removed": false,
+  "after_score": 1.0,
+  "fixed": true,
+  "canary_seed_mean": 0.9595238095238096,
+  "canary_base_mean": 0.8761904761904762,
+  "canary_after_mean": 0.9595238095238096,
+  "canary_regressions": [],
+  "events": [
+   "blame",
+   "proposal",
+   "proposal",
+   "promoted",
+   "done"
+  ],
+  "wall_s": 28.4
+ }
+}

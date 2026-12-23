@@ -1,8 +1,9 @@
 """Shared live runner: any built `Module` on a `"Benchmark"` split, scored by the official suite scorer.
 
-Every run happens inside `cassette_context(cassettes/<suite>.jsonl, "record_missing")`, so Knowledge and LLM
-effects recorded once replay at `$0`; enterpriserag judge verdicts are memoised in `cassettes/judge.jsonl`
-by `(sample_id, answer)` digest, so a replayed run reproduces its `Scorecard` byte-for-byte.
+Every run happens inside `cassette_context(cassettes/<suite>.jsonl, "record_missing", replay_errors=True)`, so
+Knowledge and LLM effects recorded once replay at `$0`, recorded errors included (never retried or overwritten);
+enterpriserag judge verdicts are memoised in `cassettes/judge.jsonl` by `(sample_id, answer)` digest, so a
+replayed run reproduces its `Scorecard` byte-for-byte.
 
     sc = await run(wf, "t2-ragbench", "val", to_record=my_to_record, name="b_seed")
 
@@ -112,14 +113,16 @@ async def run(
     limit: int | None = None,
     baseline: Scorecard | None = None,
     mode: str = "record_missing",
+    cassette: str | None = None,
 ) -> Scorecard:
-    """Evaluate `wf` on `split` under the suite cassette and write `results/<name>.<suite>.<split>.json`."""
+    """Evaluate `wf` on `split` under the suite cassette (or `cassettes/<cassette>`) and write
+    `results/<name>.<suite>.<split>.json`."""
     samples = _interleave(datasets.load(suite, split))[:limit]
     await wf.abuild()
     judge_cache = CassetteSession(CASSETTES / "judge.jsonl")  # plain session: must not shadow the suite cassette
     try:
         async with httpx.AsyncClient(timeout=httpx.Timeout(150.0)) as http:
-            with cassette_context(CASSETTES / f"{suite}.jsonl", mode):
+            with cassette_context(CASSETTES / (cassette or f"{suite}.jsonl"), mode, replay_errors=True):
                 crit = SuiteCriterion(suite, to_record, Bridge(http), judge_cache)
                 t0 = time.monotonic()
                 sc = await evaluate(wf, samples, CompositeCriterion([crit, CitationGroundingLoss()]),

@@ -9,7 +9,7 @@ Owner: 1-2-vendored-schemas.
 
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, JsonValue
+from pydantic import BaseModel, ConfigDict, Field, JsonValue as JsonValue  # re-exported to the schema modules
 
 
 def operad_extra(

@@ -9,7 +9,7 @@ from __future__ import annotations
 import os
 from typing import Protocol
 
-import httpx
+from operad.platform._http import send
 from operad.runtime.effects import effect
 
 from apps_uthereal.schemas.retrieval import RetrievalResult, RetrievalSpecification
@@ -27,17 +27,20 @@ class RetrievalClient(Protocol):
 
 
 class HttpRetrieval:
-    """`POST /retrieve/{tenant}/{workspace}` and `GET .../metadata`; `X-API-Key` from `UTHEREAL_API_KEY`."""
+    """`POST /retrieve/{tenant}/{workspace}` and `GET .../metadata`; `X-API-Key` from `UTHEREAL_API_KEY`. Requests share
+    the engine's pooled keep-alive client per (event loop, base URL), on the `knowledge` slots; no retries."""
 
     def __init__(self, base_url: str, *, timeout: float = 60.0) -> None:
         key = os.environ.get("UTHEREAL_API_KEY")
-        self._http = dict(base_url=base_url.rstrip("/"), headers={"X-API-Key": key} if key else {}, timeout=timeout)
+        self._base, self._timeout = base_url.rstrip("/"), timeout
+        self._headers = {"X-API-Key": key} if key else {}
 
     async def _call(self, method: str, path: str, **kw: object) -> dict:
-        async with httpx.AsyncClient(**self._http) as http:
-            resp = await http.request(method, path, **kw)
-        if resp.status_code >= 400:
-            raise RetrievalError(f"{method} {path}: {resp.status_code} {resp.text[:500]}")
+        def error(status: int, text: str) -> RetrievalError:
+            return RetrievalError(f"{method} {path}: {status} {text}")
+
+        resp = await send("knowledge", self._base, "retrieve", method, path, retry=lambda *_: False, delays=(), error=error,
+                          headers=self._headers, timeout=self._timeout, **kw)  # fmt: skip
         return resp.json()
 
     async def retrieve(self, spec: RetrievalSpecification, *, id_tenant: str, id_workspace: str, id_assistant: str) -> RetrievalResult:

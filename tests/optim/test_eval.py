@@ -5,10 +5,15 @@ from __future__ import annotations
 import pytest
 
 import math
+import time
+
+from pydantic import BaseModel
 
 from operad.eval import EvalContext, EvalOutcome, Sample, SplitIntegrityError, assert_disjoint, evaluate, paired_bootstrap
-from operad.eval.evaluate import scorecard
+from operad.eval.evaluate import run_samples, scorecard
 from operad.optim.losses import CitationGroundingLoss, CompositeCriterion
+from operad.utils.errors import WorkflowPaused
+from tests.engine.conftest import FakeLeaf
 
 from .fakes import Cite, FakeWorkflow, Out, Trace
 
@@ -90,3 +95,47 @@ def test_unrated_candidate_cannot_hide_regression_from_baseline() -> None:
     cand = scorecard(S, [(None, EvalOutcome(score=math.nan if i < 5 else 0.6)) for i in range(10)], baseline=champ)
     assert champ.mean == 0.75 and cand.mean == pytest.approx(0.6) and len(cand.scores) == 5
     assert cand.vs_baseline.n == 10 and cand.verdict == "Red"  # unrated where the champion rated -> 0.0
+
+
+async def test_paused_sample_fails_without_orphaning_siblings() -> None:
+    def fn(x: str, _: dict) -> Out:
+        if x == "gate":
+            raise WorkflowPaused("cid", "review", {}, "Approve?")  # a BaseException, as at an `ApprovalGate`
+        return Out(x, Trace([]))
+
+    card = await evaluate(FakeWorkflow({}, fn), [Sample(id=i, input=i, expected=i) for i in ("a", "gate", "b")], Exact())
+    assert card.scores == {"a": 1.0, "gate": 0.0, "b": 1.0}
+    assert card.outcomes["gate"].gradient.message == "workflow paused at review"
+
+
+class Q(BaseModel):
+    text: str
+
+
+async def test_first_sample_primes_cold_prompts_alone_once(monkeypatch) -> None:
+    monkeypatch.setenv("OPERAD_PRIMER_MS", "2000")
+    leaf = FakeLeaf(lambda x: {"text": x.text}, delay=0.05, input=Q, output=Q, task="Echo (priming test).").build()
+    samples = [Sample(id=str(i), input=Q(text=str(i))) for i in range(3)]
+
+    async def wall() -> float:
+        t0 = time.perf_counter()
+        await evaluate(leaf, samples, lambda c: _score(1.0))
+        return time.perf_counter() - t0
+
+    assert await wall() >= 0.1  # cold: the leader ran alone, then the rest
+    assert await wall() < 0.09  # warm in this process: all samples at once
+
+
+async def _score(s: float) -> EvalOutcome:
+    return EvalOutcome(score=s)
+
+
+async def test_tables_are_none_unless_the_output_carries_artifacts() -> None:
+    def fn(x: str, _: dict) -> Out:
+        out = Out(x, Trace([]))
+        if x != "bare":  # an engine `WorkflowOutput` always carries `artifacts` (no tables bound: {})
+            out.artifacts = {"tables": ["T1"]} if x == "tab" else {}
+        return out
+
+    runs = await run_samples(FakeWorkflow({}, fn), [Sample(id=i, input=i) for i in ("bare", "none", "tab")], Exact())
+    assert [c.tables for c, _ in runs] == [None, (), ("T1",)]  # None: not recorded, `[T#]` unchecked

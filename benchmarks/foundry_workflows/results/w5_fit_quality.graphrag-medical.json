@@ -1,0 +1,299 @@
+{
+ "suite": "graphrag-medical",
+ "mode": "quality",
+ "steps": 6,
+ "minibatch": 8,
+ "max_cost_microusd": 350000,
+ "helper_config": {
+  "backend": "gateways_ai",
+  "model": "gpt-6.1-terra",
+  "host": null,
+  "api": "responses",
+  "reasoning_effort": "medium",
+  "temperature": null,
+  "max_output_tokens": null,
+  "timeout_s": 120.0
+ },
+ "pass_threshold": 0.7,
+ "trainable": [
+  "retrieve.planner.task",
+  "retrieve.planner.rules",
+  "retrieve.screen.axes",
+  "answer.loop.body.writer.examples"
+ ],
+ "val_split": "val",
+ "variant": null,
+ "val": {
+  "seed": {
+   "n": 40,
+   "mean": 0.5212,
+   "per_stratum": {
+    "complex_reasoning": 0.5069,
+    "contextual_summarization": 0.4776,
+    "creative_generation": 0.4034,
+    "fact_retrieval": 0.6967
+   },
+   "cost_microusd_mean": 601.1,
+   "latency_p50_ms": 52,
+   "latency_p95_ms": 87,
+   "grounding_vetoes": 0,
+   "errors": 0
+  },
+  "fit": {
+   "n": 40,
+   "mean": 0.5212,
+   "per_stratum": {
+    "complex_reasoning": 0.5069,
+    "contextual_summarization": 0.4776,
+    "creative_generation": 0.4034,
+    "fact_retrieval": 0.6967
+   },
+   "cost_microusd_mean": 601.1,
+   "latency_p50_ms": 61,
+   "latency_p95_ms": 105,
+   "grounding_vetoes": 0,
+   "errors": 0
+  },
+  "fit_vs_seed": {
+   "mean_delta": 0.0,
+   "ci_low": 0.0,
+   "ci_high": 0.0,
+   "p_ge_zero": 0.5,
+   "n": 40,
+   "verdict": "Yellow"
+  },
+  "replayed_best_mean": 0.5212
+ },
+ "val_history": [
+  0.5211690226612439,
+  0.5163617474714828,
+  0.5022256673561966,
+  0.5050250527592208
+ ],
+ "event_counts": {
+  "blame": 6,
+  "proposal": 6,
+  "candidate:canary": 3,
+  "candidate:val": 3,
+  "done": 1
+ },
+ "canary_rejections": 0,
+ "canary_val_rest_samples_skipped": 0,
+ "diffs": [],
+ "final_values": {},
+ "bootstrapped_examples_count": 0,
+ "data_gaps": [
+  "med_all_1904",
+  "med_all_1879"
+ ],
+ "val_verdict": null,
+ "fit_spent_microusd": 323393,
+ "live_spend": {
+  "microusd": 323393,
+  "new_effects": {
+   "llm": 189,
+   "knowledge_query": 59,
+   "decision": 10
+  },
+  "search_lexical_fallbacks": 0
+ },
+ "fit_judge_cost_microusd": 0,
+ "leak_check": {
+  "retrieve.planner.task": [],
+  "retrieve.planner.rules": [],
+  "retrieve.planner.examples": [],
+  "retrieve.screen.axes": [],
+  "answer.loop.body.writer.task": [],
+  "answer.loop.body.writer.rules": [],
+  "answer.loop.body.writer.examples": []
+ },
+ "spec_digest": "ef94ddbe8541c56e31e42125ba21d9627df35d3959bbcc6750972a8307a9007e",
+ "leak_check_edited": {},
+ "archive": [
+  {
+   "paths": [],
+   "n": 40,
+   "mean": 0.5212,
+   "per_stratum": {
+    "complex_reasoning": 0.5069,
+    "contextual_summarization": 0.4776,
+    "creative_generation": 0.4034,
+    "fact_retrieval": 0.6967
+   },
+   "cost_microusd_mean": 601.1,
+   "latency_p50_ms": 61,
+   "latency_p95_ms": 105,
+   "grounding_vetoes": 0,
+   "errors": 0
+  },
+  {
+   "paths": [
+    "answer.loop.body.writer.examples"
+   ],
+   "n": 40,
+   "mean": 0.5164,
+   "per_stratum": {
+    "complex_reasoning": 0.6036,
+    "contextual_summarization": 0.4571,
+    "creative_generation": 0.3971,
+    "fact_retrieval": 0.6077
+   },
+   "cost_microusd_mean": 673.8,
+   "latency_p50_ms": 2057,
+   "latency_p95_ms": 4830,
+   "grounding_vetoes": 0,
+   "errors": 0
+  },
+  {
+   "paths": [
+    "answer.loop.body.writer.examples"
+   ],
+   "n": 40,
+   "mean": 0.505,
+   "per_stratum": {
+    "complex_reasoning": 0.5114,
+    "contextual_summarization": 0.4537,
+    "creative_generation": 0.4188,
+    "fact_retrieval": 0.6362
+   },
+   "cost_microusd_mean": 575.2,
+   "latency_p50_ms": 1635,
+   "latency_p95_ms": 4772,
+   "grounding_vetoes": 0,
+   "errors": 0
+  },
+  {
+   "paths": [
+    "answer.loop.body.writer.examples"
+   ],
+   "n": 40,
+   "mean": 0.5022,
+   "per_stratum": {
+    "complex_reasoning": 0.508,
+    "contextual_summarization": 0.4464,
+    "creative_generation": 0.4124,
+    "fact_retrieval": 0.6421
+   },
+   "cost_microusd_mean": 571.4,
+   "latency_p50_ms": 1731,
+   "latency_p95_ms": 3833,
+   "grounding_vetoes": 0,
+   "errors": 0
+  }
+ ],
+ "events": [
+  {
+   "type": "blame",
+   "node": "answer.loop.body.writer",
+   "failing": 7,
+   "blamed": 2,
+   "data_gaps": 1
+  },
+  {
+   "type": "proposal",
+   "path": "answer.loop.body.writer.examples"
+  },
+  {
+   "type": "candidate",
+   "stage": "canary",
+   "mean": 0.5136492539610409,
+   "delta": -0.031107597454466635
+  },
+  {
+   "type": "candidate",
+   "stage": "val",
+   "mean": 0.5163617474714828,
+   "verdict": "Yellow"
+  },
+  {
+   "type": "blame",
+   "node": "answer.loop.body.writer",
+   "failing": 8,
+   "blamed": 5,
+   "data_gaps": 2
+  },
+  {
+   "type": "proposal",
+   "path": "answer.loop.body.writer.examples"
+  },
+  {
+   "type": "blame",
+   "node": "answer.loop.body.writer",
+   "failing": 8,
+   "blamed": 7,
+   "data_gaps": 2
+  },
+  {
+   "type": "proposal",
+   "path": "answer.loop.body.writer.examples"
+  },
+  {
+   "type": "blame",
+   "node": "answer.loop.body.writer",
+   "failing": 5,
+   "blamed": 4,
+   "data_gaps": 2
+  },
+  {
+   "type": "proposal",
+   "path": "answer.loop.body.writer.examples"
+  },
+  {
+   "type": "candidate",
+   "stage": "canary",
+   "mean": 0.5015616593213139,
+   "delta": -0.04319519209419359
+  },
+  {
+   "type": "candidate",
+   "stage": "val",
+   "mean": 0.5022256673561966,
+   "verdict": "Red"
+  },
+  {
+   "type": "blame",
+   "node": "answer.loop.body.writer",
+   "failing": 5,
+   "blamed": 3,
+   "data_gaps": 2
+  },
+  {
+   "type": "proposal",
+   "path": "answer.loop.body.writer.examples"
+  },
+  {
+   "type": "candidate",
+   "stage": "canary",
+   "mean": 0.5211057561769828,
+   "delta": -0.023651095238524714
+  },
+  {
+   "type": "candidate",
+   "stage": "val",
+   "mean": 0.5050250527592208,
+   "verdict": "Yellow"
+  },
+  {
+   "type": "blame",
+   "node": "answer.loop.body.writer",
+   "failing": 7,
+   "blamed": 5,
+   "data_gaps": 2
+  },
+  {
+   "type": "proposal",
+   "path": "answer.loop.body.writer.examples"
+  },
+  {
+   "type": "done",
+   "val_history": [
+    0.5211690226612439,
+    0.5163617474714828,
+    0.5022256673561966,
+    0.5050250527592208
+   ],
+   "spent_microusd": 323393,
+   "diffs": []
+  }
+ ]
+}

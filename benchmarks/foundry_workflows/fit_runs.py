@@ -7,12 +7,13 @@ Protocol: `fit` learns from `train` only and gates on `val`; each final candidat
 (`holdout-*` refuses to re-run an existing holdout result). Phases hand state over through
 `results/fit_quality.<suite>.json` and `results/pareto_fit.<suite>.json` (final param values + spec digest).
 
-Everything runs in the suite's own cassette (`SUITES[...]["cassette"]`; `record_missing`, `replay` for the
-parity check; workflows are built inside it too, so live catalog lookups replay), with Knowledge
-search capped at `--search-concurrency` lanes. Replayed effects keep their recorded cost but take ~0 ms,
-so wall-clock latency is only comparable between runs that replay the same effects; every holdout/val
-run here also reports `model_latency_ms`: per sample, the sum of the recorded gateway `latency_ms` of its
-LLM/decision effects (serial, replay-invariant). `live_spend` sums the cost of newly recorded effects.
+Everything runs in the suite's own cassette (`SUITES[...]["cassette"]`; `record_missing` with `replay_errors=True`,
+so a recorded error replays and is never overwritten, and `replay` for the parity check; workflows are built
+inside it too, so live catalog lookups replay), with Knowledge search capped at `--search-concurrency` lanes.
+Replayed effects keep their recorded cost but take ~0 ms, so wall-clock latency is only comparable between runs
+that replay the same effects; every holdout/val run here also reports `model_latency_ms`: per sample, the sum of
+the recorded gateway `latency_ms` of its LLM/decision effects (serial, replay-invariant). `live_spend` sums the
+cost of newly recorded effects.
 """
 
 from __future__ import annotations
@@ -56,11 +57,13 @@ SUITES = {
                       "prep": "load_doc_ids", "db": "enterpriserag", "cassette": "fit.enterpriserag.jsonl"},
     "frames": {"module": "benchmarks.foundry_workflows.workflows.frames", "factory": "FramesWorkflow",
                "db": "frames", "cassette": "frames.jsonl"},
+    "graphrag-medical": {"module": "benchmarks.foundry_workflows.workflows.graphrag_medical",
+                         "factory": "GraphRAGMedicalWorkflow", "db": "graphrag-medical", "cassette": "w5.graphrag-medical.jsonl"},
 }  # fmt: skip
 TRAINABLE = ("*.task", "*.rules", "*.examples", "*.axes", "*.criteria", "*.top_k")
 PARETO_TRAINABLE = ("*.config", "*.examples", "*.top_k", "*.confidence_threshold")  # pareto moves only trainable params
 HELPER = Configuration(model="gpt-6.1-terra", reasoning_effort="medium")  # blamer + rewriter
-TEACHER = "gpt-6.1-terra"
+TEACHER = {"model": "gpt-6.1-terra", "reasoning_effort": "low"}  # the real frontier tier, priced live at 189 µ$/call
 PRICED = ("llm", "decision")
 RESULTS = harness.RESULTS
 VOLATILE = {"name", "wall_s", "latency_p50_ms", "latency_p95_ms"}  # wall-time fields: differ under replay
@@ -77,13 +80,13 @@ def _module(suite: str) -> Any:
 async def prep(suite: str, mode: str = "record_missing") -> None:
     """The suite's scorer prep (e.g. enterprise doc-id map), inside its cassette."""
     if name := SUITES[suite].get("prep"):
-        with cassette_context(_cassette(suite), mode):
+        with cassette_context(_cassette(suite), mode, replay_errors=True):
             await getattr(_module(suite), name)()
 
 
 async def seed(suite: str) -> Any:
     """Fresh seed workflow, built inside the suite cassette (call with no cassette context open)."""
-    with cassette_context(_cassette(suite), "record_missing"):
+    with cassette_context(_cassette(suite), "record_missing", replay_errors=True):
         wf = getattr(_module(suite), SUITES[suite]["factory"])(**({"variant": VARIANT} if VARIANT else {}))
         return await wf if inspect.isawaitable(wf) else wf
 
@@ -93,7 +96,7 @@ async def teacher(suite: str) -> Any:
     wf = await seed(suite)
     for _, q in wf.named_parameters():
         if q.kind == "config" and resolve_model(q.read().model) != "s1-decision":
-            q.write(q.read().model_copy(update={"model": TEACHER}))
+            q.write(q.read().model_copy(update=TEACHER))
     return wf
 
 
@@ -193,7 +196,7 @@ async def split_run(wf: Any, suite: str, split: str, name: str, *, baseline: Sco
     start, samples = _lines(_cassette(suite)), datasets.load(suite, split)
     await wf.abuild()
     async with criterion(suite, tap(_module(suite).to_record, sink)) as crit:
-        with cassette_context(_cassette(suite), mode):
+        with cassette_context(_cassette(suite), mode, replay_errors=True):
             t0 = time.monotonic()
             sc = await evaluate(wf, samples, crit, concurrency=concurrency, baseline=baseline)
         out = harness.summary(sc, crit.criteria[0], suite=suite, split=split, name=name, wall_s=time.monotonic() - t0)
@@ -265,7 +268,7 @@ async def quality(suite: str, a: argparse.Namespace) -> None:
     async with criterion(suite, _module(suite).to_record) as crit:
         rep = await fit(wf, train, val, crit, mode="quality", steps=a.steps, blamer=Blamer(llm=BlamerAgent(config=HELPER)),
                         rewriter=RewriteAgent(config=HELPER), minibatch=8, seed=0, max_cost_microusd=a.budget,
-                        cassette_path=_cassette(suite), on_event=_logger(events), concurrency=a.fit_concurrency)  # fmt: skip
+                        cassette_path=_cassette(suite), on_event=_logger(events), concurrency=a.fit_concurrency, pass_threshold=a.pass_threshold)  # fmt: skip
         fit_judge = crit.criteria[0].judge_usage.cost_microusd
     best = {d.path: d.new for d in rep.diffs}
     best_sc = next(c.scorecard for c in rep.pareto_front if c.assignment == best)
@@ -275,7 +278,7 @@ async def quality(suite: str, a: argparse.Namespace) -> None:
     n_rest = len(val) - min(len(val), max(8, len({s.stratum for s in val})))  # fit's canary size
     _write(f"fit_quality.{suite}.json", {
         "suite": suite, "mode": "quality", "steps": a.steps, "minibatch": 8, "max_cost_microusd": a.budget,
-        "helper_config": HELPER, "trainable": [p for p, q in wf.named_parameters() if q.requires_grad],
+        "helper_config": HELPER, "pass_threshold": a.pass_threshold, "trainable": [p for p, q in wf.named_parameters() if q.requires_grad],
         "val_split": VAL, "variant": VARIANT,
         "val": {"seed": card(seed_sc), "fit": card(best_sc), "fit_vs_seed": boot(best_sc.scores, seed_sc.scores),
                 "replayed_best_mean": round(check.mean, 4),
@@ -286,7 +289,7 @@ async def quality(suite: str, a: argparse.Namespace) -> None:
         "canary_val_rest_samples_skipped": n_rest * sum(e["type"] == "rejected" and e.get("stage") == "canary" for e in events),
         "diffs": [{"path": d.path, "old": d.old, "new": d.new} for d in rep.diffs], "final_values": best,
         "bootstrapped_examples_count": rep.bootstrapped_examples_count, "data_gaps": rep.data_gaps, "val_verdict": rep.val_verdict,
-        "fit_spent_microusd_incl_replayed": rep.spent_microusd, "live_spend": live_spend(suite, start),
+        "fit_spent_microusd": rep.spent_microusd, "live_spend": live_spend(suite, start),
         "fit_judge_cost_microusd": fit_judge, "leak_check": (lc := leak_check(wf, train)), "spec_digest": wf._digest(),
         "leak_check_edited": {d.path: lc[d.path] for d in rep.diffs if d.path in lc},
         "archive": [{"paths": sorted(c.assignment), **card(c.scorecard)} for c in rep.pareto_front], "events": events,
@@ -320,7 +323,7 @@ async def pareto(suite: str, a: argparse.Namespace) -> None:
     blamer = Blamer(llm=BlamerAgent(config=HELPER)) if a.pareto_blamer == "llm" else Blamer()  # heuristic: $0 blame counts
     async with criterion(suite, _module(suite).to_record) as crit:
         rep = await fit(wf, train, val, crit, mode="pareto", steps=a.steps, blamer=blamer, seed=0, max_cost_microusd=a.budget,
-                        cassette_path=_cassette(suite), on_event=_logger(events), concurrency=a.fit_concurrency)  # fmt: skip
+                        parity=a.parity, cassette_path=_cassette(suite), on_event=_logger(events), concurrency=a.fit_concurrency)  # fmt: skip
         fit_judge = crit.criteria[0].judge_usage.cost_microusd
     front = []
     for i, c in enumerate(rep.pareto_front):  # $0 replay: replay-invariant model latency of each front member
@@ -340,12 +343,12 @@ async def pareto(suite: str, a: argparse.Namespace) -> None:
               "delta_vs_teacher": round(c_sc.mean - t_sc.mean, 4)}  # fmt: skip
     _write(f"pareto_fit.{suite}.json", {
         "suite": suite, "mode": "pareto", "val_split": VAL, "steps": a.steps, "max_cost_microusd": a.budget, "teacher_model": TEACHER,
-        "blamer": a.pareto_blamer, "trainable": [p for p, q in wf.named_parameters() if q.requires_grad],
+        "parity": a.parity, "blamer": a.pareto_blamer, "trainable": [p for p, q in wf.named_parameters() if q.requires_grad],
         "teacher_val": {**t_side["card"], "model_latency_ms": t_side["model_latency_ms"]},
         "val_history": rep.val_history, "event_counts": _counts(events), "fit_final_values": fit_values,
         "front": front, "chosen": chosen, "chosen_rule": a.choose, "chosen_vs_teacher_val": boot(c_sc.scores, t_sc.scores),
         "chosen_spec_digest": with_values(await teacher(suite), _json(chosen_values))._digest(),
-        "fit_spent_microusd_incl_replayed": rep.spent_microusd, "live_spend": live_spend(suite, start), "fit_judge_cost_microusd": fit_judge,
+        "fit_spent_microusd": rep.spent_microusd, "live_spend": live_spend(suite, start), "fit_judge_cost_microusd": fit_judge,
         "leak_check": leak_check(wf, train), "events": events,
     })  # fmt: skip
 
@@ -414,13 +417,15 @@ if __name__ == "__main__":
     ap.add_argument("phase", choices=PHASES)
     ap.add_argument("--suite", default="t2-ragbench", choices=SUITES)
     ap.add_argument("--steps", type=int, default=8)
-    ap.add_argument("--budget", type=int, default=600_000, help="fit max_cost_microusd (counts replayed cost too)")
+    ap.add_argument("--budget", type=int, default=600_000, help="fit max_cost_microusd (live spend; replayed effects are $0)")
     ap.add_argument("--concurrency", type=int, default=4, help="evaluate concurrency once retrieval is cached")
     ap.add_argument("--search-concurrency", type=int, default=2)
     ap.add_argument("--fit-concurrency", type=int, default=8, help="fit(concurrency=...): every fit evaluation")
     ap.add_argument("--pareto-blamer", choices=("llm", "heuristic"), default="llm")
     ap.add_argument("--name", default="holdout_fit_quality", help="replay: which recorded run to re-run")
     ap.add_argument("--replay-split", default="holdout", help="replay: the split that run evaluated")
+    ap.add_argument("--parity", choices=("strict", "noisy"), default="strict",
+                    help="pareto quality gate at n >= 50: strict (deterministic metric) or noisy (LLM-judged)")
     ap.add_argument("--choose", choices=("fit", "cheapest"), default="fit", help="pareto candidate sent to holdout")
     ap.add_argument("--prefix", default="", help="prefix of every result file name (e.g. w3_)")
     ap.add_argument("--cassette", help="cassette file under cassettes/ (default: the suite's)")
@@ -428,6 +433,7 @@ if __name__ == "__main__":
     ap.add_argument("--val", default="val", help="the gate split fit selects on (e.g. val60)")
     ap.add_argument("--variant", help="seed variant passed to the suite factory (e.g. minimal)")
     ap.add_argument("--trainable", help="quality: comma-separated param globs (default: TRAINABLE)")
+    ap.add_argument("--pass-threshold", type=float, help="quality: fit pass_threshold (default: the blamer's 0.8)")
     args = ap.parse_args()
     PREFIX, CASSETTE, VAL, VARIANT, JUDGE = args.prefix, args.cassette, args.val, args.variant, args.judge_cassette
     SLOTS.limits["knowledge"] = args.search_concurrency  # Knowledge search lane (gateway lanes keep their limits)

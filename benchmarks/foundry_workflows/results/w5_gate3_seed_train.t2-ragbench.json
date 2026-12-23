@@ -1,0 +1,257 @@
+{
+ "t2conv_0029": {
+  "score": 1.0,
+  "tags": [],
+  "msg": ""
+ },
+ "t2conv_0137": {
+  "score": 1.0,
+  "tags": [],
+  "msg": ""
+ },
+ "t2conv_0143": {
+  "score": 1.0,
+  "tags": [],
+  "msg": ""
+ },
+ "t2conv_0693": {
+  "score": 1.0,
+  "tags": [],
+  "msg": ""
+ },
+ "t2conv_1018": {
+  "score": 1.0,
+  "tags": [],
+  "msg": ""
+ },
+ "t2conv_1110": {
+  "score": 0.0,
+  "tags": [],
+  "msg": "verified_acc=0.000"
+ },
+ "t2conv_1124": {
+  "score": 1.0,
+  "tags": [],
+  "msg": ""
+ },
+ "t2conv_1380": {
+  "score": 1.0,
+  "tags": [],
+  "msg": ""
+ },
+ "t2conv_1435": {
+  "score": 1.0,
+  "tags": [],
+  "msg": ""
+ },
+ "t2conv_1663": {
+  "score": 1.0,
+  "tags": [],
+  "msg": ""
+ },
+ "t2conv_1772": {
+  "score": 1.0,
+  "tags": [],
+  "msg": ""
+ },
+ "t2conv_1817": {
+  "score": 1.0,
+  "tags": [],
+  "msg": ""
+ },
+ "t2conv_1836": {
+  "score": 1.0,
+  "tags": [],
+  "msg": ""
+ },
+ "t2conv_2130": {
+  "score": 1.0,
+  "tags": [],
+  "msg": ""
+ },
+ "t2conv_2184": {
+  "score": 1.0,
+  "tags": [],
+  "msg": ""
+ },
+ "t2conv_2388": {
+  "score": 0.0,
+  "tags": [],
+  "msg": "verified_acc=0.000"
+ },
+ "t2conv_2511": {
+  "score": 1.0,
+  "tags": [],
+  "msg": ""
+ },
+ "t2conv_3329": {
+  "score": 1.0,
+  "tags": [],
+  "msg": ""
+ },
+ "t2td_00092": {
+  "score": 1.0,
+  "tags": [],
+  "msg": ""
+ },
+ "t2td_00453": {
+  "score": 0.0,
+  "tags": [],
+  "msg": "verified_acc=0.000"
+ },
+ "t2td_00729": {
+  "score": 1.0,
+  "tags": [],
+  "msg": ""
+ },
+ "t2td_01113": {
+  "score": 1.0,
+  "tags": [],
+  "msg": ""
+ },
+ "t2td_01757": {
+  "score": 0.0,
+  "tags": [],
+  "msg": "verified_acc=0.000"
+ },
+ "t2td_02337": {
+  "score": 1.0,
+  "tags": [],
+  "msg": ""
+ },
+ "t2td_02946": {
+  "score": 0.0,
+  "tags": [],
+  "msg": "verified_acc=0.000"
+ },
+ "t2td_02992": {
+  "score": 1.0,
+  "tags": [],
+  "msg": ""
+ },
+ "t2td_03489": {
+  "score": 1.0,
+  "tags": [],
+  "msg": ""
+ },
+ "t2td_03547": {
+  "score": 1.0,
+  "tags": [],
+  "msg": ""
+ },
+ "t2td_03608": {
+  "score": 0.0,
+  "tags": [],
+  "msg": "verified_acc=0.000"
+ },
+ "t2td_03960": {
+  "score": 1.0,
+  "tags": [],
+  "msg": ""
+ },
+ "t2td_04395": {
+  "score": 0.0,
+  "tags": [],
+  "msg": "verified_acc=0.000"
+ },
+ "t2td_04829": {
+  "score": 1.0,
+  "tags": [],
+  "msg": ""
+ },
+ "t2td_06482": {
+  "score": 1.0,
+  "tags": [],
+  "msg": ""
+ },
+ "t2td_06484": {
+  "score": 1.0,
+  "tags": [],
+  "msg": ""
+ },
+ "t2td_06737": {
+  "score": 1.0,
+  "tags": [],
+  "msg": ""
+ },
+ "t2test_0002": {
+  "score": 1.0,
+  "tags": [],
+  "msg": ""
+ },
+ "t2test_0511": {
+  "score": 1.0,
+  "tags": [],
+  "msg": ""
+ },
+ "t2test_0663": {
+  "score": 0.0,
+  "tags": [],
+  "msg": "verified_acc=0.000"
+ },
+ "t2td_07394": {
+  "score": 1.0,
+  "tags": [],
+  "msg": ""
+ },
+ "t2td_07632": {
+  "score": 0.0,
+  "tags": [],
+  "msg": "verified_acc=0.000"
+ },
+ "t2td_08264": {
+  "score": 1.0,
+  "tags": [],
+  "msg": ""
+ },
+ "t2td_08669": {
+  "score": 1.0,
+  "tags": [],
+  "msg": ""
+ },
+ "t2td_09499": {
+  "score": 1.0,
+  "tags": [],
+  "msg": ""
+ },
+ "t2td_10012": {
+  "score": 0.0,
+  "tags": [],
+  "msg": "verified_acc=0.000"
+ },
+ "t2td_10117": {
+  "score": 1.0,
+  "tags": [],
+  "msg": ""
+ },
+ "t2td_10599": {
+  "score": 1.0,
+  "tags": [],
+  "msg": ""
+ },
+ "t2td_12783": {
+  "score": 0.0,
+  "tags": [],
+  "msg": "verified_acc=0.000"
+ },
+ "t2td_15422": {
+  "score": 1.0,
+  "tags": [],
+  "msg": ""
+ },
+ "t2td_16742": {
+  "score": 1.0,
+  "tags": [],
+  "msg": ""
+ },
+ "t2test_1427": {
+  "score": 1.0,
+  "tags": [],
+  "msg": ""
+ },
+ "t2test_1797": {
+  "score": 1.0,
+  "tags": [],
+  "msg": ""
+ }
+}

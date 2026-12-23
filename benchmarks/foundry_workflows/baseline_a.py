@@ -3,9 +3,11 @@
     uv run python -m benchmarks.foundry_workflows.baseline_a --suite legalbench-rag --split val [--limit N] [--retry-errors]
 
 Writes `baselines/day0_monolithic.<suite>.<split>.jsonl` (per sample) and merges the suite summary into
-`baselines/day0_monolithic.json`. The prompt is generic and fixed before any result was seen (Day-0).
-Knowledge and gateway calls go through a `record_missing` cassette (`cassettes/baseline_a.<suite>.jsonl`);
-`--retry-errors` keeps the error-free rows of the existing per-sample file and re-runs only the rest.
+`baselines/day0_monolithic.json` (`val`) or `baselines/day0_monolithic.<split>.json` (other splits, `arm` set so
+Studio still reads it as `baseline_a`). The prompt is generic and fixed before any result was seen (Day-0).
+Knowledge and gateway calls go through a `record_missing` cassette (`--cassette`, default
+`cassettes/baseline_a.<suite>.jsonl`); `--retry-errors` keeps the error-free rows of the existing per-sample file
+and re-runs only the rest. Judged suites (enterpriserag, frames) are scored with the suite's official judge.
 """
 
 from __future__ import annotations
@@ -27,7 +29,7 @@ import httpx
 
 from benchmarks.foundry_workflows.bridge import GATEWAY, KNOWLEDGE, RETRY, Bridge, Usage
 from benchmarks.foundry_workflows.datasets import HERE, load
-from benchmarks.foundry_workflows.scorers import PRIMARY, judge_enterprise, score
+from benchmarks.foundry_workflows.scorers import JUDGES, PRIMARY, score
 from operad.eval.seam import Sample
 from operad.utils.cassette import CassetteSession
 from operad.utils.hashing import canonical_json
@@ -37,12 +39,13 @@ MAX_TOOL_ROUNDS = 8
 SAMPLE_CONCURRENCY = 2
 KNOWLEDGE_TIMEOUT = 60.0  # hard per-request cap: an upstream search hang becomes a recorded error, not a stall
 CASSETTES = HERE / "cassettes"
-TABULAR = {"t2-ragbench": "t2_ragbench_financials", "enterpriserag": "enterpriserag_operations"}
+TABULAR = {"t2-ragbench": "t2_ragbench_financials", "enterpriserag": "enterpriserag_operations", "frames": "frames_multihop_entities"}
 ELEMENT = "uth.src.dbelement.document.element.DocumentElement"
 SECONDARY = {
     "legalbench-rag": ("union_char_p", "union_char_r", "cited_char_f1", "answer_char_f1", "doc_recall", "doc_cited_recall", "excerpt_align_rate", "no_prediction"),
     "t2-ragbench": ("verified_acc", "alt_gold_match", "any_candidate_match", "retrieval_r10", "cited_recall"),
     "enterpriserag": ("fact_coverage", "all_facts", "abstained", "false_abstention", "cited_recall", "zero_extra", "judged"),
+    "frames": ("judged", "all_support_cited", "all_support_r10", "gold_recall_cited", "gold_recall_r10"),
 }
 
 INSTRUCTIONS = """You answer questions using a private document collection that you can only reach through tools.
@@ -95,9 +98,9 @@ class Recorder:
     and tokens never enter the key or the file. Only successful responses are stored, with their live duration, so a
     replayed call reports its recorded latency and cost while spending nothing."""
 
-    def __init__(self, bridge: Bridge, suite: str) -> None:
+    def __init__(self, bridge: Bridge, cassette: str) -> None:
         self.bridge = bridge
-        self.tape = CassetteSession(CASSETTES / f"baseline_a.{suite}.jsonl")
+        self.tape = CassetteSession(CASSETTES / cassette)
         self.live_cost_microusd = 0
 
     @staticmethod
@@ -252,10 +255,10 @@ async def run_sample(rec: Recorder, suite: str, sample: Sample, tools: list[dict
         "cited_excerpts": [{"doc_id": c["doc_id"], "excerpt": c["excerpt"]} for c in cited if c["doc_id"]],
         "error": "; ".join(errors),
     }
-    if suite == "enterpriserag" and final["answer"].strip():
+    if suite in JUDGES and final["answer"].strip():
         try:
-            record["judge"] = await judge_enterprise(lambda body, op: bridge.respond(body, op, judge_usage), sample, final["answer"])
-        except (httpx.HTTPError, json.JSONDecodeError, KeyError, StopIteration) as exc:
+            record["judge"] = await JUDGES[suite](lambda body, op: bridge.respond(body, op, judge_usage), sample, final["answer"])
+        except (httpx.HTTPError, json.JSONDecodeError, KeyError, StopIteration, RuntimeError) as exc:
             errors.append(f"judge: {exc!r}"[:300])
     return {
         "id": sample.id, "suite": suite, "stratum": sample.stratum, **record, "citations": cited,
@@ -298,7 +301,7 @@ def summarize(suite: str, split: str, rows: list[dict[str, Any]]) -> dict[str, A
     }
 
 
-async def main(suite: str, split: str, limit: int | None, retry_errors: bool) -> None:
+async def main(suite: str, split: str, limit: int | None, retry_errors: bool, cassette: str | None = None) -> None:
     samples = load(suite, split)[:limit]
     out = HERE / "baselines"
     tag = f"{split}" if limit is None else f"{split}.limit{limit}"
@@ -308,7 +311,7 @@ async def main(suite: str, split: str, limit: int | None, retry_errors: bool) ->
         kept = {r["id"]: r for r in map(json.loads, rows_path.read_text().splitlines()) if not r["errors"]}
     async with httpx.AsyncClient(timeout=httpx.Timeout(150.0)) as http:
         bridge = Bridge(http)
-        rec = Recorder(bridge, suite)
+        rec = Recorder(bridge, cassette or f"baseline_a.{suite}.jsonl")
         await bridge.doc_ids(suite)
         tools = await tools_for(bridge, suite)
         tabular = "Use knowledge_tabular for SQL over the structured table when the question needs exact figures or aggregates." if suite in TABULAR else "Read enough of the source document to quote the exact relevant text."
@@ -331,16 +334,17 @@ async def main(suite: str, split: str, limit: int | None, retry_errors: bool) ->
     print(json.dumps(summary, indent=1))
     print(f"kept={len(kept)} rerun={len(fresh)} live_cost_microusd={rec.live_cost_microusd}", flush=True)
     if limit is None and summary["errors"] <= 0.25 * summary["n"]:
-        path = out / "day0_monolithic.json"
-        merged = json.loads(path.read_text()) if path.exists() else {}
+        path = out / ("day0_monolithic.json" if split == "val" else f"day0_monolithic.{split}.json")
+        merged = json.loads(path.read_text()) if path.exists() else ({} if split == "val" else {"arm": "baseline_a"})
         path.write_text(json.dumps({**merged, suite: summary}, indent=1) + "\n")
 
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
-    ap.add_argument("--suite", required=True, choices=("legalbench-rag", "t2-ragbench", "enterpriserag"))
+    ap.add_argument("--suite", required=True, choices=("legalbench-rag", "t2-ragbench", "enterpriserag", "frames"))
     ap.add_argument("--split", default="val", choices=("train", "val", "holdout"))
     ap.add_argument("--limit", type=int)
     ap.add_argument("--retry-errors", action="store_true")
+    ap.add_argument("--cassette", help="cassette file under cassettes/ (default: baseline_a.<suite>.jsonl)")
     args = ap.parse_args()
-    asyncio.run(main(args.suite, args.split, args.limit, args.retry_errors))
+    asyncio.run(main(args.suite, args.split, args.limit, args.retry_errors, args.cassette))

@@ -1,0 +1,276 @@
+{
+ "suite": "frames",
+ "mode": "quality",
+ "steps": 8,
+ "minibatch": 8,
+ "max_cost_microusd": 500000,
+ "helper_config": {
+  "backend": "gateways_ai",
+  "model": "gpt-6.1-terra",
+  "host": null,
+  "api": "responses",
+  "reasoning_effort": "medium",
+  "temperature": null,
+  "max_output_tokens": null,
+  "timeout_s": 120.0
+ },
+ "trainable": [
+  "retrieve.loop.body.screen.axes",
+  "retrieve.loop.body.audit.otherwise.auditor.task",
+  "retrieve.loop.body.audit.otherwise.auditor.rules",
+  "answer.loop.body.writer.task",
+  "answer.loop.body.writer.rules",
+  "answer.loop.body.writer.examples"
+ ],
+ "val_split": "val",
+ "variant": null,
+ "val": {
+  "seed": {
+   "n": 20,
+   "mean": 0.65,
+   "per_stratum": {
+    "multiple_constraints": 0.6667,
+    "numerical": 0.3333,
+    "postprocessing": 1.0,
+    "tabular": 0.75,
+    "temporal": 0.6667
+   },
+   "cost_microusd_mean": 986.4,
+   "latency_p50_ms": 25188,
+   "latency_p95_ms": 127048,
+   "grounding_vetoes": 0,
+   "errors": 2
+  },
+  "fit": {
+   "n": 20,
+   "mean": 0.8,
+   "per_stratum": {
+    "multiple_constraints": 0.8889,
+    "numerical": 0.3333,
+    "postprocessing": 1.0,
+    "tabular": 0.75,
+    "temporal": 1.0
+   },
+   "cost_microusd_mean": 1021.7,
+   "latency_p50_ms": 83628,
+   "latency_p95_ms": 152317,
+   "grounding_vetoes": 0,
+   "errors": 0
+  },
+  "fit_vs_seed": {
+   "mean_delta": 0.15,
+   "ci_low": -0.05,
+   "ci_high": 0.35,
+   "p_ge_zero": 0.9195,
+   "n": 20,
+   "verdict": "Green"
+  },
+  "replayed_best_mean": 0.8
+ },
+ "val_history": [
+  0.65,
+  0.8
+ ],
+ "event_counts": {
+  "blame": 5,
+  "proposal": 4,
+  "candidate:canary": 2,
+  "candidate:val": 1,
+  "promoted": 1,
+  "rejected:canary": 1,
+  "rejected": 1,
+  "done": 1
+ },
+ "canary_rejections": 1,
+ "canary_val_rest_samples_skipped": 12,
+ "diffs": [
+  {
+   "path": "retrieve.loop.body.audit.otherwise.auditor.task",
+   "old": "Decide whether `evidence` states every fact the question chains through (each bridge entity and the final fact). If not, name the first missing bridge fact and write the search query that finds it.",
+   "new": "Decide whether `evidence` states every fact the question chains through, including each bridge entity and the final fact. Read relevant retrieved table rows and their qualifiers to identify linked entities; use those entities in the next query. Treat unlinked facts as leads to verify, not established relationships. Resolve dependencies in order: retrieve any required date before calculating a period or searching within it, and do not infer it from unrelated dates. If evidence is insufficient, name the first missing bridge fact and write a targeted query that finds it, refining rather than repeating an unsuccessful search."
+  },
+  {
+   "path": "retrieve.loop.body.audit.otherwise.auditor.rules",
+   "old": [
+    "`sufficient` = true as soon as `evidence` shows every entity, date and fact the answer needs (arithmetic on shown dates or numbers is not missing evidence); never from facts it does not show.",
+    "`missing_bridge` is empty when sufficient; else the ONE missing link, naming the entity found so far.",
+    "`next_query`: one crisp query for that link (the known entity's exact name + the fact sought); never a query in `searched` or a rewording of one."
+   ],
+   "new": [
+    "`sufficient` = true only when `evidence` shows every entity, date and fact the answer needs; arithmetic on supported dates or numbers is not missing evidence.",
+    "Inspect retrieved tables and snippets for the row matching the question\u2019s time and entity; use an explicitly linked name as the bridge, but do not assign roles from an unconnected facts list.",
+    "When a clue depends on a date, retrieve that date first, then calculate the target period; never derive it from unrelated dates or insert an unsupported date into a query.",
+    "`missing_bridge` is empty when sufficient; otherwise give the ONE next missing dependency, naming the entity known so far.",
+    "`next_query`: one crisp query for that dependency, using the known entity\u2019s exact name; never repeat or reword a query in `searched`. If a prior search failed, seek a different source or aspect."
+   ]
+  }
+ ],
+ "final_values": {
+  "retrieve.loop.body.audit.otherwise.auditor.task": "Decide whether `evidence` states every fact the question chains through, including each bridge entity and the final fact. Read relevant retrieved table rows and their qualifiers to identify linked entities; use those entities in the next query. Treat unlinked facts as leads to verify, not established relationships. Resolve dependencies in order: retrieve any required date before calculating a period or searching within it, and do not infer it from unrelated dates. If evidence is insufficient, name the first missing bridge fact and write a targeted query that finds it, refining rather than repeating an unsuccessful search.",
+  "retrieve.loop.body.audit.otherwise.auditor.rules": [
+   "`sufficient` = true only when `evidence` shows every entity, date and fact the answer needs; arithmetic on supported dates or numbers is not missing evidence.",
+   "Inspect retrieved tables and snippets for the row matching the question\u2019s time and entity; use an explicitly linked name as the bridge, but do not assign roles from an unconnected facts list.",
+   "When a clue depends on a date, retrieve that date first, then calculate the target period; never derive it from unrelated dates or insert an unsupported date into a query.",
+   "`missing_bridge` is empty when sufficient; otherwise give the ONE next missing dependency, naming the entity known so far.",
+   "`next_query`: one crisp query for that dependency, using the known entity\u2019s exact name; never repeat or reword a query in `searched`. If a prior search failed, seek a different source or aspect."
+  ]
+ },
+ "bootstrapped_examples_count": 0,
+ "data_gaps": [
+  "frames_full_475"
+ ],
+ "val_verdict": "Green",
+ "fit_spent_microusd": 151382,
+ "live_spend": {
+  "microusd": 163525,
+  "new_effects": {
+   "decision": 186,
+   "llm": 216,
+   "knowledge_query": 276
+  },
+  "search_lexical_fallbacks": 98
+ },
+ "fit_judge_cost_microusd": 0,
+ "leak_check": {
+  "retrieve.loop.body.screen.axes": [],
+  "retrieve.loop.body.audit.otherwise.auditor.task": [],
+  "retrieve.loop.body.audit.otherwise.auditor.rules": [],
+  "retrieve.loop.body.audit.otherwise.auditor.examples": [],
+  "retrieve.table.otherwise.planner.task": [],
+  "retrieve.table.otherwise.planner.rules": [],
+  "retrieve.table.otherwise.planner.examples": [],
+  "answer.loop.body.writer.task": [],
+  "answer.loop.body.writer.rules": [],
+  "answer.loop.body.writer.examples": []
+ },
+ "spec_digest": "3a8ffd4fce53feab11d0b9613ec48f27b0096c0047d8fcf1981de5e6f558eb78",
+ "leak_check_edited": {
+  "retrieve.loop.body.audit.otherwise.auditor.task": [],
+  "retrieve.loop.body.audit.otherwise.auditor.rules": []
+ },
+ "archive": [
+  {
+   "paths": [
+    "retrieve.loop.body.audit.otherwise.auditor.rules",
+    "retrieve.loop.body.audit.otherwise.auditor.task"
+   ],
+   "n": 20,
+   "mean": 0.8,
+   "per_stratum": {
+    "multiple_constraints": 0.8889,
+    "numerical": 0.3333,
+    "postprocessing": 1.0,
+    "tabular": 0.75,
+    "temporal": 1.0
+   },
+   "cost_microusd_mean": 1021.7,
+   "latency_p50_ms": 83628,
+   "latency_p95_ms": 152317,
+   "grounding_vetoes": 0,
+   "errors": 0
+  }
+ ],
+ "events": [
+  {
+   "type": "blame",
+   "node": "retrieve.table.otherwise.planner",
+   "failing": 2,
+   "blamed": 1,
+   "data_gaps": 0
+  },
+  {
+   "type": "blame",
+   "node": "retrieve.loop.body.audit.otherwise.auditor",
+   "failing": 3,
+   "blamed": 2,
+   "data_gaps": 0
+  },
+  {
+   "type": "proposal",
+   "path": "retrieve.loop.body.audit.otherwise.auditor.task"
+  },
+  {
+   "type": "proposal",
+   "path": "retrieve.loop.body.audit.otherwise.auditor.rules"
+  },
+  {
+   "type": "candidate",
+   "stage": "canary",
+   "mean": 0.875,
+   "delta": 0.25
+  },
+  {
+   "type": "candidate",
+   "stage": "val",
+   "mean": 0.8,
+   "verdict": "Green"
+  },
+  {
+   "type": "promoted",
+   "mean": 0.8,
+   "verdict": "Green",
+   "paths": [
+    "retrieve.loop.body.audit.otherwise.auditor.rules",
+    "retrieve.loop.body.audit.otherwise.auditor.task"
+   ]
+  },
+  {
+   "type": "blame",
+   "node": "retrieve.loop.body.screen",
+   "failing": 3,
+   "blamed": 1,
+   "data_gaps": 1
+  },
+  {
+   "type": "proposal",
+   "path": "retrieve.loop.body.screen.axes"
+  },
+  {
+   "type": "candidate",
+   "stage": "canary",
+   "mean": 0.625,
+   "delta": -0.25
+  },
+  {
+   "type": "rejected",
+   "stage": "canary",
+   "delta": -0.25
+  },
+  {
+   "type": "blame",
+   "node": "retrieve.loop.body.screen",
+   "failing": 2,
+   "blamed": 1,
+   "data_gaps": 1
+  },
+  {
+   "type": "rejected",
+   "reason": "rewrite",
+   "path": "retrieve.loop.body.screen.axes",
+   "error": "retrieve.loop.body.screen.axes: criteria keys or nesting changed"
+  },
+  {
+   "type": "blame",
+   "node": "retrieve.loop.body.screen",
+   "failing": 5,
+   "blamed": 1,
+   "data_gaps": 1
+  },
+  {
+   "type": "proposal",
+   "path": "retrieve.loop.body.screen.axes"
+  },
+  {
+   "type": "done",
+   "val_history": [
+    0.65,
+    0.8
+   ],
+   "spent_microusd": 151382,
+   "diffs": [
+    "retrieve.loop.body.audit.otherwise.auditor.task",
+    "retrieve.loop.body.audit.otherwise.auditor.rules"
+   ]
+  }
+ ]
+}

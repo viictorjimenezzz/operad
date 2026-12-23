@@ -1,0 +1,230 @@
+{
+ "suite": "graphrag-medical",
+ "mode": "quality",
+ "steps": 6,
+ "minibatch": 8,
+ "max_cost_microusd": 400000,
+ "helper_config": {
+  "backend": "gateways_ai",
+  "model": "gpt-6.1-terra",
+  "host": null,
+  "api": "responses",
+  "reasoning_effort": "medium",
+  "temperature": null,
+  "max_output_tokens": null,
+  "timeout_s": 120.0
+ },
+ "trainable": [
+  "retrieve.planner.task",
+  "retrieve.planner.rules",
+  "retrieve.screen.axes",
+  "answer.loop.body.writer.task",
+  "answer.loop.body.writer.rules",
+  "answer.loop.body.writer.examples"
+ ],
+ "val_split": "val",
+ "variant": null,
+ "val": {
+  "seed": {
+   "n": 40,
+   "mean": 0.5212,
+   "per_stratum": {
+    "complex_reasoning": 0.5069,
+    "contextual_summarization": 0.4776,
+    "creative_generation": 0.4034,
+    "fact_retrieval": 0.6967
+   },
+   "cost_microusd_mean": 601.1,
+   "latency_p50_ms": 24,
+   "latency_p95_ms": 36,
+   "grounding_vetoes": 0,
+   "errors": 0
+  },
+  "fit": {
+   "n": 40,
+   "mean": 0.5212,
+   "per_stratum": {
+    "complex_reasoning": 0.5069,
+    "contextual_summarization": 0.4776,
+    "creative_generation": 0.4034,
+    "fact_retrieval": 0.6967
+   },
+   "cost_microusd_mean": 601.1,
+   "latency_p50_ms": 26,
+   "latency_p95_ms": 50,
+   "grounding_vetoes": 0,
+   "errors": 0
+  },
+  "fit_vs_seed": {
+   "mean_delta": 0.0,
+   "ci_low": 0.0,
+   "ci_high": 0.0,
+   "p_ge_zero": 0.5,
+   "n": 40,
+   "verdict": "Yellow"
+  },
+  "replayed_best_mean": 0.5212
+ },
+ "val_history": [
+  0.5211690226612439,
+  0.4979404549593938,
+  0.4629834336220651
+ ],
+ "event_counts": {
+  "blame": 3,
+  "proposal": 6,
+  "candidate:canary": 2,
+  "candidate:val": 2,
+  "done": 1
+ },
+ "canary_rejections": 0,
+ "canary_val_rest_samples_skipped": 0,
+ "diffs": [],
+ "final_values": {},
+ "bootstrapped_examples_count": 0,
+ "data_gaps": [
+  "med_all_1904",
+  "med_all_1879"
+ ],
+ "val_verdict": null,
+ "fit_spent_microusd": 418607,
+ "live_spend": {
+  "microusd": 418607,
+  "new_effects": {
+   "knowledge_query": 126,
+   "llm": 151,
+   "decision": 19
+  },
+  "search_lexical_fallbacks": 0
+ },
+ "fit_judge_cost_microusd": 0,
+ "leak_check": {
+  "retrieve.planner.task": [],
+  "retrieve.planner.rules": [],
+  "retrieve.planner.examples": [],
+  "retrieve.screen.axes": [],
+  "answer.loop.body.writer.task": [],
+  "answer.loop.body.writer.rules": [],
+  "answer.loop.body.writer.examples": []
+ },
+ "spec_digest": "ef94ddbe8541c56e31e42125ba21d9627df35d3959bbcc6750972a8307a9007e",
+ "leak_check_edited": {},
+ "archive": [
+  {
+   "paths": [],
+   "n": 40,
+   "mean": 0.5212,
+   "per_stratum": {
+    "complex_reasoning": 0.5069,
+    "contextual_summarization": 0.4776,
+    "creative_generation": 0.4034,
+    "fact_retrieval": 0.6967
+   },
+   "cost_microusd_mean": 601.1,
+   "latency_p50_ms": 26,
+   "latency_p95_ms": 50,
+   "grounding_vetoes": 0,
+   "errors": 0
+  },
+  {
+   "paths": [
+    "answer.loop.body.writer.rules",
+    "answer.loop.body.writer.task"
+   ],
+   "n": 40,
+   "mean": 0.4979,
+   "per_stratum": {
+    "complex_reasoning": 0.5384,
+    "contextual_summarization": 0.3688,
+    "creative_generation": 0.4159,
+    "fact_retrieval": 0.6688
+   },
+   "cost_microusd_mean": 636.3,
+   "latency_p50_ms": 2317,
+   "latency_p95_ms": 5508,
+   "grounding_vetoes": 0,
+   "errors": 0
+  }
+ ],
+ "events": [
+  {
+   "type": "blame",
+   "node": "answer.loop.body.writer",
+   "failing": 8,
+   "blamed": 4,
+   "data_gaps": 1
+  },
+  {
+   "type": "proposal",
+   "path": "answer.loop.body.writer.task"
+  },
+  {
+   "type": "proposal",
+   "path": "answer.loop.body.writer.rules"
+  },
+  {
+   "type": "candidate",
+   "stage": "canary",
+   "mean": 0.5437703210343959,
+   "delta": -0.0009865303811116312
+  },
+  {
+   "type": "candidate",
+   "stage": "val",
+   "mean": 0.4979404549593938,
+   "verdict": "Yellow"
+  },
+  {
+   "type": "blame",
+   "node": "answer.loop.body.writer",
+   "failing": 8,
+   "blamed": 6,
+   "data_gaps": 2
+  },
+  {
+   "type": "proposal",
+   "path": "answer.loop.body.writer.task"
+  },
+  {
+   "type": "proposal",
+   "path": "answer.loop.body.writer.rules"
+  },
+  {
+   "type": "candidate",
+   "stage": "canary",
+   "mean": 0.5560440577188462,
+   "delta": 0.011287206303338737
+  },
+  {
+   "type": "candidate",
+   "stage": "val",
+   "mean": 0.4629834336220651,
+   "verdict": "Red"
+  },
+  {
+   "type": "blame",
+   "node": "answer.loop.body.writer",
+   "failing": 8,
+   "blamed": 7,
+   "data_gaps": 2
+  },
+  {
+   "type": "proposal",
+   "path": "answer.loop.body.writer.task"
+  },
+  {
+   "type": "proposal",
+   "path": "answer.loop.body.writer.rules"
+  },
+  {
+   "type": "done",
+   "val_history": [
+    0.5211690226612439,
+    0.4979404549593938,
+    0.4629834336220651
+   ],
+   "spent_microusd": 418607,
+   "diffs": []
+  }
+ ]
+}

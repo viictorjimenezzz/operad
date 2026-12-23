@@ -1,0 +1,790 @@
+{
+ "suite": "enterpriserag",
+ "mode": "quality",
+ "steps": 8,
+ "minibatch": 8,
+ "max_cost_microusd": 900000,
+ "helper_config": {
+  "backend": "gateways_ai",
+  "model": "gpt-6.1-terra",
+  "host": null,
+  "api": "responses",
+  "reasoning_effort": "medium",
+  "temperature": null,
+  "max_output_tokens": null,
+  "timeout_s": 120.0
+ },
+ "pass_threshold": null,
+ "trainable": [
+  "plan.task",
+  "plan.rules",
+  "plan.examples",
+  "screen.axes",
+  "answer.loop.body.writer.task",
+  "answer.loop.body.writer.rules",
+  "answer.loop.body.writer.examples"
+ ],
+ "val_split": "val60",
+ "variant": "minimal",
+ "val": {
+  "seed": {
+   "n": 60,
+   "mean": 0.6469,
+   "per_stratum": {
+    "basic": 0.8365,
+    "completeness": 0.375,
+    "conflicting_info": 0.9048,
+    "constrained": 0.7854,
+    "high_level": 0.6667,
+    "info_not_found": 1.0,
+    "intra_document_reasoning": 0.7333,
+    "miscellaneous": 0.25,
+    "project_related": 0.3163,
+    "semantic": 0.4152
+   },
+   "cost_microusd_mean": 753.6,
+   "latency_p50_ms": 63396,
+   "latency_p95_ms": 174041,
+   "grounding_vetoes": 0,
+   "errors": 0
+  },
+  "fit": {
+   "n": 60,
+   "mean": 0.6742,
+   "per_stratum": {
+    "basic": 0.8492,
+    "completeness": 0.375,
+    "conflicting_info": 0.9048,
+    "constrained": 0.8056,
+    "high_level": 1.0,
+    "info_not_found": 1.0,
+    "intra_document_reasoning": 0.6667,
+    "miscellaneous": 0.5,
+    "project_related": 0.3757,
+    "semantic": 0.4481
+   },
+   "cost_microusd_mean": 785.1,
+   "latency_p50_ms": 1613,
+   "latency_p95_ms": 5300,
+   "grounding_vetoes": 0,
+   "errors": 0
+  },
+  "fit_vs_seed": {
+   "mean_delta": 0.027279711029711034,
+   "ci_low": -0.04611071682946683,
+   "ci_high": 0.09752552655677653,
+   "p_ge_zero": 0.7625,
+   "n": 60,
+   "verdict": "Yellow"
+  },
+  "replayed_best_mean": 0.6742
+ },
+ "val_history": [
+  0.6469368131868133,
+  0.605811457061457,
+  0.6299582824582824,
+  0.6407870370370371,
+  0.6742165242165242,
+  0.6128077940577941,
+  0.6776811151811152,
+  0.6697898860398861
+ ],
+ "event_counts": {
+  "blame": 8,
+  "proposal": 24,
+  "candidate:canary": 7,
+  "candidate:val": 7,
+  "promoted": 1,
+  "done": 1
+ },
+ "canary_rejections": 0,
+ "canary_val_rest_samples_skipped": 0,
+ "diffs": [
+  {
+   "path": "answer.loop.body.writer.task",
+   "old": "Answer the question using only the passages in `documents`, citing each claim's [C#] right after it.",
+   "new": "Answer the question using only the passages in `documents`, citing each claim's [C#] right after it. Match records against the full question, not a single shared detail: compare the actual contents and requested sections, not just titles or broad descriptions. Enumerate all explicitly documented relevant items and dimensions rather than referring generically to a checklist or policy; preserve specific keys, exact API and configuration names, prerequisites, approval criteria, timing, communications, safeguards, distinctions, and qualifiers. Include relevant capabilities even when documented within a scoped initiative, while preserving that scope; do not substitute related efforts for items attributed to the subject. Synthesize complementary standards and exceptions, distinguishing primary requirements from secondary checks and explaining their scope. For schemas and compatibility questions, distinguish canonical definitions from example payloads and give the supported field mappings, accumulation, and finalization rules. Attribute exact names and actions to the correct source, distinguishing actual use from proposals. For conflicting records, prioritize applicable updated authoritative guidance over superseded or tentative notes, lead with the supported conditional answer rather than an outdated categorical restriction, preserve conditions and scope, and acknowledge unresolved conflicts or missing evidence rather than inferring."
+  },
+  {
+   "path": "answer.loop.body.writer.rules",
+   "old": [
+    "Never use quotation marks."
+   ],
+   "new": [
+    "Never use quotation marks.",
+    "Match records against the full question and context. Prefer direct, complete sources; consult applicable linked specifications when needed for requested details.",
+    "Keep distinct metrics, percentiles, workloads, and conditions separate; do not substitute one measure for another.",
+    "For multi-part questions, synthesize applicable sources and enumerate supported prerequisites, validations, approval conditions, communications, safeguards, and alternatives. Include the mechanism and key for deterministic sampling when relevant.",
+    "When asked for features or optimizations, include each explicitly supported item, including scoped or conditional mechanisms and their selection criteria; preserve qualifiers and do not substitute related efforts.",
+    "Preserve exact source API and configuration identifiers. Distinguish canonical schemas from example shapes; give supported field mappings and accumulation, validation, and finalization rules without inventing unspecified details.",
+    "Compare authority, recency, and scope. Lead with current applicable guidance and its conditions, not superseded blanket restrictions; include relevant alternatives, reconcile exceptions, and flag unresolved conflicts.",
+    "Cite evidence for each substantive claim, and state when a requested detail is not established by the available sources."
+   ]
+  },
+  {
+   "path": "answer.loop.body.writer.examples",
+   "old": [],
+   "new": [
+    {
+     "sample_id": "qst_0381",
+     "input": {
+      "draft": null,
+      "audit": null,
+      "question": "In the planned controlled failover game day on 2026-01-15 (Hosted API us-east \u2192 eu-west), what caused the routing automation to oscillate (flip/rollback), and what follow-up ticket and target ship date were created to fix the streaming disconnect/reconnect behavior clients saw during cross-region redirects?",
+      "documents": [
+       {
+        "source": "Postmortem: Controlled failover test regression (us-east \u2192 eu-west) \u2013 transient 5xx + tail latency | confluence page | status: published | updated: 2026-02-03",
+        "passages": [
+         {
+          "alias": "C4",
+          "text": "On 2026-01-15, during a planned controlled regional failover test of Hosted API and a limited Dedicated slice from us-east to eu-west, the authors report that they introduced a customer-visible regression. Noisy regional-impairment signals and insufficient rollback and anti-flap guardrails caused repeated routing policy changes and a transient overload in the target region. The postmortem attributes the regression to policy oscillation between flips and rollbacks, triggered by noisy reachability signals and insufficient guardrails; the oscillation increased cross-region redirects and amplified gateway/client-level retries, leading to transient overload and elevated target-region errors. The source also says reachability probes produced brief, correlated false positives treated as authoritative without adequate corroboration, hold-down and anti-flap timers were too permissive for the observed volatility, and rollback occurred too quickly and immediately re-triggered failover despite being correct per implementation but misaligned with intended ADR-level behavior. Probe failures were described as likely influenced by transient provider or network behavior, not as having an established cause."
+         }
+        ]
+       },
+       {
+        "source": "Controlled Failover Test Results (Game Day) \u2014 2026-01-15 | confluence page | status: published | updated: 2026-02-02",
+        "passages": [
+         {
+          "alias": "C41",
+          "text": "A planned follow-up action is to fix streaming reconnect on region redirect, with Peter Holtz as owner alongside Runtime and Gateway; it is tracked as ENG-2422, with SUP-25322 listed as related, and targets shipping to production behind a flag by 2026-02-07."
+         }
+        ]
+       }
+      ]
+     },
+     "output": {
+      "answer": "The routing automation oscillated because noisy regional-impairment signals\u2014including brief, correlated false-positive reachability probes treated as authoritative without enough corroboration\u2014combined with insufficient rollback and anti-flap guardrails. Permissive hold-down/anti-flap timers and a rollback that happened too quickly then immediately retriggered failover contributed to repeated flips and rollbacks. [C4] The streaming reconnect fix was tracked as ENG-2422, owned by Peter Holtz with Runtime and Gateway, with a target to ship to production behind a flag by 2026-02-07. [C41]"
+     },
+     "tags": [
+      "enterpriserag",
+      "train"
+     ]
+    },
+    {
+     "sample_id": "qst_0468",
+     "input": {
+      "draft": null,
+      "audit": null,
+      "question": "In the chat about an office cat knocking over equipment and jokes about caching, what was the short bash command meme about forcefully ending a process named after a cat?",
+      "documents": [
+       {
+        "source": "#memes: Found this gem from the infra camera \u2014 office cat knocked over a rack and made it look like it's... optimizing for 'l... | slack thread | status: open | updated: 2024-03-23",
+        "passages": [
+         {
+          "alias": "C18",
+          "text": "kill -9 purr"
+         }
+        ]
+       }
+      ]
+     },
+     "output": {
+      "answer": "The command was `kill -9 purr` [C18]."
+     },
+     "tags": [
+      "enterpriserag",
+      "train"
+     ]
+    },
+    {
+     "sample_id": "qst_0070",
+     "input": {
+      "draft": null,
+      "audit": null,
+      "question": "In our internal dry run of marketplace onboarding, what time window did the team suggest we describe as a normal entitlement sync delay before telling customers to contact support?",
+      "documents": [
+       {
+        "source": "Marketplace onboarding walkthrough (internal dry run) \u2014 subscription \u2192 org provisioning \u2192 first key | fireflies meeting | status: open | updated: 2026-02-07",
+        "passages": [
+         {
+          "alias": "C1",
+          "text": "Ben Carter tentatively proposes describing the entitlement delay as often under five minutes and sometimes up to 15 minutes, and advising users to contact support if it exceeds 30 minutes."
+         },
+         {
+          "alias": "C2",
+          "text": "The maximum entitlement propagation delay to describe as normal before recommending a support ticket remains an open question. Cole Summers tentatively explains that the delay may mean AWS has not yet pushed the entitlement."
+         },
+         {
+          "alias": "C5",
+          "text": "The maximum entitlement-propagation delay to describe as normal before recommending a support ticket remains an open question. Cole Summers tentatively suggests the delay may mean AWS has not yet pushed the entitlement; this is not established as the cause."
+         }
+        ]
+       }
+      ]
+     },
+     "output": {
+      "answer": "The team did not settle on a normal-delay window: the maximum delay to describe as normal before recommending a support ticket remained an open question. [C2] [C5] Ben Carter tentatively proposed saying entitlement propagation is often under five minutes and can sometimes take up to 15 minutes, while advising customers to contact support if it exceeds 30 minutes; this was a proposal, not a finalized guideline. [C1]"
+     },
+     "tags": [
+      "enterpriserag",
+      "train"
+     ]
+    }
+   ]
+  }
+ ],
+ "final_values": {
+  "answer.loop.body.writer.task": "Answer the question using only the passages in `documents`, citing each claim's [C#] right after it. Match records against the full question, not a single shared detail: compare the actual contents and requested sections, not just titles or broad descriptions. Enumerate all explicitly documented relevant items and dimensions rather than referring generically to a checklist or policy; preserve specific keys, exact API and configuration names, prerequisites, approval criteria, timing, communications, safeguards, distinctions, and qualifiers. Include relevant capabilities even when documented within a scoped initiative, while preserving that scope; do not substitute related efforts for items attributed to the subject. Synthesize complementary standards and exceptions, distinguishing primary requirements from secondary checks and explaining their scope. For schemas and compatibility questions, distinguish canonical definitions from example payloads and give the supported field mappings, accumulation, and finalization rules. Attribute exact names and actions to the correct source, distinguishing actual use from proposals. For conflicting records, prioritize applicable updated authoritative guidance over superseded or tentative notes, lead with the supported conditional answer rather than an outdated categorical restriction, preserve conditions and scope, and acknowledge unresolved conflicts or missing evidence rather than inferring.",
+  "answer.loop.body.writer.rules": [
+   "Never use quotation marks.",
+   "Match records against the full question and context. Prefer direct, complete sources; consult applicable linked specifications when needed for requested details.",
+   "Keep distinct metrics, percentiles, workloads, and conditions separate; do not substitute one measure for another.",
+   "For multi-part questions, synthesize applicable sources and enumerate supported prerequisites, validations, approval conditions, communications, safeguards, and alternatives. Include the mechanism and key for deterministic sampling when relevant.",
+   "When asked for features or optimizations, include each explicitly supported item, including scoped or conditional mechanisms and their selection criteria; preserve qualifiers and do not substitute related efforts.",
+   "Preserve exact source API and configuration identifiers. Distinguish canonical schemas from example shapes; give supported field mappings and accumulation, validation, and finalization rules without inventing unspecified details.",
+   "Compare authority, recency, and scope. Lead with current applicable guidance and its conditions, not superseded blanket restrictions; include relevant alternatives, reconcile exceptions, and flag unresolved conflicts.",
+   "Cite evidence for each substantive claim, and state when a requested detail is not established by the available sources."
+  ],
+  "answer.loop.body.writer.examples": [
+   {
+    "sample_id": "qst_0381",
+    "input": {
+     "draft": null,
+     "audit": null,
+     "question": "In the planned controlled failover game day on 2026-01-15 (Hosted API us-east \u2192 eu-west), what caused the routing automation to oscillate (flip/rollback), and what follow-up ticket and target ship date were created to fix the streaming disconnect/reconnect behavior clients saw during cross-region redirects?",
+     "documents": [
+      {
+       "source": "Postmortem: Controlled failover test regression (us-east \u2192 eu-west) \u2013 transient 5xx + tail latency | confluence page | status: published | updated: 2026-02-03",
+       "passages": [
+        {
+         "alias": "C4",
+         "text": "On 2026-01-15, during a planned controlled regional failover test of Hosted API and a limited Dedicated slice from us-east to eu-west, the authors report that they introduced a customer-visible regression. Noisy regional-impairment signals and insufficient rollback and anti-flap guardrails caused repeated routing policy changes and a transient overload in the target region. The postmortem attributes the regression to policy oscillation between flips and rollbacks, triggered by noisy reachability signals and insufficient guardrails; the oscillation increased cross-region redirects and amplified gateway/client-level retries, leading to transient overload and elevated target-region errors. The source also says reachability probes produced brief, correlated false positives treated as authoritative without adequate corroboration, hold-down and anti-flap timers were too permissive for the observed volatility, and rollback occurred too quickly and immediately re-triggered failover despite being correct per implementation but misaligned with intended ADR-level behavior. Probe failures were described as likely influenced by transient provider or network behavior, not as having an established cause."
+        }
+       ]
+      },
+      {
+       "source": "Controlled Failover Test Results (Game Day) \u2014 2026-01-15 | confluence page | status: published | updated: 2026-02-02",
+       "passages": [
+        {
+         "alias": "C41",
+         "text": "A planned follow-up action is to fix streaming reconnect on region redirect, with Peter Holtz as owner alongside Runtime and Gateway; it is tracked as ENG-2422, with SUP-25322 listed as related, and targets shipping to production behind a flag by 2026-02-07."
+        }
+       ]
+      }
+     ]
+    },
+    "output": {
+     "answer": "The routing automation oscillated because noisy regional-impairment signals\u2014including brief, correlated false-positive reachability probes treated as authoritative without enough corroboration\u2014combined with insufficient rollback and anti-flap guardrails. Permissive hold-down/anti-flap timers and a rollback that happened too quickly then immediately retriggered failover contributed to repeated flips and rollbacks. [C4] The streaming reconnect fix was tracked as ENG-2422, owned by Peter Holtz with Runtime and Gateway, with a target to ship to production behind a flag by 2026-02-07. [C41]"
+    },
+    "tags": [
+     "enterpriserag",
+     "train"
+    ]
+   },
+   {
+    "sample_id": "qst_0468",
+    "input": {
+     "draft": null,
+     "audit": null,
+     "question": "In the chat about an office cat knocking over equipment and jokes about caching, what was the short bash command meme about forcefully ending a process named after a cat?",
+     "documents": [
+      {
+       "source": "#memes: Found this gem from the infra camera \u2014 office cat knocked over a rack and made it look like it's... optimizing for 'l... | slack thread | status: open | updated: 2024-03-23",
+       "passages": [
+        {
+         "alias": "C18",
+         "text": "kill -9 purr"
+        }
+       ]
+      }
+     ]
+    },
+    "output": {
+     "answer": "The command was `kill -9 purr` [C18]."
+    },
+    "tags": [
+     "enterpriserag",
+     "train"
+    ]
+   },
+   {
+    "sample_id": "qst_0070",
+    "input": {
+     "draft": null,
+     "audit": null,
+     "question": "In our internal dry run of marketplace onboarding, what time window did the team suggest we describe as a normal entitlement sync delay before telling customers to contact support?",
+     "documents": [
+      {
+       "source": "Marketplace onboarding walkthrough (internal dry run) \u2014 subscription \u2192 org provisioning \u2192 first key | fireflies meeting | status: open | updated: 2026-02-07",
+       "passages": [
+        {
+         "alias": "C1",
+         "text": "Ben Carter tentatively proposes describing the entitlement delay as often under five minutes and sometimes up to 15 minutes, and advising users to contact support if it exceeds 30 minutes."
+        },
+        {
+         "alias": "C2",
+         "text": "The maximum entitlement propagation delay to describe as normal before recommending a support ticket remains an open question. Cole Summers tentatively explains that the delay may mean AWS has not yet pushed the entitlement."
+        },
+        {
+         "alias": "C5",
+         "text": "The maximum entitlement-propagation delay to describe as normal before recommending a support ticket remains an open question. Cole Summers tentatively suggests the delay may mean AWS has not yet pushed the entitlement; this is not established as the cause."
+        }
+       ]
+      }
+     ]
+    },
+    "output": {
+     "answer": "The team did not settle on a normal-delay window: the maximum delay to describe as normal before recommending a support ticket remained an open question. [C2] [C5] Ben Carter tentatively proposed saying entitlement propagation is often under five minutes and can sometimes take up to 15 minutes, while advising customers to contact support if it exceeds 30 minutes; this was a proposal, not a finalized guideline. [C1]"
+    },
+    "tags": [
+     "enterpriserag",
+     "train"
+    ]
+   }
+  ]
+ },
+ "bootstrapped_examples_count": 3,
+ "data_gaps": [
+  "qst_0397",
+  "qst_0262"
+ ],
+ "val_verdict": "Yellow",
+ "fit_spent_microusd": 899334,
+ "live_spend": {
+  "microusd": 944552,
+  "new_effects": {
+   "llm": 687,
+   "knowledge_query": 544,
+   "decision": 96
+  },
+  "search_lexical_fallbacks": 155
+ },
+ "fit_judge_cost_microusd": 88025,
+ "leak_check": {
+  "plan.task": [],
+  "plan.rules": [],
+  "plan.examples": [],
+  "screen.axes": [],
+  "answer.loop.body.writer.task": [],
+  "answer.loop.body.writer.rules": [],
+  "answer.loop.body.writer.examples": []
+ },
+ "spec_digest": "4ee02929c1a7119261784c61fcbca5ba456c71779571a24cc7afa4a187b04d2e",
+ "leak_check_edited": {
+  "answer.loop.body.writer.task": [],
+  "answer.loop.body.writer.rules": [],
+  "answer.loop.body.writer.examples": []
+ },
+ "archive": [
+  {
+   "paths": [
+    "answer.loop.body.writer.examples",
+    "answer.loop.body.writer.rules",
+    "answer.loop.body.writer.task"
+   ],
+   "n": 60,
+   "mean": 0.6777,
+   "per_stratum": {
+    "basic": 0.881,
+    "completeness": 0.2625,
+    "conflicting_info": 0.8238,
+    "constrained": 0.7576,
+    "high_level": 1.0,
+    "info_not_found": 1.0,
+    "intra_document_reasoning": 0.7333,
+    "miscellaneous": 0.75,
+    "project_related": 0.3225,
+    "semantic": 0.4237
+   },
+   "cost_microusd_mean": 774.3,
+   "latency_p50_ms": 1610,
+   "latency_p95_ms": 5012,
+   "grounding_vetoes": 0,
+   "errors": 0
+  },
+  {
+   "paths": [
+    "answer.loop.body.writer.examples",
+    "answer.loop.body.writer.rules",
+    "answer.loop.body.writer.task"
+   ],
+   "n": 60,
+   "mean": 0.6742,
+   "per_stratum": {
+    "basic": 0.8492,
+    "completeness": 0.375,
+    "conflicting_info": 0.9048,
+    "constrained": 0.8056,
+    "high_level": 1.0,
+    "info_not_found": 1.0,
+    "intra_document_reasoning": 0.6667,
+    "miscellaneous": 0.5,
+    "project_related": 0.3757,
+    "semantic": 0.4481
+   },
+   "cost_microusd_mean": 785.1,
+   "latency_p50_ms": 1613,
+   "latency_p95_ms": 5300,
+   "grounding_vetoes": 0,
+   "errors": 0
+  },
+  {
+   "paths": [
+    "answer.loop.body.writer.examples",
+    "answer.loop.body.writer.rules",
+    "answer.loop.body.writer.task"
+   ],
+   "n": 60,
+   "mean": 0.6698,
+   "per_stratum": {
+    "basic": 0.8333,
+    "completeness": 0.3625,
+    "conflicting_info": 0.9048,
+    "constrained": 0.7944,
+    "high_level": 1.0,
+    "info_not_found": 1.0,
+    "intra_document_reasoning": 0.6667,
+    "miscellaneous": 0.75,
+    "project_related": 0.3512,
+    "semantic": 0.4321
+   },
+   "cost_microusd_mean": 779.6,
+   "latency_p50_ms": 1801,
+   "latency_p95_ms": 5236,
+   "grounding_vetoes": 0,
+   "errors": 0
+  },
+  {
+   "paths": [],
+   "n": 60,
+   "mean": 0.6469,
+   "per_stratum": {
+    "basic": 0.8365,
+    "completeness": 0.375,
+    "conflicting_info": 0.9048,
+    "constrained": 0.7854,
+    "high_level": 0.6667,
+    "info_not_found": 1.0,
+    "intra_document_reasoning": 0.7333,
+    "miscellaneous": 0.25,
+    "project_related": 0.3163,
+    "semantic": 0.4152
+   },
+   "cost_microusd_mean": 753.6,
+   "latency_p50_ms": 13,
+   "latency_p95_ms": 17,
+   "grounding_vetoes": 0,
+   "errors": 0
+  },
+  {
+   "paths": [
+    "answer.loop.body.writer.examples",
+    "answer.loop.body.writer.rules",
+    "answer.loop.body.writer.task"
+   ],
+   "n": 60,
+   "mean": 0.6408,
+   "per_stratum": {
+    "basic": 0.7619,
+    "completeness": 0.375,
+    "conflicting_info": 0.919,
+    "constrained": 0.791,
+    "high_level": 1.0,
+    "info_not_found": 1.0,
+    "intra_document_reasoning": 0.7333,
+    "miscellaneous": 0.75,
+    "project_related": 0.2343,
+    "semantic": 0.4292
+   },
+   "cost_microusd_mean": 765.7,
+   "latency_p50_ms": 1654,
+   "latency_p95_ms": 4214,
+   "grounding_vetoes": 0,
+   "errors": 0
+  },
+  {
+   "paths": [
+    "answer.loop.body.writer.examples",
+    "answer.loop.body.writer.rules",
+    "answer.loop.body.writer.task"
+   ],
+   "n": 60,
+   "mean": 0.63,
+   "per_stratum": {
+    "basic": 0.7381,
+    "completeness": 0.375,
+    "conflicting_info": 0.9048,
+    "constrained": 0.8222,
+    "high_level": 1.0,
+    "info_not_found": 1.0,
+    "intra_document_reasoning": 0.7333,
+    "miscellaneous": 0.75,
+    "project_related": 0.2784,
+    "semantic": 0.399
+   },
+   "cost_microusd_mean": 780.6,
+   "latency_p50_ms": 2037,
+   "latency_p95_ms": 6613,
+   "grounding_vetoes": 0,
+   "errors": 0
+  }
+ ],
+ "events": [
+  {
+   "type": "blame",
+   "node": "answer.loop.body.writer",
+   "failing": 6,
+   "blamed": 4,
+   "data_gaps": 0
+  },
+  {
+   "type": "proposal",
+   "path": "answer.loop.body.writer.task"
+  },
+  {
+   "type": "proposal",
+   "path": "answer.loop.body.writer.rules"
+  },
+  {
+   "type": "proposal",
+   "path": "answer.loop.body.writer.examples"
+  },
+  {
+   "type": "candidate",
+   "stage": "canary",
+   "mean": 0.650079365079365,
+   "delta": -0.04444444444444444
+  },
+  {
+   "type": "candidate",
+   "stage": "val",
+   "mean": 0.605811457061457,
+   "verdict": "Red"
+  },
+  {
+   "type": "blame",
+   "node": "answer.loop.body.writer",
+   "failing": 5,
+   "blamed": 5,
+   "data_gaps": 0
+  },
+  {
+   "type": "proposal",
+   "path": "answer.loop.body.writer.task"
+  },
+  {
+   "type": "proposal",
+   "path": "answer.loop.body.writer.rules"
+  },
+  {
+   "type": "proposal",
+   "path": "answer.loop.body.writer.examples"
+  },
+  {
+   "type": "candidate",
+   "stage": "canary",
+   "mean": 0.7157936507936509,
+   "delta": 0.021269841269841282
+  },
+  {
+   "type": "candidate",
+   "stage": "val",
+   "mean": 0.6299582824582824,
+   "verdict": "Yellow"
+  },
+  {
+   "type": "blame",
+   "node": "answer.loop.body.writer",
+   "failing": 5,
+   "blamed": 3,
+   "data_gaps": 1
+  },
+  {
+   "type": "proposal",
+   "path": "answer.loop.body.writer.task"
+  },
+  {
+   "type": "proposal",
+   "path": "answer.loop.body.writer.rules"
+  },
+  {
+   "type": "proposal",
+   "path": "answer.loop.body.writer.examples"
+  },
+  {
+   "type": "candidate",
+   "stage": "canary",
+   "mean": 0.7376984126984126,
+   "delta": 0.043174603174603185
+  },
+  {
+   "type": "candidate",
+   "stage": "val",
+   "mean": 0.6407870370370371,
+   "verdict": "Yellow"
+  },
+  {
+   "type": "blame",
+   "node": "answer.loop.body.writer",
+   "failing": 6,
+   "blamed": 6,
+   "data_gaps": 1
+  },
+  {
+   "type": "proposal",
+   "path": "answer.loop.body.writer.task"
+  },
+  {
+   "type": "proposal",
+   "path": "answer.loop.body.writer.rules"
+  },
+  {
+   "type": "proposal",
+   "path": "answer.loop.body.writer.examples"
+  },
+  {
+   "type": "candidate",
+   "stage": "canary",
+   "mean": 0.681031746031746,
+   "delta": -0.013492063492063482
+  },
+  {
+   "type": "candidate",
+   "stage": "val",
+   "mean": 0.6742165242165242,
+   "verdict": "Yellow"
+  },
+  {
+   "type": "promoted",
+   "mean": 0.6742165242165242,
+   "verdict": "Yellow",
+   "paths": [
+    "answer.loop.body.writer.examples",
+    "answer.loop.body.writer.rules",
+    "answer.loop.body.writer.task"
+   ]
+  },
+  {
+   "type": "blame",
+   "node": "answer.loop.body.writer",
+   "failing": 5,
+   "blamed": 3,
+   "data_gaps": 2
+  },
+  {
+   "type": "proposal",
+   "path": "answer.loop.body.writer.task"
+  },
+  {
+   "type": "proposal",
+   "path": "answer.loop.body.writer.rules"
+  },
+  {
+   "type": "proposal",
+   "path": "answer.loop.body.writer.examples"
+  },
+  {
+   "type": "candidate",
+   "stage": "canary",
+   "mean": 0.6443650793650794,
+   "delta": -0.03666666666666667
+  },
+  {
+   "type": "candidate",
+   "stage": "val",
+   "mean": 0.6128077940577941,
+   "verdict": "Red"
+  },
+  {
+   "type": "blame",
+   "node": "answer.loop.body.writer",
+   "failing": 5,
+   "blamed": 3,
+   "data_gaps": 2
+  },
+  {
+   "type": "proposal",
+   "path": "answer.loop.body.writer.task"
+  },
+  {
+   "type": "proposal",
+   "path": "answer.loop.body.writer.rules"
+  },
+  {
+   "type": "proposal",
+   "path": "answer.loop.body.writer.examples"
+  },
+  {
+   "type": "candidate",
+   "stage": "canary",
+   "mean": 0.7285317460317461,
+   "delta": 0.0475
+  },
+  {
+   "type": "candidate",
+   "stage": "val",
+   "mean": 0.6776811151811152,
+   "verdict": "Yellow"
+  },
+  {
+   "type": "blame",
+   "node": "answer.loop.body.writer",
+   "failing": 7,
+   "blamed": 5,
+   "data_gaps": 2
+  },
+  {
+   "type": "proposal",
+   "path": "answer.loop.body.writer.task"
+  },
+  {
+   "type": "proposal",
+   "path": "answer.loop.body.writer.rules"
+  },
+  {
+   "type": "proposal",
+   "path": "answer.loop.body.writer.examples"
+  },
+  {
+   "type": "candidate",
+   "stage": "canary",
+   "mean": 0.7383730158730158,
+   "delta": 0.057341269841269846
+  },
+  {
+   "type": "candidate",
+   "stage": "val",
+   "mean": 0.6697898860398861,
+   "verdict": "Yellow"
+  },
+  {
+   "type": "blame",
+   "node": "answer.loop.body.writer",
+   "failing": 5,
+   "blamed": 5,
+   "data_gaps": 2
+  },
+  {
+   "type": "proposal",
+   "path": "answer.loop.body.writer.task"
+  },
+  {
+   "type": "proposal",
+   "path": "answer.loop.body.writer.rules"
+  },
+  {
+   "type": "proposal",
+   "path": "answer.loop.body.writer.examples"
+  },
+  {
+   "type": "done",
+   "val_history": [
+    0.6469368131868133,
+    0.605811457061457,
+    0.6299582824582824,
+    0.6407870370370371,
+    0.6742165242165242,
+    0.6128077940577941,
+    0.6776811151811152,
+    0.6697898860398861
+   ],
+   "spent_microusd": 899334,
+   "diffs": [
+    "answer.loop.body.writer.task",
+    "answer.loop.body.writer.rules",
+    "answer.loop.body.writer.examples"
+   ]
+  }
+ ],
+ "notes": "Library dffe516. Selection on val60 only; holdout60 (already seen in W3/W4) evaluated once afterwards."
+}

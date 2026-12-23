@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from operad import Agent, Configuration, Example
+from operad.utils.files import atomic_write
 from pydantic import BaseModel
 from ruamel.yaml import YAML
 from ruamel.yaml.comments import CommentedMap, CommentedSeq
@@ -117,7 +118,7 @@ def dump_leaf(leaf: Leaf) -> None:
     prompt["rules"] = CommentedSeq(_block(r) for r in leaf.rules)
     out = StringIO()
     _yaml().dump(data, out)
-    leaf.source.write_text(out.getvalue(), encoding="utf-8")
+    atomic_write(leaf.source, out.getvalue())
 
 
 def _block(text: str) -> str:

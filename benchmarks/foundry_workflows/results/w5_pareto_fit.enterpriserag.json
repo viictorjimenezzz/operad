@@ -1,0 +1,573 @@
+{
+ "suite": "enterpriserag",
+ "mode": "pareto",
+ "val_split": "val60",
+ "steps": 6,
+ "max_cost_microusd": 1500000,
+ "teacher_model": {
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "low"
+ },
+ "parity": "noisy",
+ "blamer": "llm",
+ "trainable": [
+  "plan.examples",
+  "plan.config",
+  "search.body.top_k",
+  "screen.confidence_threshold",
+  "answer.loop.body.writer.examples",
+  "answer.loop.body.writer.config"
+ ],
+ "teacher_val": {
+  "n": 60,
+  "mean": 0.6394,
+  "per_stratum": {
+   "basic": 0.7857,
+   "completeness": 0.1,
+   "conflicting_info": 0.6857,
+   "constrained": 0.7854,
+   "high_level": 1.0,
+   "info_not_found": 1.0,
+   "intra_document_reasoning": 0.8,
+   "miscellaneous": 0.75,
+   "project_related": 0.2214,
+   "semantic": 0.4571
+  },
+  "cost_microusd_mean": 4936.3,
+  "latency_p50_ms": 107,
+  "latency_p95_ms": 238921,
+  "grounding_vetoes": 0,
+  "errors": 0,
+  "model_latency_ms": {
+   "p50": 5399,
+   "p95": 7701
+  }
+ },
+ "val_history": [
+  0.6393818681318681,
+  0.6393818681318681,
+  0.6071626984126984,
+  0.6232132682132682,
+  0.6252823565323565,
+  0.6552152014652015
+ ],
+ "event_counts": {
+  "candidate:calibration": 1,
+  "promoted:calibration": 1,
+  "candidate": 4,
+  "rejected": 4,
+  "done": 1
+ },
+ "fit_final_values": {
+  "screen.confidence_threshold": 0.75
+ },
+ "front": [
+  {
+   "values": {
+    "screen.confidence_threshold": 0.75
+   },
+   "n": 60,
+   "mean": 0.6394,
+   "per_stratum": {
+    "basic": 0.7857,
+    "completeness": 0.1,
+    "conflicting_info": 0.6857,
+    "constrained": 0.7854,
+    "high_level": 1.0,
+    "info_not_found": 1.0,
+    "intra_document_reasoning": 0.8,
+    "miscellaneous": 0.75,
+    "project_related": 0.2214,
+    "semantic": 0.4571
+   },
+   "cost_microusd_mean": 4936.3,
+   "latency_p50_ms": 14,
+   "latency_p95_ms": 20,
+   "grounding_vetoes": 0,
+   "errors": 0,
+   "model_latency_ms": {
+    "p50": 5399,
+    "p95": 7701
+   },
+   "replay_mean": 0.6394,
+   "delta_vs_teacher": 0.0
+  },
+  {
+   "values": {
+    "screen.confidence_threshold": 0.75,
+    "answer.loop.body.writer.config": {
+     "backend": "gateways_ai",
+     "model": "gpt-6-luna",
+     "host": null,
+     "api": "responses",
+     "reasoning_effort": "low",
+     "temperature": null,
+     "max_output_tokens": null,
+     "timeout_s": 120.0
+    },
+    "answer.loop.body.writer.examples": [
+     {
+      "sample_id": "qst_0381",
+      "input": {
+       "draft": null,
+       "audit": null,
+       "question": "In the planned controlled failover game day on 2026-01-15 (Hosted API us-east \u2192 eu-west), what caused the routing automation to oscillate (flip/rollback), and what follow-up ticket and target ship date were created to fix the streaming disconnect/reconnect behavior clients saw during cross-region redirects?",
+       "documents": [
+        {
+         "source": "Postmortem: Controlled failover test regression (us-east \u2192 eu-west) \u2013 transient 5xx + tail latency | confluence page | status: published | updated: 2026-02-03",
+         "passages": [
+          {
+           "alias": "C27",
+           "text": "The regression was caused by **policy oscillation** (flip/rollback) triggered by **noisy reachability signals**, combined with insufficient guardrails that allowed multiple routing policy changes in a short period. The oscillation produced a traffic pattern that:\n1) **increased cross-region redirects**, and\n2) **amplified retries** at the gateway/client level,\nleading to transient overload and elevated error rates in the target region."
+          }
+         ]
+        },
+        {
+         "source": "Controlled Failover Test Results (Game Day) \u2014 2026-01-15 | confluence page | status: published | updated: 2026-02-02",
+         "passages": [
+          {
+           "alias": "C28",
+           "text": "During the issue, streaming clients experienced disconnects and did not always reconnect cleanly when redirected across regions. This was described as the most visible customer-facing issue and increased perceived downtime even when non-streaming succeeded."
+          },
+          {
+           "alias": "C60",
+           "text": "A planned follow-up action is to fix streaming reconnect on region redirect, with Peter Holtz as owner alongside Runtime and Gateway; it is tracked as ENG-2422, with SUP-25322 listed as related, and targets shipping to production behind a flag by 2026-02-07."
+          }
+         ]
+        }
+       ]
+      },
+      "output": {
+       "answer": "The routing automation oscillated because noisy reachability signals triggered flips and rollbacks, while insufficient guardrails allowed multiple routing policy changes in a short period. This increased cross-region redirects and amplified gateway and client retries, causing transient overload and elevated errors in the target region [C27].\n\nThe streaming follow-up was `ENG-2422`, related to customer ticket `SUP-25322`, with a target to ship the fix to production behind a flag by 2026-02-07 [C60]. Clients had experienced disconnects and did not always reconnect cleanly across regional redirects [C28]."
+      },
+      "tags": [
+       "enterpriserag",
+       "train"
+      ]
+     },
+     {
+      "sample_id": "qst_0244",
+      "input": {
+       "draft": null,
+       "audit": null,
+       "question": "After our single sign on provider URL changed, access approvals look successful in the internal approval UI but engineers still get a forbidden error when trying to open privileged operational tools; what caused the approval to not actually translate into permissions?",
+       "documents": [
+        {
+         "source": "Access approved but console permissions not provisioned after Okta issuer domain swap | jira issue | status: In Progress | updated: 2026-03-12",
+         "passages": [
+          {
+           "alias": "C27",
+           "text": "RBAC grants are indexed by (principal_id, issuer); when the issuer changes, previously created grants remain stored under the old issuer namespace, while the provisioning call attempts to read grants using the issuer from the assertion."
+          },
+          {
+           "alias": "C26",
+           "text": "Support Console's approval token generator signs a short-lived JWT with an 'iss' claim set to the Okta issuer configured when the token is generated; some queued approvals were created before migration and delivered after migration."
+          },
+          {
+           "alias": "C49",
+           "text": "Users report that Access Request approvals show as \u201cGranted\u201d in the Support Console, but the target internal service (runbook/console) still returns 403 after the recent Okta issuer domain swap from okta-old.redwood to okta-new.redwood. In the reported reproduction, a runbook-elevation Access Request is submitted through the existing Support Console flow, an approver approves it and the UI shows \u201cGranted,\u201d but opening the runbook returns 403 with \u201cmissing RBAC grant\u201d; the reproduction then inspects authentication logs on identity-proxy and console-service."
+          },
+          {
+           "alias": "C52",
+           "text": "Audit logs showed that Access Request approval events authored at 2026-03-09 23:xx still had their 'iss' set to https://okta-old.redwood, while approvals created after 2026-03-10 02:00 had the new issuer."
+          }
+         ]
+        }
+       ]
+      },
+      "output": {
+       "answer": "The Okta issuer-domain swap left some queued approval tokens carrying the old issuer, `https://okta-old.redwood`, even though they were delivered after the migration. Support Console signs each short-lived approval JWT with the Okta issuer configured when the token is generated. [C26][C52]\n\nRBAC grants are indexed by `(principal_id, issuer)`: grants created before the swap remained under the old issuer namespace, while provisioning looked up grants using the issuer in the assertion. The issuer mismatch therefore prevented the approved request from translating into the required RBAC grant, so the UI showed `Granted` but the runbook returned `403` with `missing RBAC grant`. [C27][C49]"
+      },
+      "tags": [
+       "enterpriserag",
+       "train"
+      ]
+     },
+     {
+      "sample_id": "qst_0417",
+      "input": {
+       "draft": null,
+       "audit": null,
+       "question": "What does Redwood Private on-prem recommend for signing backup manifests?",
+       "documents": [
+        {
+         "source": "MedData Systems - on-prem backup/restore + audit log retention security review | fireflies meeting | status: open | updated: 2025-02-11",
+         "passages": [
+          {
+           "alias": "C22",
+           "text": "[07:58] Markus Klein: For on-prem bundle distribution, yes, we ship signed artifacts with a checksum manifest, and you verify signatures offline. For backup artifacts themselves, we can include checksums and optionally sign the manifest using a key you trust, depending on your policy. We can talk through what fits."
+          }
+         ]
+        },
+        {
+         "source": "Private (On\u2011Prem) Backup/Restore + Audit Log Retention Guide (Day\u20112 Ops) | confluence page | status: published | updated: 2026-03-10",
+         "passages": [
+          {
+           "alias": "C17",
+           "text": "h2. Integrity and tamper evidence\n- Each component is hashed; the manifest records checksums.\n- As of Private Toolkit v1.8+, manifests can be signed using *Sigstore/cosign (offline key mode)*. (Older deployments may still use GPG signatures; both are supported during migration.)\n- Optional policy: store backup artifacts in immutable/WORM storage for stronger tamper resistance.\n\n"
+          },
+          {
+           "alias": "C4",
+           "text": "h2. Immutability/WORM patterns\nRecommended patterns:\n1) Backups: checksums + signed manifest + restrictive write permissions; optionally replicate to immutable storage.\n2) Audit logs: export to object storage with immutability/object lock, or export to NFS then replicate to a compliance archive system.\n\n"
+          }
+         ]
+        }
+       ]
+      },
+      "output": {
+       "answer": "Redwood Private recommends hashing each backup component, recording the checksums in a signed manifest, and using restrictive write permissions; replication to immutable storage is optional [C17] [C4].\n\nAs of Private Toolkit v1.8+, manifests can be signed with Sigstore/cosign in offline key mode. Older deployments may use GPG signatures, and both are supported during migration [C17]. For backup artifacts, signing is optional depending on the recipient\u2019s policy, and the manifest can be signed using a key the recipient trusts [C22]."
+      },
+      "tags": [
+       "enterpriserag",
+       "train"
+      ]
+     }
+    ]
+   },
+   "n": 60,
+   "mean": 0.6253,
+   "per_stratum": {
+    "basic": 0.7857,
+    "completeness": 0.2,
+    "conflicting_info": 0.6857,
+    "constrained": 0.8021,
+    "high_level": 1.0,
+    "info_not_found": 1.0,
+    "intra_document_reasoning": 0.8,
+    "miscellaneous": 0.75,
+    "project_related": 0.246,
+    "semantic": 0.3748
+   },
+   "cost_microusd_mean": 1445.2,
+   "latency_p50_ms": 2297,
+   "latency_p95_ms": 4355,
+   "grounding_vetoes": 0,
+   "errors": 0,
+   "model_latency_ms": {
+    "p50": 5124,
+    "p95": 7965
+   },
+   "replay_mean": 0.6253,
+   "delta_vs_teacher": -0.0141
+  },
+  {
+   "values": {
+    "screen.confidence_threshold": 0.75,
+    "answer.loop.body.writer.config": {
+     "backend": "gateways_ai",
+     "model": "gpt-6-luna",
+     "host": null,
+     "api": "responses",
+     "reasoning_effort": "none",
+     "temperature": null,
+     "max_output_tokens": null,
+     "timeout_s": 120.0
+    },
+    "answer.loop.body.writer.examples": [
+     {
+      "sample_id": "qst_0381",
+      "input": {
+       "draft": null,
+       "audit": null,
+       "question": "In the planned controlled failover game day on 2026-01-15 (Hosted API us-east \u2192 eu-west), what caused the routing automation to oscillate (flip/rollback), and what follow-up ticket and target ship date were created to fix the streaming disconnect/reconnect behavior clients saw during cross-region redirects?",
+       "documents": [
+        {
+         "source": "Postmortem: Controlled failover test regression (us-east \u2192 eu-west) \u2013 transient 5xx + tail latency | confluence page | status: published | updated: 2026-02-03",
+         "passages": [
+          {
+           "alias": "C27",
+           "text": "The regression was caused by **policy oscillation** (flip/rollback) triggered by **noisy reachability signals**, combined with insufficient guardrails that allowed multiple routing policy changes in a short period. The oscillation produced a traffic pattern that:\n1) **increased cross-region redirects**, and\n2) **amplified retries** at the gateway/client level,\nleading to transient overload and elevated error rates in the target region."
+          }
+         ]
+        },
+        {
+         "source": "Controlled Failover Test Results (Game Day) \u2014 2026-01-15 | confluence page | status: published | updated: 2026-02-02",
+         "passages": [
+          {
+           "alias": "C28",
+           "text": "During the issue, streaming clients experienced disconnects and did not always reconnect cleanly when redirected across regions. This was described as the most visible customer-facing issue and increased perceived downtime even when non-streaming succeeded."
+          },
+          {
+           "alias": "C60",
+           "text": "A planned follow-up action is to fix streaming reconnect on region redirect, with Peter Holtz as owner alongside Runtime and Gateway; it is tracked as ENG-2422, with SUP-25322 listed as related, and targets shipping to production behind a flag by 2026-02-07."
+          }
+         ]
+        }
+       ]
+      },
+      "output": {
+       "answer": "The routing automation oscillated because noisy reachability signals triggered flips and rollbacks, while insufficient guardrails allowed multiple routing policy changes in a short period. This increased cross-region redirects and amplified gateway and client retries, causing transient overload and elevated errors in the target region [C27].\n\nThe streaming follow-up was `ENG-2422`, related to customer ticket `SUP-25322`, with a target to ship the fix to production behind a flag by 2026-02-07 [C60]. Clients had experienced disconnects and did not always reconnect cleanly across regional redirects [C28]."
+      },
+      "tags": [
+       "enterpriserag",
+       "train"
+      ]
+     },
+     {
+      "sample_id": "qst_0244",
+      "input": {
+       "draft": null,
+       "audit": null,
+       "question": "After our single sign on provider URL changed, access approvals look successful in the internal approval UI but engineers still get a forbidden error when trying to open privileged operational tools; what caused the approval to not actually translate into permissions?",
+       "documents": [
+        {
+         "source": "Access approved but console permissions not provisioned after Okta issuer domain swap | jira issue | status: In Progress | updated: 2026-03-12",
+         "passages": [
+          {
+           "alias": "C27",
+           "text": "RBAC grants are indexed by (principal_id, issuer); when the issuer changes, previously created grants remain stored under the old issuer namespace, while the provisioning call attempts to read grants using the issuer from the assertion."
+          },
+          {
+           "alias": "C26",
+           "text": "Support Console's approval token generator signs a short-lived JWT with an 'iss' claim set to the Okta issuer configured when the token is generated; some queued approvals were created before migration and delivered after migration."
+          },
+          {
+           "alias": "C49",
+           "text": "Users report that Access Request approvals show as \u201cGranted\u201d in the Support Console, but the target internal service (runbook/console) still returns 403 after the recent Okta issuer domain swap from okta-old.redwood to okta-new.redwood. In the reported reproduction, a runbook-elevation Access Request is submitted through the existing Support Console flow, an approver approves it and the UI shows \u201cGranted,\u201d but opening the runbook returns 403 with \u201cmissing RBAC grant\u201d; the reproduction then inspects authentication logs on identity-proxy and console-service."
+          },
+          {
+           "alias": "C52",
+           "text": "Audit logs showed that Access Request approval events authored at 2026-03-09 23:xx still had their 'iss' set to https://okta-old.redwood, while approvals created after 2026-03-10 02:00 had the new issuer."
+          }
+         ]
+        }
+       ]
+      },
+      "output": {
+       "answer": "The Okta issuer-domain swap left some queued approval tokens carrying the old issuer, `https://okta-old.redwood`, even though they were delivered after the migration. Support Console signs each short-lived approval JWT with the Okta issuer configured when the token is generated. [C26][C52]\n\nRBAC grants are indexed by `(principal_id, issuer)`: grants created before the swap remained under the old issuer namespace, while provisioning looked up grants using the issuer in the assertion. The issuer mismatch therefore prevented the approved request from translating into the required RBAC grant, so the UI showed `Granted` but the runbook returned `403` with `missing RBAC grant`. [C27][C49]"
+      },
+      "tags": [
+       "enterpriserag",
+       "train"
+      ]
+     },
+     {
+      "sample_id": "qst_0417",
+      "input": {
+       "draft": null,
+       "audit": null,
+       "question": "What does Redwood Private on-prem recommend for signing backup manifests?",
+       "documents": [
+        {
+         "source": "MedData Systems - on-prem backup/restore + audit log retention security review | fireflies meeting | status: open | updated: 2025-02-11",
+         "passages": [
+          {
+           "alias": "C22",
+           "text": "[07:58] Markus Klein: For on-prem bundle distribution, yes, we ship signed artifacts with a checksum manifest, and you verify signatures offline. For backup artifacts themselves, we can include checksums and optionally sign the manifest using a key you trust, depending on your policy. We can talk through what fits."
+          }
+         ]
+        },
+        {
+         "source": "Private (On\u2011Prem) Backup/Restore + Audit Log Retention Guide (Day\u20112 Ops) | confluence page | status: published | updated: 2026-03-10",
+         "passages": [
+          {
+           "alias": "C17",
+           "text": "h2. Integrity and tamper evidence\n- Each component is hashed; the manifest records checksums.\n- As of Private Toolkit v1.8+, manifests can be signed using *Sigstore/cosign (offline key mode)*. (Older deployments may still use GPG signatures; both are supported during migration.)\n- Optional policy: store backup artifacts in immutable/WORM storage for stronger tamper resistance.\n\n"
+          },
+          {
+           "alias": "C4",
+           "text": "h2. Immutability/WORM patterns\nRecommended patterns:\n1) Backups: checksums + signed manifest + restrictive write permissions; optionally replicate to immutable storage.\n2) Audit logs: export to object storage with immutability/object lock, or export to NFS then replicate to a compliance archive system.\n\n"
+          }
+         ]
+        }
+       ]
+      },
+      "output": {
+       "answer": "Redwood Private recommends hashing each backup component, recording the checksums in a signed manifest, and using restrictive write permissions; replication to immutable storage is optional [C17] [C4].\n\nAs of Private Toolkit v1.8+, manifests can be signed with Sigstore/cosign in offline key mode. Older deployments may use GPG signatures, and both are supported during migration [C17]. For backup artifacts, signing is optional depending on the recipient\u2019s policy, and the manifest can be signed using a key the recipient trusts [C22]."
+      },
+      "tags": [
+       "enterpriserag",
+       "train"
+      ]
+     }
+    ]
+   },
+   "n": 60,
+   "mean": 0.6072,
+   "per_stratum": {
+    "basic": 0.7698,
+    "completeness": 0.2,
+    "conflicting_info": 0.6857,
+    "constrained": 0.8021,
+    "high_level": 0.3333,
+    "info_not_found": 1.0,
+    "intra_document_reasoning": 0.8,
+    "miscellaneous": 0.75,
+    "project_related": 0.2786,
+    "semantic": 0.3581
+   },
+   "cost_microusd_mean": 1437.9,
+   "latency_p50_ms": 1876,
+   "latency_p95_ms": 4055,
+   "grounding_vetoes": 0,
+   "errors": 0,
+   "model_latency_ms": {
+    "p50": 4600,
+    "p95": 7004
+   },
+   "replay_mean": 0.6072,
+   "delta_vs_teacher": -0.0322
+  }
+ ],
+ "chosen": {
+  "values": {
+   "screen.confidence_threshold": 0.75
+  },
+  "n": 60,
+  "mean": 0.6394,
+  "per_stratum": {
+   "basic": 0.7857,
+   "completeness": 0.1,
+   "conflicting_info": 0.6857,
+   "constrained": 0.7854,
+   "high_level": 1.0,
+   "info_not_found": 1.0,
+   "intra_document_reasoning": 0.8,
+   "miscellaneous": 0.75,
+   "project_related": 0.2214,
+   "semantic": 0.4571
+  },
+  "cost_microusd_mean": 4936.3,
+  "latency_p50_ms": 43,
+  "latency_p95_ms": 53,
+  "grounding_vetoes": 0,
+  "errors": 0,
+  "model_latency_ms": {
+   "p50": 5399,
+   "p95": 7701
+  },
+  "delta_vs_teacher": 0.0
+ },
+ "chosen_rule": "fit",
+ "chosen_vs_teacher_val": {
+  "mean_delta": 0.0,
+  "ci_low": 0.0,
+  "ci_high": 0.0,
+  "p_ge_zero": 0.5,
+  "n": 60,
+  "verdict": "Yellow"
+ },
+ "chosen_spec_digest": "15697b5329e390611ac359a6778ed296fac06f74b9b4f9d0de8f40f7f222eccf",
+ "fit_spent_microusd": 1228674,
+ "live_spend": {
+  "microusd": 1368427,
+  "new_effects": {
+   "knowledge_query": 776,
+   "llm": 570,
+   "decision": 90
+  },
+  "search_lexical_fallbacks": 320
+ },
+ "fit_judge_cost_microusd": 56540,
+ "leak_check": {
+  "plan.task": [],
+  "plan.rules": [],
+  "plan.examples": [],
+  "screen.axes": [],
+  "answer.loop.body.writer.task": [],
+  "answer.loop.body.writer.rules": [],
+  "answer.loop.body.writer.examples": []
+ },
+ "events": [
+  {
+   "type": "candidate",
+   "stage": "calibration",
+   "values": {
+    "screen.confidence_threshold": 0.75
+   },
+   "mean": 0.6393818681318681,
+   "delta": 0.0
+  },
+  {
+   "type": "promoted",
+   "stage": "calibration",
+   "values": {
+    "screen.confidence_threshold": 0.75
+   }
+  },
+  {
+   "type": "candidate",
+   "path": "answer.loop.body.writer.config",
+   "mean": 0.6071626984126984,
+   "delta": -0.03221916971916972,
+   "cost_cut": 0.7087157047451196,
+   "latency_cut": 0.09056451790592301,
+   "measured_on": 60
+  },
+  {
+   "type": "rejected",
+   "path": "answer.loop.body.writer.config",
+   "delta": -0.03221916971916972,
+   "cost_cut": 0.7087157047451196,
+   "latency_cut": 0.09056451790592301,
+   "vetoed": false
+  },
+  {
+   "type": "candidate",
+   "path": "answer.loop.body.writer.config",
+   "mean": 0.6232132682132682,
+   "delta": -0.016168599918599917,
+   "cost_cut": 0.6253941886298104,
+   "latency_cut": -0.02818389628575546,
+   "measured_on": 60
+  },
+  {
+   "type": "rejected",
+   "path": "answer.loop.body.writer.config",
+   "delta": -0.016168599918599917,
+   "cost_cut": 0.6253941886298104,
+   "latency_cut": -0.02818389628575546,
+   "vetoed": false
+  },
+  {
+   "type": "candidate",
+   "path": "answer.loop.body.writer.config",
+   "mean": 0.6252823565323565,
+   "delta": -0.0140995115995116,
+   "cost_cut": 0.7072267352740582,
+   "latency_cut": -0.034262252465834475,
+   "measured_on": 60
+  },
+  {
+   "type": "rejected",
+   "path": "answer.loop.body.writer.config",
+   "delta": -0.0140995115995116,
+   "cost_cut": 0.7072267352740582,
+   "latency_cut": -0.034262252465834475,
+   "vetoed": false
+  },
+  {
+   "type": "candidate",
+   "path": "answer.loop.body.writer.config",
+   "mean": 0.6552152014652015,
+   "delta": 0.015833333333333335,
+   "cost_cut": -0.012609854668583553,
+   "latency_cut": 0.09235872167429504,
+   "measured_on": 130
+  },
+  {
+   "type": "rejected",
+   "path": "answer.loop.body.writer.config",
+   "delta": 0.015833333333333335,
+   "cost_cut": -0.012609854668583553,
+   "latency_cut": 0.09235872167429504,
+   "vetoed": false
+  },
+  {
+   "type": "done",
+   "val_history": [
+    0.6393818681318681,
+    0.6393818681318681,
+    0.6071626984126984,
+    0.6232132682132682,
+    0.6252823565323565,
+    0.6552152014652015
+   ],
+   "spent_microusd": 1228674,
+   "diffs": [
+    "screen.confidence_threshold"
+   ]
+  }
+ ],
+ "notes": "Library dffe516 (a first start on 2f84005 was stopped during the teacher val60 run: $0.156 live, recorded and replayed here). No downshift passed the noisy parity gate on val60; chosen = calibration only (identical val scores to the teacher), so holdout-pareto was not run, leaving holdout60 (already seen in W3/W4) untouched for Gate 5."
+}

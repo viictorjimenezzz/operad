@@ -1,0 +1,391 @@
+{
+ "name": "w5_seed_stock",
+ "pythonhashseed": "random",
+ "spec_digest": "af4181b337d58c0b258bf54eb6fb47ca65aa6a629eaedb04b70c5dac1b6312fd",
+ "card": {
+  "n": 20,
+  "mean": 0.65,
+  "per_stratum": {
+   "multiple_constraints": 0.5556,
+   "numerical": 0.3333,
+   "postprocessing": 1.0,
+   "tabular": 0.75,
+   "temporal": 1.0
+  },
+  "cost_microusd_mean": 1148.1,
+  "latency_p50_ms": 87567,
+  "latency_p95_ms": 170310,
+  "grounding_vetoes": 0,
+  "errors": 3
+ },
+ "live_spend": {
+  "microusd": 19799,
+  "new_effects": {
+   "knowledge_query": 147,
+   "decision": 50,
+   "llm": 63
+  },
+  "search_lexical_fallbacks": 24
+ },
+ "judge_cost_microusd": 0,
+ "model_latency_ms": {
+  "p50": 13136,
+  "p95": 28099
+ },
+ "traces": {
+  "frames_full_009": {
+   "spec_digest": "af4181b337d58c0b258bf54eb6fb47ca65aa6a629eaedb04b70c5dac1b6312fd",
+   "model_latency_ms": 11298.8,
+   "hash_content": "3d87564c08902019ef98a3ac9a2432ebbd0d57c13b459f9af00f2a037cffcaee"
+  },
+  "frames_full_031": {
+   "spec_digest": "af4181b337d58c0b258bf54eb6fb47ca65aa6a629eaedb04b70c5dac1b6312fd",
+   "model_latency_ms": 7950.3,
+   "hash_content": "cb0c76514067fbe5950250f5db9b4621e0ab0f20fb4fa7ce731f6ee9772ead54"
+  },
+  "frames_full_096": {
+   "spec_digest": "af4181b337d58c0b258bf54eb6fb47ca65aa6a629eaedb04b70c5dac1b6312fd",
+   "model_latency_ms": 6957.4,
+   "hash_content": "d251c49321f3341e3c72a0915672da7f022e742fd3e3506b91ceefd9b00d3e91"
+  },
+  "frames_full_176": {
+   "spec_digest": "af4181b337d58c0b258bf54eb6fb47ca65aa6a629eaedb04b70c5dac1b6312fd",
+   "model_latency_ms": 17095.2,
+   "hash_content": "8d55c72cb140de0d91ff0d3dd8832d22cd50f7990ffb7ea9439272d2d3f9f070"
+  },
+  "frames_full_183": {
+   "spec_digest": "af4181b337d58c0b258bf54eb6fb47ca65aa6a629eaedb04b70c5dac1b6312fd",
+   "model_latency_ms": 14651.5,
+   "hash_content": "cd19417b049866af40998493bf04b19318b2d120f1eb73ec331c494aaf8a3c98"
+  },
+  "frames_full_207": {
+   "spec_digest": "af4181b337d58c0b258bf54eb6fb47ca65aa6a629eaedb04b70c5dac1b6312fd",
+   "model_latency_ms": 27604.0,
+   "hash_content": "38f7817ae6c0790fe1c9e66be9fdbd74abfe2373e5ea2456785149a306f316b3"
+  },
+  "frames_full_256": {
+   "spec_digest": "af4181b337d58c0b258bf54eb6fb47ca65aa6a629eaedb04b70c5dac1b6312fd",
+   "model_latency_ms": 16806.2,
+   "hash_content": "8ea94c4ee762656bc21f12b73a2f769c6751ea19e7ec4002370031b55a811943"
+  },
+  "frames_full_280": {
+   "spec_digest": "af4181b337d58c0b258bf54eb6fb47ca65aa6a629eaedb04b70c5dac1b6312fd",
+   "model_latency_ms": 16777.7,
+   "hash_content": "6faf05e082cfb56b5d1246bd7ebacba8bbf8931a5d5916f2430d7e09a91e6bcb"
+  },
+  "frames_full_337": {
+   "spec_digest": "af4181b337d58c0b258bf54eb6fb47ca65aa6a629eaedb04b70c5dac1b6312fd",
+   "model_latency_ms": 5791.4,
+   "hash_content": "343478ed9e1d8a514bf0b47fe219df7d985f8be91b901277b5624589cbaf8ba7"
+  },
+  "frames_full_361": {
+   "spec_digest": "af4181b337d58c0b258bf54eb6fb47ca65aa6a629eaedb04b70c5dac1b6312fd",
+   "model_latency_ms": 6957.0,
+   "hash_content": "fcbc258aef069248c85e698cdf6a3bee4cb78ac997b051c8dbae5c14318556de"
+  },
+  "frames_full_379": {
+   "spec_digest": "af4181b337d58c0b258bf54eb6fb47ca65aa6a629eaedb04b70c5dac1b6312fd",
+   "model_latency_ms": 14678.3,
+   "hash_content": "446309aae4fbe1743e0e350e71b3a37b45fad1d986f888eeac2f053931989d31"
+  },
+  "frames_full_380": {
+   "spec_digest": "af4181b337d58c0b258bf54eb6fb47ca65aa6a629eaedb04b70c5dac1b6312fd",
+   "model_latency_ms": 5504.2,
+   "hash_content": "1636f436859c2b9a0c849923aa095a10fa71c88a2a0f8a8514313d89f5133dec"
+  },
+  "frames_full_398": {
+   "spec_digest": "af4181b337d58c0b258bf54eb6fb47ca65aa6a629eaedb04b70c5dac1b6312fd",
+   "model_latency_ms": 30079.6,
+   "hash_content": "77f219942d288c89f603ac28b622985e889effa0c2013d7ada125075afc84ea7"
+  },
+  "frames_full_478": {
+   "spec_digest": "af4181b337d58c0b258bf54eb6fb47ca65aa6a629eaedb04b70c5dac1b6312fd",
+   "model_latency_ms": 19346.5,
+   "hash_content": "97c926358b39a3cb42dcab631a464935e1985968b91673db582f05377a0c3d2b"
+  },
+  "frames_full_500": {
+   "spec_digest": "af4181b337d58c0b258bf54eb6fb47ca65aa6a629eaedb04b70c5dac1b6312fd",
+   "model_latency_ms": 5001.8,
+   "hash_content": "2d42c389075bfb57181736906b6cbac674cbae71add1464e03656e99096e39bf"
+  },
+  "frames_full_518": {
+   "spec_digest": "af4181b337d58c0b258bf54eb6fb47ca65aa6a629eaedb04b70c5dac1b6312fd",
+   "model_latency_ms": 13136.1,
+   "hash_content": "0f2faf7e1eec81bec327b785e0d262fd0783f21f91e40857d7ba177ddf50ffa2"
+  },
+  "frames_full_549": {
+   "spec_digest": "af4181b337d58c0b258bf54eb6fb47ca65aa6a629eaedb04b70c5dac1b6312fd",
+   "model_latency_ms": 7283.5,
+   "hash_content": "b075f6556aa763b21a96bc8c6090393bcef84b1222707239eeb65ff03177c43a"
+  }
+ },
+ "scorecard": {
+  "n": 20,
+  "mean": 0.65,
+  "scores": {
+   "frames_full_031": 1.0,
+   "frames_full_063": 0.0,
+   "frames_full_096": 1.0,
+   "frames_full_280": 1.0,
+   "frames_full_337": 0.0,
+   "frames_full_380": 1.0,
+   "frames_full_398": 0.0,
+   "frames_full_500": 1.0,
+   "frames_full_778": 0.0,
+   "frames_full_176": 0.0,
+   "frames_full_361": 1.0,
+   "frames_full_478": 0.0,
+   "frames_full_256": 1.0,
+   "frames_full_141": 0.0,
+   "frames_full_183": 1.0,
+   "frames_full_207": 1.0,
+   "frames_full_379": 1.0,
+   "frames_full_009": 1.0,
+   "frames_full_518": 1.0,
+   "frames_full_549": 1.0
+  },
+  "outcomes": {
+   "frames_full_031": {
+    "score": 1.0,
+    "gradient": {
+     "message": "",
+     "by_field": {},
+     "severity": 0.0,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "frames_full_063": {
+    "score": 0.0,
+    "gradient": {
+     "message": "KnowledgeError: knowledge 503: {\"detail\": {\"code\": \"database_unavailable\", \"message\": \"Cloud Compass search warming or throttled (503)\"}}",
+     "by_field": {},
+     "severity": 0.0,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": [
+     "error"
+    ]
+   },
+   "frames_full_096": {
+    "score": 1.0,
+    "gradient": {
+     "message": "",
+     "by_field": {},
+     "severity": 0.0,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "frames_full_280": {
+    "score": 1.0,
+    "gradient": {
+     "message": "",
+     "by_field": {},
+     "severity": 0.0,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "frames_full_337": {
+    "score": 0.0,
+    "gradient": {
+     "message": "judge_correct=0.000",
+     "by_field": {},
+     "severity": 1.0,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "frames_full_380": {
+    "score": 1.0,
+    "gradient": {
+     "message": "",
+     "by_field": {},
+     "severity": 0.0,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "frames_full_398": {
+    "score": 0.0,
+    "gradient": {
+     "message": "judge_correct=0.000",
+     "by_field": {},
+     "severity": 1.0,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "frames_full_500": {
+    "score": 1.0,
+    "gradient": {
+     "message": "",
+     "by_field": {},
+     "severity": 0.0,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "frames_full_778": {
+    "score": 0.0,
+    "gradient": {
+     "message": "KnowledgeError: knowledge 503: {\"detail\": {\"code\": \"database_unavailable\", \"message\": \"Cloud Compass search warming or throttled (503)\"}}",
+     "by_field": {},
+     "severity": 0.0,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": [
+     "error"
+    ]
+   },
+   "frames_full_176": {
+    "score": 0.0,
+    "gradient": {
+     "message": "judge_correct=0.000",
+     "by_field": {},
+     "severity": 1.0,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "frames_full_361": {
+    "score": 1.0,
+    "gradient": {
+     "message": "",
+     "by_field": {},
+     "severity": 0.0,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "frames_full_478": {
+    "score": 0.0,
+    "gradient": {
+     "message": "judge_correct=0.000",
+     "by_field": {},
+     "severity": 1.0,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "frames_full_256": {
+    "score": 1.0,
+    "gradient": {
+     "message": "",
+     "by_field": {},
+     "severity": 0.0,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "frames_full_141": {
+    "score": 0.0,
+    "gradient": {
+     "message": "KnowledgeError: knowledge 503: {\"detail\": {\"code\": \"database_unavailable\", \"message\": \"Cloud Compass search warming or throttled (503)\"}}",
+     "by_field": {},
+     "severity": 0.0,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": [
+     "error"
+    ]
+   },
+   "frames_full_183": {
+    "score": 1.0,
+    "gradient": {
+     "message": "",
+     "by_field": {},
+     "severity": 0.0,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "frames_full_207": {
+    "score": 1.0,
+    "gradient": {
+     "message": "",
+     "by_field": {},
+     "severity": 0.0,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "frames_full_379": {
+    "score": 1.0,
+    "gradient": {
+     "message": "",
+     "by_field": {},
+     "severity": 0.0,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "frames_full_009": {
+    "score": 1.0,
+    "gradient": {
+     "message": "",
+     "by_field": {},
+     "severity": 0.0,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "frames_full_518": {
+    "score": 1.0,
+    "gradient": {
+     "message": "",
+     "by_field": {},
+     "severity": 0.0,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "frames_full_549": {
+    "score": 1.0,
+    "gradient": {
+     "message": "",
+     "by_field": {},
+     "severity": 0.0,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   }
+  },
+  "per_stratum": {
+   "multiple_constraints": 0.5555555555555556,
+   "numerical": 0.3333333333333333,
+   "postprocessing": 1.0,
+   "tabular": 0.75,
+   "temporal": 1.0
+  },
+  "veto_rate": 0.0,
+  "citation_grounding_rate": 1.0,
+  "cost_microusd_mean": 1148.1176470588234,
+  "cost_microusd_total": 19799,
+  "latency_p50_ms": 87567.3646669602,
+  "latency_p95_ms": 170309.99985819214,
+  "vs_baseline": null,
+  "verdict": null
+ }
+}

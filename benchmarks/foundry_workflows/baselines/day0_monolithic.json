@@ -85,5 +85,46 @@
   "max_tool_rounds": 8,
   "git_commit": "3195188bb61c930107f09ad2e774d84f8fc64428",
   "timestamp": "2026-12-22T19:20:54+00:00"
+ },
+ "frames": {
+  "split": "val",
+  "n": 20,
+  "primary_metric": "judge_correct",
+  "primary_mean": 0.85,
+  "secondary": {
+   "judged": 1.0,
+   "all_support_cited": 0.4,
+   "all_support_r10": 0.6,
+   "gold_recall_cited": 0.725,
+   "gold_recall_r10": 0.8417
+  },
+  "by_stratum": {
+   "multiple_constraints": 0.8889,
+   "numerical": 0.6667,
+   "postprocessing": 1.0,
+   "tabular": 0.75,
+   "temporal": 1.0
+  },
+  "citation_grounding_rate": 1.0,
+  "samples_without_citations": 0,
+  "mean_cost_microusd": 1861.95,
+  "total_cost_microusd": 37239,
+  "judge_total_cost_microusd": 0,
+  "tokens": {
+   "input_tokens": 602003,
+   "cached_tokens": 415717,
+   "output_tokens": 20155,
+   "reasoning_tokens": 10092,
+   "n_calls": 121
+  },
+  "mean_tool_rounds": 5.05,
+  "p50_latency_ms": 72394,
+  "p95_latency_ms": 154081,
+  "errors": 1,
+  "tool_errors": 1,
+  "model": "gpt-6-luna",
+  "max_tool_rounds": 8,
+  "git_commit": "2fdd9eacf3c379ce07140ae931f53aef1a02db53",
+  "timestamp": "2026-12-23T13:01:33+00:00"
  }
 }

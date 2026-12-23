@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from operad import Fn, Guard, Module, Sequential, Workflow
+from operad.utils.text import dump_json
 from pydantic import BaseModel
 
 from apps_uthereal.leaves import Leaf, load_leaves
@@ -147,10 +148,6 @@ def finish(t: Turn) -> ArtemisFinalAnswer:
 
 
 # -- renders: Turn -> leaf input --------------------------------------------------------------
-def _json(v: Any) -> str:
-    return json.dumps(v, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
-
-
 def _facts(results: Sequence[RetrievalResult]) -> list[tuple[int, str, str]]:
     """(fact index, datasource id, text) in deterministic spec/datasource order."""
     out: list[tuple[int, str, str]] = []
@@ -158,7 +155,7 @@ def _facts(results: Sequence[RetrievalResult]) -> list[tuple[int, str, str]]:
         for ds in sorted(r.text_rag_results):
             for fact in r.text_rag_results[ds]:
                 texts = [v.strip() for k in ("text", "content", "body", "value") if isinstance(v := fact.get(k), str) and v.strip()]
-                out.append((len(out), ds, texts[0] if texts else _json(fact)))
+                out.append((len(out), ds, texts[0] if texts else dump_json(fact)))
     return out
 
 
@@ -193,11 +190,11 @@ def in_conv_talker(t: Turn) -> ConversationalTalkerInput:
 
 
 def in_rule_classifier(t: Turn) -> RuleClassifierInput:
-    return RuleClassifierInput(rules_list=_json(t.workspace_rules), query=t.query)
+    return RuleClassifierInput(rules_list=dump_json(t.workspace_rules), query=t.query)
 
 
 def in_retrieval_orchestrator(t: Turn) -> RetrievalOrchestratorInput:
-    return RetrievalOrchestratorInput(all_labels=_json(t.workspace_tags), query=t.query, rules=_json(t.matched_rules))
+    return RetrievalOrchestratorInput(all_labels=dump_json(t.workspace_tags), query=t.query, rules=dump_json(t.matched_rules))
 
 
 def in_evidence_planner(t: Turn) -> EvidencePlannerInput:
@@ -218,7 +215,7 @@ def in_rag_talker(t: Turn) -> RAGTalkerInput:
         interaction_context=_INTERACTION, session_context=_SESSION, context=t.context, workspace_guide=t.workspace_guide,
         target_language=t.target_language, user_information=t.session_memory_context,
         belief_summary=t.prior_beliefs_context, beliefs=t.prior_beliefs_context, message=t.message,
-        matched_rules=_json(t.matched_rules), claim_sequences=t.collected_claims,
+        matched_rules=dump_json(t.matched_rules), claim_sequences=t.collected_claims,
     )  # fmt: skip
 
 

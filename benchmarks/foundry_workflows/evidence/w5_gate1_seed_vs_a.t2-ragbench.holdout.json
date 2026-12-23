@@ -1,0 +1,60 @@
+{
+ "wave": 5,
+ "gate": 1,
+ "check": "seed_vs_baseline_a",
+ "suite": "t2-ragbench",
+ "split": "holdout",
+ "metric": "verified_acc",
+ "pass": false,
+ "checks": {
+  "quality": false,
+  "cost": true,
+  "p50": false,
+  "p95": true
+ },
+ "bootstrap": {
+  "B": 2000,
+  "seed": 0,
+  "of": "seed - baseline_a",
+  "mean_delta": 0.031746031746031744,
+  "ci_low": -0.047619047619047616,
+  "ci_high": 0.1111111111111111,
+  "p_ge_zero": 0.797,
+  "n": 63,
+  "verdict": "Yellow"
+ },
+ "seed": {
+  "arm": "w5_seed_v2",
+  "variant": "v2",
+  "source": "results/w5_seed_v2.t2-ragbench.holdout.json",
+  "n": 66,
+  "errors": 0,
+  "mean": 0.9545,
+  "cost_microusd_mean": 315.9,
+  "p50_latency_ms": 32453,
+  "p95_latency_ms": 47590,
+  "citation_grounding_rate": 1.0,
+  "veto_rate": 0.0,
+  "live_spend_microusd": 20852,
+  "judge_cost_microusd": 0
+ },
+ "baseline_a": {
+  "arm": "baseline_a",
+  "source": "baselines/day0_monolithic.t2-ragbench.holdout.jsonl",
+  "n": 63,
+  "errors": 2,
+  "mean": 0.9206,
+  "cost_microusd_mean": 765.2,
+  "p50_latency_ms": 26267,
+  "p95_latency_ms": 94786,
+  "citation_grounding_rate": null
+ },
+ "selection": {
+  "rule": "highest val primary mean",
+  "val_means": {
+   "v2": 1.0
+  },
+  "chosen": "v2"
+ },
+ "summary": "0.955 vs A 0.921: +3.2 pp [-4.8, +11.1] Yellow; \u00b5$ 316 vs 765; p50 32.5 vs 26.3 s; p95 47.6 vs 94.8 s"
+}

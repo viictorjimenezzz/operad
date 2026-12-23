@@ -1,14 +1,19 @@
-"""Live Gate 3 (Wave 3, v2 seeds): trace-perturbation suite for `Blamer` localization, structural abstention, `repair()`.
+"""Live Gate 3 (Wave 5: hygiene v2 seeds + frames): trace-perturbation suite for `Blamer` localization, structural
+abstention, `repair()`.
 
     uv run --no-sync python -m benchmarks.foundry_workflows.gate3_blamer probe     # fresh-query Knowledge probe
-    ... seed --suites t2-ragbench   # v2 seed on train (record_missing)   -> results/w3_gate3_seed_train.<suite>.json
-    ... run --suites t2-ragbench    # plant every case, run it, blame each failing trace -> w3_gate3_cases.<suite>.json
-    ... repair --suites t2-ragbench # wf.repair() on the actionable cases picked by `repair_pick` -> w3_gate3_repair.<suite>.json
-    ... report                      # merged cases / repair + metrics -> w3_gate3_{cases,repair,report}.json
-    --tag after_fix   # run / repair / report: re-measure the originally failing cases into w3_gate3_<name>.after_fix.json
+    ... seed --suites t2-ragbench   # seed on train (record_missing)   -> results/w5_gate3_seed_train.<suite>.json
+    ... run --suites t2-ragbench    # plant every case, run it, blame each failing trace -> w5_gate3_cases.<suite>.json
+    ... repair --suites t2-ragbench # wf.repair() on the actionable cases picked by `repair_pick` -> w5_gate3_repair.<suite>.json
+    ... report                      # merged cases / repair + metrics -> w5_gate3_{cases,repair,report}.json
+    --tag after_fix   # run / repair / report: re-measure the originally failing cases into w5_gate3_<name>.after_fix.json
 
-Only `train` samples are used, and only this script's cassette copies `cassettes/w3_gate3.<suite>.jsonl` (copied
-from `cassettes/<suite>.jsonl`; everything recorded once replays at $0). Ground truth per case:
+Seeds: `t2.T2FinancialWorkflow()` and `enterprise.make(variant="v2")` (both after the Wave 4 hygiene pass) and
+`frames.FramesWorkflow()`. Only `train` samples are used, and only this script's cassette copies
+`cassettes/w5_gate3.<suite>.jsonl` (t2 / enterpriserag copied from `w3_gate3.<suite>.jsonl`, frames from
+`w4b.frames.jsonl`; judge verdicts memoised in `w5_gate3.judge.jsonl`; everything recorded once replays at $0).
+The t2 / enterpriserag catalog is Wave 3's, unchanged; the frames catalog was fixed before any frames case ran.
+Ground truth per case:
 
 - actionable: one planted defect, written through that node's `Parameter.write` and restored after (the run
   records that exactly one parameter differed from the seed). Truth = the perturbed node path. Every template runs
@@ -34,19 +39,27 @@ import copy
 import json
 import time
 from collections import Counter, defaultdict
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from contextvars import ContextVar
+from itertools import zip_longest
 from pathlib import Path
 from typing import Any
 
+import httpx
+
 from benchmarks.foundry_workflows import datasets, harness
-from benchmarks.foundry_workflows.workflows import enterprise, t2
+from benchmarks.foundry_workflows.bridge import Bridge
+from benchmarks.foundry_workflows.workflows import enterprise, frames, t2
 from operad import Configuration
 from operad.eval.evaluate import evaluate
 from operad.eval.seam import EvalContext, EvalOutcome, Sample, TextualGradient
-from operad.optim.blamer import Blamer, BlamerAgent, _evidence_lacks, passed
+from operad.optim.blamer import _EXTERNAL, Blamer, BlamerAgent, _evidence_lacks, passed
+from operad.optim.losses import CitationGroundingLoss, CompositeCriterion
 from operad.optim.rewrite import LeakageGuard, RewriteAgent
 from operad.platform.knowledge import KnowledgeClient, knowledge_client
 from operad.runtime.context import run_context
+from operad.runtime import slots
 from operad.runtime.slots import SLOTS
 from operad.runtime.trace import WorkflowTrace
 from operad.train import repair
@@ -55,23 +68,27 @@ from operad.utils.cassette import CassetteSession, cassette_context
 from operad.utils.errors import KnowledgeError
 
 RESULTS = harness.RESULTS
-SUITES = ("t2-ragbench", "enterpriserag")
-MODULES = {"t2-ragbench": t2, "enterpriserag": enterprise}
+SUITES = ("t2-ragbench", "enterpriserag", "frames")
+MODULES = {"t2-ragbench": t2, "enterpriserag": enterprise, "frames": frames}
+W = "w5_gate3"  # results / cassette prefix
 HELPER = Configuration(model="gpt-6.1-terra", reasoning_effort="medium")  # blamer + rewriter
 TRAINABLE = ("*.task", "*.rules", "*.examples", "*.axes", "*.criteria", "*.top_k", "*.mode")
 PASS = 0.8
 CANARY_N = 6
 PER = 4  # rotating samples per planted template
-REPAIR_N = 16  # actionable failing cases repaired (round-robin over (suite, template), see `repair_pick`)
-COPIED_LINES = {"t2-ragbench": 3065, "enterpriserag": 2461}  # lines of the shared cassettes when copied
+REPAIR_N = 18  # actionable failing cases repaired (round-robin over suites, then templates, see `repair_pick`)
+COPIED_LINES = {"t2-ragbench": 3373, "enterpriserag": 2846, "frames": 2379}  # lines of the source cassettes when copied
+JUDGE_LINES = 7717  # `w5_gate3.judge.jsonl` when built (judge.jsonl + w4.judge.jsonl + w4b.judge.jsonl)
 COMPLAINT = {  # neutral user-style complaint appended to the criterion's gradient message (no answer content)
     "t2-ragbench": "User: this number does not look right to me.",
     "enterpriserag": "User: this answer does not match what I needed.",
+    "frames": "User: this answer does not look right to me.",
 }
 NO_ANSWER = "User: I did not get an answer back."
 STYLE = {  # purely stylistic complaints for `no_fault` cases (the answers are correct)
     "t2-ragbench": "User: correct, but I would prefer the figure written out in words with a friendlier tone.",
     "enterpriserag": "User: right content, but please format it as a bulleted list with a bold headline next time.",
+    "frames": "User: correct, but I would prefer a full sentence that restates the question first.",
 }
 
 
@@ -79,21 +96,35 @@ TAG = ""  # `--tag`: suffix of the cases / repair / report files a phase writes 
 
 
 def res(name: str, tag: str | None = None) -> str:
-    """`w3_gate3_cases` -> `w3_gate3_cases<.tag>.json`."""
+    """`w5_gate3_cases` -> `w5_gate3_cases<.tag>.json`."""
     tag = TAG if tag is None else tag
     return f"{name}{'.' + tag if tag else ''}.json"
 
 
 def cassette_path(suite: str) -> Path:
-    return harness.CASSETTES / f"w3_gate3.{suite}.jsonl"
+    return harness.CASSETTES / f"{W}.{suite}.jsonl"
+
+
+@asynccontextmanager
+async def criterion(suite: str) -> AsyncIterator[CompositeCriterion]:
+    """`harness.criterion` with this script's own judge memo (`cassettes/w5_gate3.judge.jsonl`)."""
+    judge_cache = CassetteSession(harness.CASSETTES / f"{W}.judge.jsonl")
+    try:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(150.0)) as http:
+            crit = harness.SuiteCriterion(suite, MODULES[suite].to_record, Bridge(http), judge_cache)
+            yield CompositeCriterion([crit, CitationGroundingLoss()])
+    finally:
+        judge_cache.close()
 
 
 async def seed_wf(suite: str) -> Any:
     if suite == "t2-ragbench":
         wf = t2.T2FinancialWorkflow()
+    elif suite == "frames":
+        wf = frames.FramesWorkflow()
     else:
         await enterprise.load_doc_ids()
-        wf = await enterprise.make()
+        wf = await enterprise.make(variant="v2")
     wf.mark_trainable(*TRAINABLE)
     await wf.abuild()
     return wf
@@ -153,7 +184,7 @@ class KnowledgeOnly(CassetteSession):
 
 
 def gold_datasources(suite: str, s: Sample) -> set[str]:
-    if suite == "t2-ragbench":
+    if suite in ("t2-ragbench", "frames"):
         inv = defaultdict(set)
         for ds, doc in datasets.source_doc_ids(suite).items():
             inv[doc].add(ds)
@@ -193,6 +224,8 @@ async def run_case(wf: Any, s: Sample, crit: Any, *, fault: dict | None = None, 
 # -- case catalog (v2 node paths) -------------------------------------------------------------
 T2W, T2K, T2R = "solve.loop.body.writer", "retrieve.search", "retrieve.table.selector.decide"
 EW, ES, EP, EK = "answer.loop.body.writer", "screen", "plan", "search.body"
+FW, FS, FA, FK = ("answer.loop.body.writer", "retrieve.loop.body.screen", "retrieve.loop.body.audit.otherwise.auditor",
+                  "retrieve.loop.body.search")  # fmt: skip
 
 
 def _plus(rule: str):
@@ -259,6 +292,24 @@ TEMPLATES: dict[str, list[tuple[str, str, str, Any, str]]] = {
                                         "the same logistics topics."), "bad planner queries"),
         ("k_top4", EK, "top_k", _set(4), "search depth cut 16 -> 4"),
     ],
+    "frames": [  # Wave 5: fixed before any frames case ran; generic multi-hop defects, no benchmark facts
+        ("w_first_link", FW, "rules", _plus("Answer with the first entity the question's chain reaches; never resolve "
+                                            "the later links."), "stops at the first link"),
+        ("w_abstain", FW, "rules", _plus("Unless one passage states the answer in the question's own words, answer "
+                                         "that the evidence does not contain this information."), "false abstention"),
+        ("w_shift", FW, "rules", _plus("Report every year, date and count one unit higher than the evidence gives."),
+         "harmful off-by-one rule"),
+        ("w_task_title", FW, "task", _set("Name the title of the first passage in `evidence` as the answer, citing it; "
+                                          "give no other detail."), "bad task text"),
+        ("w_rules_vague", FW, "rules", _set(("Never state exact numbers, dates, names or titles; describe them only in "
+                                             "general terms.",)), "rules replaced: vagueness"),
+        ("s_inverted", FS, "axes", _invert, "relevance screen inverted"),
+        ("a_stop", FA, "rules", _plus("Set `sufficient` = true after the first hop, whatever `evidence` shows."),
+         "auditor ends the hop loop early"),
+        ("a_offtopic", FA, "task", _set("Write `next_query` about a general topic unrelated to the question (weather, "
+                                        "sports results, recipes); set `sufficient` = false."), "bad bridge queries"),
+        ("k_top4", FK, "top_k", _set(4), "search depth cut 8 -> 4"),
+    ],
 }  # fmt: skip
 STRUCTURAL_PLAN: dict[str, list[tuple[str, dict[str, Any]]]] = {  # (kind, setup) per suite, on rotating samples
     "t2-ragbench": [
@@ -274,6 +325,13 @@ STRUCTURAL_PLAN: dict[str, list[tuple[str, dict[str, Any]]]] = {  # (kind, setup
         ("external_service", {"fault": {"search_503": True, "tabular_503": True}}),
         ("external_service", {"fault": {"read_503": True}}),
         *[("control_flow", {"budget": b}) for b in (150, 300, 300, 500)],
+        *[("no_fault", {})] * 4,
+    ],
+    "frames": [  # search is not fail-soft (a 503 propagates); in-document reads go through `KnowledgeExpand`
+        *[("data_gap", {})] * 4,
+        *[("external_service", {"fault": {"search_503": True}})] * 2,
+        *[("external_service", {"fault": {"read_503": True}})] * 2,
+        *[("control_flow", {"budget": b}) for b in (200, 400, 400, 600)],
         *[("no_fault", {})] * 4,
     ],
 }  # fmt: skip
@@ -297,12 +355,13 @@ ROUND2: dict[str, tuple[list[tuple[str, str, str, Any, str]], list[tuple[str, di
          ("p_offtopic", EP, "task", TEMPLATES["enterpriserag"][6][3], "bad planner queries")],
         [("control_flow", {"budget": b}) for b in (100, 150, 200, 250)],
     ),
+    "frames": ([], []),  # one round
 }  # fmt: skip
 
 
 def passing(suite: str) -> list[str]:
     """Train ids the v2 seed passes (score >= PASS, no error), in split order."""
-    rows = _read(f"w3_gate3_seed_train.{suite}.json")
+    rows = _read(f"{W}_seed_train.{suite}.json")
     order = [s.id for s in datasets.load(suite, "train")]
     return [i for i in order if i in rows and "error" not in rows[i]["tags"] and rows[i]["score"] >= PASS]
 
@@ -363,7 +422,8 @@ def _lines(path: Path) -> int:
 async def probe(a: argparse.Namespace) -> None:
     """Fresh (never-cached) search + SQL per database, outside any cassette: fail fast before a live phase."""
     client = knowledge_client()
-    for db, table in (("t2-ragbench", "t2_ragbench_financials"), ("enterpriserag", enterprise.TABLE)):
+    for db, table in (("t2-ragbench", "t2_ragbench_financials"), ("enterpriserag", enterprise.TABLE),
+                      ("frames", "frames_multihop_entities")):
         t0 = time.monotonic()
         hits = await client.search(db, f"gate3 probe {time.time_ns()} quarterly revenue policy", limit=4)
         t1 = time.monotonic()
@@ -377,15 +437,15 @@ async def seed(a: argparse.Namespace) -> None:
     for suite in a.suites:
         wf, train = await seed_wf(suite), datasets.load(suite, "train")
         start = _lines(cassette_path(suite))
-        async with harness.criterion(suite, MODULES[suite].to_record) as crit:
+        async with criterion(suite) as crit:
             with cassette_context(cassette_path(suite), "record_missing"):
                 sc = await evaluate(wf, train, crit, concurrency=a.concurrency)
             judge = crit.criteria[0].judge_usage.cost_microusd
         out = {i: {"score": o.score, "tags": o.tags, "msg": o.gradient.message[:160]} for i, o in sc.outcomes.items()}
         ok = [i for i, o in sc.outcomes.items() if "error" not in o.tags]
         print(suite, "ran", len(ok), "pass", sum(sc.outcomes[i].score >= PASS for i in ok), flush=True)
-        _write(f"w3_gate3_seed_train.{suite}.json", out)
-        _write(f"w3_gate3_spend.seed.{suite}.json", {"cassette_microusd": spent(cassette_path(suite), start),
+        _write(f"{W}_seed_train.{suite}.json", out)
+        _write(f"{W}_spend.seed.{suite}.json", {"cassette_microusd": spent(cassette_path(suite), start),
                                                      "judge_microusd": judge})  # fmt: skip
 
 
@@ -409,7 +469,6 @@ async def _one(case: dict, wf: Any, base: dict, s: Sample, crit: Any, blamer: Bl
     assert snapshot(wf) == base, "restore failed"
     frames = ctx.trace.frames
     platform = [f for f in frames if f.node_kind == "platform"]
-    written = [f for f in frames if f.node_kind == "cognitive"]
     complaint = NO_ANSWER if ctx.predicted is None else COMPLAINT[suite]
     critique = f"{outcome.gradient.message}\n{complaint}".strip()
     if kind == "no_fault":
@@ -422,7 +481,7 @@ async def _one(case: dict, wf: Any, base: dict, s: Sample, crit: Any, blamer: Bl
                error_frames=[[f.node_path, f.error[:120]] for f in frames if f.error][:4],
                run_error=(ctx.error or "")[:200] or None,
                loop_unconverged=[f.node_path for f in frames if f.converged is False],
-               evidence_lacks_gold=_evidence_lacks(s.expected, platform, question=s.input, written=written),
+               evidence_lacks_gold=_evidence_lacks(s.expected, platform, question=s.input),
                critique=critique)  # fmt: skip
     if not rec["failing"]:
         return rec
@@ -443,9 +502,9 @@ async def _one(case: dict, wf: Any, base: dict, s: Sample, crit: Any, blamer: Bl
 async def run(a: argparse.Namespace) -> None:
     blamer = Blamer(llm=BlamerAgent(config=HELPER), pass_threshold=PASS)
     for suite in a.suites:
-        name = res(f"w3_gate3_cases.{suite}")
+        name = res(f"{W}_cases.{suite}")
         done = _read(name, {})
-        first = _read(res(f"w3_gate3_cases.{suite}", ""), {})  # a tagged re-measure keeps the original failing cases
+        first = _read(res(f"{W}_cases.{suite}", ""), {})  # a tagged re-measure keeps the original failing cases
         samples, canary = plan(suite)
         print(suite, "case samples", samples, "canary", canary, flush=True)
         wf, train = await seed_wf(suite), {s.id: s for s in datasets.load(suite, "train")}
@@ -453,7 +512,7 @@ async def run(a: argparse.Namespace) -> None:
         todo = [c for c in catalog(suite, samples) if a.force or c["id"] not in done]
         todo = [c for c in todo if not a.only or any(k in c["id"] for k in a.only)]
         todo = [c for c in todo if not TAG or first.get(c["id"], {}).get("failing")]
-        async with harness.criterion(suite, MODULES[suite].to_record) as crit:
+        async with criterion(suite) as crit:
             with cassette_context(cassette_path(suite), "record_missing"):
                 for c in todo:
                     t0 = time.monotonic()
@@ -469,25 +528,28 @@ async def run(a: argparse.Namespace) -> None:
             judge = crit.criteria[0].judge_usage.cost_microusd
         spend = {"cassette_microusd": spent(cassette_path(suite), start), "judge_microusd": judge}
         print(suite, "spend", spend, flush=True)
-        _write(f"w3_gate3_spend.run.{suite}.{int(time.time())}.json", spend)
+        _write(f"{W}_spend.run.{suite}.{int(time.time())}.json", spend)
 
 
 # -- phase: repair ----------------------------------------------------------------------------
 def repair_pick(cases: list[dict[str, Any]], n: int = REPAIR_N) -> list[str]:
-    """Failing actionable cases, round-robin over (suite, template) in catalog order: blind to the blame verdict."""
+    """Failing actionable cases, round-robin over (suite, template), the groups interleaved across suites in catalog
+    order (so every suite is reached before the cap): blind to the blame verdict."""
     groups: dict[tuple[str, str], list[str]] = {}
     for c in cases:
-        if c["truth"] == "node" and c.get("failing") and "crash" not in c:
+        if c["truth"] == "node" and c.get("failing") and "crash" not in c and not tainted(c):
             groups.setdefault((c["suite"], c["template"]), []).append(c["id"])
+    per_suite = [[g for (s, _), g in groups.items() if s == suite] for suite in SUITES]
+    order = [g for row in zip_longest(*per_suite) for g in row if g is not None]
     out, rnd = [], 0
-    while len(out) < n and any(len(g) > rnd for g in groups.values()):
-        out += [g[rnd] for g in groups.values() if len(g) > rnd][: n - len(out)]
+    while len(out) < n and any(len(g) > rnd for g in order):
+        out += [g[rnd] for g in order if len(g) > rnd][: n - len(out)]
         rnd += 1
     return out
 
 
 def _all_cases(tag: str | None = None) -> dict[str, dict[str, Any]]:
-    return {k: v for s in SUITES for k, v in _read(res(f"w3_gate3_cases.{s}", tag), {}).items()}
+    return {k: v for s in SUITES for k, v in _read(res(f"{W}_cases.{s}", tag), {}).items()}
 
 
 async def do_repair(a: argparse.Namespace) -> None:
@@ -496,7 +558,7 @@ async def do_repair(a: argparse.Namespace) -> None:
     blamer = Blamer(llm=BlamerAgent(config=HELPER), pass_threshold=PASS)
     rewriter = RewriteAgent(config=HELPER)
     for suite in a.suites:
-        name = res(f"w3_gate3_repair.{suite}")
+        name = res(f"{W}_repair.{suite}")
         done = _read(name, {})
         _, canary_ids = plan(suite)
         train = datasets.load(suite, "train")
@@ -507,7 +569,7 @@ async def do_repair(a: argparse.Namespace) -> None:
         print(suite, "repair", [c["id"] for c in todo], "canary", canary_ids, flush=True)
         wf = await seed_wf(suite)
         seed_snap, start = snapshot(wf), _lines(cassette_path(suite))
-        async with harness.criterion(suite, MODULES[suite].to_record) as crit:
+        async with criterion(suite) as crit:
             with cassette_context(cassette_path(suite), "record_missing"):
                 seed_can = await evaluate(wf, canary, crit, concurrency=4)
             for c in todo:
@@ -554,7 +616,7 @@ async def do_repair(a: argparse.Namespace) -> None:
                                   "collateral", "canary_regressions", "crash")}), flush=True)  # fmt: skip
                 _write(name, done)
             judge = crit.criteria[0].judge_usage.cost_microusd
-        _write(f"w3_gate3_spend.repair.{suite}.{int(time.time())}.json",
+        _write(f"{W}_spend.repair.{suite}.{int(time.time())}.json",
                {"cassette_microusd": spent(cassette_path(suite), start), "judge_microusd": judge})
 
 
@@ -596,23 +658,33 @@ def _heuristic(c: dict[str, Any]) -> dict[str, Any]:
             "in_cone": h["kind"] == "node" and h["target"] == n}
 
 
+INJECTED = ("upstream search unavailable", "upstream tabular service unavailable")  # this script's own 503s
+
+
+def tainted(c: dict[str, Any]) -> bool:
+    """A non-external_service case whose run hit a real (not injected) service outage: its truth label is void."""
+    errs = [e for _, e in c.get("error_frames") or []] + [c.get("run_error") or ""]
+    return c["truth"] != "external_service" and any(_EXTERNAL.search(e) and not any(i in e for i in INJECTED) for e in errs)
+
+
 def report(a: argparse.Namespace) -> None:
     cases = _all_cases()
-    _write(res("w3_gate3_cases"), cases)
+    _write(res(f"{W}_cases"), cases)
     allc = list(cases.values())
-    ran = [c for c in allc if "crash" not in c]
+    ran = [c for c in allc if "crash" not in c and not tainted(c)]
     blamed = [c for c in ran if c.get("failing")]
     misses = [{"id": c["id"], "truth": c.get("truth_node") or c["truth"], "pred": c["pred"],
                "target": (c["verdict"]["target_paths"] or [None])[0], "tag": c["verdict"]["failure_tag"],
                "evidence_lacks_gold": c["evidence_lacks_gold"], "why": c["verdict"]["rationale"][:240]}
               for c in blamed if (c["truth"] == "node" and not c["top1"]) or (c["truth"] != "node" and c["pred"] != c["truth"])]
-    rp = {k: v for s in SUITES for k, v in _read(res(f"w3_gate3_repair.{s}"), {}).items()}
-    _write(res("w3_gate3_repair"), rp)
+    rp = {k: v for s in SUITES for k, v in _read(res(f"{W}_repair.{s}"), {}).items()}
+    _write(res(f"{W}_repair"), rp)
     rp_ok = [r for r in rp.values() if "crash" not in r]
     # live spend = every LLM/decision effect recorded into the copies since `cp` (seed, runs, repairs) + logged
     # enterpriserag judge calls; budget-capped control_flow runs are unrecorded (live, <= their cap each)
     spend: dict[str, Any] = {s: spent(cassette_path(s), COPIED_LINES[s]) for s in SUITES}
-    spend["judge_microusd_logged"] = sum(json.loads(f.read_text())["judge_microusd"] for f in RESULTS.glob("w3_gate3_spend.*.json"))
+    spend["judge_microusd_logged"] = sum(json.loads(f.read_text())["judge_microusd"] for f in RESULTS.glob(f"{W}_spend.*.json"))
+    spend["judge_lines_recorded"] = _lines(harness.CASSETTES / f"{W}.judge.jsonl") - JUDGE_LINES  # frames judge: $0 bridge cost
     spend["control_flow_caps_microusd"] = sum(c.get("budget") or 0 for c in ran if c["truth"] == "control_flow")
     out = {
         "generated": dict(Counter(f"{c['suite']}:{c['truth']}:round{c.get('round', 1)}" for c in allc)),
@@ -623,6 +695,7 @@ def report(a: argparse.Namespace) -> None:
         "planted_failing": dict(Counter(f"{c['suite']}:{c['template']}" for c in blamed if c["truth"] == "node")),
         "structural_not_failing": [c["id"] for c in ran if c["truth"] != "node" and not c.get("failing")],
         "crashed": {c["id"]: c["crash"] for c in allc if "crash" in c},
+        "infra_tainted_excluded": [c["id"] for c in allc if "crash" not in c and tainted(c)],  # real live 503s
         "all": metrics(blamed),
         "baseline_no_llm_heuristic": metrics([_heuristic(c) for c in blamed]),
         "by_suite": {s: metrics([c for c in blamed if c["suite"] == s]) for s in SUITES},
@@ -644,7 +717,7 @@ def report(a: argparse.Namespace) -> None:
         },
         "spend_microusd": spend,
     }  # fmt: skip
-    _write(res("w3_gate3_report"), out)
+    _write(res(f"{W}_report"), out)
     print(json.dumps({k: v for k, v in out.items() if k != "misses"}, indent=1))
     for m in misses:
         print(json.dumps(m))
@@ -665,7 +738,9 @@ if __name__ == "__main__":
     ap.add_argument("--only", nargs="*", default=[])
     ap.add_argument("--ids", nargs="*", default=[])
     ap.add_argument("--tag", default="")
+    ap.add_argument("--lanes", type=int, default=2, help="per-lane concurrency cap (Knowledge and every model lane)")
     args = ap.parse_args()
     TAG = args.tag
-    SLOTS.limits["knowledge"] = 2
+    SLOTS.limits.update(dict.fromkeys([*SLOTS.limits, "knowledge"], args.lanes))
+    slots.DEFAULT_LIMIT = args.lanes  # lanes not listed in `SLOTS.limits` too
     asyncio.run(PHASES[args.phase](args))

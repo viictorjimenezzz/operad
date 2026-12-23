@@ -8,6 +8,8 @@
   `info_not_found`, deterministic `cited_recall` / `zero_extra` over `expected_doc_ids`.
 - frames: `judge_correct` (official FRAMES auto-rater verdict precomputed by `judge_frames`), deterministic
   `all_support_cited` / `all_support_r10` / `gold_recall_*` over `gold_doc_ids`.
+- graphrag-medical: `answer_correctness` (GraphRAG-Bench leaderboard Accuracy, precomputed by `judge_graphrag`), plus
+  `coverage_score` where the official `metric_config` scores it and deterministic `rouge_l`.
 
 Judged suites (`JUDGES`) take the verdict in `record["judge"]`: `harness.SuiteCriterion` memoises it per
 `(sample_id, answer)` in `cassettes/judge.jsonl`, so a replayed run rescores byte-identically.
@@ -15,6 +17,7 @@ Judged suites (`JUDGES`) take the verdict in `record["judge"]`: `harness.SuiteCr
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import importlib.util
 import json
@@ -30,7 +33,10 @@ from operad.eval.seam import Sample
 SCORERS = U / "bench-hub/scorers"
 LBR_CORPUS = HERE / ".cache/legalbench-rag"
 T2_VERIFIED = SCORERS / "data/t2-ragbench_verified_manifest.json"
-PRIMARY = {"legalbench-rag": "union_char_f1", "t2-ragbench": "verified_acc", "enterpriserag": "fact_score", "frames": "judge_correct"}
+PRIMARY = {"legalbench-rag": "union_char_f1", "t2-ragbench": "verified_acc", "enterpriserag": "fact_score", "frames": "judge_correct",
+           "graphrag-medical": "answer_correctness"}
+GRB_JUDGE_CACHE = HERE / ".cache/graphrag-medical-judge"  # the official scorer's own (valid-output) cache
+GRB_COVERAGE = ("contextual_summarization", "creative_generation")  # official `generation_eval.metric_config`
 FRAMES_ENV = {"FRAMES_JUDGE_URL": "http://127.0.0.1:18443/v1/chat/completions", "FRAMES_JUDGE_CA": "/etc/ssl/cert.pem"}
 
 JUDGE_PROMPT = (
@@ -94,6 +100,8 @@ def score(suite: str, sample: Sample, record: dict[str, Any]) -> dict[str, Any]:
                                if status == "relabeled" else out["numerical_accuracy_tol"])
     elif suite == "frames":
         out = _score_frames(q, record)
+    elif suite == "graphrag-medical":
+        out = _score_graphrag(q, record)
     else:
         out = _score_enterprise(q, record)
     return {"primary": out[PRIMARY[suite]], **out}
@@ -160,4 +168,46 @@ async def judge_frames(respond: Any, sample: Sample, answer: str) -> dict[str, A
     return verdict
 
 
-JUDGES = {"enterpriserag": judge_enterprise, "frames": judge_frames}
+@cache
+def _grb_gateway(loop: asyncio.AbstractEventLoop) -> Any:  # per event loop: its client and semaphore bind to one
+    grb = _official("graphrag-bench-med")
+    return grb.Gateway(base_url="http://127.0.0.1:18443/v1", model=grb.DEFAULT_JUDGE, embed_model=grb.DEFAULT_EMBED,
+                       ca=None, concurrency=4, cache_dir=GRB_JUDGE_CACHE, timeout=180.0)
+
+
+def _grb_answer(answer: str) -> str:
+    grb = _official("graphrag-bench-med")
+    return grb.strip_citation_markers(grb.clean_text(answer))[0].strip()
+
+
+def _score_graphrag(q: dict[str, Any], record: dict[str, Any]) -> dict[str, Any]:
+    grb = _official("graphrag-bench-med")
+    v, answer = record.get("judge") or {}, _grb_answer(record.get("answer", ""))
+    return {
+        "answer_correctness": float(v.get("answer_correctness", 0.0)),
+        **{k: v.get(k) for k in ("factuality_f1", "semantic_similarity", "coverage_score")},
+        "rouge_l": grb.rouge_l_f1(answer, grb.clean_text(q["gold_answer"]).strip()) if answer else 0.0,
+        "judged": int("factuality_f1" in v),
+    }
+
+
+async def judge_graphrag(respond: Any, sample: Sample, answer: str) -> dict[str, Any]:
+    """Official GraphRAG-Bench generation metrics (`graphrag-bench-med_scorer.QuestionScorer`: upstream prompts verbatim,
+    `gpt-6-luna` judge + `text-embedding-3-large` on the loopback gateway; its own client, so `respond` is unused):
+    `answer_correctness` for every type, `coverage_score` for `GRB_COVERAGE`. Citation markers are stripped first; an
+    empty answer is 0 without a call. A judge failure raises, so it is never memoised as a verdict."""
+    grb, q = _official("graphrag-bench-med"), sample.expected
+    predicted = _grb_answer(answer)
+    if not predicted:
+        return {"answer_correctness": 0.0, "judge_skipped": "empty_answer"}
+    qs, fails = grb.QuestionScorer(_grb_gateway(asyncio.get_running_loop()), None), []
+    question, gold = grb.clean_text(q["question"]), grb.clean_text(q["gold_answer"]).strip()
+    ac = qs.answer_correctness(question, grb.cap(predicted, grb.MAX_PROMPT_CHARS)[0], gold, fails)
+    cov = qs.coverage_score(question, predicted, gold, fails) if q["stratum"] in GRB_COVERAGE else None
+    verdict, coverage = await asyncio.gather(ac, cov or asyncio.sleep(0))
+    if fails:
+        raise RuntimeError(f"graphrag judge: {fails}")
+    return {**verdict, **({} if cov is None else {"coverage_score": coverage})}
+
+
+JUDGES = {"enterpriserag": judge_enterprise, "frames": judge_frames, "graphrag-medical": judge_graphrag}

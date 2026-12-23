@@ -4,9 +4,10 @@
 teacher-trace distillation (`operad.train.pareto`). Candidates are assignments over the
 seed snapshot (see `operad.train.repair`), evaluated one at a time on `val`.
 
-TBR-GEPA step: parent <- archive; stratified train minibatch; blame failures (`data_gap`
-ids are recorded, never edited for); bottleneck node v* = argmax summed severity over
-node verdicts; merged pullback gradients for v*'s params -> `propose` with the failure
+TBR-GEPA step: parent <- archive; stratified train minibatch (its RNG is seeded by `(seed, step)` and
+visits the strata in a random order, so each step samples fresh strata, deterministically); blame failures
+(`data_gap` ids are recorded, never edited for); bottleneck node v* = argmax summed severity over
+node verdicts; merged pullback gradients for v*'s params -> concurrent `propose` with the failure
 cluster + the hardest passing same-stratum anchors at v* (`bootstrap.hard_anchors`);
 v*.examples <- demos mined from passing train runs; candidate = parent + edits; optional
 module-level crossover of the two best archive members.
@@ -30,7 +31,7 @@ caller judges the final val and the locked holdout. The per-stratum non-dominate
 
 from __future__ import annotations
 
-import asyncio
+import copy
 import random
 from collections import Counter, defaultdict
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
@@ -48,12 +49,13 @@ from operad.eval.seam import EvalContext, Leaf, Workflow
 from operad.optim.blamer import Blamer, passed
 from operad.optim.bootstrap import BootstrapExampleMiner, hard_anchors
 from operad.optim.gradient import TextualGradient
-from operad.optim.pullback import pullback
-from operad.optim.rewrite import LeakageGuard, PinnedLock, Rewrite, RewriteRejected, proposable, propose
+from operad.optim.backward import pullback
+from operad.optim.rewrite import LeakageGuard, PinnedLock, Rewrite
 
-from .repair import (Assignment, CriterionFn, OnEvent, calibrated, cassette, grounding_vetoes, load, node_views, rejected,
-                     scored, snapshot)  # fmt: skip
+from .repair import (Assignment, CriterionFn, OnEvent, blames, calibrated, cassette, grounding_vetoes, load, node_views,
+                     proposals, scored, snapshot)  # fmt: skip
 
+Parity = Literal["strict", "noisy"]  # pareto quality gate: deterministic vs. LLM-judged metric
 ARCHIVE, CANARY = 6, 8
 PROMOTE_P, PROMOTE_DELTA = 0.70, 0.005  # lenient in-loop promotion (module doc)
 
@@ -88,8 +90,9 @@ class Budget:
     checked after each evaluation: the first (probe) evaluation is unprojected and the
     projection is an estimate, so overshoot is bounded by one evaluation's cost, not zero.
     `fit` skips even the probe when `cap <= 0`. Only live spend counts: each run is charged its cost
-    minus `trace.replayed_cost_microusd` (cassette replays are $0). Helper-LLM (blamer, rewriter)
-    spend is counted through `meter`, from each output's `cost_microusd` (`WorkflowOutput`/`OperadOutput`)."""
+    minus `trace.replayed_cost_microusd` (cassette replays are $0). Helper-LLM (blamer, rewriter, and a
+    criterion's `judge` leaf, e.g. `RubricJudgeLoss`) spend is counted the same way through `meter`, from each
+    `WorkflowOutput`."""
 
     cap: int | None
     spent: int = 0
@@ -109,10 +112,24 @@ class Budget:
 
         async def call(x: Any) -> Any:
             out = await leaf(x)
-            self.spent += getattr(out, "cost_microusd", 0) or 0
+            replayed = getattr(getattr(out, "trace", None), "replayed_cost_microusd", 0)
+            self.spent += (getattr(out, "cost_microusd", 0) or 0) - (replayed or 0)
             return out
 
         return call
+
+    def metered(self, criterion: Any) -> Any:
+        """A copy of `criterion` whose `judge` leaf (`RubricJudgeLoss`), and every member's
+        (`CompositeCriterion.criteria`), is metered; other criteria are returned as is."""
+        judge, members = getattr(criterion, "judge", None), getattr(criterion, "criteria", None)
+        if judge is None and members is None:
+            return criterion
+        criterion = copy.copy(criterion)
+        if judge is not None:
+            criterion.judge = self.meter(judge)
+        if members is not None:
+            criterion.criteria = [self.metered(c) for c in members]
+        return criterion
 
 
 def non_dominated[T](cands: Sequence[T], key: Callable[[T], tuple[float, ...]]) -> list[T]:
@@ -144,11 +161,12 @@ def _archive(cands: list[ParetoCandidate], best: ParetoCandidate) -> list[Pareto
 
 
 def _stratified(train: Sequence[Sample], k: int, rng: random.Random, rank: Mapping[str, float] | None = None) -> list[Sample]:
-    """Round-robin over strata, lowest `rank` (e.g. seed score) first, then by name."""
+    """Round-robin over strata, lowest `rank` (e.g. seed score) first, then by name; no `rank`: a random order."""
     groups: dict[str, list[Sample]] = defaultdict(list)
     for s in train:
         groups[s.stratum].append(s)
-    shuffled = [rng.sample(g, len(g)) for _, g in sorted(groups.items(), key=lambda kv: ((rank or {}).get(kv[0], 0.0), kv[0]))]
+    order = sorted(groups, key=lambda g: (rank.get(g, 0.0), g)) if rank is not None else rng.sample(sorted(groups), len(groups))
+    shuffled = [rng.sample(groups[g], len(groups[g])) for g in order]
     return [s for row in zip_longest(*shuffled) for s in row if s is not None][:k]
 
 
@@ -189,37 +207,40 @@ async def fit(
     seed: int = 0,
     max_cost_microusd: int | None = None,
     downshift: Callable[[str, Any], list[Any]] | None = None,
+    parity: Parity = "strict",
     pass_threshold: float | None = None,
     cassette_path: str | Path | None = None,
     on_event: OnEvent | None = None,
     concurrency: int = 8,
 ) -> FitReport:
-    """`blamer`/`rewriter` drive quality mode (no `rewriter`: example mining only); `downshift`
-    is pareto-only (default `operad.train.pareto.default_downshift`). `pass_threshold` resolves
+    """`blamer`/`rewriter` drive quality mode (no `rewriter`: example mining only); `downshift` and `parity`
+    are pareto-only (default `operad.train.pareto.default_downshift`; `parity="noisy"` for LLM-judged
+    metrics, `"strict"` for deterministic ones: see `operad.train.pareto.at_parity`). `pass_threshold` resolves
     as in `repair.calibrated`; `cassette_path` / `on_event` as documented in `operad.train.repair`;
-    `concurrency` bounds every workflow evaluation (`evaluate`'s semaphore)."""
+    `concurrency` bounds every workflow evaluation (`evaluate`'s semaphore) and blame batch (`repair.blames`)."""
     emit = on_event or (lambda _: None)
     with cassette(cassette_path):
         rep = await _fit(wf, list(train), list(val), criterion, mode, steps, calibrated(blamer or Blamer(), criterion, pass_threshold),
-                         rewriter, minibatch, seed, max_cost_microusd, downshift, emit, concurrency)  # fmt: skip
+                         rewriter, minibatch, seed, max_cost_microusd, downshift, parity, emit, concurrency)  # fmt: skip
     emit({"type": "done", "val_history": rep.val_history, "spent_microusd": rep.spent_microusd,
           "diffs": [d.path for d in rep.diffs]})  # fmt: skip
     return rep
 
 
-async def _fit(wf, train, val, criterion, mode, steps, blamer, rewriter, minibatch, seed, cap, downshift, emit,
+async def _fit(wf, train, val, criterion, mode, steps, blamer, rewriter, minibatch, seed, cap, downshift, parity, emit,
                concurrency) -> FitReport:  # fmt: skip
     assert_disjoint(train=[s.id for s in train], val=[s.id for s in val])
     guard, lock, budget = LeakageGuard.from_samples(train), PinnedLock.capture(wf), Budget(cap)
     if cap is not None and cap <= 0:  # nothing affordable: not even the seed eval
         return FitReport(wf, [], [], [], 0, [], 0)
     blamer, rewriter, bar = replace(blamer, llm=budget.meter(blamer.llm)), budget.meter(rewriter), blamer.pass_threshold
+    criterion = budget.metered(criterion)
     if mode == "pareto":
         from .pareto import compress  # lazy: pareto imports this module
 
         return await compress(
             wf, train, val, criterion, steps=steps, seed=seed, guard=guard, lock=lock, budget=budget,
-            downshift=downshift, blamer=blamer, emit=emit, concurrency=concurrency,
+            downshift=downshift, parity=parity, blamer=blamer, emit=emit, concurrency=concurrency,
         )  # fmt: skip
     rng, base, params, ids = random.Random(seed), snapshot(wf), dict(wf.named_parameters()), {s.id for s in train}
 
@@ -249,17 +270,17 @@ async def _fit(wf, train, val, criterion, mode, steps, blamer, rewriter, minibat
     best = ParetoCandidate({}, seed_sc)
     archive, history, tried, gaps, wins = [best], [best.scorecard.mean], [{}], [], {}
     try:  # exceptions propagate, but the live workflow always ends on `best`
-        for _ in range(steps):
+        for step in range(steps):
             if not budget.affords(minibatch + len(val)):
                 break
             parent = rng.choice(archive)
             load(wf, base, parent.assignment, guard=guard, lock=lock)
-            batch = _stratified(train, minibatch, rng)
+            batch = _stratified(train, minibatch, random.Random(f"{seed}:{step}"))
             sc, ctxs = await run(batch)
             runs = [(s, ctxs[s.id].trace, sc.outcomes[s.id]) for s in batch if s.id in ctxs]
             wins.update({r[0].id: r for r in runs if passed(r[2], bar)})
             failing = [r for r in runs if not passed(r[2], bar)]
-            verdicts = await asyncio.gather(*(blamer.blame(ctxs[s.id], o) for s, _, o in failing))
+            verdicts = await blames(blamer, [(ctxs[s.id], o) for s, _, o in failing], concurrency=concurrency, on_event=emit)
             gaps += [s.id for (s, _, _), v in zip(failing, verdicts) if v.kind == "data_gap" and s.id not in gaps]
             impact: Counter[str] = Counter()
             for v in verdicts:
@@ -272,15 +293,8 @@ async def _fit(wf, train, val, criterion, mode, steps, blamer, rewriter, minibat
             emit({"type": "blame", "node": node, "failing": len(failing), "blamed": len(hit), "data_gaps": len(gaps)})
             anchors = hard_anchors(node, [r for r in runs if passed(r[2], bar)], [r for r, _ in hit])
             failures = [{**x, "critique": v.targeted_critiques.get(node, "")} for (s, _, _), v in hit for x in node_views(ctxs[s.id], node)]
-            edits: Assignment = {}
             grads = _merge(pullback(v, t, params) for (_, t, _), v in hit) if rewriter is not None else {}
-            for path, grad in grads.items():
-                if not proposable(params[path]):  # e.g. `examples`: mined below, never rewritten
-                    continue
-                try:
-                    edits[path] = await propose(rewriter, params[path], grad, failures=failures, anchors=anchors, path=path)
-                except RewriteRejected as e:  # invalid proposal
-                    emit(rejected(path, e))
+            edits = await proposals(rewriter, params, grads, failures=lambda _: failures, anchors=anchors, on_event=emit)
             ex = f"{node}.examples" if node else "examples"
             if ex in params and params[ex].requires_grad and (
                 demos := BootstrapExampleMiner(pass_threshold=bar).mine(node, wins.values(), train_ids=ids)

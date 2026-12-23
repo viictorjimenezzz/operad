@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable
 
 from operad.optim.gradient import TextualGradient
+from operad.utils.hashing import sha256_hex
 
 
 @dataclass
@@ -13,6 +14,7 @@ class Frame:
     node_path: str
     node_kind: str = "cognitive"
     composite_kind: str | None = None
+    node_class: str = ""
     iteration_or_item_index: int | None = None
     input_dump: dict[str, Any] = field(default_factory=dict)
     output_dump: dict[str, Any] = field(default_factory=dict)
@@ -56,7 +58,7 @@ class Out:
 
 @dataclass
 class Param:
-    path: str
+    name: str
     kind: str
     value: Any
     requires_grad: bool = True
@@ -91,12 +93,12 @@ class FakeWorkflow:
     def named_parameters(self):
         return iter(self.params.items())
 
-    def all_pinned_rules(self) -> dict[str, tuple[str, ...]]:
-        return self.pinned
+    def pinned_rules_digest(self) -> str:
+        return sha256_hex(self.pinned)
 
 
 class ScriptedLeaf:
-    """LLM-helper double: returns `responder(x)` wrapped like `OperadOutput`."""
+    """LLM-helper double: returns `responder(x)` wrapped like a `WorkflowOutput` (`.response`)."""
 
     def __init__(self, responder: Callable[[Any], Any]) -> None:
         self.responder = responder

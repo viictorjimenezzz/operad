@@ -1,0 +1,202 @@
+{
+ "wave": 5,
+ "gate": 2,
+ "check": "build_rejection",
+ "pass": false,
+ "rejected": 20,
+ "total": 21,
+ "clean_build_errors": 18,
+ "provider_calls": 1,
+ "cases": [
+  {
+   "case": "port_type_mismatch (str -> int field)",
+   "expected_reason": "port_mismatch",
+   "rejected": true,
+   "error": "BuildError: [port_mismatch] n: count: <class 'str'> -> <class 'int'>",
+   "reason": "port_mismatch",
+   "provider_calls": 0,
+   "clean": true
+  },
+  {
+   "case": "unknown field wired",
+   "expected_reason": "port_mismatch",
+   "rejected": true,
+   "error": "BuildError: [port_mismatch] Draft has no field 'nope'",
+   "reason": "port_mismatch",
+   "provider_calls": 0,
+   "clean": true
+  },
+  {
+   "case": "workflow output type mismatch",
+   "expected_reason": "port_mismatch",
+   "rejected": true,
+   "error": "BuildError: [port_mismatch] __output__: <class 'benchmarks.foundry_workflows.gates.Draft'> -> Count",
+   "reason": "port_mismatch",
+   "provider_calls": 0,
+   "clean": true
+  },
+  {
+   "case": "Sequential adjacent port mismatch",
+   "expected_reason": "port_mismatch",
+   "rejected": true,
+   "error": "BuildError: [port_mismatch] 1: Draft -> Count",
+   "reason": "port_mismatch",
+   "provider_calls": 0,
+   "clean": true
+  },
+  {
+   "case": "Python branch on a symbolic port",
+   "expected_reason": "payload_branch",
+   "rejected": true,
+   "error": "BuildError: [payload_branch] branch/loop on a symbolic port: use Router, Guard, Map or Loop",
+   "reason": "payload_branch",
+   "provider_calls": 0,
+   "clean": true
+  },
+  {
+   "case": "unstructured cycle (Python while)",
+   "expected_reason": "payload_branch",
+   "rejected": true,
+   "error": "BuildError: [payload_branch] branch/loop on a symbolic port: use Router, Guard, Map or Loop",
+   "reason": "payload_branch",
+   "provider_calls": 0,
+   "clean": true
+  },
+  {
+   "case": "cyclic WorkflowSpec (a <-> b)",
+   "expected_reason": "invalid_spec",
+   "rejected": true,
+   "error": "KeyError: 'b'",
+   "reason": null,
+   "provider_calls": 0,
+   "clean": false
+  },
+  {
+   "case": "cyclic WorkflowSpec (a <-> b, a joins LLM leaf c)",
+   "expected_reason": "invalid_spec",
+   "rejected": false,
+   "error": "RuntimeError: provider touched: POST http://127.0.0.1:18443/v1/responses",
+   "reason": null,
+   "provider_calls": 1,
+   "clean": false
+  },
+  {
+   "case": "Loop body not state -> state",
+   "expected_reason": "port_mismatch",
+   "rejected": true,
+   "error": "BuildError: [port_mismatch] body: body must map state -> state",
+   "reason": "port_mismatch",
+   "provider_calls": 0,
+   "clean": true
+  },
+  {
+   "case": "Loop until on unknown field",
+   "expected_reason": "port_mismatch",
+   "rejected": true,
+   "error": "BuildError: [port_mismatch] State has no field 'nope'",
+   "reason": "port_mismatch",
+   "provider_calls": 0,
+   "clean": true
+  },
+  {
+   "case": "Loop max_iter=0",
+   "expected_reason": "invalid_spec",
+   "rejected": true,
+   "error": "ValueError: max_iter must be >= 1",
+   "reason": null,
+   "provider_calls": 0,
+   "clean": false
+  },
+  {
+   "case": "Guard branches with different outputs",
+   "expected_reason": "port_mismatch",
+   "rejected": true,
+   "error": "BuildError: [port_mismatch] otherwise: branches must share input/output types",
+   "reason": "port_mismatch",
+   "provider_calls": 0,
+   "clean": true
+  },
+  {
+   "case": "Guard predicate on unknown field",
+   "expected_reason": "port_mismatch",
+   "rejected": true,
+   "error": "BuildError: [port_mismatch] State has no field 'nope'",
+   "reason": "port_mismatch",
+   "provider_calls": 0,
+   "clean": true
+  },
+  {
+   "case": "Guard Python-evaluated predicate",
+   "expected_reason": "payload_branch",
+   "rejected": true,
+   "error": "BuildError: [payload_branch] branch/loop on a symbolic port: use Router, Guard, Map or Loop",
+   "reason": "payload_branch",
+   "provider_calls": 0,
+   "clean": true
+  },
+  {
+   "case": "Router labels != routes",
+   "expected_reason": "router_miss",
+   "rejected": true,
+   "error": "BuildError: [router_miss] selector labels ['a', 'b'] != routes ['a', 'c']",
+   "reason": "router_miss",
+   "provider_calls": 0,
+   "clean": true
+  },
+  {
+   "case": "Router selector without label",
+   "expected_reason": "router_miss",
+   "rejected": true,
+   "error": "BuildError: [router_miss] selector labels [] != routes ['a', 'b']",
+   "reason": "router_miss",
+   "provider_calls": 0,
+   "clean": true
+  },
+  {
+   "case": "Router single-label with merge",
+   "expected_reason": "invalid_spec",
+   "rejected": true,
+   "error": "BuildError: [invalid_spec] merge: a single-label Router runs one route: it takes no merge",
+   "reason": "invalid_spec",
+   "provider_calls": 0,
+   "clean": true
+  },
+  {
+   "case": "Router routes with different outputs",
+   "expected_reason": "port_mismatch",
+   "rejected": true,
+   "error": "BuildError: [port_mismatch] b: branches must share input/output types",
+   "reason": "port_mismatch",
+   "provider_calls": 0,
+   "clean": true
+  },
+  {
+   "case": "Router reserved route name",
+   "expected_reason": "port_mismatch",
+   "rejected": true,
+   "error": "BuildError: [port_mismatch] reserved name(s) ['input'] for Router branches/routes",
+   "reason": "port_mismatch",
+   "provider_calls": 0,
+   "clean": true
+  },
+  {
+   "case": "ApprovalGate inside a Map body",
+   "expected_reason": "invalid_spec",
+   "rejected": true,
+   "error": "BuildError: [invalid_spec] body: an ApprovalGate cannot run inside a Map / Loop body or a twice-called graph child",
+   "reason": "invalid_spec",
+   "provider_calls": 0,
+   "clean": true
+  },
+  {
+   "case": "WorkflowSpec edited after its digest",
+   "expected_reason": "schema_drift",
+   "rejected": true,
+   "error": "BuildError: [schema_drift] spec_digest does not match content",
+   "reason": "schema_drift",
+   "provider_calls": 0,
+   "clean": true
+  }
+ ],
+ "summary": "20/21 invalid graphs rejected before any provider call (18 as the expected BuildError reason); provider calls 1"
+}

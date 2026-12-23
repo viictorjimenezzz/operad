@@ -1,0 +1,60 @@
+{
+ "wave": 5,
+ "gate": 2,
+ "check": "baseline_c_ablation",
+ "suite": "enterpriserag",
+ "split": "val",
+ "metric": "fact_score",
+ "pass": true,
+ "checks": {
+  "cost": true,
+  "p50": true,
+  "p95": true,
+  "zero_vetoes": true,
+  "blind_not_better": true
+ },
+ "verified": {
+  "arm": "w5_seed_v2",
+  "n": 30,
+  "errors": 0,
+  "mean": 0.73,
+  "cost_microusd_mean": 654.8,
+  "model_latency_ms": {
+   "p50": 4910,
+   "p95": 8980
+  },
+  "wall_p50_ms": 97662,
+  "wall_p95_ms": 160936,
+  "veto_rate": 0.0,
+  "citation_grounding_rate": 1.0,
+  "live_spend_microusd": 19643
+ },
+ "blind": {
+  "arm": "w5_baseline_c",
+  "n": 30,
+  "errors": 0,
+  "mean": 0.7132,
+  "cost_microusd_mean": 770.2,
+  "model_latency_ms": {
+   "p50": 7714,
+   "p95": 13172
+  },
+  "wall_p50_ms": 2917,
+  "wall_p95_ms": 5553,
+  "veto_rate": 0.0,
+  "citation_grounding_rate": 1.0,
+  "live_spend_microusd": 4118
+ },
+ "bootstrap": {
+  "B": 2000,
+  "seed": 0,
+  "of": "blind - verified",
+  "mean_delta": -0.01688034188034188,
+  "ci_low": -0.06709615384615385,
+  "ci_high": 0.026808760683760608,
+  "p_ge_zero": 0.242,
+  "n": 30,
+  "verdict": "Yellow"
+ },
+ "summary": "blind - verified -1.7 pp [-6.7, +2.7] Yellow; \u00b5$ 655 vs 770; model p50/p95 4.9/9.0 vs 7.7/13.2 s; veto rate 0% vs 0%"
+}

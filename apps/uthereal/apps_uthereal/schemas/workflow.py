@@ -7,11 +7,11 @@ Drift is monitored by `make schemas-check` (advisory, not blocking).
 Owner: 1-2-vendored-schemas.
 """
 
-import hashlib
 import json
 from pathlib import Path
 from typing import Any, Literal
 
+from operad.utils.hashing import sha256_hex
 from pydantic import BaseModel, ConfigDict, Field
 
 from apps_uthereal.schemas._common import JsonValue
@@ -45,9 +45,7 @@ class DatasetEntry(BaseModel):
     def compute_entry_id(self) -> str:
         """Return sha256(canonical_json(entry_without_entry_id))[:12]."""
 
-        payload = self.model_dump(mode="json", exclude={"entry_id"})
-        canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
-        return hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:12]
+        return sha256_hex(self.model_dump(mode="json", exclude={"entry_id"}))[:12]
 
     @classmethod
     def from_json(cls, path: Path) -> "DatasetEntry":
