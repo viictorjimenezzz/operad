@@ -8,6 +8,8 @@ import uvicorn
 
 from operad_dashboard.app import create_app
 
+GRACE_S = 5  # seconds open connections get on shutdown; the run drain (app.DRAIN_S) follows
+
 
 def main(argv: list[str] | None = None) -> None:
     p = argparse.ArgumentParser(prog="operad-dashboard", description=__doc__)
@@ -16,7 +18,9 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--data-dir", default=None, help="default: $OPERAD_DATA_DIR or .operad-studio")
     p.add_argument("--service-only", action="store_true", help="only /workflows/v1 + /healthz /readyz: what Foundry deploys")
     a = p.parse_args(argv)
-    uvicorn.run(create_app(a.data_dir, studio=not a.service_only, hosts=(a.host,)), host=a.host, port=a.port)
+    app = create_app(a.data_dir, studio=not a.service_only, hosts=(a.host,))
+    # Open SSE streams never end on their own: cut connections after GRACE_S so the lifespan drain always runs.
+    uvicorn.run(app, host=a.host, port=a.port, timeout_graceful_shutdown=GRACE_S)
 
 
 if __name__ == "__main__":

@@ -634,7 +634,7 @@ Example (no network): `operad openapi --out workflows-v1.json`.
 
 | Rule | Detail |
 | --- | --- |
-| Lifespan | Studio and `--service-only` (FastAPI lifespan): cancel run and job tasks, await them up to `DRAIN_S = 10 s`; persist still-live runs as `cancelled` (`error` "server shutdown"), so a `202` run id answers after a restart; close pooled HTTP clients (`operad.platform._http.aclose_all()`). |
+| Lifespan | Studio and `--service-only` (FastAPI lifespan): cancel run and job tasks, await them up to `DRAIN_S = 10 s`; persist still-live runs as `cancelled` (`error` "server shutdown"), so a `202` run id answers after a restart; close pooled HTTP clients (`operad.platform._http.aclose_all()`). Open SSE streams never end on their own: the launcher sets uvicorn `timeout_graceful_shutdown=GRACE_S` (5 s), so connections are cut and the drain runs (worst case about 15 s). A Foundry host that runs its own ASGI server must set the same bound. |
 | Bounded caches | Cassette locks: `WeakValueDictionary`. Studio specs: LRU 512. Run index: LRU 4,096. Knowledge clients: bounded memo. |
 
 ### Pause and resume

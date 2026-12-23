@@ -441,3 +441,12 @@ def test_openapi_is_deterministic(tmp_path):
     assert doc["components"]["schemas"]["Imported"]["properties"]["envelope"] == ref
     assert doc["components"]["schemas"]["WorkflowInfo"]["properties"]["envelope"] == {"anyOf": [ref, {"type": "null"}]}  # a row it failed on
     assert doc["components"]["schemas"]["Envelope"]["properties"]["max_llm_calls"]["type"] == "integer"
+
+
+def test_launcher_bounds_graceful_shutdown_so_open_streams_never_block_the_drain(monkeypatch, tmp_path):
+    from operad_dashboard import cli
+
+    seen: dict = {}
+    monkeypatch.setattr(cli.uvicorn, "run", lambda app, **kw: seen.update(kw))
+    cli.main(["--service-only", "--data-dir", str(tmp_path)])
+    assert seen["timeout_graceful_shutdown"] == cli.GRACE_S > 0

@@ -140,7 +140,7 @@ The envelope has `has_checkpoints` (an `ApprovalGate`). A paused run has `status
 | Service routes | A tenant request (`X-Uthereal-Tenant`) imports into `tenants/<sha256(tenant)>/<name>` under `<data-dir>/`. It sees its own namespace + the shared one (`registry/`), never another tenant's. A digest it cannot see: unknown-digest `404`. `GET /workflows/v1` lists own rows first, then shared. No tenant: shared namespace. |
 | `/api/*` | Developer view of every namespace. Import, publish and promote write to the shared namespace. |
 | Plan roots | `PlannedWorkflow` (`from_intent`) imports as `planned_<12 hex of spec digest>` without `?name=`: no `409`; the same bundle is idempotent. |
-| Shutdown | Lifespan (Studio and `--service-only`): cancel and await run and job tasks up to `DRAIN_S = 10 s`; persist live runs as `cancelled` ("server shutdown"); close pooled HTTP clients. |
+| Shutdown | Lifespan (Studio and `--service-only`): cancel and await run and job tasks up to `DRAIN_S = 10 s`; persist live runs as `cancelled` ("server shutdown"); close pooled HTTP clients. The launcher cuts open connections (SSE) after `GRACE_S = 5 s` so the drain always runs. |
 | Bounds | Spec cache LRU 512; run index LRU 4,096. |
 
 Full store contract: [`operad/README.md` section 16](../../operad/README.md#16-foundry-service-operadplatformservice).
