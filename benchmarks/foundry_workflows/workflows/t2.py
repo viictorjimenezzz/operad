@@ -8,9 +8,11 @@
              -> Fn(bind) -> ToolNode(NumericCalcTool)  $0 Decimal arithmetic over scale-normalised operands
              -> Fn(compose)                       "Final answer: <value>" + citations
 
-    uv run --no-sync python -m benchmarks.foundry_workflows.workflows.t2 --split train --limit 8
+    uv run --no-sync python -m benchmarks.foundry_workflows.workflows.t2 --split train --limit 8 [--variant generic]
 
-Every prompt is a generic goal charter; nothing in it is specific to any split's questions.
+Every prompt is a generic goal charter; nothing in it is specific to any split's questions. `variant="generic"` is the
+same graph, schema, calculator and $0 transforms with an unspecialized writer (1-line task, no role, rules or examples)
+and the auto-generated `catalog_digest` instead of the hand-annotated `CATALOG` (Gate 4 zero-shot start; never tune).
 """
 
 from __future__ import annotations
@@ -48,6 +50,23 @@ CATALOG = (
     "DOUBLE, unit_scale VARCHAR ('millions' | 'thousands' | 'units' | 'percent' | 'per_share' | 'billions' | 'ones'), "
     "metric_category VARCHAR. statement_type is 'other_schedule' on every row: never filter on it."
 )
+# `variant="generic"`: `catalog_digest(["t2-ragbench"])` at revision 9f718082, frozen (the constructor stays offline).
+GENERIC_CATALOG = (
+    "- t2-ragbench (revision 9f718082)\n"
+    "  table t2_ragbench_financials (7293 rows): metric_row_id, series_id, doc_id, id_datasource, company, "
+    "company_sector, line_item, metric_category, statement_type, fiscal_period, fiscal_year:int, filing_year:int, "
+    "fiscal_period_end:date, published_at:date, value_raw, value_numeric:num, unit_scale, unit_multiplier:num, "
+    "value_normalized:num, is_per_share:bool, prior_value_numeric:num, yoy_change_pct:num, yoy_growth_positive:int, "
+    "has_restatement:bool -- Benchmark panel dataset for t2-ragbench (PK: metric_row_id)\n"
+    "    statement_type values: 'other_schedule'\n"
+    "    unit_scale values: 'millions' | 'units' | 'thousands' | 'percent' | 'billions' | 'per_share' | 'ones'\n"
+    "    company_sector values: 'Unspecified'\n"
+    "    metric_category values: 'other_schedule' | 'debt_and_interest' | 'revenue' | 'tax' | 'expense' | "
+    "'assets_and_equity' | 'net_income' | 'operating_income' | 'cash_flow'"
+)
+GENERIC_WRITER = {"role": "", "task": "Answer the question using the retrieved evidence and cite sources.", "rules": (),
+                  "examples": ()}  # fmt: skip
+Variant = Literal["v2", "generic"]
 
 
 # -- ports ------------------------------------------------------------------------------------
@@ -138,8 +157,8 @@ class FormulaWriter(Agent):
     config = LUNA_LOW
 
 
-def writer() -> VerifiedSynthesizer:
-    return VerifiedSynthesizer(FormulaWriter())
+def writer(variant: Variant = "v2") -> VerifiedSynthesizer:
+    return VerifiedSynthesizer(FormulaWriter(**(GENERIC_WRITER if variant == "generic" else {})))
 
 
 class SafeCalc(ToolNode):
@@ -251,13 +270,13 @@ def compose(x: ComposeIn) -> Answer:
 class Deepen(Workflow[DeepenIn, Solution]):
     """F2: read the rank-1 filing around the question (sibling tables, notes) and solve again."""
 
-    def __init__(self) -> None:
+    def __init__(self, variant: Variant = "v2") -> None:
         super().__init__()
         self.target = Fn(rank1, input=DeepenIn, output=ReadRequest)
         self.expand = KnowledgeExpand(DB, max_docs=2)  # one alias in: one filing read
         self.merge = Fn(deepened, input=DeepenEvidenceIn, output=EvidenceIn)
         self.evidence = Fn(render_evidence, input=EvidenceIn, output=EvidenceText)
-        self.solve = writer()
+        self.solve = writer(variant)
 
     def forward(self, x):
         more = self.expand(self.target(x))
@@ -266,14 +285,15 @@ class Deepen(Workflow[DeepenIn, Solution]):
 
 
 class T2FinancialWorkflow(Workflow[Question, Answer]):
-    def __init__(self) -> None:
+    def __init__(self, variant: Variant = "v2") -> None:
         super().__init__()
-        self.retrieve = HybridTabularRetrieve(DB, catalog=CATALOG, tabular_mode="routed")
+        catalog = GENERIC_CATALOG if variant == "generic" else CATALOG
+        self.retrieve = HybridTabularRetrieve(DB, catalog=catalog, tabular_mode="routed")
         self.retrieve.table.tabular.planner.config = Configuration(model="gpt-6-luna", reasoning_effort="none")
         self.evidence = Fn(render_evidence, input=EvidenceIn, output=EvidenceText)
-        self.solve = writer()
+        self.solve = writer(variant)
         self.deepen = Guard(lambda x: x.solution.found_all, then=Fn(keep_solution, input=DeepenIn, output=Solution),
-                            otherwise=Deepen())  # fmt: skip
+                            otherwise=Deepen(variant))  # fmt: skip
         self.bind = Fn(bind, input=Solution, output=CalcIn)
         self.calc = SafeCalc(NumericCalcTool)
         self.compose = Fn(compose, input=ComposeIn, output=Answer)
@@ -299,11 +319,11 @@ def to_record(ctx: EvalContext) -> dict[str, Any]:
     }
 
 
-async def main(split: str, limit: int | None, concurrency: int, name: str) -> None:
+async def main(split: str, limit: int | None, concurrency: int, name: str, variant: Variant = "v2") -> None:
     from benchmarks.foundry_workflows.harness import baseline_a_scores, run
     from operad.eval.stats import paired_bootstrap
 
-    sc = await run(T2FinancialWorkflow(), SUITE, split, to_record=to_record, name=name, concurrency=concurrency, limit=limit)
+    sc = await run(T2FinancialWorkflow(variant), SUITE, split, to_record=to_record, name=name, concurrency=concurrency, limit=limit)
     print(json.dumps({"n": sc.n, "mean": sc.mean, "per_stratum": sc.per_stratum, "grounding": sc.citation_grounding_rate,
                       "cost_mean": sc.cost_microusd_mean, "cost_total": sc.cost_microusd_total,
                       "p50_ms": sc.latency_p50_ms, "p95_ms": sc.latency_p95_ms}, indent=1))
@@ -317,8 +337,9 @@ if __name__ == "__main__":
     ap.add_argument("--limit", type=int)
     ap.add_argument("--concurrency", type=int, default=2)
     ap.add_argument("--name", default="b2_seed")
+    ap.add_argument("--variant", default="v2", choices=("v2", "generic"))
     a = ap.parse_args()
     # run the importable module, not `__main__`: tool cassette keys and spec import paths use `__module__`
     from benchmarks.foundry_workflows.workflows import t2
 
-    asyncio.run(t2.main(a.split, a.limit, a.concurrency, a.name))
+    asyncio.run(t2.main(a.split, a.limit, a.concurrency, a.name, a.variant))
