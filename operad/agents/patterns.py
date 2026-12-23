@@ -13,18 +13,16 @@ from collections.abc import Mapping, Sequence
 from operator import attrgetter
 from typing import Any, ClassVar, Generic, Self, TypeVar
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 
-from operad.agents.leaves import DecisionOut, Extractor, _decision, _DecisionLeaf
+from operad.agents.leaves import DecisionOut, _decision, _DecisionLeaf
 from operad.core.build import PortProxy, Workflow, _strip_optional, field_type
-from operad.core.config import Configuration
 from operad.core.module import Module
 from operad.core.operators import Fn, Guard, Loop, Map, MapIn, MapOut, Parallel, Router, Select, _same_port, dynamic_model
 from operad.core.parameters import floating, hyper, rules
 from operad.ir.expr import Const, PredicateExpr, RefExpr, as_predicate
 from operad.ir.spec import NodeSpec, load, type_key
 from operad.platform.gateways import MAX_QUESTIONS
-from operad.platform.knowledge import VerbatimSet
 from operad.platform.sidecar import ArtifactSidecar, matches_quote
 from operad.runtime.context import current_context
 from operad.tools import Tool, ToolNode
@@ -32,7 +30,7 @@ from operad.utils.errors import BuildError
 from operad.utils.text import extract_strings
 
 __all__ = [
-    "Audit", "BestOfN", "ConfidenceCascade", "Debate", "DraftAuditor", "EvidenceDistiller", "PatchIn", "ReAct", "SelfRefine", "Step",
+    "Audit", "BestOfN", "ConfidenceCascade", "Debate", "DraftAuditor", "PatchIn", "ReAct", "SelfRefine", "Step",
     "VerifiedSynthesizer",
 ]  # fmt: skip
 
@@ -383,66 +381,6 @@ class VerifiedSynthesizer(_Pattern):
     def forward(self, x):
         s = self.loop(question=x)
         return {f: s.draft[f] for f in self.output.model_fields}
-
-
-# -- EvidenceDistiller (retrieval -> question-scoped cited facts -> the writer) ---------------------------------
-class Fact(BaseModel):
-    claim: str = Field(description="One atomic fact, worded as the evidence states it.")
-    qualifier: str = Field(description="Its exception, condition, default vs target, range end, region or date; '' if none.")
-    alias: str = Field(description="The alias of the one window that states it, e.g. C3.")
-
-
-class Facts(BaseModel):
-    facts: list[Fact]
-
-
-class Distilling(BaseModel):
-    question: str
-    evidence: VerbatimSet
-
-
-class Distilled(VerbatimSet):
-    """A `VerbatimSet` + the facts that cite its windows."""
-
-    facts: list[Fact] = []
-
-
-class _Keep(Module):
-    """$0: the first `max_windows` windows (None: all; retrieval order, the screen's ranking), the facts whose alias is
-    one of them (any other is fabricated or capped away: dropped), then only the windows they cite (all if none)."""
-
-    input = output = Distilled
-    max_windows = hyper(None)
-
-    async def forward(self, x: Distilled) -> Distilled:
-        windows = x.windows[: self.max_windows]
-        facts = [f.model_copy(update={"alias": a}) for f in x.facts if (a := f.alias.strip(" []")) in {w.alias for w in windows}]
-        used = {f.alias for f in facts}
-        return Distilled(windows=[w for w in windows if w.alias in used] or windows, facts=facts)
-
-
-class EvidenceDistiller(_Pattern):
-    """`{question, evidence}` -> [`extract`: one cheap Agent call (`luna`, no reasoning) listing the question's cited
-    facts] -> $0 `keep` -> `Distilled`, for a writer whose evidence field takes `Distilled`. `extract=False` +
-    `max_windows` (`keep.max_windows`): a $0 window cap any `VerbatimSet` writer takes unchanged."""
-
-    input, output = Distilling, Distilled
-
-    def __init__(self, *, max_windows: int | None = None, extract: bool = True) -> None:
-        super().__init__()
-        if extract:
-            self.extract = Extractor(
-                input=Distilling, output=Facts, config=Configuration(model="luna", reasoning_effort="none"),
-                task="Extract every fact, condition, exception, threshold, date, range, default and qualifier in "
-                     "`evidence` relevant to `question`.",
-                pinned_rules=(*Extractor.pinned_rules, "One fact per item; `alias` is the window stating it, never another.",
-                              "Keep each fact's exceptions, conditions, range ends, regions and defaults; list conflicting "
-                              "statements as separate facts."),
-            )  # fmt: skip
-        self.keep = _Keep(max_windows=max_windows)
-
-    def forward(self, x):
-        return self.keep(windows=x.evidence.windows, facts=self.extract(x).facts if "extract" in self._children else [])
 
 
 # -- ConfidenceCascade (escalation gate: $0 grounding + self-confidence or a 1-call s1-decision verifier) ---------

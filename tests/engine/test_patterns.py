@@ -18,7 +18,7 @@ from operad.agents.leaves import (
     DecisionAgent, DecisionBatchScorer, DecisionOut, HopAudit, HopAuditor, ScoredBatchOut, ScoredItem,
 )  # fmt: skip
 from operad.agents.patterns import (
-    Audit, BestOfN, ConfidenceCascade, Debate, Distilled, Distilling, DraftAuditor, DraftIn, EvidenceDistiller, Facts, PatchIn,
+    Audit, BestOfN, ConfidenceCascade, Debate, DraftAuditor, DraftIn, PatchIn,
     ReAct, SelfRefine, Step, VerifiedSynthesizer,
 )  # fmt: skip
 from operad.agents.retrieval import (
@@ -31,7 +31,7 @@ from operad.core.render import user_parts
 from operad.optim.bootstrap import decisions
 from operad.platform import knowledge
 from operad.platform.gateways import GatewaysAI
-from operad.platform.knowledge import Evidence, KnowledgeExpand, KnowledgeQuery, KnowledgeRead, KnowledgeRetrieve, VerbatimSet
+from operad.platform.knowledge import Evidence, KnowledgeExpand, KnowledgeQuery, KnowledgeRead, KnowledgeRetrieve
 from operad.platform.sidecar import Pin
 from operad.runtime.context import run_context
 from operad.tools import tool
@@ -269,51 +269,6 @@ async def test_verified_synthesizer_patch_agent_round_trip():
     assert not any("completeness" in n.path for n in spec.nodes)
     with pytest.raises(TypeError, match="check_completeness"):  # deleted: measured no lift
         VerifiedSynthesizer(draft, check_completeness=True)
-
-
-# -- EvidenceDistiller ----------------------------------------------------------------------
-class Brief(PatchIn[A]):
-    question: str
-    evidence: Distilled
-
-
-class Distill(Workflow[Distilling, A]):  # retrieval's output -> EvidenceDistiller -> VerifiedSynthesizer
-    def __init__(self, writer: Any, **kw: Any) -> None:
-        super().__init__()
-        self.distill, self.answer = EvidenceDistiller(**kw), VerifiedSynthesizer(writer)
-
-    def forward(self, x):
-        return self.answer(question=x.question, evidence=self.distill(x))
-
-
-async def _distill(wf: Any, order: str) -> Any:
-    async with run_context() as ctx:
-        for i in range(1, 5):
-            ctx.sidecar.bind(PIN, {"id": i}, text=f"Source {i}.")
-        return await wf(Distilling(question="When?", evidence=VerbatimSet(windows=[ctx.sidecar.window(f"C{i}") for i in order])))
-
-
-async def test_evidence_distiller_writer_gets_valid_cited_facts_and_their_windows():
-    facts = [{"claim": "Terminable on notice.", "qualifier": "after year one", "alias": "[C2]"},
-             {"claim": "Invented.", "qualifier": "", "alias": "C9"}, {"claim": "Capped.", "qualifier": "", "alias": "C4"}]  # fmt: skip
-    seen: list[Any] = []
-    wf = Distill(writer := FakeLeaf(lambda x: seen.append(x) or {"text": "After year one [C2]."}, input=Brief, output=A), max_windows=3)
-    wf.distill.extract = FakeLeaf(lambda x: seen.append(x) or {"facts": facts}, input=Distilling, output=Facts)
-    out = await _distill(wf, "1234")
-    brief = seen[1]
-    assert [(f.alias, f.qualifier) for f in brief.evidence.facts] == [("C2", "after year one")]  # C9 fabricated, C4 capped
-    assert [w.alias for w in brief.evidence.windows] == ["C2"] and out.response.text == "After year one [C2]."
-    msg = user_parts(writer, brief)[0]
-    assert msg.index('"facts"') < msg.index('"windows"') and out.trace.by_path("distill.extract")[0].output_dump == {"facts": facts}
-
-
-async def test_evidence_distiller_cap_mode_keeps_top_n_in_retrieval_order_and_round_trips():
-    cap = await _distill(EvidenceDistiller(max_windows=2, extract=False), "3142")
-    assert [w.alias for w in cap.response.windows] == ["C3", "C1"] and cap.response.facts == []  # no call
-    for d in (EvidenceDistiller(max_windows=2, extract=False), EvidenceDistiller()):
-        back = Workflow.from_spec(d.to_spec().model_dump_json())
-        assert (back.spec_digest, back.keep.max_windows, "extract" in back._children) == (d.spec_digest, d.keep.max_windows, "extract" in d._children)
-    assert back.extract.config.reasoning_effort == "none" and back.extract.input is Distilling
 
 
 # -- ConfidenceCascade ------------------------------------------------------------------------
