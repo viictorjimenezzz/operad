@@ -27,7 +27,6 @@ T = TypeVar("T")
 DEFAULT_URL = "http://127.0.0.1:18443"
 MAX_QUESTIONS = 64
 _RETRY_DELAYS = (0.5, 1.0)  # 3 attempts total
-_LIMITS = {"max_connections": 256, "max_keepalive_connections": 128, "keepalive_expiry": 60.0}  # `httpx.Limits`
 _CLIENTS: dict[tuple[str, ...], GatewaysAI] = {}
 _MEMO_MAX = 1024
 _STRICT: dict[Any, tuple[Any, Any]] = {}
@@ -292,15 +291,13 @@ class GatewaysAI:
         """POST with 429/5xx/connect retries (`_RETRY_DELAYS`)."""
         import httpx
 
-        delays = iter(_RETRY_DELAYS)
-
-        def backoff(resp: httpx.Response | None, exc: Exception | None) -> float | None:
+        def retry(resp: httpx.Response | None, exc: Exception | None) -> bool:
             if resp is None:
-                return next(delays, None) if isinstance(exc, (httpx.ConnectError, httpx.RemoteProtocolError)) else None
-            return next(delays, None) if resp.status_code == 429 or resp.status_code >= 500 else None
+                return isinstance(exc, (httpx.ConnectError, httpx.RemoteProtocolError))
+            return resp.status_code == 429 or resp.status_code >= 500
 
-        return await send("gateways_ai", self.base_url, lane, _LIMITS, "POST", path, json=body, timeout=self.timeout_s,
-                          headers=headers(self._token, self._tenant, operation), backoff=backoff, error=GatewayError)  # fmt: skip
+        return await send("gateways_ai", self.base_url, lane, "POST", path, json=body, timeout=self.timeout_s, retry=retry,
+                          delays=_RETRY_DELAYS, headers=headers(self._token, self._tenant, operation), error=GatewayError)  # fmt: skip
 
 
 def client_for(config: Any) -> GatewaysAI:

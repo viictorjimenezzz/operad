@@ -24,9 +24,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
-from operad.core.module import Module
 from operad.core.parameters import hyper
-from operad.platform._http import Secret, credentials, headers, send
+from operad.platform._http import Secret, ServiceNode, client_error, credentials, headers, send, tenant_key
 from operad.platform.sidecar import (
     ArtifactSidecar,
     BindTicket,
@@ -37,7 +36,7 @@ from operad.platform.sidecar import (
 from operad.runtime.context import current_context, current_frame, current_tenant
 from operad.runtime.effects import effect
 from operad.runtime.fanout import bounded, gather, grace, note_trimmed
-from operad.utils.errors import BuildError, KnowledgeError, error_text
+from operad.utils.errors import BuildError, KnowledgeError
 from operad.utils.files import atomic_write
 from operad.utils.hashing import canonical_json, sha256_hex
 
@@ -66,7 +65,6 @@ LRU_MAX = 256
 POLL_S = 0.5
 COLD_START_DELAYS = (2.0, 5.0, 10.0)  # last delay repeats
 COLD_START_BUDGET_S = 60.0
-_LIMITS = {"max_connections": 64, "max_keepalive_connections": 32, "keepalive_expiry": 60.0}  # `httpx.Limits`
 CACHE_DIR_ENV = "OPERAD_KNOWLEDGE_CACHE_DIR"
 # Immutable under a publication pin; `head` (moving), harness and read/read-source are never disk-cached.
 _DISK_ROUTES = frozenset({"/knowledge/search", "/knowledge/read-objects", "/knowledge/tabular/query", "/knowledge/tabular/values"})
@@ -309,7 +307,7 @@ class KnowledgeClient:
                     for t in sorted(done, key=lambda t: t is hedge):  # a tie goes to the primary
                         if t.exception() is None:
                             return t.result() if t is primary else _fallback(t.result())
-                        if t is primary and _client_error(t.exception()):
+                        if t is primary and client_error(t.exception()):
                             raise t.exception()  # type: ignore[misc]
             exc = primary.exception()
             if exc is None:
@@ -425,11 +423,8 @@ class KnowledgeClient:
 
     @staticmethod
     def _key(route: str, database: str, publication_id: str | None, material: Any) -> dict[str, Any]:
-        """Effect key; a per-request `run_context(tenant=...)` joins it (runs without one keep the default keys)."""
-        key = {"route": route, "database": database, "publication_or_snapshot": publication_id, "input_hash": sha256_hex(material)}
-        if (tenant := current_tenant()) is not None:
-            key["tenant"] = tenant
-        return key
+        return tenant_key({"route": route, "database": database, "publication_or_snapshot": publication_id,
+                           "input_hash": sha256_hex(material)})  # fmt: skip
 
     async def _send(
         self, method: str, base: str, path: str, *, json: dict | None = None, params: dict | None = None,
@@ -437,29 +432,20 @@ class KnowledgeClient:
     ) -> dict[str, Any]:  # fmt: skip
         """One request on its route's lane (or `lane`); a cold 503 is retried when `retry`. `timeout=0`: none."""
         route_lane, route_timeout = _route(path)
-        deadline = time.monotonic() + COLD_START_BUDGET_S
-        delays = itertools.chain(COLD_START_DELAYS, itertools.repeat(COLD_START_DELAYS[-1]))
 
-        def backoff(resp: Any, exc: Exception | None) -> float | None:
-            if resp is None or resp.status_code != 503 or not retry:
-                return None
-            delay = next(delays)
-            return delay if time.monotonic() + delay <= deadline else None
+        def cold(resp: Any, exc: Exception | None) -> bool:  # a publication still hydrating
+            return retry and resp is not None and resp.status_code == 503
 
-        resp = await send("knowledge", base, lane or route_lane, _LIMITS, method, path, json=json, params=params,
-                          headers=headers(self._token, self._tenant, route_lane), backoff=backoff, error=KnowledgeError,
-                          timeout=route_timeout if timeout is None else timeout or None)  # fmt: skip
+        resp = await send("knowledge", base, lane or route_lane, method, path, json=json, params=params, retry=cold,
+                          delays=itertools.chain(COLD_START_DELAYS, itertools.repeat(COLD_START_DELAYS[-1])),
+                          budget_s=COLD_START_BUDGET_S, headers=headers(self._token, self._tenant, route_lane),
+                          error=KnowledgeError, timeout=route_timeout if timeout is None else timeout or None)  # fmt: skip
         return resp.json()
 
 
 def _fallback(data: dict[str, Any]) -> dict[str, Any]:
     """A lexical answer to a hybrid/dense search."""
     return {**data, "fallback_mode": "lexical"}
-
-
-def _client_error(exc: BaseException | None) -> bool:
-    """A non-retryable 4xx (not 408/429): the request itself is wrong, so no other leg may mask it."""
-    return isinstance(exc, KnowledgeError) and 400 <= exc.status < 500 and exc.status not in (408, 429)
 
 
 def _disk_read(path: Path | None) -> tuple[str, dict[str, Any]] | None:
@@ -565,37 +551,29 @@ def source_filter(doc: Sequence[str]) -> dict[str, str]:
     return dict(zip(("id_database", "id_datasource"), doc, strict=True))
 
 
-class _KnowledgeNode(Module):
+class _KnowledgeNode(ServiceNode):
     """Platform node over one database (run-pinned publication); subclasses implement `_answer`, binding on the
-    ticket taken at call start. `fail_soft`: a terminal service error (not a client 4xx) marks the frame
-    `error="external_service: ..."` and returns the empty output (a `TableOut` carries the same `error`)."""
+    ticket taken at call start. `fail_soft` (`ServiceNode`): a `TableOut` carries the `error`."""
 
-    node_kind = "platform"
+    _errors, _empty = KnowledgeError, _EMPTY
 
     def __init__(self, database: str, *, fail_soft: bool = False, **hypers: Any) -> None:
-        super().__init__(**hypers)
-        self.database, self.fail_soft = database, fail_soft
+        super().__init__(fail_soft=fail_soft, **hypers)
+        self.database = database
 
     def _spec_attrs(self) -> dict[str, Any]:
-        return {"database": self.database, **({"fail_soft": True} if self.fail_soft else {})}
+        return {"database": self.database, **super()._spec_attrs()}
 
     async def _pin(self, sc: ArtifactSidecar) -> Pin:
         """Head pin, fetched once per run per database (concurrent first calls share one request)."""
         db = self.database
         return sc.pin(db) or sc.set_pin(await sc.coalesce(("head", db), lambda: knowledge_client().head(db)))
 
-    async def forward(self, x: BaseModel) -> BaseModel:
+    async def _call(self, x: BaseModel) -> BaseModel:
         sc = _sidecar()
         ticket = sc.ticket()
         try:
             return await self._answer(sc, ticket, x)
-        except KnowledgeError as exc:
-            if not self.fail_soft or _client_error(exc):
-                raise
-            msg = f"external_service: {error_text(exc)}"
-            if (frame := current_frame()) is not None:  # `node_frame` exit keeps it: no exception escapes
-                frame.status, frame.error = "error", msg
-            return self.output.model_validate({**_EMPTY, "error": msg})  # only TableOut keeps `error`
         finally:
             ticket.release()
 

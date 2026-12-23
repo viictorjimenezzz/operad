@@ -96,10 +96,6 @@ def image_fields(cls: type[BaseModel]) -> frozenset[str]:
     return frozenset(out)
 
 
-def user_message(agent: Agent, x: BaseModel) -> str:
-    return user_parts(agent, x)[0]
-
-
 def user_parts(agent: Agent, x: BaseModel) -> tuple[str, list[ImagePart]]:
     """(text, images): sorted input fields, except `type(x).render_last` (per-turn fields) at the end: turns that
     differ only there share the cached prefix through every other field. Top-level `ImagePart` / `list[ImagePart]`

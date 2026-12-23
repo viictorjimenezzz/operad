@@ -6,6 +6,7 @@ import asyncio
 import functools
 import json
 import types
+from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass
 from functools import partialmethod
@@ -20,6 +21,7 @@ from operad.runtime.fanout import gather
 from operad.utils.errors import BuildError
 
 _UNIONS = (Union, types.UnionType)
+TraceGraph = tuple[list[str], list[str], list[tuple[str, str]]]  # `_trace_graph`: (entry paths, exit paths, dataflow edges)
 
 
 # -- static types ---------------------------------------------------------------------------
@@ -212,10 +214,7 @@ class _Tracer:
 
 def _task_chains(steps: list[Step]) -> tuple[tuple[Step, ...], ...]:
     """Group steps into task chains: a step whose single dep feeds only it runs right after it, in its task."""
-    users: dict[str, int] = {}
-    for s in steps:
-        for d in s.deps:
-            users[d] = users.get(d, 0) + 1
+    users = Counter(d for s in steps for d in s.deps)
     chains: list[list[Step]] = []
     owner: dict[str, list[Step]] = {}
     for s in steps:
@@ -285,29 +284,17 @@ class Workflow(Module[In, Out]):
         self._set_graph(tuple(Step(e.step, e.step.split("#")[0], e.binding, tuple(e.depends_on)) for e in edges))
         self.__dict__["_built"] = True
 
-    def _trace_graph(self, path: str = "") -> tuple[list[str], list[str], list[tuple[str, str]]]:
+    def _trace_graph(self, path: str = "") -> TraceGraph:
         if not self._graph:
             return [path], [path], []
         *steps, out = self._graph
-        child_graphs: dict[str, tuple[list[str], list[str]]] = {}
-        edges: list[tuple[str, str]] = []
+        graphs = {c: self._children[c]._trace_graph(join(path, c)) for c in dict.fromkeys(s.child for s in steps)}
+        exits_of = {s.id: graphs[s.child][1] for s in steps}
+        entries, edges = [], [e for _, _, sub in graphs.values() for e in sub]
         for s in steps:
-            if s.child not in child_graphs:
-                ent, ex, sub = self._children[s.child]._trace_graph(join(path, s.child))
-                child_graphs[s.child] = (ent, ex)
-                edges.extend(sub)
-        step_child = {s.id: s.child for s in steps}
-        entries: list[str] = []
-        for s in steps:
-            ent, _ = child_graphs[s.child]
+            ent = graphs[s.child][0]
             if not s.deps:
-                entries.extend(ent)
-            for d in s.deps:
-                for u in child_graphs[step_child[d]][1]:
-                    for v in ent:
-                        if u != v:
-                            edges.append((u, v))
-        exits: list[str] = []
-        for d in out.deps:
-            exits.extend(child_graphs[step_child[d]][1])
+                entries += ent
+            edges += [(u, v) for d in s.deps for u in exits_of[d] for v in ent if u != v]
+        exits = [u for d in out.deps for u in exits_of[d]]
         return list(dict.fromkeys(entries)), list(dict.fromkeys(exits)), list(dict.fromkeys(edges))

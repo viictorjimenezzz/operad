@@ -26,7 +26,7 @@ from operad.agents.retrieval import (
 from operad.core import Configuration, Guard, Router, Workflow
 from operad.core.agent import Agent
 from operad.core.llm import LLMResponse
-from operad.core.render import user_message
+from operad.core.render import user_parts
 from operad.optim.bootstrap import decisions
 from operad.platform import knowledge
 from operad.platform.gateways import GatewaysAI
@@ -261,7 +261,7 @@ async def test_verified_synthesizer_patch_agent_round_trip():
         _bind(ctx)
         out = await vs(Draft(text="no cite"))
     assert (draft._calls, patch._calls) == (1, 1) and out.response.text == "no cite [C1]"
-    msg = user_message(draft, Draft(text="t", draft=A(text="d"), audit=Audit(ok=False)))
+    msg, _ = user_parts(draft, Draft(text="t", draft=A(text="d"), audit=Audit(ok=False)))
     assert msg.index('"text"') < msg.index('"draft"') < msg.index('"audit"')  # patch turn keeps the draft turn's prefix
     assert {n.path: n for n in spec.nodes}["loop.body.auditor"].node_kind == "transform"
 

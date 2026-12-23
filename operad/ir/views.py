@@ -118,7 +118,7 @@ def _verdicts(mine: list[TraceFrame]) -> list[dict[str, Any]] | None:
     return out or None
 
 
-def _node(spec: WorkflowSpec, n: NodeSpec, kids: list[str], ran: dict[str, list[TraceFrame]], in_body: bool) -> dict[str, Any]:
+def _node(spec: WorkflowSpec, n: NodeSpec, kids: dict[str, NodeSpec], ran: dict[str, list[TraceFrame]], in_body: bool) -> dict[str, Any]:
     mine = ran.get(n.path, [])
     loop = n.composite_kind == "loop"
     body = ran.get(join(n.path, "body"), []) if loop else []  # body frames carry the iteration index
@@ -163,15 +163,16 @@ def _node(spec: WorkflowSpec, n: NodeSpec, kids: list[str], ran: dict[str, list[
     }
 
 
-def _kids(spec: WorkflowSpec) -> dict[str, list[str]]:
-    kids: dict[str, list[str]] = {n.path: [] for n in spec.nodes}
+def _kids(spec: WorkflowSpec) -> dict[str, dict[str, NodeSpec]]:
+    """Each node's children by name, in spec order."""
+    kids: dict[str, dict[str, NodeSpec]] = {n.path: {} for n in spec.nodes}
     for n in spec.nodes:
         if n.parent is not None:
-            kids[n.parent].append(n.name)
+            kids[n.parent][n.name] = n
     return kids
 
 
-def _typed_edges(spec: WorkflowSpec, kids: dict[str, list[str]]) -> Iterator[tuple[str, str, str, list[dict[str, str]]]]:
+def _typed_edges(spec: WorkflowSpec, kids: dict[str, dict[str, NodeSpec]]) -> Iterator[tuple[str, str, str, list[dict[str, str]]]]:
     """(source, target, edge_kind, field_mappings) for the structural and dataflow edges of the spec."""
     for n in spec.nodes:
         if n.parent is not None:
@@ -225,12 +226,11 @@ def to_io_graph(spec: WorkflowSpec, trace: WorkflowTrace | None = None) -> dict[
         return False
 
     nodes = [_node(spec, n, kids[n.path], ran, in_body(n.path)) for n in spec.nodes]
-    edges, seen = [], set()
+    edges: dict[str, dict[str, Any]] = {}  # by id: duplicates keep the first
     for s, d, kind, maps in _typed_edges(spec, kids):
         eid = f"{kind}:{s}->{d}"
-        if eid in seen:
+        if eid in edges:
             continue
-        seen.add(eid)
         hit: bool | None = None
         if trace is not None:
             if kind in ("router_branch", "guard"):
@@ -240,9 +240,9 @@ def to_io_graph(spec: WorkflowSpec, trace: WorkflowTrace | None = None) -> dict[
                 hit = any((f.iteration_or_item_index or 0) > 0 for f in ran.get(s, ()))
             else:
                 hit = d in ran and (s in ran or s == parent.get(d))
-        edges.append({"id": eid, "source": s, "target": d, "edge_kind": kind, "field_mappings": maps, "fired": hit})
+        edges[eid] = {"id": eid, "source": s, "target": d, "edge_kind": kind, "field_mappings": maps, "fired": hit}
     root = spec.nodes[0].class_path.rpartition(":")[2] if spec.nodes else spec.root
-    return {"spec_digest": spec.spec_digest, "root": root, "nodes": nodes, "edges": edges}
+    return {"spec_digest": spec.spec_digest, "root": root, "nodes": nodes, "edges": list(edges.values())}
 
 
 _KNOWLEDGE = "operad.platform.knowledge:"
@@ -284,10 +284,7 @@ def execution_envelope(spec: WorkflowSpec) -> Envelope:
     `per_item` empty every `max_*_calls` is a hard upper bound. `max_hops`: the most times a loop body can run (nested
     bounds multiply; 0 without loops). `pinned_rules_digest` equals the loaded module's `pinned_rules_digest()`.
     """
-    kids: dict[str, dict[str, NodeSpec]] = {n.path: {} for n in spec.nodes}
-    for n in spec.nodes:
-        if n.parent is not None:
-            kids[n.parent][n.name] = n
+    kids = _kids(spec)
     steps = Counter((e.parent, e.step.split("#")[0]) for e in spec.edges)
     per_item: list[str] = []
     hops = [0]

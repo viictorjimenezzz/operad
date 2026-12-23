@@ -16,25 +16,21 @@ from typing import Any, ClassVar, Literal
 
 from pydantic import BaseModel, Field
 
-from operad.core.module import Module
 from operad.platform import gateways
-from operad.platform._http import credentials, headers, send
+from operad.platform._http import ServiceNode, credentials, headers, send, tenant_key
 from operad.platform.sidecar import KnowledgeTableRef
-from operad.runtime.context import current_context, current_frame, current_tenant
+from operad.runtime.context import current_context
 from operad.runtime.effects import effect, effect_digest
-from operad.utils.errors import GatewayError, error_text
+from operad.utils.errors import GatewayError
 from operad.utils.hashing import sha256_hex
 
 TIMEOUT_S = 300.0  # synchronous Solve runs answer within 300 s
 _RETRY_DELAYS = (0.5, 1.0)  # 3 attempts; only for requests the service never processed (connect, 429)
-_LIMITS = {"max_connections": 64, "max_keepalive_connections": 32, "keepalive_expiry": 60.0}  # `httpx.Limits`
 
 
 async def foundry_call(kind: Literal["predict", "solve", "office"], path: str, body: dict[str, Any]) -> dict[str, Any]:
     """POST `body` to `{base}{path}` as one `kind` effect: the response JSON plus `cost_microusd` when reported."""
-    key = {"route": path, "input_hash": sha256_hex(body)}
-    if (tenant := current_tenant()) is not None:
-        key["tenant"] = tenant
+    key = tenant_key({"route": path, "input_hash": sha256_hex(body)})
 
     async def call() -> dict[str, Any]:
         import httpx
@@ -43,15 +39,13 @@ async def foundry_call(kind: Literal["predict", "solve", "office"], path: str, b
         base = (os.environ.get("FOUNDRY_URL") or gateway).rstrip("/")
         fallback = "GATEWAYS_AI_TOKEN" if base == gateway else "FOUNDRY_TOKEN"  # unset: the local placeholder
         token, default_tenant = credentials(os.environ.get("FOUNDRY_TOKEN"), fallback)
-        delays = iter(_RETRY_DELAYS)
 
-        def backoff(resp: httpx.Response | None, exc: Exception | None) -> float | None:
-            unsent = isinstance(exc, httpx.ConnectError) if resp is None else resp.status_code == 429
-            return next(delays, None) if unsent else None
+        def unsent(resp: httpx.Response | None, exc: Exception | None) -> bool:
+            return isinstance(exc, httpx.ConnectError) if resp is None else resp.status_code == 429
 
         sent = {**headers(token, default_tenant, kind), "Idempotency-Key": effect_digest()}
-        resp = await send("foundry", base, kind, _LIMITS, "POST", path, json=body, timeout=TIMEOUT_S, headers=sent,
-                          backoff=backoff, error=GatewayError)  # fmt: skip
+        resp = await send("foundry", base, kind, "POST", path, json=body, timeout=TIMEOUT_S, headers=sent, retry=unsent,
+                          delays=_RETRY_DELAYS, error=GatewayError)  # fmt: skip
         data = resp.json()
         if (cost := resp.headers.get("x-uth-cost-microusd", "")).isascii() and cost.isdigit():
             data["cost_microusd"] = int(cost)
@@ -111,24 +105,16 @@ class OfficeOut(BaseModel):
     error: str | None = None
 
 
-class _FoundryNode(Module):
-    """One service call per invoke. `fail_soft`: a terminal service error (not a client 4xx) marks the frame
-    `error="external_service: ..."` and returns the empty output carrying that `error` (as Knowledge nodes)."""
+class _FoundryNode(ServiceNode):
+    """One service call per invoke; `fail_soft`: see `ServiceNode` (as Knowledge nodes)."""
 
-    node_kind = "platform"
+    _errors = GatewayError
     effect_kind: ClassVar[Literal["predict", "solve", "office"]]
-
-    def __init__(self, *, fail_soft: bool = False) -> None:
-        super().__init__()
-        self.fail_soft = fail_soft
-
-    def _spec_attrs(self) -> dict[str, Any]:
-        return {"fail_soft": True} if self.fail_soft else {}
 
     def _request(self, x: Any) -> tuple[str, dict[str, Any]]:
         raise NotImplementedError
 
-    async def forward(self, x: BaseModel) -> BaseModel:
+    async def _call(self, x: BaseModel) -> BaseModel:
         sc = current_context().sidecar  # type: ignore[union-attr]  # nodes always run inside invoke()
 
         def ref(t: TableArg) -> KnowledgeTableRef:  # fail closed: never an unverified table
@@ -139,15 +125,7 @@ class _FoundryNode(Module):
 
         x = x.model_copy(update={k: [ref(t) for t in v] if isinstance(v, list) else ref(v)
                                  for k in ("table_ref", "table_refs") if (v := getattr(x, k, None))})  # fmt: skip
-        try:
-            return self.output.model_validate(await foundry_call(self.effect_kind, *self._request(x)))
-        except GatewayError as exc:
-            if not self.fail_soft or (400 <= exc.status < 500 and exc.status not in (408, 429)):
-                raise
-            msg = f"external_service: {error_text(exc)}"
-            if (frame := current_frame()) is not None:  # `node_frame` exit keeps it: no exception escapes
-                frame.status, frame.error = "error", msg
-            return self.output(error=msg)
+        return self.output.model_validate(await foundry_call(self.effect_kind, *self._request(x)))
 
 
 class PredictNode(_FoundryNode):

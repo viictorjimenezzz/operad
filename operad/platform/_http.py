@@ -1,4 +1,5 @@
-"""Shared loopback-bridge transport: keep-alive pools, the bearer `Secret`, env credentials, the retrying `send`.
+"""Shared loopback-bridge transport: keep-alive pools, the bearer `Secret`, env credentials, the retrying `send`, and
+the fail-soft `ServiceNode` base of the platform nodes.
 
 `httpx` is imported on first use, keeping it off the `import operad` path.
 """
@@ -7,19 +8,27 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import math
 import os
-from collections.abc import Callable
-from typing import TYPE_CHECKING, Any
+import time
+from collections.abc import Callable, Iterable
+from typing import TYPE_CHECKING, Any, ClassVar
 from weakref import WeakKeyDictionary
 
-from operad.runtime.context import current_slots, current_tenant, outbound_headers
-from operad.utils.errors import error_text
+from pydantic import BaseModel
+
+from operad.core.module import Module
+from operad.runtime.context import current_frame, current_slots, current_tenant, outbound_headers
+from operad.utils.errors import GatewayError, KnowledgeError, error_text
 
 if TYPE_CHECKING:
     import httpx
 
 DEFAULT_TENANT = "722917c9-4a07-8cea-8136-a856c1e7254c"
 PLACEHOLDER_TOKEN = "local-benchmark-token"
+# `httpx.Limits` per service `kind` (the first client opened for a base URL sets its pool's limits).
+_LIMITS = {kind: {"max_connections": n, "max_keepalive_connections": n // 2, "keepalive_expiry": 60.0}
+           for kind, n in (("gateways_ai", 256), ("knowledge", 64), ("foundry", 64))}  # fmt: skip
 _POOLS: WeakKeyDictionary[asyncio.AbstractEventLoop, dict[str, httpx.AsyncClient]] = WeakKeyDictionary()
 
 
@@ -58,6 +67,11 @@ def headers(token: Secret, default_tenant: str, operation: str) -> dict[str, str
             "x-uth-attribution": f"tenant={tenant};operation={operation}"}  # fmt: skip
 
 
+def tenant_key(key: dict[str, Any]) -> dict[str, Any]:
+    """Effect `key` plus the run's per-request `tenant`, when set (runs without one keep their default keys)."""
+    return key if (tenant := current_tenant()) is None else {**key, "tenant": tenant}
+
+
 def pool(base_url: str, limits: dict[str, Any]) -> httpx.AsyncClient:
     """One pooled HTTP/1.1 keep-alive client per (running event loop, base_url); `limits` are `httpx.Limits` kwargs."""
     pools = _POOLS.setdefault(asyncio.get_running_loop(), {})
@@ -70,25 +84,63 @@ def pool(base_url: str, limits: dict[str, Any]) -> httpx.AsyncClient:
 
 
 async def send(
-    kind: str, base: str, lane: str, limits: dict[str, Any], method: str, path: str, *,
-    backoff: Callable[[httpx.Response | None, Exception | None], float | None], error: type[Exception], **kw: Any,
+    kind: str, base: str, lane: str, method: str, path: str, *, retry: Callable[[httpx.Response | None, Exception | None], bool],
+    delays: Iterable[float], error: type[Exception], budget_s: float = math.inf, **kw: Any,
 ) -> httpx.Response:  # fmt: skip
-    """One request per attempt on a `kind`/`lane` slot; a failure (>= 400 or transport) sleeps `backoff(resp, exc)`
-    seconds (slot released) and retries, or raises `error(status or 0, text)` when it returns None."""
+    """One request per attempt on a `kind`/`lane` slot. A failure (>= 400 or transport) that `retry(resp, exc)` accepts
+    sleeps the next of `delays` (slot released) and retries; with no delay left, or a sleep that would end over
+    `budget_s` after the call began, it raises `error(status or 0, text)`."""
     import httpx
 
+    delays, deadline = iter(delays), time.monotonic() + budget_s
     while True:
         resp, exc = None, None
         async with current_slots().acquire(kind, base, lane):
             try:
-                resp = await pool(base, limits).request(method, path, **kw)
+                resp = await pool(base, _LIMITS[kind]).request(method, path, **kw)
             except httpx.TransportError as e:
                 exc = e
         if resp is not None and resp.status_code < 400:
             return resp
-        delay = backoff(resp, exc)
-        if delay is None:
+        delay = next(delays, None) if retry(resp, exc) else None
+        if delay is None or time.monotonic() + delay > deadline:
             if resp is None:
                 raise error(0, error_text(exc)) from exc
             raise error(resp.status_code, resp.text[:500])
         await asyncio.sleep(delay)
+
+
+def client_error(exc: BaseException | None) -> bool:
+    """A non-retryable 4xx (not 408/429) service error: the request itself is wrong, so nothing may mask it."""
+    return isinstance(exc, GatewayError | KnowledgeError) and 400 <= exc.status < 500 and exc.status not in (408, 429)
+
+
+class ServiceNode(Module):
+    """A platform node whose `_call` reaches one service. `fail_soft`: a terminal `_errors` failure (not a
+    `client_error`) marks the frame `error="external_service: ..."` and returns the empty output (`_empty` fields)
+    carrying that `error` where the output has the field."""
+
+    node_kind = "platform"
+    _errors: ClassVar[type[GatewayError | KnowledgeError]]
+    _empty: ClassVar[dict[str, Any]] = {}
+
+    def __init__(self, *, fail_soft: bool = False, **hypers: Any) -> None:
+        super().__init__(**hypers)
+        self.fail_soft = fail_soft
+
+    def _spec_attrs(self) -> dict[str, Any]:
+        return {"fail_soft": True} if self.fail_soft else {}
+
+    async def forward(self, x: BaseModel) -> BaseModel:
+        try:
+            return await self._call(x)
+        except self._errors as exc:
+            if not self.fail_soft or client_error(exc):
+                raise
+            msg = f"external_service: {error_text(exc)}"
+            if (frame := current_frame()) is not None:  # `node_frame` exit keeps it: no exception escapes
+                frame.status, frame.error = "error", msg
+            return self.output.model_validate({**self._empty, "error": msg})
+
+    async def _call(self, x: Any) -> BaseModel:
+        raise NotImplementedError

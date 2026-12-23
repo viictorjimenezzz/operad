@@ -13,7 +13,7 @@ from typing import Any, Generic, Literal, Self, TypeVar, get_args, get_origin
 from pydantic import BaseModel, create_model
 
 from operad.core.agent import Agent
-from operad.core.build import _require, check_fieldmap, coerce, compatible, field_type, trace_predicate
+from operad.core.build import TraceGraph, _require, check_fieldmap, coerce, compatible, field_type, trace_predicate
 from operad.core.config import resolve_model
 from operad.core.module import Module
 from operad.core.render import prompt_cache_key
@@ -34,7 +34,6 @@ def dynamic_model(name: str, fields: tuple[tuple[str, Any], ...], optional: bool
     return create_model(name, **{k: (tp | None, None) if optional else (tp, ...) for k, tp in fields})
 
 
-TraceGraph = tuple[list[str], list[str], list[tuple[str, str]]]  # `_trace_graph`: (entry paths, exit paths, dataflow edges)
 _RESERVED = frozenset({"input", "output", "merge", "selector"})
 
 
@@ -75,6 +74,12 @@ def _chain(stages: Iterable[tuple[str, Module]], path: str) -> TraceGraph:
     return first, exits, edges
 
 
+def _side(graphs: Iterable[TraceGraph]) -> TraceGraph:
+    """Graphs side by side: all their entries, exits and edges, in order."""
+    gs = list(graphs)
+    return [p for g in gs for p in g[0]], [p for g in gs for p in g[1]], [e for g in gs for e in g[2]]
+
+
 def _then_merge(m: Module, path: str, entries: list[str], exits: list[str], edges: list[tuple[str, str]]) -> TraceGraph:
     """`(entries, exits, edges)` of the branches, followed by the optional `merge` child."""
     if m.merge is None:
@@ -98,12 +103,7 @@ class Select(Module):
         self._refs = {k: RefExpr(source="input", path=tuple(int(s) if s.isdigit() else s for s in p.split("."))) for k, p in paths.items()}
 
     def _build(self) -> None:
-        types = {}
-        for k, ref in self._refs.items():
-            tp: Any = self.input
-            for key in ref.path:
-                tp = field_type(tp, key)
-            types[k] = tp
+        types = {k: functools.reduce(field_type, ref.path, self.input) for k, ref in self._refs.items()}
         check_fieldmap(self.output, types, "select")
 
     async def forward(self, x: BaseModel) -> BaseModel:
@@ -197,13 +197,7 @@ class Parallel(Module):
         return await _merged(self, dict(zip(self._branches, outs)), path)
 
     def _trace_graph(self, path: str = "") -> TraceGraph:
-        entries, exits, edges = [], [], []
-        for k in self._branches:
-            ent, ex, sub = self._children[k]._trace_graph(join(path, k))
-            entries += ent
-            exits += ex
-            edges += sub
-        return _then_merge(self, path, entries, exits, edges)
+        return _then_merge(self, path, *_side(self._children[k]._trace_graph(join(path, k)) for k in self._branches))
 
     @classmethod
     def _from_spec(cls, node: NodeSpec, children: dict[str, Module]) -> Self:
@@ -298,9 +292,7 @@ class Guard(Module):
         return await self._children[branch]._run(x, join(path, branch))
 
     def _trace_graph(self, path: str = "") -> TraceGraph:
-        t_ent, t_ex, t_sub = self.then._trace_graph(join(path, "then"))
-        o_ent, o_ex, o_sub = self.otherwise._trace_graph(join(path, "otherwise"))
-        return [*t_ent, *o_ent], [*t_ex, *o_ex], [*t_sub, *o_sub]
+        return _side(self._children[k]._trace_graph(join(path, k)) for k in ("then", "otherwise"))
 
     @classmethod
     def _from_spec(cls, node: NodeSpec, children: dict[str, Module]) -> Self:
@@ -401,14 +393,13 @@ class Loop(Module):
     async def _forward(self, x: Any, path: str) -> Any:
         body, init, fin = self.body, self.init, self.finalize
         s = x if init is None else await init._run(x, join(path, "init"))
-        hit = False
         for i in range(self.max_iter):
             s = await body._run(coerce(body.input, s), join(path, "body"), i)
             if evaluate(self._predicate, {"state": s}):
-                hit = True
                 break
-        if not hit and (frame := current_frame()) is not None:
-            frame.converged = False
+        else:
+            if (frame := current_frame()) is not None:
+                frame.converged = False
         return s if fin is None else await fin._run(coerce(fin.input, s), join(path, "finalize"))
 
     def _trace_graph(self, path: str = "") -> TraceGraph:
