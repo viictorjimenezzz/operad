@@ -72,32 +72,25 @@ def tenant_key(key: dict[str, Any]) -> dict[str, Any]:
     return key if (tenant := current_tenant()) is None else {**key, "tenant": tenant}
 
 
-def pool(base_url: str, limits: dict[str, Any]) -> httpx.AsyncClient:
-    """One pooled HTTP/1.1 keep-alive client per (running event loop, base_url); `limits` are `httpx.Limits` kwargs."""
-    pools = _POOLS.setdefault(asyncio.get_running_loop(), {})
-    http = pools.get(base_url)
-    if http is None or http.is_closed:
-        import httpx
-
-        http = pools[base_url] = httpx.AsyncClient(base_url=base_url, limits=httpx.Limits(**limits))
-    return http
-
-
 async def send(
     kind: str, base: str, lane: str, method: str, path: str, *, retry: Callable[[httpx.Response | None, Exception | None], bool],
     delays: Iterable[float], error: type[Exception], budget_s: float = math.inf, **kw: Any,
 ) -> httpx.Response:  # fmt: skip
-    """One request per attempt on a `kind`/`lane` slot. A failure (>= 400 or transport) that `retry(resp, exc)` accepts
-    sleeps the next of `delays` (slot released) and retries; with no delay left, or a sleep that would end over
-    `budget_s` after the call began, it raises `error(status or 0, text)`."""
+    """One request per attempt on a `kind`/`lane` slot, over the pooled HTTP/1.1 keep-alive client of (running loop,
+    `base`). A failure (>= 400 or transport) that `retry(resp, exc)` accepts sleeps the next of `delays` (slot
+    released) and retries; with no delay left, or a sleep that would end over `budget_s` after the call began, it
+    raises `error(status or 0, text)`."""
     import httpx
 
     delays, deadline = iter(delays), time.monotonic() + budget_s
     while True:
         resp, exc = None, None
         async with current_slots().acquire(kind, base, lane):
+            pools = _POOLS.setdefault(asyncio.get_running_loop(), {})
+            if (http := pools.get(base)) is None or http.is_closed:
+                http = pools[base] = httpx.AsyncClient(base_url=base, limits=httpx.Limits(**_LIMITS[kind]))
             try:
-                resp = await pool(base, _LIMITS[kind]).request(method, path, **kw)
+                resp = await http.request(method, path, **kw)
             except httpx.TransportError as e:
                 exc = e
         if resp is not None and resp.status_code < 400:
@@ -123,13 +116,16 @@ class ServiceNode(Module):
     node_kind = "platform"
     _errors: ClassVar[type[GatewayError | KnowledgeError]]
     _empty: ClassVar[dict[str, Any]] = {}
+    _spec_keys: ClassVar[tuple[str, ...]] = ("fail_soft",)  # constructor attributes, in the spec when set
 
     def __init__(self, *, fail_soft: bool = False, **hypers: Any) -> None:
         super().__init__(**hypers)
         self.fail_soft = fail_soft
 
     def _spec_attrs(self) -> dict[str, Any]:
-        return {"fail_soft": True} if self.fail_soft else {}
+        """Every `_spec_keys` attribute that is set (not None, False or empty; tuples as lists)."""
+        return {k: list(v) if isinstance(v, tuple) else v for k in self._spec_keys
+                if (v := getattr(self, k)) is not None and v is not False and v != ()}
 
     async def forward(self, x: BaseModel) -> BaseModel:
         try:

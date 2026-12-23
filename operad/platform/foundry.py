@@ -18,7 +18,7 @@ from pydantic import BaseModel, Field
 
 from operad.platform import gateways
 from operad.platform._http import ServiceNode, credentials, headers, send, tenant_key
-from operad.platform.sidecar import KnowledgeTableRef
+from operad.platform.sidecar import ArtifactSidecar, KnowledgeTableRef
 from operad.runtime.context import current_context
 from operad.runtime.effects import effect, effect_digest
 from operad.utils.errors import GatewayError
@@ -26,32 +26,6 @@ from operad.utils.hashing import sha256_hex
 
 TIMEOUT_S = 300.0  # synchronous Solve runs answer within 300 s
 _RETRY_DELAYS = (0.5, 1.0)  # 3 attempts; only for requests the service never processed (connect, 429)
-
-
-async def foundry_call(kind: Literal["predict", "solve", "office"], path: str, body: dict[str, Any]) -> dict[str, Any]:
-    """POST `body` to `{base}{path}` as one `kind` effect: the response JSON plus `cost_microusd` when reported."""
-    key = tenant_key({"route": path, "input_hash": sha256_hex(body)})
-
-    async def call() -> dict[str, Any]:
-        import httpx
-
-        gateway = (os.environ.get("GATEWAYS_AI_URL") or gateways.DEFAULT_URL).rstrip("/")
-        base = (os.environ.get("FOUNDRY_URL") or gateway).rstrip("/")
-        fallback = "GATEWAYS_AI_TOKEN" if base == gateway else "FOUNDRY_TOKEN"  # unset: the local placeholder
-        token, default_tenant = credentials(os.environ.get("FOUNDRY_TOKEN"), fallback)
-
-        def unsent(resp: httpx.Response | None, exc: Exception | None) -> bool:
-            return isinstance(exc, httpx.ConnectError) if resp is None else resp.status_code == 429
-
-        sent = {**headers(token, default_tenant, kind), "Idempotency-Key": effect_digest()}
-        resp = await send("foundry", base, kind, "POST", path, json=body, timeout=TIMEOUT_S, headers=sent, retry=unsent,
-                          delays=_RETRY_DELAYS, error=GatewayError)  # fmt: skip
-        data = resp.json()
-        if (cost := resp.headers.get("x-uth-cost-microusd", "")).isascii() and cost.isdigit():
-            data["cost_microusd"] = int(cost)
-        return data
-
-    return await effect(kind, body, call, key=key)
 
 
 # A table bound in this run: its ref (identical to the bound one), `[T#]` alias or handle (resolved before the call).
@@ -111,10 +85,11 @@ class _FoundryNode(ServiceNode):
     _errors = GatewayError
     effect_kind: ClassVar[Literal["predict", "solve", "office"]]
 
-    def _request(self, x: Any) -> tuple[str, dict[str, Any]]:
+    def _request(self, sc: ArtifactSidecar, x: Any) -> tuple[str, dict[str, Any]]:
         raise NotImplementedError
 
     async def _call(self, x: BaseModel) -> BaseModel:
+        """POST `_request(sc, x)` as one `effect_kind` effect: the response JSON plus `cost_microusd` when reported."""
         sc = current_context().sidecar  # type: ignore[union-attr]  # nodes always run inside invoke()
 
         def ref(t: TableArg) -> KnowledgeTableRef:  # fail closed: never an unverified table
@@ -125,22 +100,43 @@ class _FoundryNode(ServiceNode):
 
         x = x.model_copy(update={k: [ref(t) for t in v] if isinstance(v, list) else ref(v)
                                  for k in ("table_ref", "table_refs") if (v := getattr(x, k, None))})  # fmt: skip
-        return self.output.model_validate(await foundry_call(self.effect_kind, *self._request(x)))
+        path, body = self._request(sc, x)
+        kind = self.effect_kind
+
+        async def call() -> dict[str, Any]:
+            import httpx
+
+            gateway = (os.environ.get("GATEWAYS_AI_URL") or gateways.DEFAULT_URL).rstrip("/")
+            base = (os.environ.get("FOUNDRY_URL") or gateway).rstrip("/")
+            fallback = "GATEWAYS_AI_TOKEN" if base == gateway else "FOUNDRY_TOKEN"  # unset: the local placeholder
+            token, default_tenant = credentials(os.environ.get("FOUNDRY_TOKEN"), fallback)
+            sent = {**headers(token, default_tenant, kind), "Idempotency-Key": effect_digest()}
+
+            def unsent(resp: httpx.Response | None, exc: Exception | None) -> bool:
+                return isinstance(exc, httpx.ConnectError) if resp is None else resp.status_code == 429
+
+            resp = await send("foundry", base, kind, "POST", path, json=body, timeout=TIMEOUT_S, headers=sent, retry=unsent,
+                              delays=_RETRY_DELAYS, error=GatewayError)  # fmt: skip
+            data = resp.json()
+            if (cost := resp.headers.get("x-uth-cost-microusd", "")).isascii() and cost.isdigit():
+                data["cost_microusd"] = int(cost)
+            return data
+
+        key = tenant_key({"route": path, "input_hash": sha256_hex(body)})
+        return self.output.model_validate(await effect(kind, body, call, key=key))
 
 
 class PredictNode(_FoundryNode):
     """Features (+ an optional verified table by reference) -> a deployed Predict endpoint's predictions."""
 
     input, output, effect_kind = PredictIn, PredictOut, "predict"
+    _spec_keys = ("endpoint_id", "fail_soft")
 
     def __init__(self, endpoint_id: str, *, fail_soft: bool = False) -> None:
         super().__init__(fail_soft=fail_soft)
         self.endpoint_id = endpoint_id
 
-    def _spec_attrs(self) -> dict[str, Any]:
-        return {"endpoint_id": self.endpoint_id, **super()._spec_attrs()}
-
-    def _request(self, x: PredictIn) -> tuple[str, dict[str, Any]]:
+    def _request(self, sc: ArtifactSidecar, x: PredictIn) -> tuple[str, dict[str, Any]]:
         return f"/predict/endpoints/{self.endpoint_id}/predict", x.model_dump(mode="json", exclude_none=True)
 
 
@@ -148,15 +144,13 @@ class SolveNode(_FoundryNode):
     """Decision payload (+ verified tables by reference) -> one run on a sealed Solve snapshot."""
 
     input, output, effect_kind = SolveIn, SolveOut, "solve"
+    _spec_keys = ("snapshot_id", "fail_soft")
 
     def __init__(self, snapshot_id: str, *, fail_soft: bool = False) -> None:
         super().__init__(fail_soft=fail_soft)
         self.snapshot_id = snapshot_id
 
-    def _spec_attrs(self) -> dict[str, Any]:
-        return {"snapshot_id": self.snapshot_id, **super()._spec_attrs()}
-
-    def _request(self, x: SolveIn) -> tuple[str, dict[str, Any]]:
+    def _request(self, sc: ArtifactSidecar, x: SolveIn) -> tuple[str, dict[str, Any]]:
         return f"/solve/snapshots/{self.snapshot_id}/runs", x.model_dump(mode="json")
 
 
@@ -165,8 +159,7 @@ class OfficeNode(_FoundryNode):
 
     input, output, effect_kind = OfficeIn, OfficeOut, "office"
 
-    def _request(self, x: OfficeIn) -> tuple[str, dict[str, Any]]:
-        sc = current_context().sidecar  # type: ignore[union-attr]  # nodes always run inside invoke()
+    def _request(self, sc: ArtifactSidecar, x: OfficeIn) -> tuple[str, dict[str, Any]]:
         text = "\n".join(s.body for s in x.sections)
         if unknown := sc.unknown_markers(text) or [a for a in x.citations or () if not sc.is_bound(a)]:
             raise ValueError(f"unknown citations {unknown}: cite only [C#] aliases / handles bound in this run")

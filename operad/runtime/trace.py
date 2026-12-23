@@ -135,16 +135,14 @@ class WorkflowTrace(BaseModel):
                 "operad.iteration_or_item_index": f.iteration_or_item_index,
                 "uthereal.service": "workflows", "uthereal.operation": f.node_path or f.node_class,
                 "uthereal.model": f.model, "uthereal.outcome": f.status, "uthereal.duration_ms": round(f.latency_ms),
-                "uthereal.error.code": error_code(f.error or "") if error else None,
-                "uthereal.account": self.tenant,
+                "uthereal.error.code": error_code(f.error or "") if error else None, "uthereal.account": self.tenant,
             }  # fmt: skip
             start = int(f.started_at * 1e9)
             span = {"traceId": tid, "spanId": sid, "name": f.node_path or f.node_class, "kind": 1}  # SPAN_KIND_INTERNAL
             if (parent := by_seq.get(f.parent_seq)) is not None:  # type: ignore[arg-type]
                 span["parentSpanId"] = parent
             spans.append(span | {
-                "startTimeUnixNano": str(start),
-                "endTimeUnixNano": str(start + int(f.latency_ms * 1e6)),
+                "startTimeUnixNano": str(start), "endTimeUnixNano": str(start + int(f.latency_ms * 1e6)),
                 "status": {"code": 2, "message": f.error or ""} if error else {"code": 1},
                 "attributes": [_attr(k, v) for k, v in attrs.items() if v is not None],
             })  # fmt: skip

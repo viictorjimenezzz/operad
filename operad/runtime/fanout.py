@@ -31,16 +31,8 @@ async def gather(aws: Iterable[Awaitable[T]]) -> list[T]:
     return [t.result() for t in tasks]
 
 
-class _Grace:
-    def __init__(self, s: float) -> None:
-        self.s, self.running = s, set()  # each running call's "a sibling hit" asyncio.Event
-
-    async def expire(self, hit: asyncio.Event) -> None:
-        await hit.wait()
-        await asyncio.sleep(self.s)
-
-
-_GRACE: ContextVar[_Grace | None] = ContextVar("grace", default=None)
+# (grace seconds, each running `bounded` call's "a sibling hit" event)
+_GRACE: ContextVar[tuple[float, set[asyncio.Event]] | None] = ContextVar("grace", default=None)
 _TRIM: ContextVar[list[bool]] = ContextVar("trim", default=[False])
 
 
@@ -56,7 +48,7 @@ def trimming() -> bool:
 @contextlib.contextmanager
 def grace(s: float | None) -> Iterator[None]:
     """Scope the `bounded` calls started inside (tasks inherit it); None: unbounded."""
-    token = _GRACE.set(None if s is None else _Grace(s))
+    token = _GRACE.set(None if s is None else (s, set()))
     try:
         yield
     finally:
@@ -66,15 +58,15 @@ def grace(s: float | None) -> Iterator[None]:
 async def bounded(aw: Awaitable[T], hit: Callable[[T], Any] = bool) -> T | None:
     """`aw`'s result (a `hit` one starts the grace of the calls still running), or None when trimmed (live, or its
     replayed tombstone)."""
-    g = _GRACE.get()
-    if g is None:
+    if (g := _GRACE.get()) is None:
         return await aw
+    s, running = g
     flag = [False]
     token = _TRIM.set(flag)
     task = asyncio.ensure_future(aw)  # its context (and every task it starts) sees `flag`
     _TRIM.reset(token)
-    g.running.add(seen := asyncio.Event())
-    timer = asyncio.ensure_future(g.expire(seen))
+    running.add(seen := asyncio.Event())
+    timer = asyncio.ensure_future(_expire(seen, s))
     try:
         await asyncio.wait((task, timer), return_when=asyncio.FIRST_COMPLETED)
     finally:
@@ -82,13 +74,18 @@ async def bounded(aw: Awaitable[T], hit: Callable[[T], Any] = bool) -> T | None:
         for t in (task, timer):  # no-op once done; an outer cancel cancels (and awaits) both
             t.cancel()
         await asyncio.gather(task, timer, return_exceptions=True)
-        g.running.discard(seen)
+        running.discard(seen)
     if task.cancelled() or isinstance(task.exception(), Trimmed):
         return None
     if hit(y := task.result()):
-        for e in g.running:
+        for e in running:
             e.set()
     return y
+
+
+async def _expire(hit: asyncio.Event, s: float) -> None:
+    await hit.wait()
+    await asyncio.sleep(s)
 
 
 def note_trimmed(n: int) -> None:

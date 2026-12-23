@@ -55,9 +55,8 @@ def strict_schema(schema: dict[str, Any]) -> dict[str, Any]:
             return node
         if "$ref" in node:
             return {"$ref": node["$ref"]}
-        out = {
-            k: {n: walk(s) for n, s in v.items()} if k in ("properties", "$defs") else walk(v) for k, v in node.items()
-        }
+        out = {k: {n: walk(s) for n, s in v.items()} if k in ("properties", "$defs") else walk(v)
+               for k, v in node.items()}
         if out.get("type") == "object":
             out["additionalProperties"] = False
             out["required"] = list(out.get("properties", {}))
@@ -105,15 +104,9 @@ def _wire_block(b: dict[str, Any], api: Api) -> dict[str, Any]:
 
 def _input_material(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Non-system messages; image `data:` URLs become `redact_src` refs (as in trace dumps): no raw base64 in keys."""
-
-    def block(b: dict[str, Any]) -> dict[str, Any]:
-        return {**b, "url": redact_src(b["url"])} if "url" in b else b
-
-    return [
-        {**m, "content": [block(b) for b in m["content"]]} if isinstance(m.get("content"), list) else m
-        for m in messages
-        if m["role"] != "system"
-    ]
+    redact = lambda b: {**b, "url": redact_src(b["url"])} if "url" in b else b  # noqa: E731
+    return [{**m, "content": [redact(b) for b in m["content"]]} if isinstance(m.get("content"), list) else m
+            for m in messages if m["role"] != "system"]
 
 
 def _functions(req: LLMRequest) -> list[dict[str, Any]]:
@@ -306,6 +299,5 @@ def client_for(config: Any) -> GatewaysAI:
     token, tenant = credentials(None, "GATEWAYS_AI_TOKEN")
     key = (host, config.api, str(config.timeout_s), tenant, token.fingerprint())
     client = _CLIENTS.get(key)
-    if client is None:
-        client = _CLIENTS[key] = GatewaysAI(host, token=token.get(), tenant=tenant, api=config.api, timeout_s=config.timeout_s)
-    return client
+    return client or _CLIENTS.setdefault(key, GatewaysAI(host, token=token.get(), tenant=tenant, api=config.api,
+                                                         timeout_s=config.timeout_s))

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+from bisect import bisect_left
 from collections.abc import Awaitable, Callable, Hashable, Iterable
 from typing import Any, Literal, TypeVar
 
@@ -20,9 +21,8 @@ CITATION_VERSION = "knowledge-citations.v1"
 QUOTE_MAX = 220
 RECEIPT_MAX = 250
 _MARKERS = re.compile(r"\[([CT][1-9]\d*(?:\s*,\s*[CT][1-9]\d*)*)\]")
-_TYPED_EDGES = frozenset(
-    {"supersedes", "superseded_by", "replaces", "replaced_by", "amends", "amended_by", "restates", "restated_by"}
-)
+_TYPED_EDGES = frozenset({"supersedes", "superseded_by", "replaces", "replaced_by", "amends", "amended_by", "restates",
+                          "restated_by"})
 _RESTATEMENTS = frozenset({"restates", "restated_by"})
 
 
@@ -217,17 +217,11 @@ class ArtifactSidecar:
                 start = max(0, min(m.start() - (max_chars - (m.end() - m.start())) // 2, len(b.text) - max_chars))
             else:
                 tokens = sorted({t for t in re.findall(r"[A-Za-z0-9]{3,}", focus.casefold())}, key=lambda t: (-len(t), t))[:12]
-                if tokens:
-                    pat = re.compile("|".join(map(re.escape, tokens)), re.IGNORECASE)
-                    hits = [mm.start() for mm in pat.finditer(b.text)]
-                    if hits:
-                        best_pos, best_count, j = hits[0], 0, 0
-                        for i, pos in enumerate(hits):
-                            while j < len(hits) and hits[j] - pos < max_chars:
-                                j += 1
-                            if j - i > best_count:
-                                best_count, best_pos = j - i, (pos + hits[j - 1]) // 2
-                        start = max(0, min(best_pos - max_chars // 2, len(b.text) - max_chars))
+                pat = re.compile("|".join(map(re.escape, tokens)), re.IGNORECASE)
+                if tokens and (hits := [mm.start() for mm in pat.finditer(b.text)]):
+                    ends = [bisect_left(hits, pos + max_chars) for pos in hits]  # hits[i:ends[i]] fit one window
+                    i = max(range(len(hits)), key=lambda i: (ends[i] - i, -i))  # densest, first on ties
+                    start = max(0, min((hits[i] + hits[ends[i] - 1]) // 2 - max_chars // 2, len(b.text) - max_chars))
         text = b.text[start : start + max_chars]
         return FocusedVerbatimWindow(alias=b.alias, handle=b.handle, offset=start, text=text, total_chars=len(b.text))
 
@@ -237,10 +231,9 @@ class ArtifactSidecar:
         handle = "knowledge-table-" + sha256_hex({"pin": pin.model_dump(), "sql": sql, "rows": rows})[:24]
         if (found := self._tables.get(handle)) is not None:
             return found
-        ref = KnowledgeTableRef(
-            handle=handle, alias=f"T{len(self._table_order) + 1}", pin=pin, sql=sql, columns=columns, rows=rows,
-            snapshot_sha256=snapshot_sha256,
-        )
+        alias = f"T{len(self._table_order) + 1}"
+        ref = KnowledgeTableRef(handle=handle, alias=alias, pin=pin, sql=sql, columns=columns, rows=rows,
+                                snapshot_sha256=snapshot_sha256)
         self._tables[handle] = self._tables[ref.alias] = ref
         self._table_order.append(ref)
         return ref
@@ -255,8 +248,7 @@ class ArtifactSidecar:
 
     @staticmethod
     def markers(text: str) -> list[str]:
-        seen = dict.fromkeys(p.strip() for m in _MARKERS.finditer(text) for p in m.group(1).split(","))
-        return list(seen)
+        return list(dict.fromkeys(p.strip() for m in _MARKERS.finditer(text) for p in m.group(1).split(",")))
 
     def resolve_markers(self, text: str) -> list[VerifiedCitationBinding]:
         """Known `[C#]` bindings cited in `text`, in first-mention order (`[C1, C2]` lists allowed)."""

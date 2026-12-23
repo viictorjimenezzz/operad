@@ -6,14 +6,8 @@ import asyncio
 from weakref import WeakKeyDictionary
 
 DEFAULT_LIMITS: dict[str, int] = {
-    "s1-decision": 32,
-    "gpt-6-luna": 16,
-    "gpt-5.4-mini": 16,
-    "gpt-5.4-nano": 16,
-    "gpt-6.1-terra": 8,
-    "gpt-6.1-sol": 8,
-    "knowledge": 4,
-    "knowledge-hedge": 4,  # lexical hedges of slow hybrid searches: never queued behind them
+    "s1-decision": 32, "gpt-6-luna": 16, "gpt-5.4-mini": 16, "gpt-5.4-nano": 16, "gpt-6.1-terra": 8, "gpt-6.1-sol": 8,
+    "knowledge": 4, "knowledge-hedge": 4,  # lexical hedges of slow hybrid searches: never queued behind them
 }
 DEFAULT_LIMIT = 16
 
@@ -31,9 +25,7 @@ class SlotRegistry:
     def acquire(self, backend: str, host: str, lane: str) -> asyncio.Semaphore:
         """Return the lane semaphore; use as `async with SLOTS.acquire(...)`."""
         sems = self._by_loop.setdefault(asyncio.get_running_loop(), {})
-        key = (backend, host, lane)
-        sem = sems.get(key)
-        if sem is None:
+        if (sem := sems.get(key := (backend, host, lane))) is None:
             sem = sems[key] = asyncio.Semaphore(self.limits.get(lane, DEFAULT_LIMIT))
         return sem
 

@@ -5,13 +5,7 @@ from __future__ import annotations
 from typing import Any, Literal
 
 BuildReason = Literal[
-    "payload_branch",
-    "port_mismatch",
-    "router_miss",
-    "not_serializable",
-    "schema_drift",
-    "invalid_spec",
-    "trace_failed",
+    "payload_branch", "port_mismatch", "router_miss", "not_serializable", "schema_drift", "invalid_spec", "trace_failed"
 ]
 
 
@@ -41,8 +35,7 @@ class BuildError(Exception):
     """Raised by zero-token `build()` checks and spec (de)serialization."""
 
     def __init__(self, reason: BuildReason, message: str, *, path: str | None = None) -> None:
-        self.reason = reason
-        self.path = path
+        self.reason, self.path = reason, path
         where = f" {path}:" if path else ""
         super().__init__(f"[{reason}]{where} {message}")
 

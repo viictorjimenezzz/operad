@@ -68,6 +68,7 @@ COLD_START_BUDGET_S = 60.0
 CACHE_DIR_ENV = "OPERAD_KNOWLEDGE_CACHE_DIR"
 # Immutable under a publication pin; `head` (moving), harness and read/read-source are never disk-cached.
 _DISK_ROUTES = frozenset({"/knowledge/search", "/knowledge/read-objects", "/knowledge/tabular/query", "/knowledge/tabular/values"})
+Slot = tuple[str, Path | None]  # (coalescing / LRU key, disk cache path)
 
 
 class KnowledgeObject(BaseModel):
@@ -88,14 +89,10 @@ class KnowledgeObject(BaseModel):
         src = ser.get("source_context") or {}
         headers = [c["content"] for c in src.get("context") or () if c.get("relation") == "ancestor_header"]
         return cls(
-            reference=obj["reference"],
-            record_kind=obj.get("record_kind"),
-            content=obj.get("content") or ser.get("content") or "",
+            reference=obj["reference"], record_kind=obj.get("record_kind"), serialized=ser,
+            content=obj.get("content") or ser.get("content") or "", metadata=ser.get("metadata") or {},
             title=ser.get("title") or (ser.get("metadata") or {}).get("title") or (headers[0] if headers else ""),
-            section_path=ser.get("section_path"),
-            context=next(iter(src.get("renditions") or ()), None),
-            metadata=ser.get("metadata") or {},
-            serialized=ser,
+            section_path=ser.get("section_path"), context=next(iter(src.get("renditions") or ()), None),
         )
 
 
@@ -122,13 +119,9 @@ class KnowledgeHits(BaseModel):
                 seen.add(key)
                 objects.append(KnowledgeObject.from_wire({**h, "content": h.get("excerpt")}))
         return cls(
-            fallback_mode=data.get("fallback_mode"),
-            revision=data["revision"],
-            source_snapshot_sha256=data["source_snapshot_sha256"],
-            objects=objects,
-            truncated=bool(data.get("truncated")),
-            warnings=data.get("warnings") or [],
-            missing_references=data.get("missing_references") or [],
+            fallback_mode=data.get("fallback_mode"), revision=data["revision"], objects=objects,
+            source_snapshot_sha256=data["source_snapshot_sha256"], truncated=bool(data.get("truncated")),
+            warnings=data.get("warnings") or [], missing_references=data.get("missing_references") or [],
         )
 
 
@@ -230,13 +223,8 @@ class KnowledgeClient:
     ) -> TableResult:
         body = {"sql": sql, "parameters": list(parameters), "max_rows": max_rows}
         data = await self._db_post("/knowledge/tabular/query", database, publication_id, body)
-        return TableResult(
-            sql=data.get("sql", sql),
-            columns=[c["name"] for c in data["columns"]],
-            rows=data["rows"],
-            truncated=bool(data.get("truncated")),
-            snapshot_sha256=data.get("snapshot_sha256"),
-        )
+        return TableResult(sql=data.get("sql", sql), columns=[c["name"] for c in data["columns"]], rows=data["rows"],
+                           truncated=bool(data.get("truncated")), snapshot_sha256=data.get("snapshot_sha256"))
 
     async def tabular_values(
         self, database_id: str, table: str, column: str, *, limit: int = 10, publication_id: str | None = None
@@ -246,13 +234,8 @@ class KnowledgeClient:
         data = await self._db_post("/knowledge/tabular/values", database_id, publication_id, body)
         items = data.get("items") or []
         return TabularValues(
-            table=table,
-            column=column,
-            values=[i["value"] for i in items],
-            counts=[int(i["count"]) for i in items],
-            distinct_count=int(data.get("distinct_count") or 0),
-            total_rows=int(data.get("total_rows") or 0),
-            null_count=int(data.get("null_count") or 0),
+            table=table, column=column, values=[i["value"] for i in items], counts=[int(i["count"]) for i in items],
+            **{k: int(data.get(k) or 0) for k in ("distinct_count", "total_rows", "null_count")},
             snapshot_sha256=data.get("snapshot_sha256"),
         )
 
@@ -333,10 +316,17 @@ class KnowledgeClient:
         tenant = current_tenant(self._tenant)  # tenants (and caller scopes) never share coalesced, LRU or disk answers
         ctx = current_context()
         scope = {"caller_scope": ctx.caller_scope} if ctx is not None and ctx.caller_scope else {}
+        release = self._releases.get(publication_id) if publication_id else None
+        root = os.environ.get(CACHE_DIR_ENV)
 
-        def slot(req: dict[str, Any]) -> tuple[str, Path | None]:  # (coalescing/LRU key, disk cache path)
+        def slot(req: dict[str, Any]) -> Slot:  # disk: a pinned immutable answer, keyed by the `head` release
             share = sha256_hex({"url": self.base_url, "tenant": tenant, "token": self._token.fingerprint(), **scope, **req})
-            return share, self._disk_path(path, publication_id, {**req, **scope}, tenant)
+            if not root or release is None or path not in _DISK_ROUTES:
+                return share, None
+            revision, snapshot = release
+            digest = sha256_hex({"revision": revision, "source_snapshot_sha256": snapshot, "route": path,
+                                 "request": {**req, **scope}, "tenant": tenant})
+            return share, Path(root) / digest[:2] / f"{digest}.json"
 
         async def fetch() -> dict[str, Any]:
             if path == "/knowledge/search":
@@ -346,42 +336,33 @@ class KnowledgeClient:
         lexical = None
         if path == "/knowledge/search" and json and json["mode"] != "lexical":
             lexical = slot({**request, "json": {**json, "mode": "lexical"}})
-        share, disk = slot(request)
-        call = lambda: self._shared(share, publication_id, fetch, disk, lexical)  # noqa: E731
+        call = lambda: self._shared(slot(request), publication_id, fetch, lexical)  # noqa: E731
         return await effect("knowledge_query", request, call, key=key)
 
-    def _disk_path(self, route: str, publication_id: str | None, request: dict[str, Any], tenant: str) -> Path | None:
-        """Cache file for a pinned immutable answer, keyed by the release `head` reported for the publication."""
-        root = os.environ.get(CACHE_DIR_ENV)
-        release = self._releases.get(publication_id) if publication_id else None
-        if not root or release is None or route not in _DISK_ROUTES:
-            return None
-        revision, snapshot = release
-        material = {"revision": revision, "source_snapshot_sha256": snapshot, "route": route, "request": request,
-                    "tenant": tenant}  # fmt: skip
-        digest = sha256_hex(material)
-        return Path(root) / digest[:2] / f"{digest}.json"
-
     async def _shared(
-        self, key: str, pinned: str | None, fetch: Callable[[], Awaitable[dict]], disk: Path | None = None,
-        lexical: tuple[str, Path | None] | None = None,
+        self, slot: Slot, pinned: str | None, fetch: Callable[[], Awaitable[dict]], lexical: Slot | None = None
     ) -> dict[str, Any]:
         """One wire call per identical in-flight request (a shielded task: a cancelled caller never cancels the others;
         the last one leaving cancels and awaits it); pinned answers kept in the LRU (+ disk), a `fallback_mode` one
         under its `lexical` (key, disk path) instead. Answers travel as JSON text: each caller parses a private copy."""
-        if lexical and (hit := self._lru.get(lexical[0])) is not None:
-            return _fallback(json.loads(hit))
-        if lexical and (cached := _disk_read(lexical[1])):
-            return _fallback(cached[1])
-        if (hit := self._lru.get(key)) is not None:
-            self._lru.move_to_end(key)
-            return json.loads(hit)
+        if lexical and (hit := self._cached(*lexical)) is not None:
+            return _fallback(hit)
+        if (hit := self._cached(*slot)) is not None:
+            return hit
+        key = slot[0]
         task = self._inflight.get(key)
         if task is None or task.get_loop() is not asyncio.get_running_loop():
-            if cached := _disk_read(disk):
-                self._keep(key, cached[0])
-                return cached[1]
-            task = self._inflight[key] = asyncio.create_task(self._fetch_text(key, pinned, fetch, disk, lexical))
+
+            async def fetch_text() -> str:
+                data = await fetch()
+                text = json.dumps(data)
+                if pinned and lexical and "fallback_mode" in data:  # the lexical answer it is, never this request's
+                    self._keep(*lexical, json.dumps({k: v for k, v in data.items() if k != "fallback_mode"}))
+                elif pinned and "fallback_mode" not in data:  # degraded answers are never cached under their own key
+                    self._keep(*slot, text)
+                return text
+
+            task = self._inflight[key] = asyncio.create_task(fetch_text())
             task.add_done_callback(lambda t: self._settle(key, t))
         self._waiters[task] = self._waiters.get(task, 0) + 1
         try:
@@ -393,20 +374,23 @@ class KnowledgeClient:
                 task.cancel()
                 await asyncio.wait((task,))
 
-    async def _fetch_text(
-        self, key: str, pinned: str | None, fetch: Callable[[], Awaitable[dict]], disk: Path | None,
-        lexical: tuple[str, Path | None] | None = None,
-    ) -> str:  # fmt: skip
-        data = await fetch()
-        text = json.dumps(data)
-        if pinned and lexical and "fallback_mode" in data:  # the lexical answer it is, never this request's
-            self._keep(lexical[0], json.dumps({k: v for k, v in data.items() if k != "fallback_mode"}), lexical[1])
-        if not pinned or "fallback_mode" in data:  # degraded answers are never cached under their own key
-            return text
-        self._keep(key, text, disk)
-        return text
+    def _cached(self, key: str, disk: Path | None) -> dict[str, Any] | None:
+        """A private parsed copy of the LRU answer, else of the disk one (then kept in the LRU); a missing,
+        unreadable or corrupt file is a miss."""
+        if (hit := self._lru.get(key)) is not None:
+            self._lru.move_to_end(key)
+            return json.loads(hit)
+        try:
+            text = disk.read_text(encoding="utf-8") if disk is not None else ""
+            data = json.loads(text) if text else None
+        except (OSError, ValueError):
+            return None
+        if not isinstance(data, dict):
+            return None
+        self._keep(key, None, text)
+        return data
 
-    def _keep(self, key: str, text: str, disk: Path | None = None) -> None:
+    def _keep(self, key: str, disk: Path | None, text: str) -> None:
         if disk is not None:
             with contextlib.suppress(OSError):  # best effort; atomic: concurrent processes never see a partial file
                 disk.parent.mkdir(parents=True, exist_ok=True)
@@ -431,11 +415,13 @@ class KnowledgeClient:
         timeout: float | None = None, retry: bool = True, lane: str | None = None,
     ) -> dict[str, Any]:  # fmt: skip
         """One request on its route's lane (or `lane`); a cold 503 is retried when `retry`. `timeout=0`: none."""
-        route_lane, route_timeout = _route(path)
-
-        def cold(resp: Any, exc: Exception | None) -> bool:  # a publication still hydrating
-            return retry and resp is not None and resp.status_code == 503
-
+        if path == "/knowledge/search":
+            route_lane, route_timeout = "knowledge", SEARCH_TIMEOUT_S
+        elif path.startswith("/knowledge/tabular") or path.endswith("/head"):
+            route_lane, route_timeout = "knowledge-local", LOCAL_TIMEOUT_S
+        else:  # read*, harness
+            route_lane, route_timeout = "knowledge-read", READ_TIMEOUT_S
+        cold = lambda resp, _: retry and resp is not None and resp.status_code == 503  # noqa: E731  # still hydrating
         resp = await send("knowledge", base, lane or route_lane, method, path, json=json, params=params, retry=cold,
                           delays=itertools.chain(COLD_START_DELAYS, itertools.repeat(COLD_START_DELAYS[-1])),
                           budget_s=COLD_START_BUDGET_S, headers=headers(self._token, self._tenant, route_lane),
@@ -446,27 +432,6 @@ class KnowledgeClient:
 def _fallback(data: dict[str, Any]) -> dict[str, Any]:
     """A lexical answer to a hybrid/dense search."""
     return {**data, "fallback_mode": "lexical"}
-
-
-def _disk_read(path: Path | None) -> tuple[str, dict[str, Any]] | None:
-    """Cached (text, parsed answer), parsed once; no path, or a missing, unreadable or corrupt file is a miss."""
-    if path is None:
-        return None
-    try:
-        text = path.read_text(encoding="utf-8")
-        data = json.loads(text)
-    except (OSError, ValueError):
-        return None
-    return (text, data) if isinstance(data, dict) else None
-
-
-def _route(path: str) -> tuple[str, float]:
-    """(slot lane, per-attempt timeout) for a bridge route."""
-    if path == "/knowledge/search":
-        return "knowledge", SEARCH_TIMEOUT_S
-    if path.startswith("/knowledge/tabular") or path.endswith("/head"):
-        return "knowledge-local", LOCAL_TIMEOUT_S
-    return "knowledge-read", READ_TIMEOUT_S
 
 
 # -- platform modules ------------------------------------------------------------------------
@@ -575,13 +540,11 @@ class _KnowledgeNode(ServiceNode):
     ticket taken at call start. `fail_soft` (`ServiceNode`): a `TableOut` carries the `error`."""
 
     _errors, _empty = KnowledgeError, _EMPTY
+    _spec_keys = ("database", "fail_soft")
 
     def __init__(self, database: str, *, fail_soft: bool = False, **hypers: Any) -> None:
         super().__init__(fail_soft=fail_soft, **hypers)
         self.database = database
-
-    def _spec_attrs(self) -> dict[str, Any]:
-        return {"database": self.database, **super()._spec_attrs()}
 
     async def _pin(self, sc: ArtifactSidecar) -> Pin:
         """Head pin, fetched once per run per database (concurrent first calls share one request)."""
@@ -608,10 +571,8 @@ class _KnowledgeNode(ServiceNode):
         self, ticket: BindTicket, sc: ArtifactSidecar, pin: Pin, objects: list[KnowledgeObject]
     ) -> list[VerifiedCitationBinding]:
         await ticket.turn()
-        bound = [
-            sc.bind(pin, o.reference, text=o.content, title=o.title, section_path=o.section_path, metadata=o.metadata)
-            for o in objects
-        ]
+        bound = [sc.bind(pin, o.reference, text=o.content, title=o.title, section_path=o.section_path, metadata=o.metadata)
+                 for o in objects]
         if (frame := current_frame()) is not None:
             frame.minted_citations.extend(b.handle for b in bound)
         return bound
@@ -624,21 +585,17 @@ class _SearchNode(_KnowledgeNode):
 
     top_k = hyper(8, (4, 8, 16, 32))
     mode = hyper("hybrid", ("hybrid", "lexical", "dense"))
+    _spec_keys = (*_KnowledgeNode._spec_keys, "source", "kinds", "dual_search", "per_source")
 
     def __init__(self, database: str, *, source: Sequence[str] | None = None, kinds: Sequence[str] | None = None,
                  dual_search: bool = False, per_source: int | None = None, fail_soft: bool = False,
                  **hypers: Any) -> None:  # fmt: skip
         super().__init__(database, fail_soft=fail_soft, **hypers)
-        self.dual_search, self.per_source = dual_search, per_source
+        self.dual_search, self.per_source = dual_search, per_source or None
         if source is not None and (isinstance(source, str) or len(source) != 2):
             raise BuildError("invalid_spec", f"source must be (id_database, id_datasource), got {source!r}")
         self.source = tuple(source) if source else None
         self.kinds = tuple(kinds) if kinds else None
-
-    def _spec_attrs(self) -> dict[str, Any]:
-        return {**super()._spec_attrs(), **({"source": list(self.source)} if self.source else {}),
-                **({"kinds": list(self.kinds)} if self.kinds else {}), **({"dual_search": True} if self.dual_search else {}),
-                **({"per_source": n} if (n := self.per_source) else {})}  # fmt: skip
 
     async def _search(self, sc: ArtifactSidecar, ticket: BindTicket, query: str) -> list[VerifiedCitationBinding]:
         pin, client = await self._pin(sc), knowledge_client()
@@ -724,13 +681,11 @@ class KnowledgeExpand(_KnowledgeNode):
     per_doc = hyper(12, (6, 12, 20))
     max_docs = hyper(6, (2, 3, 4, 6, 8))
     window_chars = hyper(2400, (1200, 2400, 4000))
+    _spec_keys = (*_KnowledgeNode._spec_keys, "grace_s")
 
     def __init__(self, database: str, *, grace_s: float | None = None, **kw: Any) -> None:
         super().__init__(database, **kw)
         self.grace_s = grace_s
-
-    def _spec_attrs(self) -> dict[str, Any]:
-        return {**super()._spec_attrs(), **({"grace_s": self.grace_s} if self.grace_s is not None else {})}
 
     async def _answer(self, sc: ArtifactSidecar, ticket: BindTicket, x: ReadRequest) -> VerbatimSet:
         db, query, approved = self.database, x.focus or "*", self._approved(sc, x.aliases)
@@ -753,13 +708,11 @@ class KnowledgeExpand(_KnowledgeNode):
         with grace(self.grace_s):
             found = await gather(bounded(read(d)) for d in docs)  # a failed read cancels (and awaits) the others
         note_trimmed(found.count(None))
-        docs = {d: m for (d, m), hits in zip(docs.items(), found) if hits is not None}  # trimmed: plain windows
-        found = [hits for hits in found if hits is not None]
-        objs = [o for h in found for o in h]
-        bound = iter(await self._bind(ticket, sc, pin, objs) if docs else ())
+        done = [(mine, hits) for mine, hits in zip(docs.values(), found) if hits is not None]  # trimmed: plain windows
+        bound = iter(await self._bind(ticket, sc, pin, [o for _, hits in done for o in hits]) if done else ())
         reading: dict[str, int | None] = {}
         windows, left = [], TOTAL_CHARS
-        for mine, hits in zip(docs.values(), found):
+        for mine, hits in done:
             ranked = [b.alias for b in itertools.islice(bound, len(hits))]
             reading.update((a, o.serialized.get("reading_order")) for a, o in zip(ranked, hits))
             budget, kept = min(DOC_CHARS, left), []
@@ -769,7 +722,7 @@ class KnowledgeExpand(_KnowledgeNode):
                 kept.append(w := sc.window(a, x.focus, max_chars=min(budget, self.window_chars)))
                 budget, left = budget - len(w.text), left - len(w.text)
             windows += sorted(kept, key=lambda w: _reading_key(reading, w.alias))
-        grouped = {a for m in docs.values() for a in m}
+        grouped = {a for mine, _ in done for a in mine}
         return VerbatimSet(windows=[*windows, *(sc.window(b.alias, x.focus) for b in approved if b.alias not in grouped)])
 
 

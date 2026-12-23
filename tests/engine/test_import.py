@@ -21,7 +21,7 @@ def test_import_operad_loads_nothing_heavy() -> None:
 
 
 def test_every_export_resolves_past_submodule_imports() -> None:
-    pkgs = [import_module(f"operad.{p}") for p in ("agents", "ir", "platform", "utils")]
+    pkgs = [import_module(f"operad.{p}") for p in ("agents", "ir", "platform", "runtime", "utils")]
     for pkg in (operad, *pkgs):  # bind every submodule first: none may shadow a same-named export
         for m in pkgutil.iter_modules(pkg.__path__):
             import_module(f"{pkg.__name__}.{m.name}")

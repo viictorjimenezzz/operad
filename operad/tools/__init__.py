@@ -38,13 +38,11 @@ class Tool(Generic[Args, Out]):
         self.description = description or summary
         hints = get_type_hints(fn)
         stem = "".join(w.capitalize() for w in self.name.split("_"))
-        self.args: type[BaseModel] = create_model(
-            f"{stem}Args",
-            **{
-                p.name: (hints.get(p.name, Any), Field(... if p.default is p.empty else p.default, description=arg_docs.get(p.name)))
-                for p in inspect.signature(fn).parameters.values()
-            },
-        )  # fmt: skip
+        fields = {
+            p.name: (hints.get(p.name, Any), Field(... if p.default is p.empty else p.default, description=arg_docs.get(p.name)))
+            for p in inspect.signature(fn).parameters.values()
+        }
+        self.args: type[BaseModel] = create_model(f"{stem}Args", **fields)  # type: ignore[call-overload]
         ret = hints.get("return", Any)
         self._wrap = not (isinstance(ret, type) and issubclass(ret, BaseModel))
         self.output: type[BaseModel] = create_model(f"{stem}Result", result=(ret, ...)) if self._wrap else ret
@@ -98,9 +96,8 @@ _ERROR = "__tool_error__"
 
 def tool(fn: Callable[..., Any] | None = None, /, *, name: str | None = None, description: str | None = None) -> Any:
     """`@tool` or `@tool(name=..., description=...)`; module-level tools are spec-serializable."""
-    if fn is None:
-        return lambda f: Tool(f, name=name, description=description)
-    return Tool(fn, name=name, description=description)
+    make = lambda f: Tool(f, name=name, description=description)  # noqa: E731
+    return make if fn is None else make(fn)
 
 
 class ToolNode(Module[Args, Out]):

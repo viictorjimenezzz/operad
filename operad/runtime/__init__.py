@@ -1,15 +1,10 @@
-"""Execution runtime: scoped context, trace, effects, slots."""
+"""Execution runtime: scoped context, trace, effects, slots (lazy re-exports)."""
 
-from operad.runtime.context import (
-    BudgetMeter, ExecutionContext, ObserverBus, current_context, current_frame, current_slots, node_frame,
-    run_context,
-)  # fmt: skip
-from operad.runtime.effects import EffectKind, effect
-from operad.runtime.slots import DEFAULT_LIMITS, SLOTS, SlotRegistry
-from operad.runtime.trace import CompositeKind, NodeKind, TraceFrame, WorkflowTrace
+from operad.utils.lazy import lazy_exports
 
-__all__ = [
-    "DEFAULT_LIMITS", "SLOTS", "BudgetMeter", "CompositeKind", "EffectKind", "ExecutionContext", "NodeKind",
-    "ObserverBus", "SlotRegistry", "TraceFrame", "WorkflowTrace", "current_context", "current_frame",
-    "current_slots", "effect", "node_frame", "run_context",
-]  # fmt: skip
+__getattr__, __dir__, __all__ = lazy_exports(__name__, {
+    ".context": "BudgetMeter ExecutionContext ObserverBus current_context current_frame current_slots node_frame "
+                "run_context",
+    ".effects": "EffectKind effect", ".slots": "DEFAULT_LIMITS SLOTS SlotRegistry",
+    ".trace": "CompositeKind NodeKind TraceFrame WorkflowTrace",
+})  # fmt: skip

@@ -44,10 +44,7 @@ def _replayed(err: dict[str, Any]) -> GatewayError | KnowledgeError:
 
 
 async def effect(
-    kind: EffectKind,
-    request: dict[str, Any],
-    call: Callable[[], Awaitable[dict[str, Any]]],
-    *,
+    kind: EffectKind, request: dict[str, Any], call: Callable[[], Awaitable[dict[str, Any]]], *,
     key: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Run `call` (or replay it); `key` is caller-chosen key material and must never hold secrets.

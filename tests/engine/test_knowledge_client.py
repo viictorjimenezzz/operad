@@ -222,15 +222,15 @@ async def test_cancelled_first_caller_does_not_cancel_waiters_and_results_are_pr
         await asyncio.sleep(0.01)
         return {"objects": [1]}
 
-    first = asyncio.create_task(client._shared("k", "pub-1", fetch))
+    first = asyncio.create_task(client._shared(("k", None), "pub-1", fetch))
     await asyncio.sleep(0)
-    waiter = asyncio.create_task(client._shared("k", "pub-1", fetch))
+    waiter = asyncio.create_task(client._shared(("k", None), "pub-1", fetch))
     await asyncio.sleep(0)
     first.cancel()
     got = await waiter
     assert first.cancelled() and got == {"objects": [1]} and not client._inflight
     got["objects"].append(2)
-    assert await client._shared("k", "pub-1", fetch) == {"objects": [1]}  # LRU hit is a fresh copy
+    assert await client._shared(("k", None), "pub-1", fetch) == {"objects": [1]}  # LRU hit is a fresh copy
 
 @respx.mock(base_url=URL)
 async def test_held_search_lane_does_not_block_reads(respx_mock, client):
