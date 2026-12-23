@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, Self
 
 from pydantic import BaseModel, ValidationError
 
+from operad.core.build import _require
 from operad.core.config import Configuration, check_reasoning, resolve_model
 from operad.core.llm import LLMRequest, LLMResponse
 from operad.core.module import In, Module, Out
@@ -24,8 +25,7 @@ if TYPE_CHECKING:
     from operad.tools import Tool
 
 class Leaf(Module[In, Out]):
-    """Shared cognitive-leaf shape: `pinned_rules` copied onto the instance as an immutable tuple at init; a lazily
-    bound model client, dropped when `config` is written."""
+    """Shared cognitive-leaf shape: immutable `pinned_rules`, a lazy model client dropped on a `config` write."""
 
     node_kind = "cognitive"
     pinned_rules: tuple[str, ...] = ()
@@ -39,7 +39,6 @@ class Leaf(Module[In, Out]):
                 setattr(self, k, v)
         self.pinned_rules = type(self).pinned_rules if pinned_rules is None else pinned_rules
         super().__init__(**{k: v for k, v in kw.items() if v is not None})
-        self.__dict__["_client"] = None
         self.__dict__["_sealed"] = True
 
     def __setattr__(self, name: str, value: Any) -> None:
@@ -64,14 +63,13 @@ class Leaf(Module[In, Out]):
 
     @property
     def _model_client(self) -> Any:
-        if self._client is None:  # platform gateways import lazily (httpx)
+        if self.__dict__.get("_client") is None:  # bound on first use; platform gateways import lazily (httpx)
             self.__dict__["_client"] = import_module("operad.platform.gateways").client_for(self.config)
         return self._client
 
 
 class Agent(Leaf[In, Out]):
-    """Kwargs: `input` / `output` / `role` / `style` / `context` / `tools` / `max_tool_rounds` (instance attributes),
-    `pinned_rules`, and the parameters `task` / `rules` / `examples` / `config`; None keeps the class default."""
+    """Kwargs: any README section 2 field (`_static` ones set instance attributes); None keeps the class default."""
 
     role: str = ""
     style: str = ""
@@ -91,11 +89,9 @@ class Agent(Leaf[In, Out]):
         except ValueError as exc:
             raise BuildError("invalid_spec", str(exc)) from exc
         image_fields(self.input)  # BuildError on an image shape the renderer would leak into the text
-        if has_image(self.output):
-            raise BuildError("port_mismatch", f"{self.output.__name__}: ImagePart is input-only")
+        _require(not has_image(self.output), f"{self.output.__name__}: ImagePart is input-only")
         bad = import_module("operad.platform.gateways").strict_violation(type_spec(self.output).json_schema)
-        if bad is not None:
-            raise BuildError("port_mismatch", f"strict structured output cannot express {self.output.__name__}.{bad}; use list of pairs")
+        _require(bad is None, f"strict structured output cannot express {self.output.__name__}.{bad}; use list of pairs")
 
     def request(self, x: BaseModel) -> LLMRequest:
         """Render `x` into a provider-neutral request; stamps the prompt onto the current frame."""
@@ -148,8 +144,7 @@ class Agent(Leaf[In, Out]):
         return self.output.model_validate_json(text)
 
     async def _generate(self, req: LLMRequest) -> tuple[LLMRequest, LLMResponse]:
-        """Single provider hook -> (the last request sent, its response). With `tools`: <= `max_tool_rounds`
-        concurrent tool rounds, then one tool-free call; tool failures come back as `{"error": "<Type>: <msg>"}`."""
+        """Single provider hook -> (the last request sent, its response); concurrent tool rounds: README sections 2, 13."""
         if not self.tools:
             return await self._complete(req)
         by_name, frame = {t.name: t for t in self.tools}, current_frame()
@@ -177,9 +172,8 @@ class Agent(Leaf[In, Out]):
         return req, resp
 
     async def _complete(self, req: LLMRequest) -> tuple[LLMRequest, LLMResponse]:
-        """One provider call -> (request sent, response). A truncated output at the config's `max_output_tokens`
-        retries at 2x (a new effect key; later calls of the invocation keep that cap), then raises `OutputTruncated`.
-        The truncated call is still charged."""
+        """One provider call -> (request sent, response); a truncated output retries once at 2x the config's cap (a
+        new, charged effect; later calls keep that cap), then raises `OutputTruncated` (README section 11)."""
         resp = await self._model_client.generate(req)
         if resp.truncated and (cap := self.config.max_output_tokens) and req.max_output_tokens == cap:
             req = req.model_copy(update={"max_output_tokens": 2 * cap})

@@ -8,6 +8,7 @@ import functools
 import inspect
 import os
 from collections.abc import Callable, Iterable
+from itertools import pairwise
 from typing import Any, Generic, Literal, Self, TypeVar, get_args, get_origin
 
 from pydantic import BaseModel, ConfigDict, create_model
@@ -61,16 +62,14 @@ def _check_merge(m: Module, joined: type[BaseModel]) -> None:
         check_fieldmap(m.merge.input, {k: f.annotation for k, f in joined.model_fields.items()}, "merge")
 
 
-def _chain(stages: Iterable[tuple[str, Module]], path: str) -> TraceGraph:
-    """Stages in order: the first stage's entries, the last stage's exits, each exit linked to the next entries."""
+def _chain(graphs: Iterable[TraceGraph]) -> TraceGraph:
+    """Graphs in order: the first one's entries, the last one's exits, each exit linked to the next entries."""
     edges: list[tuple[str, str]] = []
     first: list[str] = []
     exits: list[str] = []
-    for n, m in stages:
-        ent, ex, sub = m._trace_graph(join(path, n))
-        edges += sub
+    for ent, ex, sub in graphs:
+        edges += [*sub, *((u, v) for u in exits for v in ent)]
         first = first or ent
-        edges += [(u, v) for u in exits for v in ent]
         exits = ex
     return first, exits, edges
 
@@ -81,12 +80,9 @@ def _side(graphs: Iterable[TraceGraph]) -> TraceGraph:
     return [p for g in gs for p in g[0]], [p for g in gs for p in g[1]], [e for g in gs for e in g[2]]
 
 
-def _then_merge(m: Module, path: str, entries: list[str], exits: list[str], edges: list[tuple[str, str]]) -> TraceGraph:
-    """`(entries, exits, edges)` of the branches, followed by the optional `merge` child."""
-    if m.merge is None:
-        return entries, exits, edges
-    m_ent, m_ex, m_sub = m.merge._trace_graph(join(path, "merge"))
-    return entries, m_ex, [*edges, *m_sub, *((u, v) for u in exits for v in m_ent)]
+def _then_merge(m: Module, path: str, branches: TraceGraph) -> TraceGraph:
+    """The branches' graph, followed by the optional `merge` child."""
+    return branches if m.merge is None else _chain((branches, m.merge._trace_graph(join(path, "merge"))))
 
 
 async def _merged(m: Any, outs: dict[str, Any], path: str) -> Any:
@@ -170,7 +166,6 @@ def _no_gate(body: Module, path: str = "body") -> None:
 
 
 class Sequential(Module):
-    node_kind = "composite"
     composite_kind = "sequential"
 
     def __init__(self, *modules: Module) -> None:
@@ -180,8 +175,7 @@ class Sequential(Module):
         self.input, self.output = modules[0].input, modules[-1].output
 
     def _build(self) -> None:
-        ms = list(self._children.values())
-        for i, (a, b) in enumerate(zip(ms, ms[1:])):
+        for i, (a, b) in enumerate(pairwise(self._children.values())):
             _require(compatible(a.output, b.input), f"{a.output.__name__} -> {b.input.__name__}", str(i + 1))
 
     async def _forward(self, x: Any, path: str) -> Any:
@@ -190,7 +184,7 @@ class Sequential(Module):
         return x
 
     def _trace_graph(self, path: str = "") -> TraceGraph:
-        return _chain(self._children.items(), path)
+        return _chain(m._trace_graph(join(path, n)) for n, m in self._children.items())
 
     def __rshift__(self, other: Module) -> Sequential:
         return Sequential(*self._children.values(), other)
@@ -203,7 +197,6 @@ class Sequential(Module):
 class Parallel(Module):
     """Same input to every branch concurrently; output `{branch: branch.output}` or `merge` of it."""
 
-    node_kind = "composite"
     composite_kind = "parallel"
 
     def __init__(self, merge: Module | None = None, **branches: Module) -> None:
@@ -227,7 +220,7 @@ class Parallel(Module):
         return await _merged(self, dict(zip(self._branches, outs)), path)
 
     def _trace_graph(self, path: str = "") -> TraceGraph:
-        return _then_merge(self, path, *_side(self._children[k]._trace_graph(join(path, k)) for k in self._branches))
+        return _then_merge(self, path, _side(self._children[k]._trace_graph(join(path, k)) for k in self._branches))
 
     @classmethod
     def _from_spec(cls, node: NodeSpec, children: dict[str, Module]) -> Self:
@@ -237,7 +230,6 @@ class Parallel(Module):
 class Router(Module):
     """Selector output `label: Literal[...]` (one route) or `labels: list[Literal[...]]` (multi-label)."""
 
-    node_kind = "composite"
     composite_kind = "router"
 
     def __init__(self, selector: Module, routes: dict[str, Module], merge: Module | None = None) -> None:
@@ -293,7 +285,7 @@ class Router(Module):
             r_ent, r_ex, r_sub = self._children[k]._trace_graph(join(path, k))
             edges += [*r_sub, *((u, v) for u in s_ex for v in r_ent)]
             exits += r_ex
-        return _then_merge(self, path, s_ent, exits, edges)
+        return _then_merge(self, path, (s_ent, exits, edges))
 
     @classmethod
     def _from_spec(cls, node: NodeSpec, children: dict[str, Module]) -> Self:
@@ -303,7 +295,6 @@ class Router(Module):
 class Guard(Module):
     """`Guard(when=lambda x: x.score >= 0.8, then=A, otherwise=B)`; `when` is traced to a predicate."""
 
-    node_kind = "composite"
     composite_kind = "router"
     _spec_predicate = "when"
 
@@ -339,7 +330,6 @@ _WARM: set[tuple[str, str]] = set()  # process-level (model, prompt_cache_key) p
 class Map(Module):
     """Run `body` over `items` concurrently (no clones: same Parameters); frames carry the item index."""
 
-    node_kind = "composite"
     composite_kind = "map"
     _spec_fields = ("concurrency",)
 
@@ -384,7 +374,6 @@ class Map(Module):
 class Loop(Module):
     """Do-while over `body: Module[S, S]` until the traced `until(state)` holds, at most `max_iter` times."""
 
-    node_kind = "composite"
     composite_kind = "loop"
     _back_edges = ("body",)
     _spec_fields, _spec_predicate = ("max_iter",), "until"

@@ -21,20 +21,14 @@ Args = TypeVar("Args", bound=BaseModel)
 Out = TypeVar("Out", bound=BaseModel)
 
 
-def _parse_doc(doc: str) -> tuple[str, dict[str, str]]:
-    """Google-style docstring -> (description, {arg: description})."""
-    head, _, rest = doc.partition("\nArgs:\n")
-    section = re.split(r"\n(?=\S)", rest)[0]
-    return head.strip(), dict(re.findall(r"^\s+(\w+)[^:\n]*:\s*(.+)$", section, re.M))
-
-
 class Tool(Generic[Args, Out]):
     """A sync/async callable with a pydantic `args` model and `output` model (non-models wrap as `result`)."""
 
     def __init__(self, fn: Callable[..., Any], *, name: str | None = None, description: str | None = None) -> None:
         self.fn, self.name = fn, name or fn.__name__
-        summary, arg_docs = _parse_doc(inspect.getdoc(fn) or "")
-        self.description = description or summary
+        summary, _, args_section = (inspect.getdoc(fn) or "").partition("\nArgs:\n")  # Google-style docstring
+        self.description = description or summary.strip()
+        arg_docs = dict(re.findall(r"^\s+(\w+)[^:\n]*:\s*(.+)$", re.split(r"\n(?=\S)", args_section)[0], re.M))
         hints = get_type_hints(fn)
         stem = "".join(w.capitalize() for w in self.name.split("_"))
         fields = {

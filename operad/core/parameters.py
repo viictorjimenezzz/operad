@@ -124,9 +124,7 @@ class Parameter(Generic[T]):
 
 class TextParameter(Parameter[str]):
     kind = "text"
-
-    def coerce(self, v: Any) -> str:
-        return str(v)
+    coerce = staticmethod(str)  # type: ignore[assignment]
 
 
 class RuleListParameter(Parameter[tuple[str, ...]]):
@@ -170,9 +168,7 @@ class ConfigurationParameter(Parameter[Configuration]):
 
 class FloatParameter(Parameter[float]):
     kind = "float"
-
-    def coerce(self, v: Any) -> float:
-        return float(v)
+    coerce = staticmethod(float)  # type: ignore[assignment]
 
 
 class HyperParameter(Parameter[Any]):

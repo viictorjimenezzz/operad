@@ -75,7 +75,7 @@ def _stream_event(ev: dict[str, Any]) -> dict[str, Any]:
 class Module(Generic[In, Out]):
     input: type[BaseModel]
     output: type[BaseModel]
-    node_kind: ClassVar[NodeKind] = "transform"
+    node_kind: ClassVar[NodeKind] = "transform"  # "composite" by default once a class sets `composite_kind`
     composite_kind: ClassVar[CompositeKind | None] = None
     _param_fields: ClassVar[dict[str, ParamField]] = {}
     _back_edges: ClassVar[tuple[str, ...]] = ()
@@ -102,12 +102,13 @@ class Module(Generic[In, Out]):
                 for attr, tp in zip(("input", "output"), args):
                     if isinstance(tp, type) and issubclass(tp, BaseModel) and attr not in vars(cls):
                         setattr(cls, attr, tp)
+        if cls.composite_kind is not None and "node_kind" not in vars(cls):
+            cls.node_kind = "composite"
 
     def __init__(self, **param_overrides: Any) -> None:
         d = self.__dict__
         d["_children"] = {}
         d["_built"] = False
-        d["_spec_cache"] = None
         d["_version"] = 0  # cache key for this module's prefix/spec; bumped by `_touch` (self + ancestors)
         d["_parents"] = WeakSet()
         if unknown := set(param_overrides) - set(self._param_fields):
@@ -138,8 +139,7 @@ class Module(Generic[In, Out]):
             self._touch()
 
     def __deepcopy__(self, memo: dict[int, Any]) -> Self:
-        """Copies link only to copied parents (a copied subtree root starts parentless); a bound model client is
-        never copied (the copy binds its own lazily)."""
+        """Copies link only to copied parents (a copied subtree root starts parentless) and bind their own model client."""
         new = object.__new__(type(self))
         memo[id(self)] = new
         d = new.__dict__
@@ -325,7 +325,7 @@ class Module(Generic[In, Out]):
     # -- spec ---------------------------------------------------------------------------------
     def to_spec(self) -> WorkflowSpec:
         """Cached per `_version` (covers descendants); a `not_serializable` failure is cached (and re-raised) too."""
-        version, cached = self._spec_cache or (None, None)
+        version, cached = self.__dict__.get("_spec_cache") or (None, None)
         if version != self._version:
             try:
                 cached = ir_spec.to_spec(self)

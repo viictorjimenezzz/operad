@@ -71,8 +71,7 @@ def _calibration(outs: list[dict[str, Any]]) -> dict[str, Any]:
     return {
         "n": n,
         "escalations": sum(bool(d.get("needs_escalation")) for d in outs),
-        "mean_confidence": sum(d.get("confidence") or 0.0 for d in outs) / n,
-        "mean_entropy": sum(d.get("entropy") or 0.0 for d in outs) / n,
+        **{f"mean_{k}": sum(d.get(k) or 0.0 for d in outs) / n for k in ("confidence", "entropy")},
         "labels": [{"label": k, "mean_p": sum((d.get("probabilities") or {}).get(k, 0.0) for d in outs) / n} for k in labels],
     }
 
@@ -118,9 +117,7 @@ def _node(spec: WorkflowSpec, n: NodeSpec, kids: dict[str, NodeSpec], ran: dict[
     stats = {
         "executions": len(mine),
         "status": "error" if any(f.status == "error" for f in mine) else "ok",
-        "latency_ms": sum(f.latency_ms for f in mine),
-        "cost_microusd": sum(f.cost_microusd for f in mine),
-        "cached_input_tokens": sum(f.cached_input_tokens for f in mine),
+        **{k: sum(getattr(f, k) for f in mine) for k in ("latency_ms", "cost_microusd", "cached_input_tokens")},
         "citations_minted": sum(len(f.minted_citations) for f in mine),
         "fired_branches": list(dict.fromkeys(b for f in mine for b in f.fired_branches)),
         "decision": _decision(mine) if is_decision else None,

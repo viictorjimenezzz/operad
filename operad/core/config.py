@@ -22,9 +22,8 @@ TIERS: dict[str, str] = {
 
 
 Effort = Literal["none", "low", "medium", "high", "xhigh", "max"]
-# Model family (a `-`-separated token of the model name, so `gpt-6.2-sol` is a sol) -> accepted `reasoning_effort`
-# values, as the :18443 gateway reports them (2026-12 probe; no model accepts "minimal"). Models of no listed family
-# take no effort: the gateway drops it.
+# Model family (a `-`-separated name token: `gpt-6.2-sol` is a sol) -> accepted `reasoning_effort` values, per the :18443
+# gateway (2026-12 probe; none accepts "minimal"). Models of no listed family take no effort: the gateway drops it.
 _ALL: tuple[str, ...] = ("none", "low", "medium", "high", "xhigh", "max")
 REASONING_EFFORTS: dict[str, tuple[str, ...]] = {
     "sol": _ALL[1:], "luna": _ALL, "terra": _ALL, "mini": _ALL[:-1], "nano": _ALL[:-1],

@@ -1,6 +1,5 @@
-"""Zero-pickle JSON IR: `WorkflowSpec` <-> `Module` trees, addressed by SHA-256 `spec_digest`.
-Specs are code references: `from_spec` imports (executes) every `class_path`, so `load` imports only trusted prefixes
-(`operad.`, `allow_imports`, `OPERAD_TRUSTED_IMPORTS`). `spec_digest` is an integrity check, not authentication."""
+"""Zero-pickle JSON IR: `WorkflowSpec` <-> `Module` trees, addressed by SHA-256 `spec_digest` (an integrity check, not
+authentication). `from_spec` imports (executes) every `class_path`, from trusted prefixes only (README section 14)."""
 
 from __future__ import annotations
 
@@ -120,10 +119,8 @@ def allow_imports(*prefixes: str) -> None:
 
 
 def load(path: str, *, check: bool = True) -> Any:
-    """`module:Qualname` (or generic `origin[arg,...]`) -> object; BuildError("invalid_spec") before importing
-    or resolving anything outside the trusted prefixes (`allow_imports` / OPERAD_TRUSTED_IMPORTS), or when the
-    module/name does not resolve. Checked paths never reach past the trusted code: no `__`-prefixed (dunder) qualname
-    segment, no segment that is a module, and every class / function on the way defined under a trusted prefix."""
+    """`module:Qualname` (or generic `origin[arg,...]`) -> object; BuildError("invalid_spec") when it does not resolve,
+    or before importing anything untrusted (`check`: the README section 14 "Trusted imports" rules)."""
     head, generic, args = path.partition("[")
     if generic:
         parts, depth, start = [], 0, 0
@@ -189,7 +186,9 @@ def to_spec(module: Module) -> WorkflowSpec:
             types[key] = type_spec(cls).model_copy(deep=True)  # never share the process-wide cached object
         return key
 
-    def visit(m: Module, path: str, parent: str | None, name: str, back: bool) -> None:
+    tree = dict(module.named_modules())
+    for path, m in tree.items():
+        parent, _, name = path.rpartition(".")
         attrs = m._spec_attrs()
         if type(m)._from_spec.__func__ is Module._from_spec.__func__:  # the default constructor call must work
             kw = type(m)._spec_kwargs(attrs, m._children, m._predicate)
@@ -201,7 +200,7 @@ def to_spec(module: Module) -> WorkflowSpec:
         nodes.append(
             NodeSpec(
                 path=path,
-                parent=parent,
+                parent=parent if path else None,
                 name=name,
                 class_path=import_path(type(m)),
                 node_kind=m.node_kind,
@@ -212,14 +211,10 @@ def to_spec(module: Module) -> WorkflowSpec:
                 params={n: p.spec() for n, p in m._params.items()},
                 pinned_rules=list(getattr(m, "pinned_rules", ())),
                 predicate=m._predicate,
-                is_back_edge=back,
+                is_back_edge=bool(path) and name in tree[parent]._back_edges,
             )
         )
         edges.extend(m._spec_edges(path))
-        for n, c in m._children.items():
-            visit(c, join(path, n), path, n, n in m._back_edges)
-
-    visit(module, "", None, "", False)
     spec = WorkflowSpec(root=nodes[0].class_path, types=types, nodes=nodes, edges=edges)
     spec.spec_digest = spec.compute_digest()
     return spec

@@ -22,9 +22,8 @@ _RUN_CODES: dict[str, ErrorCode] = {"BudgetExceeded": "budget_exceeded", "Gatewa
 
 
 def error_code(e: BaseException | str) -> ErrorCode:
-    """Foundry code of a failed run (its request already validated), from the exception or its `error_text`:
-    budget_exceeded, upstream_unavailable (any Gateways / Knowledge failure, subclasses by their message), conflict
-    (`ApprovalRejected`) or internal_error. A `WorkflowPaused` run has not failed: it has no code."""
+    """Foundry code (README section 16) of a failed run, from the exception or its `error_text`; any Gateways / Knowledge
+    failure (subclasses by their message) is upstream_unavailable. A `WorkflowPaused` run has not failed: no code."""
     name, _, msg = (e if isinstance(e, str) else error_text(e)).partition(": ")
     fallback = "upstream_unavailable" if msg.startswith(("gateways_ai ", "knowledge ")) else "internal_error"
     return _RUN_CODES.get(name, fallback)
@@ -73,8 +72,7 @@ class KnowledgeError(RuntimeError):
 
 
 class WorkflowPaused(BaseException):
-    """Control flow, not a failure (a BaseException: no `except Exception` swallows it): the `ApprovalGate` at
-    `node_path` has no decision; `partial` (set by `Module.invoke`): the run so far (README section 5)."""
+    """Control flow, not a failure: the `ApprovalGate` at `node_path` has no decision (README section 5, ApprovalGate)."""
 
     def __init__(self, checkpoint_id: str, node_path: str, payload: Any, prompt: str) -> None:
         self.checkpoint_id, self.node_path, self.payload, self.prompt = checkpoint_id, node_path, payload, prompt
