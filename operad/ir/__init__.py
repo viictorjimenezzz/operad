@@ -1,10 +1,9 @@
-"""Zero-pickle workflow IR: expressions, `WorkflowSpec`, and views."""
+"""Zero-pickle workflow IR: expressions, `WorkflowSpec`, and views (lazy re-exports)."""
 
-from operad.ir.expr import Const, FieldMap, PredicateExpr, RefExpr, evaluate, resolve
-from operad.ir.spec import EdgeSpec, NodeSpec, TypeSpec, WorkflowBundle, WorkflowSpec, from_spec, to_spec
-from operad.ir.views import to_io_graph, to_mermaid
+from operad.utils.lazy import lazy_exports
 
-__all__ = [
-    "Const", "EdgeSpec", "FieldMap", "NodeSpec", "PredicateExpr", "RefExpr", "TypeSpec", "WorkflowBundle",
-    "WorkflowSpec", "evaluate", "from_spec", "resolve", "to_io_graph", "to_mermaid", "to_spec",
-]  # fmt: skip
+__getattr__, __dir__, __all__ = lazy_exports(__name__, {
+    ".expr": "Const FieldMap PredicateExpr RefExpr evaluate resolve",
+    ".spec": "EdgeSpec NodeSpec TypeSpec WorkflowBundle WorkflowSpec from_spec to_spec",
+    ".views": "to_io_graph to_mermaid",
+})  # fmt: skip

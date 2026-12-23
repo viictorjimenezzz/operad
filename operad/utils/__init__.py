@@ -1,5 +1,7 @@
-"""Shared helpers: hashing, cassettes, errors, atomic files, text views."""
+"""Shared helpers: hashing, cassettes, errors, atomic files, text views, lazy re-exports."""
 
-from operad.utils.text import dump_json, extract_strings
+from operad.utils.lazy import lazy_exports
 
-__all__ = ["dump_json", "extract_strings"]
+__getattr__, __dir__, __all__ = lazy_exports(__name__, {
+    ".errors": "ApprovalRejected WorkflowPaused", ".text": "dump_json extract_strings",
+})

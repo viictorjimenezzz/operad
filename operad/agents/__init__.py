@@ -1,23 +1,12 @@
-"""Ready-made cognitive leaves."""
+"""Ready-made cognitive leaves (lazy re-exports: each submodule imports on first access)."""
 
-from operad.agents.leaves import (
-    Axis, BatchIn, Classifier, Critic, Critique, CritiqueIn, DecisionAgent, DecisionBatchScorer, DecisionOut,
-    EvidencePlan, EvidencePlanner, Extractor, FactFilter, FilterIn, FilterOut, HopAudit, HopAuditIn, HopAuditor,
-    QuestionIn, Reasoner, RouteClassifier, Safeguard, SafetyVerdict, ScoredBatchOut, ScoredItem, TextIn,
-)  # fmt: skip
-from operad.agents.patterns import (
-    Audit, BestOfN, ConfidenceCascade, Debate, DraftAuditor, PatchIn, ReAct, SelfRefine, Step, VerifiedSynthesizer,
-)  # fmt: skip
-from operad.agents.retrieval import (
-    SCREEN_AXES, HopState, HybridTabularRetrieve, IterativeRetrieve, MechanismQueries, QueryPlanner,
-    SearchScreenRead, SQLPlanner, rrf_fuse,
-)  # fmt: skip
+from operad.utils.lazy import lazy_exports
 
-__all__ = [
-    "Audit", "BestOfN", "ConfidenceCascade", "Debate", "DraftAuditor", "HopState", "HybridTabularRetrieve", "IterativeRetrieve",
-    "MechanismQueries", "PatchIn", "QueryPlanner", "ReAct", "SCREEN_AXES", "SQLPlanner", "SearchScreenRead",
-    "SelfRefine", "Step", "VerifiedSynthesizer", "rrf_fuse", "Axis", "BatchIn", "Classifier", "Critic", "Critique",
-    "CritiqueIn", "DecisionAgent", "DecisionBatchScorer", "DecisionOut", "EvidencePlan", "EvidencePlanner",
-    "Extractor", "FactFilter", "FilterIn", "FilterOut", "HopAudit", "HopAuditIn", "HopAuditor", "QuestionIn",
-    "Reasoner", "RouteClassifier", "Safeguard", "SafetyVerdict", "ScoredBatchOut", "ScoredItem", "TextIn",
-]  # fmt: skip
+__getattr__, __dir__, __all__ = lazy_exports(__name__, {
+    ".leaves": "Axis BatchIn Classifier Critic Critique CritiqueIn DecisionAgent DecisionBatchScorer DecisionOut "
+               "EvidencePlan EvidencePlanner Extractor FactFilter FilterIn FilterOut HopAudit HopAuditIn HopAuditor "
+               "QuestionIn Reasoner RouteClassifier Safeguard SafetyVerdict ScoredBatchOut ScoredItem TextIn",
+    ".patterns": "Audit BestOfN ConfidenceCascade Debate DraftAuditor PatchIn ReAct SelfRefine Step VerifiedSynthesizer",
+    ".retrieval": "SCREEN_AXES HopState HybridTabularRetrieve IterativeRetrieve MechanismQueries QueryPlanner "
+                  "SearchScreenRead SQLPlanner rrf_fuse",
+})  # fmt: skip

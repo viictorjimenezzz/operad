@@ -1,22 +1,14 @@
-"""Uthereal platform: GatewaysAI models, Knowledge and Foundry nodes, ArtifactSidecar, registry."""
+"""Uthereal platform: GatewaysAI models, Knowledge and Foundry nodes, ArtifactSidecar, registry (lazy re-exports)."""
 
-from operad.platform.foundry import OfficeNode, OfficeOut, PredictNode, PredictOut, SolveNode, SolveOut
-from operad.platform.gateways import GatewaysAI, client_for
-from operad.platform.knowledge import (
-    AskOut, AskQuery, Evidence, EvidenceSet, KnowledgeAsk, KnowledgeClient, KnowledgeExpand, KnowledgeQuery,
-    KnowledgeRead, KnowledgeRetrieve, KnowledgeSearch, KnowledgeTabular, ReadRequest, TableOut, TabularQuery,
-    VerbatimSet, knowledge_client,
-)  # fmt: skip
-from operad.platform.registry import WorkflowRegistry
-from operad.platform.sidecar import (
-    ArtifactSidecar, FocusedVerbatimWindow, KnowledgeTableRef, Pin, VerifiedCitationBinding, citation_handle,
-    matches_quote,
-)  # fmt: skip
+from operad.utils.lazy import lazy_exports
 
-__all__ = [
-    "ArtifactSidecar", "AskOut", "AskQuery", "Evidence", "EvidenceSet", "FocusedVerbatimWindow", "GatewaysAI",
-    "KnowledgeAsk", "KnowledgeClient", "KnowledgeExpand", "KnowledgeQuery", "KnowledgeRead", "KnowledgeRetrieve",
-    "KnowledgeSearch", "KnowledgeTableRef", "KnowledgeTabular", "OfficeNode", "OfficeOut", "Pin", "PredictNode",
-    "PredictOut", "ReadRequest", "SolveNode", "SolveOut", "TableOut", "TabularQuery", "VerbatimSet", "VerifiedCitationBinding", "WorkflowRegistry", "citation_handle", "client_for",
-    "knowledge_client", "matches_quote",
-]  # fmt: skip
+__getattr__, __dir__, __all__ = lazy_exports(__name__, {
+    ".foundry": "OfficeNode OfficeOut PredictNode PredictOut SolveNode SolveOut",
+    ".gateways": "GatewaysAI client_for",
+    ".knowledge": "AskOut AskQuery Evidence EvidenceSet KnowledgeAsk KnowledgeClient KnowledgeExpand KnowledgeQuery "
+                  "KnowledgeRead KnowledgeRetrieve KnowledgeSearch KnowledgeTabular ReadRequest TableOut TabularQuery "
+                  "VerbatimSet knowledge_client",
+    ".registry": "WorkflowRegistry",
+    ".sidecar": "ArtifactSidecar FocusedVerbatimWindow KnowledgeTableRef Pin VerifiedCitationBinding citation_handle "
+                "matches_quote",
+})  # fmt: skip
