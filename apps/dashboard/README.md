@@ -41,10 +41,10 @@ The engine variables (tokens, tenant, timeouts, caches) are in the [root README]
 
 | Rail | Routes | Content |
 | --- | --- | --- |
-| Workflows | `/workflows`, `/workflows/:digest` | Registry list, build from intent (Knowledge database chips), bundle import/export, graph, run form, fit start. |
+| Workflows | `/workflows`, `/workflows/:digest` | Registry list with envelope chips, build from intent (Knowledge database chips), bundle import/export, graph, run form, fit start. |
 | Runs | `/runs`, `/runs/:runId` | Run list; compound graph with fired/unfired edges; frame timeline grouped by Map/Loop item; lazy full prompt; `[C#]` evidence drawer; Blame -> Fix -> Verify. |
 | Optimize | `/fit`, `/fit/:jobId` | Fit job progress (SSE) and Pareto scatter (cost vs quality). |
-| Benchmarks | `/benchmarks` | Suite x arm scorecards (`verified_acc` gate column for t2), optimizer runs, Pareto scatter per suite, Vision Gates 1–5 from the latest wave's evidence files. |
+| Benchmarks | `/benchmarks` | Suite x arm scorecards (`verified_acc` gate column for t2), optimizer runs, Pareto scatter per suite, Vision Gates 1–5 from the latest wave's evidence files. Gate 5 replays must be cross-seed, miss-free and $0; a fit attaches to its own split (e.g. `val60`). |
 | Cassettes | `/cassettes` | Cassette list and entries. |
 
 ## API
@@ -110,7 +110,13 @@ Full contract (headers, `ErrorResponse` codes, idempotency, SSE resume): [`opera
 | GET | `/workflows/v1/runs/{run_id}/events/stream` | `workflows_runs_events_stream` |
 | GET | `/workflows/v1/runs/{run_id}/otel` | `workflows_runs_otel` |
 
-`GET /workflows/v1` rows and the import response carry `envelope`: the static bounds of one run (`max_llm_calls`, `max_knowledge_calls`, `max_service_calls`, `max_hops`, `per_item`, `models`, `bound_databases`, `has_*` flags, `pinned_rules_digest`). Fields: [`operad/README.md` section 16](../../operad/README.md#16-foundry-service-operadplatformservice).
+`GET /workflows/v1` rows and the import response carry `envelope`: the static bounds of one run (`max_llm_calls`, `max_knowledge_calls`, `max_service_calls`, `max_hops`, `per_item` (kind -> paths), `models`, `bound_databases`, `has_*` flags, `pinned_rules_digest`). Fields: [`operad/README.md` section 16](../../operad/README.md#16-foundry-service-operadplatformservice).
+
+| Envelope chip (Workflows rail) | Meaning |
+| --- | --- |
+| `max_llm`, `max_know`, `max_svc` | `max_*_calls`; `max_svc` shows when > 0. `+/item`: its kind has a `per_item` path, so the count is not a hard bound (tooltip lists the paths). |
+| model names | `models`. |
+| `cascade`, `loop` | `has_cascades`; `has_loops` (tooltip `max_hops`). |
 
 `operad openapi [--out FILE]` prints the OpenAPI 3.1 JSON of these routes.
 

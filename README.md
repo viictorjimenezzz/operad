@@ -74,16 +74,16 @@ print(wf.summary())  # Markdown table: path, class, kind, model, trainable, pinn
 | Workflow | `Workflow` | Graph composite. Its sync `forward` is traced once to a static dataflow graph. |
 | Operators | `Select`, `Fn`, `Sequential` (`>>`), `Parallel`, `Router`, `Guard`, `Map`, `Loop` | Closed set of structural composites and $0 transforms. |
 | Platform nodes | `KnowledgeSearch`, `KnowledgeRetrieve`, `KnowledgeRead`, `KnowledgeTabular`, `KnowledgeAsk`, `ToolNode`, `PredictNode`, `SolveNode`, `OfficeNode` | Knowledge, tool and Foundry mesh calls as typed nodes; citations bind in `ArtifactSidecar` (`[C#]`, `[T#]`); tables travel to Predict, Solve and Office by `KnowledgeTableRef`. |
-| Patterns | `SelfRefine`, `BestOfN`, `VerifiedSynthesizer`, `Debate`, `ReAct`, `SearchScreenRead`, `HybridTabularRetrieve`, `IterativeRetrieve`, `ConfidenceCascade`, `rrf_fuse` | Higher-order graphs made of operators and leaves; `ConfidenceCascade` runs a cheap model first and escalates on weak grounding or low confidence; `rrf_fuse` is the $0 rank-fusion function. |
+| Patterns | `SelfRefine`, `BestOfN`, `VerifiedSynthesizer`, `Debate`, `ReAct`, `SearchScreenRead`, `HybridTabularRetrieve`, `IterativeRetrieve`, `ConfidenceCascade`, `rrf_fuse` | Higher-order graphs made of operators and leaves; `ConfidenceCascade` runs a cheap model first, optionally scores it with one s1-decision `verify` call, and escalates on weak grounding or low confidence; `rrf_fuse` is the $0 rank-fusion function. |
 | Spec | `WorkflowSpec`, `WorkflowBundle`, `WorkflowRegistry`, `from_spec`, `load` | JSON IR, SHA-256 `spec_digest`, bundles, `@alias` registry. |
-| Intent | `Workflow.from_intent(goal, knowledge=...)` | Goal -> 1 architect call -> $0 lint + compile -> built workflow. |
+| Intent | `Workflow.from_intent(goal, knowledge=..., straggler_grace_s=None)` | Goal -> 1 architect call -> $0 lint + compile -> built workflow. `straggler_grace_s` is a caller latency policy. |
 | Runtime | `run_context`, `cassette_context`, `WorkflowTrace`, `BudgetExceeded`, `CassetteMiss` | Run scope, spend cap, record/replay, per-node trace frames. `Module.stream` yields live node events; `WorkflowTrace.to_otlp` exports OTLP/JSON spans. |
 
 ## CLI
 
 | Command | Purpose |
 | --- | --- |
-| `operad inspect BUNDLE [--mermaid]` | Print summary, `spec_digest`, pinned-rules hash, static execution `envelope` (call bounds, models, databases), Mermaid graph. |
+| `operad inspect BUNDLE [--mermaid]` | Print summary, `spec_digest`, pinned-rules hash, static execution `envelope` (call bounds, `per_item` kind -> paths, models, databases; `Module.envelope()` offline), Mermaid graph. |
 | `operad replay BUNDLE CASSETTE --input '{...}' [--json]` | $0 deterministic replay from a cassette. |
 | `operad studio [--host] [--port] [--data-dir]` | Start the Studio (needs `operad[dashboard]`). |
 | `operad openapi [--out FILE]` | Print the OpenAPI 3.1 JSON of the `/workflows/v1` service (needs `operad[dashboard]`; no network). Example: `operad openapi --out workflows-v1.json`. |

@@ -205,7 +205,7 @@ Import every name from `operad.agents`. Retrieval patterns, `QueryPlanner`, `SQL
 | `SearchScreenRead` | `(database, *, top_k=16, keep_k=8, exceptions=False, expand=False, deep=False, reasoning=False, source=None, kinds=None, primary_axis=None, straggler_grace_s=None)` | Search -> 1 `DecisionBatchScorer` screen -> approve <= `keep_k` -> read. See flags below. |
 | `HybridTabularRetrieve` | `(database, *, catalog="", tabular_mode="always")` | `KnowledgeRetrieve` windows `[C#]` + `SQLPlanner` -> `KnowledgeTabular` rows `[T#]`. Output `HybridEvidence{evidence, table}`. |
 | `IterativeRetrieve` | `(database, *, max_hops=3, top_k=8, per_hop_keep=4, tabular=None, tabular_mode="fallback", straggler_grace_s=None)` | Loop(search -> drop seen -> screen -> `KnowledgeExpand` -> merge -> `HopAuditor`) until sufficient or a repeated query. The final hop (`max_hops`) skips the digest and the `HopAuditor` call (the loop exits there regardless): `max_hops` hops cost `max_hops - 1` audits. Output `HybridEvidence`. |
-| `ConfidenceCascade` | `(fast, frontier, *, threshold=0.8, audit_grounding=True, min_citations=0)` | `fast` -> $0 `check` -> `Guard` `escalate`. Escalates to `frontier` (on the original input) or keeps `fast`'s answer. See the cascade table below. |
+| `ConfidenceCascade` | `(fast, frontier, *, confidence_threshold=0.8, verify_criteria=(), audit_grounding=True, require_citation_when_evidence=False, min_citations=0)` | `fast` -> [`verify`] -> $0 `check` -> `Guard` `escalate`. Escalates to `frontier` (on the original input) or keeps `fast`'s answer. See the cascade table below. |
 | `QueryPlanner` | `(*, reasoning=False)` | `fast` model. `Queries{lexical, conceptual}`; with `reasoning`: `MechanismQueries{mechanisms, lexical}` on `luna`/`low`. |
 | `SQLPlanner` | `()` | One DuckDB `SELECT` over the catalog in `context`. |
 
@@ -235,11 +235,15 @@ Import every name from `operad.agents`. Retrieval patterns, `QueryPlanner`, `SQL
 | `ConfidenceCascade` item | Rule |
 | --- | --- |
 | Paths | `fast`, `check`, `escalate`, `escalate.then.frontier`. `fast` and `frontier` need the same ports (`BuildError` otherwise). |
-| Escalate when | Any of: `check` finds an unknown `[C#]`/`[T#]` marker or a non-verbatim quote (`audit_grounding`); `confidence < threshold`; cited markers < `min_citations` (only when > 0). |
-| `confidence` field | `float` or `float \| None` on `Out`: `None` and NaN escalate. `int`: `BuildError`. No field: no confidence rule. |
-| `threshold` | Hyper in [0, 1], root path `threshold`. Find it with `named_parameters()`; train it with `mark_trainable("threshold")`. A write rewires the predicate. |
+| Escalate when | Any of: `check` finds an unknown `[C#]`/`[T#]` marker or a non-verbatim quote (`audit_grounding`); `check.uncited` (`require_citation_when_evidence`: evidence exists, no citation); cited markers < `min_citations` (only when > 0); the confidence gate below. |
+| Confidence gate | With `verify_criteria`: `verify.needs_escalation` (`confidence < confidence_threshold`). Else, when `Out.confidence` is `float` or `float \| None`: `check.needs_escalation` (`None` and NaN escalate). `int` without `verify_criteria`: `BuildError`. No `confidence` field and no `verify_criteria`: no gate. |
+| `confidence_threshold` | Hyper in [0, 1] on the gate node: `verify.confidence_threshold` with `verify_criteria`, else `check.confidence_threshold`. Find it with `named_parameters()`; train it with `mark_trainable("<path>")`. A write rewires the predicate. `threshold` is not a constructor argument. |
+| `verify_criteria` | 1..64 criteria (`BuildError` otherwise): one s1-decision pass/fail call (`/v1/decisions`) over bounded state: `question` (string leaves, <= 2000 chars), `answer` (no `confidence`), `evidence` (cited markers only: <= 8 x 1200 chars). `VerifyOut`: `confidence` = min P(pass); `criteria` = P(pass) per `c0..cN`; a missing answer is P(pass) 0. |
+| Calibration | `fit(mode="pareto")` calibrates `<path>.verify.confidence_threshold` from the `verify` decision frames. The self-confidence gate (`check.confidence_threshold`) is not calibratable. |
 | Cost | Fast path: 1 call. `trace.unfired == {"escalate": ["escalate.then"]}` shows the bypassed `frontier`. |
 | Pitfall | A fast answer with no citation passes the grounding rule. Set `min_citations=1` for cited outputs. |
+
+Live (22 hard questions, `t2-ragbench` + `enterpriserag`, 5 wrong fast answers): the `verify` gate at 0.75 caught 2 (precision 0.29, recall 0.40); self-confidence < 0.75 caught 0. Its ranking was weak (AUROC 0.48 vs 0.87). Calibrate with `fit(mode="pareto")` on your own data before you rely on it.
 
 ```python
 import asyncio
@@ -258,7 +262,7 @@ class A(BaseModel):
 
 fast = Fn(lambda q: {"text": q.text, "confidence": 0.5 if "?" in q.text else 0.9}, input=Q, output=A)
 frontier = Fn(lambda q: {"text": "frontier answer", "confidence": 1.0}, input=Q, output=A)
-cc = ConfidenceCascade(fast, frontier, threshold=0.8).mark_trainable("threshold").build()
+cc = ConfidenceCascade(fast, frontier, confidence_threshold=0.8).mark_trainable("check.confidence_threshold").build()
 for text in ("sure", "unsure?"):
     out = asyncio.run(cc.invoke(Q(text=text)))
     print(out.response.text, out.trace.unfired)  # sure {'escalate': ['escalate.then']} / frontier answer {'escalate': ['escalate.otherwise']}
@@ -310,7 +314,7 @@ Foundry mesh nodes (`from operad import PredictNode, SolveNode`; `OfficeNode` fr
 | --- | --- |
 | Base URL | `FOUNDRY_URL`, else `GATEWAYS_AI_URL`, else the gateway default. |
 | Token | `FOUNDRY_TOKEN`. Unset: `GATEWAYS_AI_TOKEN` only when the base is the gateway's; else the local placeholder. Never another service's secret. |
-| Cost | `x-uth-cost-microusd` (a non-negative integer) is charged to the frame and `BudgetMeter`. Missing: no cost reported. A cassette replays it at $0. |
+| Cost | `x-uth-cost-microusd` (a non-negative integer) is charged to the frame and `BudgetMeter`. Missing: the call is charged its reservation and fails closed under a cap. A cassette replays it at $0. |
 | Keys | Route + body hash (+ tenant when set). Never the token or caller/trace headers. |
 | Idempotency | Each POST sends `Idempotency-Key: <effect digest>`. |
 | Retry | 3 attempts (0.5 s, 1 s), only unsent requests: connect error, 429. |
@@ -333,7 +337,7 @@ order, so live runs and replays mint the same aliases.
 | Member | Behavior |
 | --- | --- |
 | `bind(pin, reference, *, text, title, section_path, metadata)` | Mint or return a `VerifiedCitationBinding`. Handle: `knowledge-cite-` + 24 hex (`citation_handle`). |
-| `receipt(alias)` | <= 250 chars: `[C#] \| title \| section \| authority/date \| "quote"`. |
+| `receipt(alias)` | <= 250 chars, alias-free (decision keys never depend on bind order): `title \| section \| authority/date \| "quote"`. `receipts()`: `[C#] \| receipt` lines. |
 | `window(alias, focus=None, max_chars=1200)` | `FocusedVerbatimWindow` on the exact phrase, else the densest token hit, else the head. |
 | `add_table(pin, sql, rows, columns)` | `KnowledgeTableRef`, alias `T#`. |
 | `markers`, `resolve_markers`, `unknown_markers` | Parse `[C1]`, `[C1, T2]`; list known bindings / fabricated markers. |
@@ -341,7 +345,7 @@ order, so live runs and replays mint the same aliases.
 
 ## 11. `Workflow.from_intent`
 
-`await Workflow.from_intent(goal, *, knowledge=(), config=None)` returns a built workflow.
+`await Workflow.from_intent(goal, *, knowledge=(), config=None, straggler_grace_s=None)` returns a built workflow. `straggler_grace_s` is a caller latency policy passed to `compile_plan(..., straggler_grace_s=)`; the architect never plans it (see "Straggler grace").
 
 | Stage | Cost | Detail |
 | --- | --- | --- |
@@ -370,7 +374,7 @@ slots=None, tenant=None, caller_scope=None, caller=None, traceparent=None, trace
 | Effects | `effect(kind, request, call, key=)` is the only side-effect boundary. Kinds: `llm`, `decision`, `knowledge_query`, `knowledge_ask`, `tool`, `predict`, `solve`, `office`. Key: `sha256(sha256({kind, **key}) + ":" + n)`; `n` counts earlier identical effects in the run. |
 | Tenant | `tenant` (`ctx.tenant`): the Uthereal tenant of this run. `GatewaysAI` and the Knowledge client send `X-Uthereal-Tenant: <t>` and `x-uth-attribution: tenant=<t>;operation=<op>`. `None`: the client's `tenant=` / `UTHEREAL_TENANT` / default. A nested `run_context` without `tenant` inherits the outer one. Knowledge coalescing, LRU and disk-cache keys hold the effective tenant; `knowledge_*` effect keys hold it only when `ctx.tenant` is set; `llm` keys never do. |
 | Caller context | `caller_scope`, `caller`, `traceparent`, `tracestate` (all `None` by default; control characters: `ValueError`; a nested run inherits them). Clients send them as `X-Uthereal-Caller-Scope`, `x-uthereal-caller`, `traceparent`, `tracestate` (`outbound_headers()`), only when set. They never enter effect or cassette keys. `caller_scope` keys the in-process Knowledge caches (coalescing, LRU, disk): two scopes never share an answer. |
-| Budget | `BudgetMeter` reserves before a priced call (`operad.runtime.effects.PRICED`: `llm`, `decision`, `predict`, `solve`, `office`) and settles after. Over the cap: `BudgetExceeded`. A priced call without a reported cost under a cap fails closed. |
+| Budget | `BudgetMeter` reserves before a priced call (`operad.runtime.effects.PRICED`: `llm`, `decision`, `predict`, `solve`, `office`) and settles after. Over the cap: `BudgetExceeded`. A priced call without a reported cost under a cap fails closed: it is charged its reservation. Until a kind has settled once, its first call runs alone and reserves `FIRST_RESERVE_MICROUSD` (`predict` 10 000, `solve` 50 000, `office` 50 000 micro-USD; `llm`, `decision` 0). A cap below that reserve fails before the call. |
 | Cassettes | `cassette_context(path, mode)`, JSONL `{key, kind, response}`. See the mode table. |
 | Trace | `WorkflowTrace{run_id, spec_digest, tenant, frames, edges, prompt_registry}`. `full_prompt(frame)` = registered prefix + `"\n\n"` + `rendered_prompt`. Also `by_path`, `unfired`, cost and token totals. |
 | `TraceFrame` | `node_path`, `node_kind`, `iteration_or_item_index`, `input_dump`, `output_dump`, `model`, `tool_calls`, `minted_citations`, `effect_keys`, usage, `status`, `error`, `fired_branches`, `converged`, `seq`, `parent_seq`. `seq` is the start order of the frame in its run. `parent_seq` is the `seq` of the enclosing frame (`None` at the root); it is exact for concurrent `Map` items and `Loop` iterations. |
@@ -514,14 +518,14 @@ Example (no network): `operad openapi --out workflows-v1.json`.
 | GET | `/workflows/v1/runs/{run_id}/events/stream` | `workflows_runs_events_stream` | Resumable SSE. |
 | GET | `/workflows/v1/runs/{run_id}/otel` | `workflows_runs_otel` | `WorkflowTrace.to_otlp()`. |
 
-`GET /workflows/v1` rows and the import response carry `envelope` (`operad.ir.views.Envelope`, from `execution_envelope(spec)`). A replayed import (same `Idempotency-Key`) returns the same envelope.
+`GET /workflows/v1` rows and the import response carry `envelope` (`operad.ir.views.Envelope`, from `execution_envelope(spec)`; offline: `Module.envelope()`). A replayed import (same `Idempotency-Key`) returns the same envelope.
 
 | `Envelope` field | Meaning |
 | --- | --- |
 | `node_count` | Nodes in the spec. |
-| `max_llm_calls`, `max_knowledge_calls`, `max_service_calls` | Upper bounds of effects per run. Hard bounds when `per_item` is empty. |
+| `max_llm_calls`, `max_knowledge_calls`, `max_service_calls` | Upper bounds of effects per run. `max_<kind>_calls` is a hard bound when `per_item` has no `<kind>` key. |
 | `max_hops` | Most times a loop body can run (nested bounds multiply; 0 without loops). |
-| `per_item` | Paths whose cost repeats per input item: each `Map` with a costed body, each `DecisionBatchScorer`. The counts include them once. |
+| `per_item` | Call kind (`llm`, `knowledge`, `service`) -> paths whose calls of that kind repeat per input item: each `Map` (per kind its body makes), each `DecisionBatchScorer` (`llm`). The counts include them once. |
 | `models`, `bound_databases` | Sorted model names; sorted knowledge databases. |
 | `has_tools`, `has_images`, `has_loops`, `has_cascades` | Booleans from the spec. |
 | `pinned_rules_digest` | Equals `pinned_rules_digest()` of the loaded module. |
