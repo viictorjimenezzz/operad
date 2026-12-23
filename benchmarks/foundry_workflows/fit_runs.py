@@ -27,7 +27,6 @@ import inspect
 import os
 import time
 from collections import Counter
-from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
@@ -35,18 +34,17 @@ import httpx
 from pydantic import BaseModel
 
 from benchmarks.foundry_workflows import datasets, harness
-from benchmarks.foundry_workflows.bridge import HEADERS, KNOWLEDGE, Bridge
+from benchmarks.foundry_workflows.bridge import HEADERS, KNOWLEDGE
 from operad import Configuration
 from operad.core.config import resolve_model
 from operad.eval.evaluate import Scorecard, evaluate
 from operad.eval.stats import paired_bootstrap, quantile
 from operad.optim.blamer import Blamer, BlamerAgent
-from operad.optim.losses import CitationGroundingLoss, CompositeCriterion
 from operad.optim.rewrite import LeakageGuard, RewriteAgent, _violations
 from operad.runtime.slots import SLOTS
 from operad.train import fit
 from operad.train.repair import grounding_vetoes
-from operad.utils.cassette import CassetteSession, cassette_context, current_cassette
+from operad.utils.cassette import cassette_context, current_cassette
 from operad.utils.hashing import sha256_hex
 
 # module, workflow factory (class or async fn), optional async scorer prep, Knowledge database, cassette file
@@ -68,7 +66,7 @@ PRICED = ("llm", "decision")
 RESULTS = harness.RESULTS
 VOLATILE = {"name", "wall_s", "latency_p50_ms", "latency_p95_ms"}  # wall-time fields: differ under replay
 PREFIX, CASSETTE = "", None  # `--prefix` on every result name; `--cassette` overrides the suite's cassette file
-VAL, VARIANT, JUDGE = "val", None, "judge.jsonl"  # `--val` gate split, `--variant` seed variant, `--judge-cassette`
+VAL, VARIANT, JUDGE, VOTES = "val", None, "judge.jsonl", 1  # `--val`, `--variant` seed variant, `--judge-cassette`, `--judge-votes`
 HASHSEED = os.environ.get("PYTHONHASHSEED", "random")
 
 
@@ -125,15 +123,9 @@ def leak_check(wf: Any, train: list) -> dict[str, list[str]]:
     return {p: _violations(q, q.read(), guard) for p, q in wf.named_parameters() if q.kind in ("text", "rules", "criteria", "examples")}
 
 
-@asynccontextmanager
-async def criterion(suite: str, to_record: Any) -> Any:
-    """`harness.criterion`, but judge verdicts are memoised in `cassettes/<JUDGE>` (`--judge-cassette`)."""
-    judge_cache = CassetteSession(harness.CASSETTES / JUDGE)
-    try:
-        async with httpx.AsyncClient(timeout=httpx.Timeout(150.0)) as http:
-            yield CompositeCriterion([harness.SuiteCriterion(suite, to_record, Bridge(http), judge_cache), CitationGroundingLoss()])
-    finally:
-        judge_cache.close()
+def criterion(suite: str, to_record: Any) -> Any:
+    """`harness.criterion` with `--judge-cassette` and `--judge-votes`."""
+    return harness.criterion(suite, to_record, judge_cassette=JUDGE, judge_votes=VOTES)
 
 
 # -- measurement --------------------------------------------------------------------------------
@@ -268,7 +260,8 @@ async def quality(suite: str, a: argparse.Namespace) -> None:
     async with criterion(suite, _module(suite).to_record) as crit:
         rep = await fit(wf, train, val, crit, mode="quality", steps=a.steps, blamer=Blamer(llm=BlamerAgent(config=HELPER)),
                         rewriter=RewriteAgent(config=HELPER), minibatch=8, seed=0, max_cost_microusd=a.budget,
-                        cassette_path=_cassette(suite), on_event=_logger(events), concurrency=a.fit_concurrency, pass_threshold=a.pass_threshold)  # fmt: skip
+                        cassette_path=_cassette(suite), on_event=_logger(events), concurrency=a.fit_concurrency, pass_threshold=a.pass_threshold,
+                        train_canary=a.train_canary)  # fmt: skip
         fit_judge = crit.criteria[0].judge_usage.cost_microusd
     best = {d.path: d.new for d in rep.diffs}
     best_sc = next(c.scorecard for c in rep.pareto_front if c.assignment == best)
@@ -279,7 +272,7 @@ async def quality(suite: str, a: argparse.Namespace) -> None:
     _write(f"fit_quality.{suite}.json", {
         "suite": suite, "mode": "quality", "steps": a.steps, "minibatch": 8, "max_cost_microusd": a.budget,
         "helper_config": HELPER, "pass_threshold": a.pass_threshold, "trainable": [p for p, q in wf.named_parameters() if q.requires_grad],
-        "val_split": VAL, "variant": VARIANT,
+        "val_split": VAL, "variant": VARIANT, "judge_votes": VOTES, "train_canary": a.train_canary,
         "val": {"seed": card(seed_sc), "fit": card(best_sc), "fit_vs_seed": boot(best_sc.scores, seed_sc.scores),
                 "replayed_best_mean": round(check.mean, 4),
                 **({"baseline_a_mean": round(sum(a_scores.values()) / len(a_scores), 4), "fit_vs_a": boot(best_sc.scores, a_scores),
@@ -287,6 +280,7 @@ async def quality(suite: str, a: argparse.Namespace) -> None:
         "val_history": rep.val_history, "event_counts": _counts(events),
         "canary_rejections": sum(e["type"] == "rejected" and e.get("stage") == "canary" for e in events),
         "canary_val_rest_samples_skipped": n_rest * sum(e["type"] == "rejected" and e.get("stage") == "canary" for e in events),
+        "train_canary_rejections": sum(e.get("reason") == "train_canary" for e in events),
         "diffs": [{"path": d.path, "old": d.old, "new": d.new} for d in rep.diffs], "final_values": best,
         "bootstrapped_examples_count": rep.bootstrapped_examples_count, "data_gaps": rep.data_gaps, "val_verdict": rep.val_verdict,
         "fit_spent_microusd": rep.spent_microusd, "live_spend": live_spend(suite, start),
@@ -430,11 +424,13 @@ if __name__ == "__main__":
     ap.add_argument("--prefix", default="", help="prefix of every result file name (e.g. w3_)")
     ap.add_argument("--cassette", help="cassette file under cassettes/ (default: the suite's)")
     ap.add_argument("--judge-cassette", default="judge.jsonl", help="judge-verdict memo file under cassettes/")
+    ap.add_argument("--judge-votes", type=int, default=1, help="independent judge calls per answer (LLM-judged suites)")
+    ap.add_argument("--train-canary", type=int, default=8, help="quality: fit(train_canary=...) held-out-train size (0: off)")
     ap.add_argument("--val", default="val", help="the gate split fit selects on (e.g. val60)")
     ap.add_argument("--variant", help="seed variant passed to the suite factory (e.g. minimal)")
     ap.add_argument("--trainable", help="quality: comma-separated param globs (default: TRAINABLE)")
     ap.add_argument("--pass-threshold", type=float, help="quality: fit pass_threshold (default: the blamer's 0.8)")
     args = ap.parse_args()
-    PREFIX, CASSETTE, VAL, VARIANT, JUDGE = args.prefix, args.cassette, args.val, args.variant, args.judge_cassette
+    PREFIX, CASSETTE, VAL, VARIANT, JUDGE, VOTES = args.prefix, args.cassette, args.val, args.variant, args.judge_cassette, args.judge_votes
     SLOTS.limits["knowledge"] = args.search_concurrency  # Knowledge search lane (gateway lanes keep their limits)
     asyncio.run(PHASES[args.phase](args.suite, args))

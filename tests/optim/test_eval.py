@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import pytest
 
+import asyncio
+import contextlib
 import math
-import time
 
 from pydantic import BaseModel
 
@@ -112,18 +113,35 @@ class Q(BaseModel):
     text: str
 
 
+class Gauge(FakeLeaf):
+    """Logs the calls in flight as each starts; a call holds until all 3 started (or 0.3 s passed)."""
+
+    async def forward(self, x: Q) -> Q:
+        FLIGHT["live"] += 1
+        FLIGHT["seen"].append(FLIGHT["live"])
+        if len(FLIGHT["seen"]) == 3:
+            FLIGHT["all_in"].set()
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(FLIGHT["all_in"].wait(), 0.3)
+        FLIGHT["live"] -= 1
+        return x
+
+
+FLIGHT: dict = {}
+
+
 async def test_first_sample_primes_cold_prompts_alone_once(monkeypatch) -> None:
     monkeypatch.setenv("OPERAD_PRIMER_MS", "2000")
-    leaf = FakeLeaf(lambda x: {"text": x.text}, delay=0.05, input=Q, output=Q, task="Echo (priming test).").build()
+    leaf = Gauge(input=Q, output=Q, task="Echo (priming test).").build()
     samples = [Sample(id=str(i), input=Q(text=str(i))) for i in range(3)]
 
-    async def wall() -> float:
-        t0 = time.perf_counter()
+    async def in_flight() -> list[int]:
+        FLIGHT.update(live=0, seen=[], all_in=asyncio.Event())
         await evaluate(leaf, samples, lambda c: _score(1.0))
-        return time.perf_counter() - t0
+        return FLIGHT["seen"]
 
-    assert await wall() >= 0.1  # cold: the leader ran alone, then the rest
-    assert await wall() < 0.09  # warm in this process: all samples at once
+    assert await in_flight() == [1, 1, 2]  # cold: the leader ran alone, then the rest
+    assert await in_flight() == [1, 2, 3]  # warm in this process: all samples at once
 
 
 async def _score(s: float) -> EvalOutcome:

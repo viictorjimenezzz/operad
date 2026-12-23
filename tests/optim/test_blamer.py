@@ -166,15 +166,20 @@ async def test_summaries_use_full_prompt_and_head_tail_clip() -> None:
         def full_prompt(self, f: Frame) -> str:
             return f"PREFIX {f.rendered_prompt}"
 
-    long = "x" * 600 + " [EXCEPTION] unless terminated"
+    long = "x" * 1300 + " [EXCEPTION] unless terminated"
     trace = Registry(frames=[Frame("answer", rendered_prompt="suffix", output_dump={"text": long})])
     leaf = llm(node_path="answer", failure_tag="precision_spill")
     v = await Blamer(leaf).blame(ctx(trace), FAIL)
     (node,) = leaf.seen[0].nodes
-    assert node.prompt == "PREFIX suffix" and "[EXCEPTION] unless terminated" in node.output and len(node.output) == 445
+    assert node.prompt == "PREFIX suffix" and "[EXCEPTION] unless terminated" in node.output and len(node.output) == 1205
     assert v.failure_tag == "precision_spill"
     assert (await Blamer(pass_threshold=0.5).blame(ctx(trace), EvalOutcome(score=0.6))).kind == "no_fault"
     assert (await Blamer().blame(ctx(trace), EvalOutcome(score=0.6))).kind == "node"
+    hits = {"hits": ["y" * 1500 + " C7: the fee is 42 " + "y" * 1500]}  # the span the answer cites, mid-output
+    cited = Trace(frames=[Frame("search", node_kind="platform", output_dump=hits), Frame("answer", output_dump={"text": "fee 40 [C7]"})])
+    await Blamer(leaf).blame(ctx(cited), FAIL)
+    search = leaf.seen[1].nodes[0].output
+    assert "C7: the fee is 42" in search and len(search) == 1208
 
 
 async def test_wave3_external_first_novel_gap_screen_guardrail_and_screen_summary() -> None:

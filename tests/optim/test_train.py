@@ -165,6 +165,31 @@ async def test_fit_does_not_promote_regression() -> None:
     assert wf.params["answer.rules"].value == [] and rep.diffs == []
 
 
+TOPIC = "Uppercase red answers; lowercase the rest."
+
+
+async def test_train_canary_rejects_topic_rule_val_misses_and_keeps_general_rule() -> None:
+    def fn(x, v):
+        rules, q = v["answer.rules"], x["q"]
+        a = (q.upper() if x["topic"] == "red" else q.lower()) if TOPIC in rules else q.upper() if UPPER in rules else q
+        frames = [Frame("search", node_kind="platform", output_dump={"hits": [q]}), Frame("answer", input_dump=x, output_dump={"a": a})]
+        return Out(response=a, trace=Trace(frames=frames, edges=[("search", "answer")]))
+
+    words = iter("alpha bravo delta gamma kappa omega sigma theta zulu".split())
+    train = [Sample(id=f"{t}{i}", input={"q": w if t == "red" else w.upper(), "topic": t}, expected=w.upper(), stratum=t)
+             for t in ("red", "green", "blue") for i, w in zip(range(3), words)]  # fmt: skip
+    val = [Sample(id=f"v{i}", input={"q": w, "topic": "red"}, expected=w.upper(), stratum="red") for i, w in enumerate(("lima", "mike"))]
+
+    async def fit_once(rule: str, k: int) -> tuple[list[str], list[str]]:
+        wf, events = FakeWorkflow({"answer.rules": ("rules", []), "answer.examples": ("examples", [])}, fn), []
+        await fit(wf, train, val, Exact(), steps=1, minibatch=3, rewriter=rewriter(rule), train_canary=k, on_event=events.append)
+        return wf.params["answer.rules"].value, [e.get("reason") for e in events if e["type"] == "rejected"]
+
+    assert await fit_once(TOPIC, 0) == ([TOPIC], [])  # val (red only) promotes the topic rule
+    assert await fit_once(TOPIC, 6) == ([], ["train_canary"])  # held-out green/blue train samples regress
+    assert await fit_once(UPPER, 6) == ([UPPER], [])
+
+
 @pytest.mark.parametrize(("mode", "concurrency"), [("quality", 1), ("quality", 8), ("pareto", 2)])
 async def test_fit_passes_concurrency_to_every_evaluation(mode: str, concurrency: int) -> None:
     wf = qa_wf() if mode == "quality" else tier_wf(lambda x, v: False)

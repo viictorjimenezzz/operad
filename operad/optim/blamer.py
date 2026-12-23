@@ -34,8 +34,11 @@ Conventions (shared with `pullback`, `rewrite`, `bootstrap`):
 - Passing is `not veto and score >= pass_threshold`. `PASS_THRESHOLD` (0.8) is only the
   fallback: `fit`/`repair` resolve the run's bar as explicit arg > `criterion.pass_threshold`
   > the `Blamer`'s own, and hand that one bar to the blamer and the example miner.
-- Node summaries show `trace.full_prompt(frame)` (registry prefix + suffix) and clip every
-  text to head(220) + " ... " + tail(220) so tail exception clauses stay visible. A screen frame
+- Node summaries show `trace.full_prompt(frame)` (registry prefix + suffix) and clip its prompt
+  and input to head(220) + " ... " + tail(220) so tail exception clauses stay visible. A node output
+  keeps head(600) + tail(600); when the first span cited by a cognitive output (`[C#]`/`[T#]` alias)
+  lies past its head, it keeps the 1200-char window centred on that span instead, so the evidence a
+  writer used (or misread) stays visible. A screen frame
   (`DecisionBatchScorer`-shaped output: `items[].scores[axis].choice`) keeps head/tail(400) of its
   prompt and input (criteria/axes) and shows its output as
   `axis: relevant=[...], irrelevant=[...] [criteria label: description | ...]` (criteria head/tail(400)),
@@ -72,6 +75,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field
 
 from operad.core.agent import Agent
+from operad.eval.grounding import markers
 from operad.eval.seam import PAUSED, EvalContext, EvalOutcome, Leaf, TraceFrame, WorkflowTrace, all_text, as_text
 
 VerdictKind = Literal["node", "data_gap", "control_flow", "external_service", "no_fault"]
@@ -90,7 +94,7 @@ STOPWORDS = frozenset(
 _EXTERNAL = re.compile(r"^external_service:|\b(?:500|502|503|504|429|ReadError)\b|time[d ]?\s?out|connection", re.I)
 _NUMBER = re.compile(r"\d[\d,]*(?:\.\d+)?")
 _WORD = re.compile(r"[a-z][a-z0-9-]*")
-_HEAD, _SCREEN_HEAD = 220, 400  # node text; screen prompt/input/criteria and per-field critique
+_HEAD, _SCREEN_HEAD, _OUT = 220, 400, 600  # node prompt/input; screen prompt/input/criteria, critique; node output
 _WIDE = 8  # hits minted by a search node that already cast a wide net (frames record hits, not top_k)
 # Answer-bearing keys of a gold record, in priority order (`gold_answer_text`).
 ANSWER_KEYS = ("answer", "gold_answer", "answers", "answer_facts", "expected_answer", "final_answer")
@@ -204,6 +208,15 @@ def upstream(path: str, trace: WorkflowTrace, kinds: Iterable[str]) -> str | Non
 
 def _clip(text: str, head: int = _HEAD) -> str:
     return text if len(text) <= 2 * head + 5 else f"{text[:head]} ... {text[-head:]}"
+
+
+def _excerpt(text: str, cited: re.Pattern[str] | None) -> str:
+    """head/tail(`_OUT`) of `text`, or the 2 x `_OUT` window centred on its first `cited` span when that lies past the head."""
+    hit = cited.search(text) if cited is not None and len(text) > 2 * _OUT + 5 else None
+    if hit is None or hit.start() < _OUT:
+        return _clip(text, _OUT)
+    start = min(hit.start() - _OUT, len(text) - 2 * _OUT)
+    return f"... {text[start : start + 2 * _OUT]}" + (" ..." if start + 2 * _OUT < len(text) else "")
 
 
 def credit_path(path: str, trace: WorkflowTrace) -> str | None:
@@ -462,6 +475,8 @@ def _screen(out: Any, inp: Any) -> str | None:
 def _cone(trace: WorkflowTrace) -> list[NodeView]:
     counts = Counter(f.node_path for f in trace.frames)
     full_prompt = getattr(trace, "full_prompt", lambda f: f.rendered_prompt)
+    ids = sorted({m for f in trace.frames if f.node_kind == "cognitive" for m in markers(as_text(f.output_dump))})
+    cited = re.compile(r"\b(?:" + "|".join(map(re.escape, ids)) + r")\b") if ids else None
     views: list[NodeView] = []
     for f in _first_frames(trace).values():
         kind = f"{f.node_kind}/{f.composite_kind}" if f.composite_kind else f.node_kind
@@ -473,7 +488,7 @@ def _cone(trace: WorkflowTrace) -> list[NodeView]:
                 kind=kind,
                 frames=counts[f.node_path],
                 input=_clip(as_text(f.input_dump), head),
-                output=_clip(as_text(f.output_dump)) if screen is None else screen,
+                output=_excerpt(as_text(f.output_dump), cited) if screen is None else screen,
                 prompt=_clip(full_prompt(f) or "", head),
             )
         )

@@ -78,6 +78,7 @@ Most callers use [`operad.train`](../train/README.md) instead. It does these ste
 | Demos | The miner uses passing train runs only. It raises on a sample id outside `train_ids`. |
 | Abstention | Only a `node` verdict yields gradients. Other kinds give `{}`. A run paused at an `ApprovalGate` is `control_flow`, never a node fault. |
 | Sparse blame | A parameter gets a gradient only if its node is blamed and `requires_grad` is true. |
+| Node views | The blamer sees each node's prompt and input as the first 220 and the last 220 characters. It sees each node output as the first 600 and the last 600 characters. If a cognitive output cites an alias (`[C#]` or `[T#]`) and the first place where an output names that alias comes after the first 600 characters, the blamer sees the 1200 characters around that place instead. Thus the evidence that a writer used stays visible. This adds about 4,600 characters (×1.46) per graphrag-medical trace. |
 | Guard blame | Blame on a `Guard` or its unfired branch goes to the node that made the choice: the latest cognitive or platform node that feeds the guard (`ConfidenceCascade`: `verify`, else `fast`). |
 | Evidence | The data-gap screen reads retrieval outputs only. `PredictNode` and `SolveNode` outputs are not evidence. |
 | Determinism | The miner and `pullback` have no randomness. Replay through a cassette gives the same blame, given the same helper outputs. |

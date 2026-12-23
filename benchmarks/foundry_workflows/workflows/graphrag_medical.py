@@ -101,15 +101,15 @@ def to_record(ctx: EvalContext) -> dict[str, Any]:
     }
 
 
-async def main(split: str, limit: int | None, concurrency: int, name: str) -> None:
-    """`harness.run` in this suite's W5 cassette; the judge's cost comes from its own gateway client."""
+async def main(split: str, limit: int | None, concurrency: int, name: str, judge_votes: int = 1) -> None:
+    """`harness.run` in this suite's W5 cassette; the judge's cost comes from its own gateway clients (one per vote)."""
     from benchmarks.foundry_workflows import harness, scorers
 
     sc = await harness.run(GraphRAGMedicalWorkflow(), SUITE, split, to_record=to_record, name=name, limit=limit,
-                           concurrency=concurrency, cassette=CASSETTE)
+                           concurrency=concurrency, cassette=CASSETTE, judge_votes=judge_votes)
     path = harness.RESULTS / f"{name}.{SUITE}.{split}{'' if limit is None else f'.limit{limit}'}.json"
     out = json.loads(path.read_text())
-    out["judge_cost_microusd"] = scorers._grb_gateway(asyncio.get_running_loop()).cost_microusd
+    out["judge_cost_microusd"] = sum(scorers._grb_gateway(asyncio.get_running_loop(), i).cost_microusd for i in range(judge_votes))
     path.write_text(json.dumps(out, indent=1))
     print(f"{name} {split} n={sc.n} answer_correctness={sc.mean:.4f} p50={sc.latency_p50_ms / 1000:.1f}s "
           f"p95={sc.latency_p95_ms / 1000:.1f}s cost_mean={sc.cost_microusd_mean:.0f} judge={out['judge_cost_microusd']}")
@@ -121,8 +121,9 @@ if __name__ == "__main__":
     ap.add_argument("--limit", type=int)
     ap.add_argument("--concurrency", type=int, default=2)
     ap.add_argument("--name", default="w5_b_seed")
+    ap.add_argument("--judge-votes", type=int, default=1)
     a = ap.parse_args()
     # run the importable module, not `__main__`: tool cassette keys and spec import paths use `__module__`
     from benchmarks.foundry_workflows.workflows import graphrag_medical
 
-    asyncio.run(graphrag_medical.main(a.split, a.limit, a.concurrency, a.name))
+    asyncio.run(graphrag_medical.main(a.split, a.limit, a.concurrency, a.name, a.judge_votes))

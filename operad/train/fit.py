@@ -20,6 +20,14 @@ strata. A candidate runs the canary first and is fast-rejected on any grounding-
 sample is tolerated, judge-scored metrics move several pp per changed answer); survivors run
 `val_rest`, and the gate sees the full val (canary + rest scores, paired on the champion's ids).
 
+Train canary (opt-in, `train_canary=k`): before the val canary, a candidate runs `k` held-out train samples (outside
+the step's minibatch; seeded by `(seed, step)`), round-robin over strata with the strata of the blamed failure cluster
+last, so the slice spans >= 2 strata, not all of them the cluster's. It is rejected (`reason: "train_canary"`) on the
+val canary's rule (grounding-veto increase or delta below `canary_floor(k)`) vs. `best` on the same ids: a rule fitted
+to the failing topic must not cost other topics. `best`'s train outcomes are kept (minibatch runs of `best`, and a
+promoted candidate's own slice), so only ids it has not run yet run again. A slice that cannot span 2 strata outside the
+cluster skips the check (`skipped` event).
+
 Selection is lenient in the loop, strict in the report. In the loop a grounding-veto increase
 rejects, and a candidate becomes `best` when `mean > best.mean` and (`P(delta >= 0) >= 0.70` or
 `mean_delta >= 0.005`): on a small val (n = 24..30) a clean +1/-0 step is only Yellow under the
@@ -45,7 +53,7 @@ from pathlib import Path
 from operad.eval import Sample, Scorecard, assert_disjoint
 from operad.eval.evaluate import scorecard
 from operad.eval.stats import Verdict, paired_bootstrap
-from operad.eval.seam import EvalContext, Leaf, Workflow
+from operad.eval.seam import EvalContext, EvalOutcome, Leaf, Workflow
 from operad.optim.blamer import Blamer, passed
 from operad.optim.bootstrap import BootstrapExampleMiner, hard_anchors
 from operad.optim.gradient import TextualGradient
@@ -170,6 +178,19 @@ def _stratified(train: Sequence[Sample], k: int, rng: random.Random, rank: Mappi
     return [s for row in zip_longest(*shuffled) for s in row if s is not None][:k]
 
 
+def _held_out(train: Sequence[Sample], batch: Sequence[Sample], cluster: Collection[str], k: int,
+              rng: random.Random) -> list[Sample]:  # fmt: skip
+    """`k` train samples outside `batch`, round-robin over strata (random order, `cluster` strata last); [] unless they
+    span >= 2 strata, not all in `cluster`."""
+    ids = {s.id for s in batch}
+    pool = [s for s in train if s.id not in ids]
+    strata = rng.sample(sorted({s.stratum for s in pool}), len({s.stratum for s in pool}))
+    order = sorted(strata, key=lambda g: g in cluster)  # stable: the random order within each side
+    held = _stratified(pool, k, rng, {g: i for i, g in enumerate(order)})
+    spanned = {s.stratum for s in held}
+    return held if len(spanned) >= 2 and not spanned <= set(cluster) else []
+
+
 def _merge(grads: Iterable[dict[str, TextualGradient]]) -> dict[str, TextualGradient]:
     by: dict[str, list[TextualGradient]] = defaultdict(list)
     for g in grads:
@@ -212,23 +233,25 @@ async def fit(
     cassette_path: str | Path | None = None,
     on_event: OnEvent | None = None,
     concurrency: int = 8,
+    train_canary: int = 0,
 ) -> FitReport:
     """`blamer`/`rewriter` drive quality mode (no `rewriter`: example mining only); `downshift` and `parity`
     are pareto-only (default `operad.train.pareto.default_downshift`; `parity="noisy"` for LLM-judged
     metrics, `"strict"` for deterministic ones: see `operad.train.pareto.at_parity`). `pass_threshold` resolves
     as in `repair.calibrated`; `cassette_path` / `on_event` as documented in `operad.train.repair`;
-    `concurrency` bounds every workflow evaluation (`evaluate`'s semaphore) and blame batch (`repair.blames`)."""
+    `concurrency` bounds every workflow evaluation (`evaluate`'s semaphore) and blame batch (`repair.blames`);
+    `train_canary` (quality mode; 0: off) is the held-out-train slice size (module doc)."""
     emit = on_event or (lambda _: None)
     with cassette(cassette_path):
         rep = await _fit(wf, list(train), list(val), criterion, mode, steps, calibrated(blamer or Blamer(), criterion, pass_threshold),
-                         rewriter, minibatch, seed, max_cost_microusd, downshift, parity, emit, concurrency)  # fmt: skip
+                         rewriter, minibatch, seed, max_cost_microusd, downshift, parity, emit, concurrency, train_canary)  # fmt: skip
     emit({"type": "done", "val_history": rep.val_history, "spent_microusd": rep.spent_microusd,
           "diffs": [d.path for d in rep.diffs]})  # fmt: skip
     return rep
 
 
 async def _fit(wf, train, val, criterion, mode, steps, blamer, rewriter, minibatch, seed, cap, downshift, parity, emit,
-               concurrency) -> FitReport:  # fmt: skip
+               concurrency, train_canary) -> FitReport:  # fmt: skip
     assert_disjoint(train=[s.id for s in train], val=[s.id for s in val])
     guard, lock, budget = LeakageGuard.from_samples(train), PinnedLock.capture(wf), Budget(cap)
     if cap is not None and cap <= 0:  # nothing affordable: not even the seed eval
@@ -267,6 +290,23 @@ async def _fit(wf, train, val, criterion, mode, steps, blamer, rewriter, minibat
         ctxs, outs = {**c_ctxs, **r_ctxs}, {**c_sc.outcomes, **r_sc.outcomes}
         return scorecard(val, [(ctxs.get(s.id), outs[s.id]) for s in val], baseline=champ, seed=seed)
 
+    best_train: dict[str, EvalOutcome] = {}  # `best`'s outcomes on train ids: the train canary's reference
+
+    async def train_gate(applied: Assignment, held: list[Sample]) -> Scorecard | None:
+        """`applied` (loaded) on `held` vs. `best` on the same ids; its scorecard, else None (rejected)."""
+        if miss := [s for s in held if s.id not in best_train]:
+            load(wf, base, best.assignment, guard=guard, lock=lock)
+            best_train.update((await run(miss))[0].outcomes)
+            load(wf, base, applied, guard=guard, lock=lock)
+        ref = scorecard(held, [(None, best_train[s.id]) for s in held], seed=seed)
+        sc = (await run(held, baseline=ref))[0]
+        delta = sc.vs_baseline.mean_delta
+        emit({"type": "candidate", "stage": "train", "mean": sc.mean, "delta": delta, "strata": len({s.stratum for s in held})})
+        if grounding_vetoes(sc) > grounding_vetoes(ref) or delta < canary_floor(len(held)):
+            emit({"type": "rejected", "stage": "train", "reason": "train_canary", "delta": delta})
+            return None
+        return sc
+
     best = ParetoCandidate({}, seed_sc)
     archive, history, tried, gaps, wins = [best], [best.scorecard.mean], [{}], [], {}
     try:  # exceptions propagate, but the live workflow always ends on `best`
@@ -277,6 +317,8 @@ async def _fit(wf, train, val, criterion, mode, steps, blamer, rewriter, minibat
             load(wf, base, parent.assignment, guard=guard, lock=lock)
             batch = _stratified(train, minibatch, random.Random(f"{seed}:{step}"))
             sc, ctxs = await run(batch)
+            if parent.assignment == best.assignment:
+                best_train.update(sc.outcomes)
             runs = [(s, ctxs[s.id].trace, sc.outcomes[s.id]) for s in batch if s.id in ctxs]
             wins.update({r[0].id: r for r in runs if passed(r[2], bar)})
             failing = [r for r in runs if not passed(r[2], bar)]
@@ -302,6 +344,8 @@ async def _fit(wf, train, val, criterion, mode, steps, blamer, rewriter, minibat
                 edits[ex] = demos
             for path in edits:
                 emit({"type": "proposal", "path": path})
+            cluster = {s.stratum for (s, _, _), _ in hit}
+            held = _held_out(train, batch, cluster, train_canary, random.Random(f"{seed}:{step}:train")) if train_canary else []
             cands = [{**parent.assignment, **edits}]
             if len(archive) >= 2:
                 cands.append(crossover(archive[0].assignment, archive[1].assignment))
@@ -310,6 +354,11 @@ async def _fit(wf, train, val, criterion, mode, steps, blamer, rewriter, minibat
                 if applied in tried or not budget.affords(len(canary)):
                     continue
                 tried.append(applied)
+                t_sc = None
+                if train_canary and not held:
+                    emit({"type": "skipped", "stage": "train", "reason": "train_canary_strata"})
+                elif held and (not budget.affords(2 * len(held) + len(canary)) or (t_sc := await train_gate(applied, held)) is None):
+                    continue
                 if (sc := await gate(best.scorecard)) is None:
                     continue
                 history.append(sc.mean)
@@ -320,6 +369,8 @@ async def _fit(wf, train, val, criterion, mode, steps, blamer, rewriter, minibat
                 new, b = ParetoCandidate(applied, sc), sc.vs_baseline
                 if sc.mean > best.scorecard.mean and (b.p_ge_zero >= PROMOTE_P or b.mean_delta >= PROMOTE_DELTA):
                     best = new
+                    best_train.clear()
+                    best_train.update(t_sc.outcomes if t_sc is not None else {})
                     emit({"type": "promoted", "mean": sc.mean, "verdict": sc.verdict, "paths": sorted(applied)})
                 archive = _archive([*archive, new], best)
     finally:
