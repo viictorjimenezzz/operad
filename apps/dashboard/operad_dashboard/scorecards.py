@@ -17,6 +17,7 @@ from fnmatch import fnmatch
 from pathlib import Path
 from typing import Any
 
+from operad.utils.errors import error_text
 from operad_dashboard.store import jsonable
 
 # arm row field -> its name in a Baseline A / harness summary, then in a Scorecard
@@ -248,7 +249,7 @@ def gates(suites: list[dict[str, Any]], fits: dict[str, list[dict[str, Any]]], e
         try:
             per = groups[g]()
         except (TypeError, ValueError, KeyError, AttributeError, ZeroDivisionError) as e:
-            per = [[_check("evaluation error", f"{type(e).__name__}: {e}", None)]]
+            per = [[_check("evaluation error", error_text(e), None)]]
         st = [_status(c) for c in per]
         status = ("pass" if "pass" in st else "fail" if st and set(st) == {"fail"} else "pending") if g == 5 else st[0]
         out.append({"gate": g, "target": target, "status": status, "checks": [c for grp in per for c in grp]})
@@ -282,7 +283,7 @@ def benchmarks(root: Path) -> dict[str, Any]:
                 continue
             rows = _rows(path, doc, source)
         except (OSError, ValueError, TypeError, KeyError, AttributeError, ZeroDivisionError) as e:  # one bad file never fails the listing
-            errors.append({"file": source, "error": f"{type(e).__name__}: {e}"})
+            errors.append({"file": source, "error": error_text(e)})
             continue
         for suite, split, arm in rows:
             suites.setdefault((suite, split), {"suite": suite, "split": split, "arms": []})["arms"].append(arm)

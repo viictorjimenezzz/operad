@@ -20,10 +20,10 @@ from pydantic import BaseModel, Field
 
 from operad import WorkflowOutput, WorkflowSpec, from_spec
 from operad.ir.spec import WorkflowBundle
-from operad.utils.errors import BudgetExceeded, BuildError, GatewayError, KnowledgeError
+from operad.utils.errors import BuildError
 from operad.ir import intent, to_io_graph, to_mermaid
 from operad.platform import gateways, knowledge
-from operad.platform.registry import _check
+from operad.platform.service import run_status, workflows_router
 from operad.runtime import run_context
 from operad.runtime.context import check_tenant
 from operad_dashboard import optimize
@@ -101,14 +101,6 @@ def _under(env: str, default: str, name: str = "") -> Path:
     return path
 
 
-def _name_ok(name: Any) -> bool:
-    """A registry-safe workflow name (`[\\w.-]+`, no `..`, not ".")."""
-    try:
-        return isinstance(name, str) and name != "." and bool(_check("name", name))
-    except ValueError:
-        return False
-
-
 def _row(line: str) -> dict[str, Any] | None:
     """One cassette row, or None when malformed (skipped by the listing)."""
     try:
@@ -116,14 +108,6 @@ def _row(line: str) -> dict[str, Any] | None:
     except ValueError:
         return None
     return row if isinstance(row, dict) and "key" in row else None
-
-
-def _status(exc: Exception) -> int:
-    """Status of a failure raised during an `/invoke` run (the request already validated): 402 budget, 502
-    Gateways/Knowledge service (`OutputTruncated` too), else 500 (a model/schema fault, ValueError included)."""
-    if isinstance(exc, BudgetExceeded):
-        return 402
-    return 502 if isinstance(exc, (GatewayError, KnowledgeError)) else 500
 
 
 def _tenant(request: Request) -> str | None:
@@ -195,20 +179,11 @@ def create_app(data_dir: str | Path | None = None) -> FastAPI:
             if len(raw := raw + chunk) > IMPORT_MAX_BYTES:
                 raise HTTPException(413, f"bundle exceeds {IMPORT_MAX_BYTES} bytes")
         bundle = WorkflowBundle.model_validate_json(raw)  # ValidationError is a ValueError: 422
-        try:  # schema_drift (tampered/missing digest) and untrusted/unloadable imports
-            if not bundle.spec.spec_digest:
-                raise BuildError("schema_drift", "bundle has no spec_digest")
-            await run_in_threadpool(from_spec, bundle.spec)
-        except (BuildError, KeyError, ValueError, ImportError, AttributeError) as e:
-            raise HTTPException(422, f"{type(e).__name__}: {e}") from e
-        if name is None:
-            suggested = bundle.metadata.get("name")
-            name = suggested if _name_ok(suggested) else bundle.spec.root.partition("[")[0].rpartition(":")[2]
-            if (store.registry.root / name).is_dir() and bundle.spec.spec_digest not in store.registry.versions(name):
-                raise HTTPException(409, f"workflow {name!r} already exists: import with an explicit ?name=")
-        elif not _name_ok(name):
-            raise HTTPException(422, f"invalid name {name!r}")
-        return {"name": name, "digest": store.publish(name, bundle.spec)}
+        try:  # ValueError (422): schema_drift, untrusted/unloadable imports, an unsafe name
+            name, digest = await run_in_threadpool(store.import_bundle, bundle, name)
+        except FileExistsError as e:
+            raise HTTPException(409, str(e)) from None
+        return {"name": name, "digest": digest}
 
     @app.post("/api/workflows/from_intent")
     async def build_from_intent(body: IntentBody, request: Request) -> dict[str, Any]:
@@ -248,7 +223,7 @@ def create_app(data_dir: str | Path | None = None) -> FastAPI:
         summary, out, error = await asyncio.shield(store.spawn(execute))
         headers = {"X-Uth-Cost-Microusd": str(summary["cost_microusd"]), "X-Operad-Run-Id": run_id}
         if error is not None:
-            return JSONResponse({"detail": summary["error"], "run_id": run_id}, _status(error), headers=headers)
+            return JSONResponse({"detail": summary["error"], "run_id": run_id}, run_status(error), headers=headers)
         return JSONResponse(out.model_dump(mode="json"), headers=headers)  # type: ignore[union-attr]
 
     @app.post("/api/runs")
@@ -353,7 +328,7 @@ def create_app(data_dir: str | Path | None = None) -> FastAPI:
 
     @app.get("/api/jobs/{job_id}")
     def job(job_id: str) -> dict[str, Any]:
-        return _get(lambda: store.jobs[job_id], "job")
+        return _get(lambda: store.job(job_id), "job")
 
     @app.get("/api/jobs/{job_id}/events")
     def job_events(job_id: str) -> StreamingResponse:
@@ -401,6 +376,8 @@ def create_app(data_dir: str | Path | None = None) -> FastAPI:
             "gateways_url": os.environ.get("GATEWAYS_AI_URL") or gateways.DEFAULT_URL,
             "knowledge_url": _knowledge_url(),
         }
+
+    app.include_router(workflows_router(store))  # Foundry `/workflows/v1` + `/healthz` `/readyz`, before the SPA catch-all
 
     # -- SPA (built by `pnpm build` into frontend/dist) ---------------------------------------
     @app.get("/{path:path}", include_in_schema=False)

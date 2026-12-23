@@ -1,0 +1,119 @@
+"""Offline Foundry `/workflows/v1` contract on the Studio app: health, idempotency, invoke, resumable SSE, errors."""
+
+from __future__ import annotations
+
+import json
+
+import httpx
+import pytest
+from operad_dashboard.app import create_app
+from pydantic import BaseModel
+
+from operad import Agent
+from operad.core.build import coerce
+from operad.ir.spec import WorkflowBundle, allow_imports
+from operad.runtime.context import current_context
+
+allow_imports(__name__)
+V1 = "/workflows/v1"
+
+
+class Q(BaseModel):
+    text: str
+
+
+class Who(Agent):  # FakeLeaf-style: answers with the run's identity; a 0 cap trips the budget check
+    input, output = Q, Q
+
+    async def forward(self, x: Q) -> Q:
+        ctx = current_context()
+        ctx.budget.check()
+        return coerce(self.output, {"text": f"{ctx.tenant}|{ctx.caller_scope}|{ctx.caller}|{ctx.traceparent}"})
+
+
+@pytest.fixture
+async def app(tmp_path):
+    app = create_app(tmp_path / "data")
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as c:
+        app.state.client = c
+        yield app
+
+
+def frames(sse: str) -> list[tuple[int, str]]:
+    return [(int(b.split("\n")[0][4:]), b.split("\n")[1][7:]) for b in sse.strip().split("\n\n") if b.startswith("id:")]
+
+
+async def test_health_readiness_and_studio_api_untouched(app, monkeypatch):
+    c = app.state.client
+    assert (await c.get("/healthz")).json() == {"status": "ok"} and (await c.get("/readyz")).json() == {"status": "ready"}
+    monkeypatch.setattr(app.state.store, "ready", lambda: False)
+    r = await c.get("/readyz")
+    assert r.status_code == 503 and r.json()["code"] == "upstream_unavailable"
+    assert (await c.get("/api/health")).json()["ok"] and (await c.get("/api/runs/nope")).json() == {"detail": "unknown run"}
+    with pytest.raises(ValueError):
+        app.state.store._run_path("..")
+
+
+async def test_import_is_idempotent_per_key(app, monkeypatch):
+    c, store, calls = app.state.client, app.state.store, []
+    real = store.import_bundle
+    monkeypatch.setattr(store, "import_bundle", lambda *a: calls.append(a) or real(*a))
+    bundle = WorkflowBundle(spec=Who().to_spec()).model_dump(mode="json")
+    first, again = [await c.post(f"{V1}/import", json=bundle, headers={"Idempotency-Key": "k"}) for _ in range(2)]
+    assert first.status_code == again.status_code == 200 and first.json() == again.json() and len(calls) == 1
+    r = await c.post(f"{V1}/import?name=other", json=bundle, headers={"Idempotency-Key": "k"})
+    assert r.status_code == 409 and r.json()["code"] == "conflict" and len(calls) == 1
+    assert [w["digest"] for w in (await c.get(V1)).json()] == [first.json()["digest"]]
+
+
+async def test_invoke_sync_async_run_get_and_resumable_sse(app):
+    c = app.state.client
+    digest = (await c.post(f"{V1}/import", json=WorkflowBundle(spec=Who().to_spec()).model_dump(mode="json"))).json()["digest"]
+    who = {"X-Uthereal-Tenant": "t-a", "X-Uthereal-Caller-Scope": "cortex", "x-uthereal-caller": "u1",
+           "traceparent": "00-" + "a" * 32 + "-" + "b" * 16 + "-01", "Idempotency-Key": "i1"}  # fmt: skip
+    r = await c.post(f"{V1}/{digest}/invoke", json={"input": {"text": "hi"}}, headers=who)
+    body = r.json()
+    assert r.status_code == 200 and set(body) >= {"run_id", "digest", "output", "citations", "tables", "cost_microusd", "duration_ms"}
+    assert body["output"] == {"text": f"t-a|cortex|u1|{who['traceparent']}"} and body["digest"] == digest
+    assert r.headers["x-uth-cost-microusd"] == "0" and r.headers["x-operad-run-id"] == body["run_id"]
+    again = await c.post(f"{V1}/{digest}/invoke", json={"input": {"text": "hi"}}, headers=who)
+    assert again.json()["run_id"] == body["run_id"] and len((await c.get("/api/runs")).json()) == 1
+
+    r = await c.post(f"{V1}/{digest}/invoke", json={"input": {"text": "x"}}, headers={"Prefer": "respond-async"})
+    run_id = r.json()["run_id"]
+    assert r.status_code == 202 and r.headers["location"] == f"{V1}/runs/{run_id}"
+    stream = f"{V1}/runs/{run_id}/events/stream"
+    full = await c.get(stream)
+    seqs = frames(full.text)
+    assert full.headers["cache-control"] == "no-store" and full.headers["x-accel-buffering"] == "no"
+    assert [s for s, _ in seqs] == list(range(1, len(seqs) + 1)) and seqs[-1][1] == "run_end" and len(seqs) == 3
+    assert frames((await c.get(stream, headers={"Last-Event-ID": "1"})).text) == seqs[1:]
+    assert frames((await c.get(f"{stream}?after=2")).text) == seqs[2:]
+    got = await c.get(r.headers["location"])
+    assert got.json()["status"] == "ok" and got.headers["x-uth-cost-microusd"] == "0"
+    assert (await c.get(f"{V1}/runs/{run_id}/otel")).json()["resourceSpans"]
+
+
+async def test_errors_are_closed_error_responses(app):
+    c = app.state.client
+    digest = (await c.post(f"{V1}/import", json=WorkflowBundle(spec=Who().to_spec()).model_dump(mode="json"))).json()["digest"]
+    cases = [(c.get(f"{V1}/runs/nope"), 404, "not_found"), (c.post(f"{V1}/{'0' * 64}/invoke", json={}), 404, "not_found"),
+             (c.post(f"{V1}/{digest}/invoke", json={"input": []}), 422, "invalid_request"),
+             (c.post(f"{V1}/{digest}/invoke", json={"input": {"txt": 1}}), 422, "invalid_request"),
+             (c.post(f"{V1}/{digest}/invoke", json={"input": {"text": "x"}, "max_cost_microusd": 0}), 402, "budget_exceeded")]  # fmt: skip
+    for req, status, code in cases:
+        r = await req
+        assert (r.status_code, r.json()["code"]) == (status, code) and set(r.json()) == {"code", "message", "details"}
+    assert r.json()["details"]["run_id"] == r.headers["x-operad-run-id"]
+    assert (await c.post("/api/workflows/x/invoke", json={"input": []})).json().keys() == {"detail"}  # Studio: FastAPI's 422
+
+
+def test_openapi_is_deterministic(tmp_path):
+    from operad.cli import main
+
+    outs = [tmp_path / "a.json", tmp_path / "b.json"]
+    assert all(main(["openapi", "--out", str(p)]) == 0 for p in outs) and outs[0].read_bytes() == outs[1].read_bytes()
+    doc = json.loads(outs[0].read_text())
+    ops = {(m, p): o["operationId"] for p, ms in doc["paths"].items() for m, o in ms.items()}
+    assert doc["openapi"].startswith("3.1") and len([p for _, p in ops if p.startswith(V1)]) == 6
+    assert all(v.startswith("workflows_") for v in ops.values()) and ops[("post", f"{V1}/{{digest}}/invoke")] == "workflows_runs_invoke"

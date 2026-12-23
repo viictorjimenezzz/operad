@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import os
 import time
 import uuid
 from collections import deque
@@ -16,7 +17,7 @@ from operad import WorkflowOutput, WorkflowRegistry, WorkflowSpec, cassette_cont
 from operad.ir.spec import WorkflowBundle
 from operad.platform.registry import _check
 from operad.runtime.context import BudgetMeter
-from operad.utils.errors import error_text
+from operad.utils.errors import BuildError, error_text
 from operad.utils.files import atomic_write
 
 FINISHED_MAX = 256  # finished runs' SSE logs and finished jobs kept in memory
@@ -36,6 +37,14 @@ def _short(class_path: str) -> str:
     return class_path.rpartition(":")[2]
 
 
+def name_ok(name: Any) -> bool:
+    """A registry-safe workflow name (`[\\w.-]+`, no `..`, not ".")."""
+    try:
+        return isinstance(name, str) and name != "." and bool(_check("name", name))
+    except ValueError:
+        return False
+
+
 class Store:
     def __init__(self, root: str | Path) -> None:
         self.root = Path(root)
@@ -46,11 +55,15 @@ class Store:
         self.jobs: dict[str, dict[str, Any]] = {}
         self.live: dict[str, dict[str, Any]] = {}  # in-flight run summaries
         self._index: dict[str, tuple[int, dict[str, Any]]] = {}  # file stem -> (mtime_ns, persisted run summary)
-        self._events: dict[str, list[dict[str, Any]]] = {}
+        self._events: dict[str, list[dict[str, Any]]] = {}  # run/job id -> `{seq, event, data}` log (seq from 1)
         self._signal: dict[str, asyncio.Event] = {}
         self._tasks: set[asyncio.Task[Any]] = set()
         self._done_runs: deque[str] = deque()
         self._done_jobs: deque[str] = deque()
+
+    def ready(self) -> bool:
+        """The registry and runs dirs exist and are writable (`GET /readyz`)."""
+        return all(p.is_dir() and os.access(p, os.W_OK | os.X_OK) for p in (self.registry.root, self.runs_dir))
 
     # -- workflows ----------------------------------------------------------------------------
     def workflows(self) -> list[dict[str, Any]]:
@@ -80,7 +93,10 @@ class Store:
 
     # -- runs ---------------------------------------------------------------------------------
     def _run_path(self, run_id: str) -> Path:
-        return self.runs_dir / f"{Path(run_id).name}.json"
+        """ValueError unless `run_id` is one safe file-name segment (no separators, ".", "..")."""
+        if not name_ok(run_id):
+            raise ValueError(f"invalid run_id {run_id!r}")
+        return self.runs_dir / f"{run_id}.json"
 
     def runs(self) -> list[dict[str, Any]]:
         """Live + persisted summaries (copies), newest first. A run file is re-parsed only when its mtime changed."""
@@ -101,7 +117,10 @@ class Store:
         when ingested); in-flight runs have `output: None` (KeyError if unknown)."""
         if (live := self.live.get(run_id)) is not None:
             return {"summary": dict(live), "spec_digest": live["digest"], "output": None}
-        path = self._run_path(run_id)
+        try:
+            path = self._run_path(run_id)
+        except ValueError:
+            raise KeyError(run_id) from None
         if not path.is_file():
             raise KeyError(run_id)
         return json.loads(path.read_text(encoding="utf-8"))
@@ -124,8 +143,28 @@ class Store:
         spec.spec_digest = spec.spec_digest or spec.compute_digest()
         return self.registry.publish(name, spec, alias=alias)
 
+    def import_bundle(self, bundle: WorkflowBundle, name: str | None = None) -> tuple[str, str]:
+        """Publish a bundle as `draft` -> (name, digest). Without `name`: its registry-safe metadata name, else its
+        root class name, and a name that already holds other workflows is a FileExistsError. ValueError: an unsafe
+        `name`, schema_drift (tampered/missing digest), untrusted or unloadable imports (rebuilt via `from_spec`)."""
+        try:
+            if not bundle.spec.spec_digest:
+                raise BuildError("schema_drift", "bundle has no spec_digest")
+            from_spec(bundle.spec)
+        except (BuildError, KeyError, ValueError, ImportError, AttributeError) as e:
+            raise ValueError(error_text(e)) from e
+        if name is None:
+            suggested = bundle.metadata.get("name")
+            name = suggested if name_ok(suggested) else bundle.spec.root.partition("[")[0].rpartition(":")[2]
+            if (self.registry.root / name).is_dir() and bundle.spec.spec_digest not in self.registry.versions(name):
+                raise FileExistsError(f"workflow {name!r} already exists: import with an explicit ?name=")
+        elif not name_ok(name):
+            raise ValueError(f"invalid name {name!r}")
+        return name, self.publish(name, bundle.spec)
+
     def ingest(self, spec: WorkflowSpec, output: dict[str, Any], name: str | None = None) -> str:
         out = WorkflowOutput.model_validate(output)
+        self._run_path(out.run_id)  # an unsafe run_id is a ValueError before anything is published
         name = name or _short(spec.root)
         self.publish(name, spec, alias="ingested")
         first = min((f.started_at for f in out.trace.frames), default=time.time())
@@ -143,10 +182,12 @@ class Store:
         }  # fmt: skip
 
     def new_run(
-        self, digest: str, x: dict[str, Any], cap: int | None, cassette: dict[str, Any] | None, tenant: str | None
+        self, digest: str, x: dict[str, Any], cap: int | None, cassette: dict[str, Any] | None, tenant: str | None,
+        **context: str | None,
     ) -> tuple[str, Coroutine[Any, Any, tuple[dict[str, Any], WorkflowOutput | None, Exception | None]]]:
         """(run_id, execute): awaiting (or `spawn`ing) `execute` runs and persists the run -> (summary, output, error).
-        An `x` the workflow input rejects is a ValidationError here, before any run exists."""
+        An `x` the workflow input rejects is a ValidationError here, before any run exists. `context`: further
+        `run_context` kwargs (caller_scope, caller, traceparent, tracestate)."""
         name, spec = self.find(digest)
         module = from_spec(spec)
         model = module.input.model_validate(x)
@@ -159,7 +200,7 @@ class Store:
             try:
                 tape = cassette_context(cassette["path"], cassette["mode"]) if cassette else contextlib.nullcontext()
                 with tape:
-                    async for ev in module.stream(model, run_id=run_id, budget=budget, tenant=tenant):
+                    async for ev in module.stream(model, run_id=run_id, budget=budget, tenant=tenant, **context):
                         if ev["type"] == "run_end":
                             out = ev["output"]
                         else:
@@ -190,9 +231,10 @@ class Store:
         task.add_done_callback(self._tasks.discard)
         return task
 
-    # -- SSE fan-out (runs and jobs: `{event, data}` logs keyed by run/job id) ----------------
+    # -- SSE fan-out (runs and jobs: `{seq, event, data}` logs keyed by run/job id) ----------
     def _push(self, key: str, event: str, data: dict[str, Any], end: bool = False) -> None:
-        self._events[key].append({"event": event, "data": data})
+        log = self._events[key]
+        log.append({"seq": len(log) + 1, "event": event, "data": data})
         self._signal.pop(key).set()
         if not end:
             self._signal[key] = asyncio.Event()
@@ -200,9 +242,9 @@ class Store:
     def emit(self, run_id: str, event: str, **data: Any) -> None:
         self._push(run_id, event, {"run_id": run_id, **data}, end=event == "run_end")
 
-    async def follow(self, key: str) -> Any:
-        """Replay a live/recent log, then follow it until its terminal event (`run_end` / `job_end`)."""
-        i, log = 0, self._events[key]
+    async def follow(self, key: str, after: int = 0) -> Any:
+        """Replay a live/recent log from `seq > after`, then follow it until its terminal event (`run_end` / `job_end`)."""
+        i, log = max(after, 0), self._events[key]
         while True:
             signal = self._signal.get(key)  # None only once the terminal event is logged
             while i < len(log):
@@ -212,24 +254,24 @@ class Store:
                 return
             await signal.wait()
 
-    async def events(self, run_id: str) -> Any:
-        """Replay this run's events, then follow live ones until `run_end`."""
+    async def events(self, run_id: str, after: int = 0) -> Any:
+        """Replay this run's events with `seq > after`, then follow live ones until `run_end`. A retired (or ingested)
+        run's log is gone: its only event is a `run_end` rebuilt from the summary, numbered `after + 1`."""
         if run_id not in self._events:
             s = self.run(run_id)["summary"]
-            yield {"event": "run_end", "data": {"run_id": run_id, "node_path": "", "node_kind": None, "status": s["status"],
+            yield {"seq": max(after, 0) + 1, "event": "run_end", "data": {"run_id": run_id, "node_path": "", "node_kind": None, "status": s["status"],
                                                 "latency_ms": s["latency_ms"], "cost_microusd": s["cost_microusd"]}}  # fmt: skip
             return
-        async for ev in self.follow(run_id):
+        async for ev in self.follow(run_id, after):
             yield ev
 
     # -- jobs (repair / fit) ------------------------------------------------------------------
     def start_job(self, kind: str, work: Any) -> str:
         job_id = uuid.uuid4().hex
-        job = self.jobs[job_id] = {"job_id": job_id, "kind": kind, "status": "running", "events": [], "result": None, "error": None}
+        job = self.jobs[job_id] = {"job_id": job_id, "kind": kind, "status": "running", "result": None, "error": None}
         self._events[job_id], self._signal[job_id] = [], asyncio.Event()
 
-        def emit(ev: dict[str, Any]) -> None:  # polled log + SSE (`GET /api/jobs/{id}/events`)
-            job["events"].append(ev)
+        def emit(ev: dict[str, Any]) -> None:  # the job's one log: SSE (`GET /api/jobs/{id}/events`) and `job()`
             self._push(job_id, str(ev.get("event", "event")), {"job_id": job_id, **ev})
 
         async def execute() -> None:
@@ -244,6 +286,10 @@ class Store:
 
         self.spawn(execute())
         return job_id
+
+    def job(self, job_id: str) -> dict[str, Any]:
+        """The job with `events`: its log's payloads before `job_end` (KeyError if unknown or retired)."""
+        return {**self.jobs[job_id], "events": [e["data"] for e in self._events[job_id] if e["event"] != "job_end"]}
 
 
 def jsonable(x: Any) -> Any:

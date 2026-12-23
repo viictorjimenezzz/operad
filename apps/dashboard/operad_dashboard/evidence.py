@@ -7,21 +7,11 @@ from typing import Any
 
 from operad import ArtifactSidecar, WorkflowOutput, matches_quote
 from operad.platform.sidecar import Pin
+from operad.utils.text import extract_strings
 
 _QUOTED = re.compile(r"[\"“]([^\"”\n]{8,})[\"”][^\[\n]{0,80}\[(C\d+(?:\s*,\s*C\d+)*)\]")
 _CLAIM = re.compile(r"([^.\n\[\]]*)\[(C\d+(?:\s*,\s*C\d+)*)\]")
 _PIN = ("database_id", "publication_id", "revision", "source_snapshot_sha256")
-
-
-def output_text(x: Any) -> str:
-    """Every string in the response, depth-first, one per line."""
-    if isinstance(x, str):
-        return x
-    if isinstance(x, dict):
-        return "\n".join(filter(None, map(output_text, x.values())))
-    if isinstance(x, list):
-        return "\n".join(filter(None, map(output_text, x)))
-    return ""
 
 
 def _aliases(group: str) -> list[str]:
@@ -37,7 +27,7 @@ def evidence(out: WorkflowOutput) -> dict[str, Any]:
                 section_path=c.get("section_path"), metadata=c.get("metadata"))  # fmt: skip
     for t in out.artifacts.get("tables", ()):
         sc.add_table(Pin(**t["pin"]), t["sql"], t["rows"], t["columns"])
-    text = output_text(out.model_dump(mode="json")["response"])
+    text = "\n".join(filter(None, extract_strings(out.model_dump(mode="json")["response"])))  # one string per line
     quotes: dict[str, list[str]] = {}
     for m in _QUOTED.finditer(text):
         for a in _aliases(m.group(2)):

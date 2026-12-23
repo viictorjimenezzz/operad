@@ -1,4 +1,4 @@
-"""`operad inspect | replay | studio`: stdlib-only CLI over saved workflow bundles (imports are lazy)."""
+"""`operad inspect | replay | studio | openapi`: stdlib-only CLI over saved workflow bundles (imports are lazy)."""
 
 from __future__ import annotations
 
@@ -16,12 +16,10 @@ def _load(path: str, trust: list[str]):
 
 
 def _inspect(a: argparse.Namespace) -> int:
-    from operad.utils.hashing import sha256_hex
-
     wf = _load(a.bundle, a.trust)
     print(wf.summary())
     print(f"\nspec_digest: {wf.spec_digest}")
-    print(f"pinned_rules: {sha256_hex({p: list(r) for p, r in sorted(wf.all_pinned_rules().items())})}")
+    print(f"pinned_rules: {wf.pinned_rules_digest()}")
     if a.mermaid:
         print(f"\n```mermaid\n{wf.to_mermaid()}\n```")
     return 0
@@ -65,6 +63,27 @@ def _studio(a: argparse.Namespace) -> int:
     return 0
 
 
+def _openapi(a: argparse.Namespace) -> int:
+    import json
+
+    try:
+        from operad.platform.service import openapi
+
+        doc = openapi()
+    except ModuleNotFoundError as e:
+        if e.name not in ("fastapi", "starlette"):  # a broken install, not a missing extra
+            raise
+        print("operad: `operad openapi` needs FastAPI; run `pip install 'operad[dashboard]'`", file=sys.stderr)
+        return 2
+    text = json.dumps(doc, indent=2, sort_keys=True) + "\n"
+    if a.out:
+        with open(a.out, "w", encoding="utf-8") as f:
+            f.write(text)
+    else:
+        sys.stdout.write(text)
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="operad", description=__doc__)
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -83,6 +102,9 @@ def main(argv: list[str] | None = None) -> int:
     s.set_defaults(fn=_studio)
     for flag in ("--host", "--port", "--data-dir"):  # unset flags keep the dashboard launcher's own defaults
         s.add_argument(flag, default=argparse.SUPPRESS)
+    s = sub.add_parser("openapi", help="OpenAPI 3.1 JSON of the /workflows/v1 service (needs operad[dashboard])")
+    s.set_defaults(fn=_openapi)
+    s.add_argument("--out", metavar="FILE", help="write to FILE instead of stdout")
     a = p.parse_args(argv)
     from operad.utils.errors import BuildError
 
