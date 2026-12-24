@@ -8,7 +8,7 @@ import time
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any, Literal, TypeVar
 
-from operad.core.config import reasoning_efforts, resolve_model
+from operad.core.config import GATEWAY_URL, check_host, reasoning_efforts, resolve_model
 from operad.core.llm import MAX_QUESTIONS, DecisionResponse, LLMRequest, LLMResponse, ToolCall, strict_violation as strict_violation
 from operad.platform._http import PLACEHOLDER_TOKEN, credentials, headers, send
 from operad.runtime.effects import effect
@@ -21,7 +21,6 @@ if TYPE_CHECKING:
 Api = Literal["responses", "chat"]
 T = TypeVar("T")
 
-DEFAULT_URL = "http://127.0.0.1:18443"
 _RETRY_DELAYS = (0.5, 1.0)  # 3 attempts total
 _CLIENTS: dict[Any, tuple[Any, Any]] = {}
 _MEMO_MAX = 1024
@@ -189,7 +188,7 @@ class GatewaysAI:
         self, base_url: str | None = None, *, token: str | None = None, tenant: str | None = None, api: Api = "responses",
         timeout_s: float = 120.0,
     ) -> None:
-        self.base_url = (base_url or os.environ.get("GATEWAYS_AI_URL") or DEFAULT_URL).rstrip("/")
+        self.base_url = (base_url or os.environ.get("GATEWAYS_AI_URL") or GATEWAY_URL).rstrip("/")
         self.api: Api = api
         self.timeout_s = timeout_s
         self._token, self._tenant = credentials(token, "GATEWAYS_AI_TOKEN", tenant)
@@ -253,8 +252,9 @@ class GatewaysAI:
 
 def client_for(config: Any) -> GatewaysAI:
     """Shared client per (host, api, timeout, tenant, token fingerprint), `_MEMO_MAX` at most; tokens: README section 9."""
-    gateway = (os.environ.get("GATEWAYS_AI_URL") or DEFAULT_URL).rstrip("/")
+    gateway = (os.environ.get("GATEWAYS_AI_URL") or GATEWAY_URL).rstrip("/")
     host = (config.host or gateway).rstrip("/")
+    check_host(host)  # again: a `model_copy(update=)` skips the `Configuration` check
     token, tenant = credentials(None if host == gateway else PLACEHOLDER_TOKEN, "GATEWAYS_AI_TOKEN")
     key = (host, config.api, str(config.timeout_s), tenant, token.fingerprint())
     return _memo(_CLIENTS, key, None, lambda: GatewaysAI(host, token=token.get(), tenant=tenant, api=config.api,

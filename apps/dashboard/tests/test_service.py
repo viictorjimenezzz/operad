@@ -556,6 +556,25 @@ async def test_erasure_deletes_only_the_tenant_s_runs_and_namespace(tmp_path):
         assert json.loads((store.erasures_dir / f"{receipt['erasure_id']}.json").read_text()).keys() == receipt.keys()
 
 
+async def test_erasure_cancels_a_queued_run_before_it_starts(tmp_path):  # named at spawn: no files after `erase`
+    store = Store(tmp_path)
+    _, digest = store.import_bundle(WorkflowBundle(spec=Who().to_spec()), tenant="t-a")
+    run_id, execute = await store.new_run(digest, {"text": "x"}, None, None, "t-a")
+    task = store.spawn(execute, name=run_id)  # queued: it has not run one step
+    receipt = await store.erase("t-a")
+    await asyncio.sleep(0.05)
+    assert task.cancelled() and receipt["deleted_runs"] == 1 and not list(store.runs_dir.glob(f"{run_id}*"))
+
+
+@respx.mock(assert_all_called=False)
+async def test_import_rejects_a_bundle_host_off_the_gateway(app, respx_mock, monkeypatch):  # SSRF: 422, 0 HTTP calls
+    monkeypatch.delenv("OPERAD_ALLOWED_GATEWAY_HOSTS", raising=False)
+    evil = Configuration().model_copy(update={"host": "http://169.254.169.254"})  # skips the check: a crafted bundle
+    r = await app.state.client.post(f"{V1}/import", json=WorkflowBundle(spec=Who(config=evil).to_spec()).model_dump(mode="json"))
+    assert (r.status_code, r.json()["code"], "OPERAD_ALLOWED_GATEWAY_HOSTS" in r.json()["message"]) == (422, "invalid_request", True)
+    assert not respx_mock.calls
+
+
 async def test_auto_otlp_export_pushes_finished_runs_in_the_background_and_drains(tmp_path, monkeypatch):
     url, pushed = "http://otel:4318/v1/traces", []
     for k in ("OPERAD_OTLP_AUTO_EXPORT", "OTEL_EXPORTER_OTLP_ENDPOINT"):

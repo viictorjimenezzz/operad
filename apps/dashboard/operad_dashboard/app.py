@@ -273,7 +273,7 @@ def create_app(data_dir: str | Path | None = None, *, studio: bool = True, hosts
     @app.post("/api/workflows/{digest}/runs", status_code=202)
     async def start_run(digest: str, body: RunBody, request: Request) -> dict[str, str]:
         run_id, execute = await new_run(digest, body, request)
-        store.spawn(execute)
+        store.spawn(execute, name=run_id)
         return {"run_id": run_id}
 
     @app.post("/api/workflows/{digest}/invoke")
@@ -283,7 +283,7 @@ def create_app(data_dir: str | Path | None = None, *, studio: bool = True, hosts
         402 budget, 502 Gateways/Knowledge (`OutputTruncated` too), else 500. A client disconnect never cancels the
         run (shielded task): it completes, persisted, and its spend is not repeated."""
         run_id, execute = await new_run(digest, body, request)
-        summary, out, error = await asyncio.shield(store.spawn(execute))
+        summary, out, error = await asyncio.shield(store.spawn(execute, name=run_id))
         headers = {"X-Uth-Cost-Microusd": str(summary["cost_microusd"]), "X-Operad-Run-Id": run_id}
         if error is not None:
             return JSONResponse({"detail": summary["error"], "run_id": run_id}, run_status(error), headers=headers)
@@ -441,7 +441,7 @@ def create_app(data_dir: str | Path | None = None, *, studio: bool = True, hosts
         return {
             "ok": True,
             "version": version("operad"),
-            "gateways_url": os.environ.get("GATEWAYS_AI_URL") or gateways.DEFAULT_URL,
+            "gateways_url": os.environ.get("GATEWAYS_AI_URL") or gateways.GATEWAY_URL,
             "knowledge_url": _knowledge_url(),
         }
 

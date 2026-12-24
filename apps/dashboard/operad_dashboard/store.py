@@ -332,7 +332,6 @@ class Store:
             self._done_runs.remove(run_id)
 
         async def execute() -> tuple[dict[str, Any], WorkflowOutput | None, BaseException | None]:
-            asyncio.current_task().set_name(run_id)  # type: ignore[union-attr]  # `erase` finds a tenant's live tasks by it
             out, error, budget = None, None, BudgetMeter(None if cap is None else max(cap - spent, 0))
             try:
                 if paused:
@@ -368,8 +367,9 @@ class Store:
 
         return run_id, execute()
 
-    def spawn(self, coro: Any) -> asyncio.Task[Any]:
-        task = asyncio.create_task(coro)
+    def spawn(self, coro: Any, *, name: str | None = None) -> asyncio.Task[Any]:
+        """A tracked task. A run's task is named its `run_id` from creation: `erase` cancels it even before it starts."""
+        task = asyncio.create_task(coro, name=name)
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
         return task
