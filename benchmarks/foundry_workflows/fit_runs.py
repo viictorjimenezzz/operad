@@ -67,7 +67,7 @@ RESULTS = harness.RESULTS
 VOLATILE = {"name", "wall_s", "latency_p50_ms", "latency_p95_ms"}  # wall-time fields: differ under replay
 PREFIX, CASSETTE = "", None  # `--prefix` on every result name; `--cassette` overrides the suite's cassette file
 VAL, VARIANT, JUDGE, VOTES, HOLDOUT = "val", None, "judge.jsonl", 1, "holdout"  # `--val`, `--variant`, `--judge-cassette`, `--judge-votes`, `--holdout`
-GRACE = None  # `--grace`: the seed's `straggler_grace_s` (enterpriserag; tombstones replay as trims)
+GRACE = None  # `--grace`: the seed's `straggler_grace_s` (enterpriserag, frames; tombstones replay as trims)
 HASHSEED = os.environ.get("PYTHONHASHSEED", "random")
 
 

@@ -320,6 +320,31 @@ async def test_pareto_needs_model_latency_cut_and_ranks_train_only_leaves() -> N
     assert [e["path"] for e in events if e["type"] == "candidate"] == ["routed.config"]
 
 
+async def test_pareto_front_ranks_latency_by_model_p95_not_wall_time() -> None:
+    wf = tier_wf(lambda x, v: False, lat={"gpt-6.1-sol": 100, "gpt-6.1-terra": 50, "gpt-6-luna": 200})
+    rep = await fit(wf, TRAIN, VAL, Exact(), mode="pareto", steps=3)  # wall latency = cost: luna would dominate all
+    assert sorted(c.assignment["plan.config"].model for c in rep.pareto_front) == ["gpt-6-luna", "gpt-6.1-terra"]
+
+
+async def test_pareto_accepts_move_slower_than_current_but_faster_than_teacher() -> None:
+    wf = tier_wf(lambda x, v: False, lat={"gpt-6.1-sol": 100, "gpt-6.1-terra": 30, "gpt-6-luna": 60})
+    events: list[dict] = []
+    await fit(wf, TRAIN, VAL, Exact(), mode="pareto", steps=3, on_event=events.append)
+    assert wf.params["plan.config"].value.model == "gpt-6-luna"  # model latency 160 (sol) -> 90 (terra) -> 120 (luna)
+    luna = [e for e in events if e["type"] == "promoted"][-1]
+    assert luna["latency_cut"] < 0 < luna["teacher_latency_cut"] == pytest.approx(0.25)
+
+
+async def test_pareto_budget_projects_downshift_at_candidate_cost() -> None:
+    wf = tier_wf(lambda x, v: False)
+    wf.params["plan.config"].value = Configuration(model="gpt-6.1-terra", reasoning_effort="low")
+    # teacher val + train: 8 x 70 = 560 spent; at the teacher's 70/sample one more val run (280) needs 840 > 700;
+    # terra(low) -> luna(none) projects 70 - 60 * (1 - 20/189) = 16.3/sample
+    rep = await fit(wf, TRAIN, VAL, Exact(), mode="pareto", steps=1, max_cost_microusd=700)
+    assert (wf.params["plan.config"].value.model, wf.params["plan.config"].value.reasoning_effort) == ("gpt-6-luna", "none")
+    assert rep.spent_microusd == 640  # the candidate's val run; its train run (projected 705 > 700) is skipped
+
+
 def test_front_is_non_dominated() -> None:
     pts = [(1.0, -10, -5), (0.9, -5, -5), (0.9, -10, -5), (1.0, -10, -6), (0.5, -1, -9)]
     assert non_dominated(pts, lambda p: p) == [(1.0, -10, -5), (0.9, -5, -5), (0.5, -1, -9)]
@@ -327,8 +352,8 @@ def test_front_is_non_dominated() -> None:
 
 def test_nan_objectives_are_worst_and_archive_keeps_best() -> None:
     nan = float("nan")
-    c = SimpleNamespace(scorecard=SimpleNamespace(mean=0.0, cost_microusd_mean=nan, latency_p95_ms=nan))
-    assert _objectives(c) == (0.0, float("-inf"), float("-inf"))
+    c = SimpleNamespace(scorecard=SimpleNamespace(mean=0.0, cost_microusd_mean=nan))
+    assert _objectives((c, nan)) == (0.0, float("-inf"), float("-inf"))
     cs = [SimpleNamespace(scorecard=SimpleNamespace(mean=m)) for m in range(8)]
     assert cs[0] in _top(cs, cs[0]) and len(_top(cs, cs[0])) == 6
 

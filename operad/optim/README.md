@@ -39,7 +39,7 @@ A criterion is any `async (EvalContext) -> EvalOutcome`. It has `name` and `veto
 | `RubricJudgeLoss` | Scores with an LLM judge against a rubric. | `judge`, `rubric`, `pass_threshold=0.8` |
 | `draft_rubric_loss` | Drafts a rubric with `RubricDrafter`, then returns a `RubricJudgeLoss`. | `task`, `examples`, `drafter`, `judge` |
 | `HumanFeedbackLoss` | Reads ratings from a JSONL file. | `path` |
-| `CompositeCriterion` | Combines criteria. Any veto gives score 0. Else a weighted mean. | `criteria`, `weights` |
+| `CompositeCriterion` | Combines criteria. Any veto gives score 0. Else a weighted mean of the rated non-veto scores. If all non-veto scores are NaN (unrated), the score is NaN. | `criteria`, `weights` |
 | `Criterion` | Protocol for the above. | none |
 | `RubricJudge`, `RubricDrafter` and their input/output models | Helper agents. | `config` |
 

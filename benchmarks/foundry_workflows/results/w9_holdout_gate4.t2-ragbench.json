@@ -1,0 +1,236 @@
+{
+ "suite": "t2-ragbench",
+ "n": 66,
+ "n_rated": 63,
+ "seed": {
+  "n": 66,
+  "mean": 0.3492,
+  "per_stratum": {
+   "ConvFinQA": 0.5263,
+   "FinQA": 0.2857,
+   "TAT-DQA": 0.2609
+  },
+  "cost_microusd_mean": 481.9,
+  "latency_p50_ms": 37,
+  "latency_p95_ms": 81,
+  "grounding_vetoes": 0,
+  "errors": 0
+ },
+ "fit_quality": {
+  "n": 66,
+  "mean": 0.8571,
+  "per_stratum": {
+   "ConvFinQA": 0.7895,
+   "FinQA": 0.9048,
+   "TAT-DQA": 0.8696
+  },
+  "cost_microusd_mean": 408.9,
+  "latency_p50_ms": 40,
+  "latency_p95_ms": 148,
+  "grounding_vetoes": 0,
+  "errors": 0
+ },
+ "blind": {
+  "n": 66,
+  "mean": 0.1587,
+  "per_stratum": {
+   "ConvFinQA": 0.1053,
+   "FinQA": 0.0476,
+   "TAT-DQA": 0.3043
+  },
+  "cost_microusd_mean": 530.2,
+  "latency_p50_ms": 45,
+  "latency_p95_ms": 130,
+  "grounding_vetoes": 0,
+  "errors": 0
+ },
+ "fit_vs_seed": {
+  "mean_delta": 0.5079365079365079,
+  "ci_low": 0.36507936507936506,
+  "ci_high": 0.6507936507936508,
+  "p_ge_zero": 1.0,
+  "n": 63,
+  "verdict": "Green"
+ },
+ "fit_vs_blind": {
+  "mean_delta": 0.6984126984126984,
+  "ci_low": 0.5555555555555556,
+  "ci_high": 0.8253968253968254,
+  "p_ge_zero": 1.0,
+  "n": 63,
+  "verdict": "Green"
+ },
+ "blind_vs_seed": {
+  "mean_delta": -0.19047619047619047,
+  "ci_low": -0.3333333333333333,
+  "ci_high": -0.047619047619047616,
+  "p_ge_zero": 0.00325,
+  "n": 63,
+  "verdict": "Red"
+ },
+ "live_spend": {
+  "seed": {
+   "microusd": 0,
+   "new_effects": {},
+   "search_lexical_fallbacks": 0
+  },
+  "fit": {
+   "microusd": 0,
+   "new_effects": {},
+   "search_lexical_fallbacks": 0
+  },
+  "blind": {
+   "microusd": 0,
+   "new_effects": {},
+   "search_lexical_fallbacks": 0
+  }
+ },
+ "judge_cost_microusd": {
+  "seed": 0,
+  "fit": 0,
+  "blind": 0
+ },
+ "model_latency_ms": {
+  "seed": {
+   "p50": 2732,
+   "p95": 6919
+  },
+  "fit": {
+   "p50": 2835,
+   "p95": 7546
+  },
+  "blind": {
+   "p50": 2859,
+   "p95": 6934
+  }
+ },
+ "fit_quality_source": "results/w9_fit_quality.t2-ragbench.json",
+ "rescore": {
+  "criterion_fix": "8ea440c CompositeCriterion: scorer-unrated item stays NaN (excluded from scores / mean)",
+  "mode": "strict replay ($0): cassettes w7.t2-ragbench.jsonl.gz (seed, fit) and w8.t2-ragbench.jsonl.gz (blind)",
+  "unrated": [
+   "t2rag_007",
+   "t2rag_017",
+   "t2rag_049"
+  ],
+  "blind_spec_digest_matches_w8": true,
+  "rated_scores_equal_old_minus_unrated": {
+   "seed": true,
+   "fit": true,
+   "blind": true
+  },
+  "trace_digests_identical": {
+   "seed": true,
+   "fit": true,
+   "blind": true
+  },
+  "old_unrated_scored": {
+   "seed": {
+    "t2rag_007": 1.0,
+    "t2rag_017": 1.0,
+    "t2rag_049": 1.0
+   },
+   "fit": {
+    "t2rag_007": 1.0,
+    "t2rag_017": 1.0,
+    "t2rag_049": 1.0
+   },
+   "blind": {
+    "t2rag_007": 1.0,
+    "t2rag_017": 1.0,
+    "t2rag_049": 1.0
+   }
+  },
+  "new_cassette_lines": {
+   "w7": 0,
+   "w8": 0
+  },
+  "live_spend_microusd": {
+   "seed": 0,
+   "fit": 0,
+   "val_seed": 0,
+   "val_fit": 0,
+   "blind": 0
+  },
+  "errors": {
+   "seed": 0,
+   "fit": 0,
+   "val_seed": 0,
+   "val_fit": 0,
+   "blind": 0
+  },
+  "cassette_misses": 0,
+  "http_requests": [],
+  "holdout_unrated": [
+   "t2rag_007",
+   "t2rag_017",
+   "t2rag_049"
+  ],
+  "val_unrated": [
+   "t2rag_009"
+  ],
+  "rewrite_cost_microusd_recorded": 6993
+ },
+ "superseded": {
+  "w7_holdout_gate4": {
+   "n": 66,
+   "fit_vs_seed": {
+    "mean_delta": 0.48484848484848486,
+    "ci_low": 0.3484848484848485,
+    "ci_high": 0.6212121212121212,
+    "p_ge_zero": 1.0,
+    "n": 66,
+    "verdict": "Green"
+   }
+  },
+  "w8_fit_vs_blind": {
+   "mean_delta": 0.6666666666666666,
+   "ci_low": 0.5303030303030303,
+   "ci_high": 0.7878787878787878,
+   "p_ge_zero": 1.0,
+   "n": 66,
+   "verdict": "Green"
+  }
+ },
+ "baseline_c": {
+  "design": "W8 blind RewriteAgent rewrite of both writers' task + rules, reconstructed by replaying its recorded call (baseline_c.blind_rewrite)",
+  "train_seed_mean": 0.3529,
+  "train_seed_errors": 0,
+  "failures": 33,
+  "anchors": 18,
+  "rewriter_config": {
+   "backend": "gateways_ai",
+   "model": "gpt-6.1-terra",
+   "host": null,
+   "api": "responses",
+   "reasoning_effort": "medium",
+   "temperature": null,
+   "max_output_tokens": null,
+   "timeout_s": 120.0
+  },
+  "rewriter_cost_microusd": 6993,
+  "task": "Answer the question using the retrieved evidence, performing any needed calculations, and cite the supporting sources.",
+  "rules": [
+   "Inspect all retrieved excerpts, including tables, footnotes and surrounding text. Reconstruct table rows and columns using their headers, dates and units; match the requested entity, measure and period.",
+   "Use relevant figures supplied in the question alongside the evidence. Combine figures across sources when needed; do not require an explicitly stated final result if it can be calculated.",
+   "Calculate the requested operation: differences, ratios, percentages, averages, totals, comparisons or counts. For a change from an earlier to a later value, subtract the earlier value from the later; preserve the sign for net changes.",
+   "For percentage change, divide the change by the starting value; for a proportion, divide the specified part by the matching total. Multiply by 100 for percentages, and distinguish percentage points from percent change.",
+   "Use the reported value for an indexed performance-graph question unless a change or return relative to the starting index is explicitly requested. Do not subtract the baseline when the question asks for the graph value.",
+   "Respect table scales and requested units, converting consistently before calculating. Include the appropriate unit or percent sign and round percentages to two decimal places when needed.",
+   "Return the numeric result in the form 'Final answer: value [citations]'. Cite the sources supporting the inputs; use 'not computable' only if a necessary input cannot be found or derived from the available evidence and question."
+  ],
+  "prompt_chars": {
+   "task": 118,
+   "rules": 1481
+  },
+  "leak_check": {
+   "solve.loop.body.writer.task": [],
+   "solve.loop.body.writer.rules": [],
+   "solve.loop.body.writer.examples": [],
+   "deepen.otherwise.solve.loop.body.writer.task": [],
+   "deepen.otherwise.solve.loop.body.writer.rules": [],
+   "deepen.otherwise.solve.loop.body.writer.examples": []
+  },
+  "spec_digest": "f7683a70870402b9525f5a01c9b5f67ed8a8f9c344f37e7be04574eade2e7eda"
+ }
+}
