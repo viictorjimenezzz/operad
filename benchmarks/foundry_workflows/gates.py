@@ -8,12 +8,14 @@
     ... abstention | baseline-c                                    # live, small n, W5 cassettes
 
 Every evidence file has the envelope `{gate, wave, check, suite?, split?, pass, summary, ...details}`; per
-`(gate, check, suite, split)` the highest `wave` is current. Studio does not scan `evidence/` (see `scorecards.py`).
+`(gate, check, suite, split)` the highest `wave` is current. Studio reads `evidence/` and re-derives each criterion
+from the fields, never from `pass` (`apps/dashboard/operad_dashboard/scorecards.py`).
 Gate 1 seed arms: the clean seeds (`t2` v2, enterprise v2 / minimal, frames stock); enterprise picks its variant on
 `val` only (highest primary mean) and `seed --split holdout` reuses that choice; `split_run` refuses a second holdout
 run. Baseline A arms: `baseline_a.py` per-sample rows (`baselines/<prefix>day0_monolithic.<suite>.<split>.jsonl`).
-W6 `gate1-live` runs both arms in one live window (`INTERLEAVE`), each in a fresh W6 cassette, seeds with
-`straggler_grace_s=GRACE_S`; it writes the seed arm, the Baseline A rows, then the `gate1` evidence.
+`gate1-live` (W6+) runs both arms in one live window (`INTERLEAVE`), each in a fresh `<PREFIX>` cassette, seeds with
+`straggler_grace_s=GRACE_S`; it writes the seed arm, the Baseline A rows, then the `gate1` evidence. `WAVE` / `PREFIX`
+default to W6 (`w6_`); a later wave sets `gates.WAVE` / `gates.PREFIX` (both read at call time).
 """
 
 from __future__ import annotations
@@ -184,12 +186,12 @@ _TRIM = "degraded: trimmed stragglers: "
 
 
 def _trims(ctx: Any) -> int:
-    """Searches/reads this sample trimmed under `grace` (frame note `external_service: trimmed stragglers: N`)."""
+    """Searches/reads this sample trimmed under `grace` (frame note `degraded: trimmed stragglers: N`)."""
     return sum(int(f.error.removeprefix(_TRIM)) for f in ctx.trace.frames if f.error and f.error.startswith(_TRIM))
 
 
 def _outages(ctx: Any) -> list[str]:
-    """Fail-soft upstream failures in this sample's trace (`external_service:` notes other than trims)."""
+    """Fail-soft upstream failures in this sample's trace (`external_service:` notes; trims are `degraded:` notes)."""
     return [f"{f.node_path}: {f.error[:160]}" for f in ctx.trace.frames
             if f.error and f.error.startswith("external_service:") and not f.error.startswith(_TRIM)]  # fmt: skip
 

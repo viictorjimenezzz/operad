@@ -91,9 +91,9 @@ def render_evidence(x: HybridEvidence) -> EvidenceText:
 
 
 class FramesWorkflow(Workflow[Question, Answer]):
-    def __init__(self, catalog: str = CATALOG) -> None:
-        super().__init__()
-        self.retrieve = IterativeRetrieve(DB, tabular=catalog, tabular_mode="fallback")
+    def __init__(self, catalog: str = CATALOG, *, straggler_grace_s: float | None = None) -> None:
+        super().__init__()  # straggler_grace_s: the per-hop deep reads' grace (None: spec digest unchanged)
+        self.retrieve = IterativeRetrieve(DB, tabular=catalog, tabular_mode="fallback", straggler_grace_s=straggler_grace_s)
         self.evidence = Fn(render_evidence, input=HybridEvidence, output=EvidenceText)
         self.answer = VerifiedSynthesizer(FramesWriter())
 

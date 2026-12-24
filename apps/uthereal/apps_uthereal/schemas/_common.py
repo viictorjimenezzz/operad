@@ -7,8 +7,6 @@ Drift is monitored by `make schemas-check` (advisory, not blocking).
 Owner: 1-2-vendored-schemas.
 """
 
-from typing import Literal
-
 from pydantic import BaseModel, ConfigDict, Field, JsonValue as JsonValue  # re-exported to the schema modules
 
 
@@ -37,14 +35,5 @@ class ImageRef(BaseModel):
     uri: str | None = Field(default=None, description="Local, remote, data, or object-storage URI.")
     data: bytes | None = Field(default=None, description="Inline image bytes.")
     media_type: str = Field(default="image/png", description="Media type of the image.")
-
-    model_config = ConfigDict(frozen=True)
-
-
-class MessageTurn(BaseModel):
-    """One rendered chat-history turn."""
-
-    role: Literal["user", "assistant", "system"] = Field(default="user", description="Turn author.")
-    content: str = Field(default="", description="Rendered turn content.")
 
     model_config = ConfigDict(frozen=True)
