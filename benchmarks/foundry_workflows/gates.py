@@ -15,7 +15,8 @@ Gate 1 seed arms: the clean seeds (`t2` v2, enterprise v2 / minimal, frames stoc
 run. Baseline A arms: `baseline_a.py` per-sample rows (`baselines/<prefix>day0_monolithic.<suite>.<split>.jsonl`).
 `gate1-live` (W6+) runs both arms in one live window (`INTERLEAVE`), each in a fresh `<PREFIX>` cassette, seeds with
 `straggler_grace_s=GRACE_S`; it writes the seed arm, the Baseline A rows, then the `gate1` evidence. `WAVE` / `PREFIX`
-default to W6 (`w6_`); a later wave sets `gates.WAVE` / `gates.PREFIX` (both read at call time).
+default to W6 (`w6_`); a later wave sets `gates.WAVE` / `gates.PREFIX` / `GATE1` / `META` (all read at call time).
+`VARIANTS[suite] = (STUDENT,)` makes the Gate 1 arm the `<PREFIX>pareto_fit.<suite>.json` chosen candidate (W10).
 """
 
 from __future__ import annotations
@@ -53,6 +54,9 @@ RESULTS, EVIDENCE = HERE / "results", HERE / "evidence"
 CASSETTES, JUDGE = HERE / "cassettes", "w5_gates.judge.jsonl"
 VARIANTS = {"t2-ragbench": ("v2",), "enterpriserag": ("v2", "minimal"), "frames": ("stock",), "graphrag-medical": ("stock",)}
 GATE1 = (("t2-ragbench", "holdout"), ("enterpriserag", "holdout_fresh"), ("graphrag-medical", "val"))  # W6 rows
+META = tuple((s, sp, "w6_") for s, sp in GATE1)  # `meta` inputs: (suite, split, prefix of its gate1_seed_vs_a evidence)
+VOTES = 1  # gate1-live: judge votes per answer, the same for both arms (fit_runs.VOTES, baseline_a.JUDGE_VOTES)
+STUDENT = "student"  # Gate 1 arm variant: the `<PREFIX>pareto_fit` chosen values on the teacher (set it in VARIANTS)
 B = 2000
 HANG_S = 600.0  # seed watchdog (Knowledge-degraded seeds finish in < 300 s)
 GRACE_S = 5.0  # seeds' straggler grace (enterprise: its <= 3 searches; graphrag: SearchScreenRead searches + deep reads)
@@ -119,6 +123,7 @@ async def _fit_runs(suite: str, variant: str, cassette: str | None = None, judge
     from benchmarks.foundry_workflows import fit_runs
 
     fit_runs.PREFIX, fit_runs.JUDGE, fit_runs.CASSETTE = PREFIX, judge, cassette or f"w5.{suite}.{variant}.jsonl"
+    fit_runs.VOTES = VOTES
     fit_runs.VARIANT = variant if suite == "enterpriserag" else None
     await fit_runs.prep(suite)
     return fit_runs
@@ -132,10 +137,10 @@ def _q(xs: list[float]) -> dict[str, int] | None:
     return {"p50": round(quantile(xs, 0.5)), "p95": round(quantile(xs, 0.95))} if xs else None
 
 
-def _a_card(suite: str, split: str) -> dict[str, Any]:
+def _a_card(suite: str, split: str, path: Any = None) -> dict[str, Any]:
     """Baseline A on the Scorecard conventions: means/quantiles over runs without errors, linear quantiles; scores
     as `harness.baseline_a_scores` (items the scorer leaves unscored are omitted)."""
-    path, key = _a_path(suite, split), scorers.PRIMARY[suite]
+    path, key = path or _a_path(suite, split), scorers.PRIMARY[suite]
     rows = [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
     ok = [r for r in rows if not r["errors"]]
     scores = {r["id"]: float(r["score"][key]) for r in rows if r["score"].get(key) is not None}
@@ -204,7 +209,11 @@ async def _graced_seed(fit_runs: Any, suite: str, variant: str) -> Any:
 
         with cassette_context(fit_runs._cassette(suite), "record_missing", replay_errors=True):
             return await ent.make(variant=variant, straggler_grace_s=GRACE_S)
-    wf = await fit_runs.seed(suite)
+    if variant == STUDENT:  # the distilled student, digest-checked against the pareto fit's chosen candidate
+        st = fit_runs._read(f"pareto_fit.{suite}.json")
+        wf = fit_runs.with_values(await fit_runs.teacher(suite), st["chosen"]["values"], st["chosen_spec_digest"])
+    else:
+        wf = await fit_runs.seed(suite)
     if suite == "graphrag-medical":  # = SearchScreenRead(..., straggler_grace_s=GRACE_S): searches and deep reads
         wf.retrieve.straggler_grace_s = wf.retrieve.read.grace_s = GRACE_S
     if suite == "frames":  # = IterativeRetrieve(..., straggler_grace_s=GRACE_S): its per-hop deep reads (searches: no grace)
@@ -231,7 +240,8 @@ async def _interleaved(fit_runs: Any, suite: str, variant: str, samples: list[Sa
         return record(ctx)
 
     start, loop = fit_runs._lines(fit_runs._cassette(suite)), asyncio.get_running_loop()
-    grb0 = scorers._grb_gateway(loop).cost_microusd if suite == "graphrag-medical" else 0
+    grb = lambda: sum(scorers._grb_gateway(loop, i).cost_microusd for i in range(VOTES))  # noqa: E731  # every vote's judge client
+    grb0, ba.JUDGE_VOTES = grb() if suite == "graphrag-medical" else 0, VOTES
     async with httpx.AsyncClient(timeout=httpx.Timeout(150.0)) as http:
         bridge = Bridge(http, knowledge_slots=asyncio.Semaphore(2))
         rec = ba.Recorder(bridge, f"{PREFIX}baseline_a.{suite}{tag}.jsonl")
@@ -282,7 +292,7 @@ async def _interleaved(fit_runs: Any, suite: str, variant: str, samples: list[Sa
                 "cassettes": [fit_runs.CASSETTE, f"{PREFIX}baseline_a.{suite}{tag}.jsonl"], "seed_live_spend": fit_runs.live_spend(suite, start),
                 "seed_judge_cost_microusd": judge, "baseline_a_live_spend_microusd": rec.live_cost_microusd,
                 "baseline_a_judge_cost_microusd": sum(p[1]["judge_cost_microusd"] for p in pairs),
-                "graphrag_judge_cost_microusd_both_arms": scorers._grb_gateway(loop).cost_microusd - grb0 if suite == "graphrag-medical" else None}}  # fmt: skip
+                "graphrag_judge_cost_microusd_both_arms": grb() - grb0 if suite == "graphrag-medical" else None}}  # fmt: skip
 
 
 def _affected(seed: dict[str, Any], a: dict[str, Any]) -> list[str]:
@@ -338,7 +348,7 @@ async def gate1_live(a: argparse.Namespace) -> None:
                                "baseline_a": sorted(i for i, r in state["a"].items() if r["errors"] or r["tool_errors"])},
             "baseline_a_live_spend_microusd": spend("baseline_a_live_spend_microusd"),
             "graphrag_judge_cost_microusd_both_arms": spend("graphrag_judge_cost_microusd_both_arms") if suite == "graphrag-medical" else None,
-            "interleave": {"scheme": INTERLEAVE, "runs": [{k: r[k] for k in ("tag", "window_epoch_s", "wall_s", "cassettes")} | {"n": len(r["ids"])} for r in runs],
+            "interleave": {"scheme": INTERLEAVE, "judge_votes": VOTES, "runs": [{k: r[k] for k in ("tag", "window_epoch_s", "wall_s", "cassettes")} | {"n": len(r["ids"])} for r in runs],
                            "rerun_ids": [i for r in runs[1:] for i in r["ids"]]},
             "runs": runs, "traces": traces, "per_sample": per, "scorecard": sc.model_dump(mode="json")}  # fmt: skip
     (RESULTS / f"{name}.{suite}.{split}.json").write_text(json.dumps(out, indent=1))
@@ -349,32 +359,34 @@ async def gate1_live(a: argparse.Namespace) -> None:
     await gate1(a)
 
 
-# -- Gate 1 meta-bootstrap (Wave 7): stratified pooled seed - A over the three W6 suites, offline from W6 evidence ----
+# -- Gate 1 meta-bootstrap (Wave 7+): stratified pooled seed - A over the `META` rows, offline from their gate1 evidence --
 def _cut(seed: float, base: float) -> float:
     return round(1 - seed / base, 4)
 
 
 async def meta(a: argparse.Namespace) -> None:
-    """Pool the W6 `GATE1` suites' paired deltas (seed - Baseline A). Resampling is stratified by suite (each suite is
+    """Pool the `META` rows' paired deltas (seed - Baseline A; each row's arms are named by its gate1 evidence file). Resampling is stratified by suite (each suite is
     resampled within itself); question strata are NOT used: cells are tiny (3 in t2, fewer per cell elsewhere) and the
-    per-suite W6 bootstrap is unstratified, so the per-suite check below reproduces W6 exactly. The pooled delta is
-    sum_s w_s * mean_s (w_s ~ n_s; `equal` weights 1/3 as sensitivity). Metrics differ per suite (verified_acc, fact_score,
-    answer_correctness, all in [0, 1]): the pooled delta is an average of unlike scores, read it as a consistency check."""
+    per-suite bootstrap is unstratified, so the per-suite check below reproduces each evidence file exactly. The pooled delta is
+    sum_s w_s * mean_s (w_s ~ n_s; `equal` weights 1/len(META) as sensitivity). Metrics differ per suite (`scorers.PRIMARY`,
+    all in [0, 1]): the pooled delta is an average of unlike scores, read it as a consistency check."""
     rng, rows, ds = random.Random(0), [], {}
-    for suite, split in GATE1:
-        variant = chosen(suite) if len(VARIANTS[suite]) > 1 else VARIANTS[suite][0]
-        seed, base = _arm(suite, variant, split, "w6_"), _a_card(suite, split)
+    for suite, split, pre in META:
+        evf = f"{pre}gate1_seed_vs_a.{suite}.{split}.json"
+        ev = json.loads((EVIDENCE / evf).read_text())
+        seed, a_path = json.loads((RESULTS / f"{ev['seed']['arm']}.{suite}.{split}.json").read_text()), HERE / ev["baseline_a"]["source"]
+        base = _a_card(suite, split, a_path)
         side = json.loads((RESULTS / f"{seed['name']}.{suite}.{split}.traces.json").read_text())
         sc, ac = seed["scores"], base.pop("scores")
         ids = sorted(sc.keys() & ac.keys())
         ds[suite] = [sc[i] - ac[i] for i in ids]
-        w6 = json.loads((EVIDENCE / f"w6_gate1_seed_vs_a.{suite}.{split}.json").read_text())["bootstrap"]
         own = _boot(sc, ac)
-        assert all(abs(own[k] - w6[k]) < 1e-12 for k in ("mean_delta", "ci_low", "ci_high", "p_ge_zero")) and own["n"] == w6["n"], suite
+        assert all(abs(own[k] - ev["bootstrap"][k]) < 1e-12 for k in ("mean_delta", "ci_low", "ci_high", "p_ge_zero")) and own["n"] == ev["bootstrap"]["n"], suite
         sm = [t["model_latency_ms"] for t in side["traces"].values()]
-        am = [r["model_latency_ms"] for r in map(json.loads, _a_path(suite, split).read_text().splitlines()) if not r["errors"] and "model_latency_ms" in r]
+        am = [r["model_latency_ms"] for r in map(json.loads, a_path.read_text().splitlines()) if not r["errors"] and "model_latency_ms" in r]
         rows.append({"suite": suite, "split": split, "metric": scorers.PRIMARY[suite], "n_paired": len(ids), "n_seed": seed["n"], "n_a": base["n"],
-                     "seed_mean": seed["primary_mean"], "a_mean": base["mean"], "own_bootstrap": own, "w6_bootstrap_matches": True,
+                     "seed_arm": seed["name"], "evidence": f"evidence/{evf}",
+                     "seed_mean": seed["primary_mean"], "a_mean": base["mean"], "own_bootstrap": own, "evidence_bootstrap_matches": True,
                      "cost_microusd_mean": {"seed": seed["cost_microusd_mean"], "a": base["cost_microusd_mean"]},
                      "wall_ms": {"seed": {"p50": seed["latency_p50_ms"], "p95": seed["latency_p95_ms"]},
                                  "a": {"p50": base["p50_latency_ms"], "p95": base["p95_latency_ms"]}},
@@ -406,18 +418,18 @@ async def meta(a: argparse.Namespace) -> None:
     for r in rows:
         del r["_sm"], r["_am"]
     nw = out["n_weighted"]
-    doc = {"wave": 7, "gate": 1, "check": "meta_bootstrap", "pass": nw["verdict"] == "Green", "of": "seed - baseline_a",
+    doc = {"wave": WAVE, "gate": 1, "check": "meta_bootstrap", "pass": nw["verdict"] == "Green", "of": "seed - baseline_a",
            "method": {"B": B, "seed": 0, "stratified_by": "suite (resample within each suite, independent draws)", "question_strata": "not used (tiny cells; "
-                      "per-suite W6 bootstrap is unstratified and is reproduced exactly)", "pooling": "sum_s w_s * bootstrap_mean_s",
+                      "per-suite bootstrap is unstratified and is reproduced exactly)", "pooling": "sum_s w_s * bootstrap_mean_s",
                       "verdict_rule": "operad.eval.stats.Bootstrap.verdict: Green mean>0 and p>=0.85; Red mean<0 and p<=0.15",
-                      "caveat": "metrics differ per suite (verified_acc, fact_score, answer_correctness; all in [0,1]); the pooled delta averages "
+                      "caveat": f"metrics differ per suite ({', '.join(r['metric'] for r in rows)}; all in [0,1]); the pooled delta averages "
                                 "unlike scales and is a consistency check, not a single-metric estimate; wall p50/p95 of the seed are published "
                                 "only as per-suite aggregates (no per-sample seed wall latency), so pooled wall cuts are n-weighted means of suite cuts; "
                                 "pooled cost is the run-weighted mean over seed/A runs; pooled model quantiles use all pooled per-sample values"},
            "pooled": out, "pooled_cuts": pooled_cuts, "suites": rows,
            "summary": f"n={nw['n']}: {_pp(nw)} (n-weighted), {_pp(out['equal_weighted'])} (equal); cost {pooled_cuts['cost']:+.1%}"}  # fmt: skip
     EVIDENCE.mkdir(exist_ok=True)
-    (EVIDENCE / "w7_gate1_meta_bootstrap.json").write_text(json.dumps(doc, indent=1) + "\n")
+    (EVIDENCE / f"{PREFIX}gate1_meta_bootstrap.json").write_text(json.dumps(doc, indent=1) + "\n")
     print(doc["summary"], json.dumps({"pooled_cuts": pooled_cuts, "suites": [r["cuts"] for r in rows]}), flush=True)
 
 

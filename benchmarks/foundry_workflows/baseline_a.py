@@ -29,12 +29,13 @@ import httpx
 
 from benchmarks.foundry_workflows.bridge import GATEWAY, KNOWLEDGE, RETRY, Bridge, Usage
 from benchmarks.foundry_workflows.datasets import HERE, load
-from benchmarks.foundry_workflows.scorers import JUDGES, PRIMARY, score
+from benchmarks.foundry_workflows.scorers import JUDGES, PRIMARY, score, vote
 from operad.eval.seam import Sample
 from operad.utils.cassette import CassetteSession
 from operad.utils.hashing import canonical_json
 
 MODEL = "gpt-6-luna"
+JUDGE_VOTES = 1  # independent judge calls per answer, majority / mean as `scorers.vote` (`gates.VOTES` sets it)
 MAX_TOOL_ROUNDS = 8
 SAMPLE_CONCURRENCY = 2
 KNOWLEDGE_TIMEOUT = 60.0  # hard per-request cap: an upstream search hang becomes a recorded error, not a stall
@@ -271,7 +272,8 @@ async def run_sample(rec: Recorder, suite: str, sample: Sample, tools: list[dict
     }
     if suite in JUDGES and final["answer"].strip():
         try:
-            record["judge"] = await JUDGES[suite](lambda body, op: bridge.respond(body, op, judge_usage), sample, final["answer"])
+            respond = lambda body, op: bridge.respond(body, op, judge_usage)  # noqa: E731
+            record["judge"] = vote(list(await asyncio.gather(*(JUDGES[suite](respond, sample, final["answer"], i) for i in range(JUDGE_VOTES)))))
         except (httpx.HTTPError, json.JSONDecodeError, KeyError, StopIteration, RuntimeError) as exc:
             errors.append(f"judge: {exc!r}"[:300])
     return {
@@ -280,7 +282,7 @@ async def run_sample(rec: Recorder, suite: str, sample: Sample, tools: list[dict
         "cost_microusd": usage.cost_microusd, "input_tokens": usage.input_tokens, "cached_tokens": usage.cached_tokens,
         "output_tokens": usage.output_tokens, "reasoning_tokens": usage.reasoning_tokens, "n_calls": usage.n_calls,
         "judge_cost_microusd": judge_usage.cost_microusd, "latency_ms": round(latency_ms), "model_latency_ms": round(model_ms), "tool_rounds": rounds,
-        "tool_profile": dict(ep.tool_profile), "tool_errors": ep.tool_errors, "errors": errors,
+        "tool_profile": dict(ep.tool_profile), "tool_errors": ep.tool_errors, "errors": errors, "judge_votes": JUDGE_VOTES,
     }
 
 

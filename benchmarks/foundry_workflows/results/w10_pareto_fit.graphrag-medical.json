@@ -1,0 +1,793 @@
+{
+ "suite": "graphrag-medical",
+ "mode": "pareto",
+ "val_split": "val",
+ "steps": 4,
+ "max_cost_microusd": 250000,
+ "teacher_model": {
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "low"
+ },
+ "parity": "noisy",
+ "blamer": "heuristic",
+ "trainable": [
+  "retrieve.planner.examples",
+  "retrieve.planner.config",
+  "retrieve.search.body.top_k",
+  "retrieve.screen.confidence_threshold",
+  "answer.loop.body.writer.examples",
+  "answer.loop.body.writer.config"
+ ],
+ "teacher_val": {
+  "n": 40,
+  "mean": 0.5136,
+  "per_stratum": {
+   "complex_reasoning": 0.512,
+   "contextual_summarization": 0.4806,
+   "creative_generation": 0.3887,
+   "fact_retrieval": 0.673
+  },
+  "cost_microusd_mean": 5118.1,
+  "latency_p50_ms": 27,
+  "latency_p95_ms": 30,
+  "grounding_vetoes": 0,
+  "errors": 0,
+  "model_latency_ms": {
+   "p50": 3427,
+   "p95": 4424
+  }
+ },
+ "val_history": [
+  0.5135625075997361,
+  0.522156063223353,
+  0.4687583456481719,
+  0.5531638172184904,
+  0.5214841347901359
+ ],
+ "event_counts": {
+  "candidate": 4,
+  "rejected": 1,
+  "promoted": 2,
+  "skipped": 1,
+  "done": 1
+ },
+ "fit_final_values": {
+  "answer.loop.body.writer.config": {
+   "backend": "gateways_ai",
+   "model": "gpt-6-luna",
+   "host": null,
+   "api": "responses",
+   "reasoning_effort": "none",
+   "temperature": null,
+   "max_output_tokens": null,
+   "timeout_s": 120.0
+  },
+  "answer.loop.body.writer.examples": [
+   {
+    "sample_id": "med_all_0848",
+    "input": {
+     "draft": null,
+     "audit": null,
+     "question": "Which stages of bladder cancer are considered non\u2013muscle-invasive?",
+     "evidence": "[C35] \nThe next chapters explain how these ratings are used to choose treatments. But first, let\u2019s get to know more about staging and grading. Layers of the bladder The wall of the bladder has four main layers. From the inside to the outside, they are: Inner lining (urothelial layer) Connective tissue layer Muscle layer Outer fatty layer Stage Staging is a way to describe how much cancer is in your body, how much it has grown, and how far it has spread. If the cancer has spread outside the bladder (metastasized), staging describes where it has spread to and whether it\u2019s affecting other parts of the body. Staging uses your test results to identify and locate your cancer. Staging helps you and your care team select the best therapy. There are five stages of bladder cancer: 0, 1, 2, 3, and Some stages are also divided into subgroups. You may see the cancer stage written with a T, where the T stands for tumor: T0, T1, T2, T3, and T An important thing about bladder cancer is whether the tumor has or hasn\u2019t grown into the bladder muscle. Cancer in stage 0 and stage 1 haven\u2019t grown into the muscle layer (non\u2013 muscle-invasive). "
+    },
+    "output": {
+     "answer": "Stages 0 and 1 are considered non\u2013muscle-invasive bladder cancer because they have not grown into the bladder\u2019s muscle layer. [C35]"
+    },
+    "tags": [
+     "graphrag-medical",
+     "train"
+    ]
+   },
+   {
+    "sample_id": "med_all_1608",
+    "input": {
+     "draft": null,
+     "audit": null,
+     "question": "Which anatomical locations and cell types are most commonly involved in basal cell carcinoma?",
+     "evidence": "[C17] \nBasal cell skin cancer occurs when some basal cells become abnormal and grow out of control. Basal cells are in the lower part of the epidermis and divide to form new cells that replace squamous cells at the skin's surface. Basal cell skin cancer is the most common skin cancer type; if caught early, it is easily treatable and curable because it rarely metastasizes, or spreads. It usually develops in sun-exposed areas, including the face, head, neck, arms, legs, and trunk, but can occur anywhere on the body. Separately, skin cancers often occur in the epidermis and less commonly in the dermis; these locations are not stated to be exclusive.\n\n[C1] Chapter 1: Overview & Basics (Part 1 of 2)\nBasal cell skin cancer is often found on the face, head, and neck.\n\n[C37] \nHere is a basal cell lesion pictured on a person's cheek. Skin basics Did you know that your skin is your body\u2019s largest organ and if you measured it it would stretch to about 20 square feet? Working as a barrier, your skin protects you from bacteria and chemicals and helps control your body temperature. It has 3 layers: Epidermis \u2013 The top layer of skin provides a waterproof barrier and creates skin color (melanin). Dermis \u2013 The middle layer involves connective tissue, blood vessels, oil and sweat glands, nerves, and hair follicles. Hypodermis \u2013 The deepest tissue layer is made up of fat and connective tissue. Most skin cancers form in the cells of the epidermis. It has 3 main types of cells: Squamous cells \u2013 These cells are flat cells found in the upper part of the epidermis. Basal cells \u2013 Found in the lower part of the epidermis, basal cells constantly divide to form new cells that replace the squamous cells on the skin\u2019s surface. Melanocytes \u2013 Melanocytes are cells located in the lower part of the epidermis that produce melanin. Melanin is responsible for our hair, skin, and eye color. It also protects our skin from harmful ultraviolet (UV) rays. "
+    },
+    "output": {
+     "answer": "Basal cell carcinoma often occurs on the face, head, and neck. It usually develops in sun-exposed areas but can occur anywhere on the body. [C1] [C17]\n\nIt begins in basal cells, which are in the lower part of the epidermis, the skin\u2019s top layer. [C17] [C37]"
+    },
+    "tags": [
+     "graphrag-medical",
+     "train"
+    ]
+   },
+   {
+    "sample_id": "med_all_0137",
+    "input": {
+     "draft": null,
+     "audit": null,
+     "question": "Which chromosomes are involved in the translocation that creates the BCR::ABL1 fusion gene?",
+     "evidence": "[C22] \nInside your bone marrow are early blood-forming cells called blood (hematopoietic) stem cells. All types of blood cells are created from blood stem cells. At any given time, the bone marrow will have cells in various stages of development, from very young (immature) to almost fully mature. This process is called differentiation. Blood stem cells give rise to red blood cells (RBCs), white blood cells (WBCs), and platelets (PLTs), which are then released into your bloodstream as needed. The role of blood stem cells is to make cells called intermediaries that will become red blood cells, white blood cells, and platelets. These intermediaries are called progenitor cells or precursor cells. There are different types of progenitor cells: Lymphoid progenitor cells form into lymphoblasts that mature into lymphocytes. Philadelphia chromosome Chronic myeloid leukemia (CML) is caused by a single, specific abnormal gene that is created when a piece of chromosome 9 and a piece of chromosome 22 break off and trade places. The result is a fused gene called BCR::ABL1 and a shortened chromosome 22 called the Philadelphia (Ph) chromosome. "
+    },
+    "output": {
+     "answer": "Chromosomes 9 and 22 are involved in the translocation that creates the BCR::ABL1 fusion gene. [C22]"
+    },
+    "tags": [
+     "graphrag-medical",
+     "train"
+    ]
+   }
+  ],
+  "retrieve.planner.config": {
+   "backend": "gateways_ai",
+   "model": "gpt-5.4-nano",
+   "host": null,
+   "api": "responses",
+   "reasoning_effort": "none",
+   "temperature": null,
+   "max_output_tokens": null,
+   "timeout_s": 120.0
+  },
+  "retrieve.planner.examples": [
+   {
+    "sample_id": "med_all_0848",
+    "input": {
+     "query": "Which stages of bladder cancer are considered non\u2013muscle-invasive?"
+    },
+    "output": {
+     "lexical": "bladder cancer non\u2013muscle-invasive stages",
+     "conceptual": "urothelial carcinoma superficial disease TNM classification tumor invasion muscularis propria"
+    },
+    "tags": [
+     "graphrag-medical",
+     "train"
+    ]
+   },
+   {
+    "sample_id": "med_all_1608",
+    "input": {
+     "query": "Which anatomical locations and cell types are most commonly involved in basal cell carcinoma?"
+    },
+    "output": {
+     "lexical": "basal cell carcinoma common anatomical locations cell types involved",
+     "conceptual": "basal cell skin cancer typical sites sun-exposed head neck epidermal basal keratinocytes hair follicle cells origin"
+    },
+    "tags": [
+     "graphrag-medical",
+     "train"
+    ]
+   },
+   {
+    "sample_id": "med_all_0137",
+    "input": {
+     "query": "Which chromosomes are involved in the translocation that creates the BCR::ABL1 fusion gene?"
+    },
+    "output": {
+     "lexical": "BCR::ABL1 fusion gene translocation chromosomes",
+     "conceptual": "Philadelphia chromosome reciprocal chromosomal translocation BCR ABL1 fusion"
+    },
+    "tags": [
+     "graphrag-medical",
+     "train"
+    ]
+   }
+  ]
+ },
+ "front": [
+  {
+   "values": {
+    "answer.loop.body.writer.config": {
+     "backend": "gateways_ai",
+     "model": "gpt-6-luna",
+     "host": null,
+     "api": "responses",
+     "reasoning_effort": "none",
+     "temperature": null,
+     "max_output_tokens": null,
+     "timeout_s": 120.0
+    },
+    "answer.loop.body.writer.examples": [
+     {
+      "sample_id": "med_all_0848",
+      "input": {
+       "draft": null,
+       "audit": null,
+       "question": "Which stages of bladder cancer are considered non\u2013muscle-invasive?",
+       "evidence": "[C35] \nThe next chapters explain how these ratings are used to choose treatments. But first, let\u2019s get to know more about staging and grading. Layers of the bladder The wall of the bladder has four main layers. From the inside to the outside, they are: Inner lining (urothelial layer) Connective tissue layer Muscle layer Outer fatty layer Stage Staging is a way to describe how much cancer is in your body, how much it has grown, and how far it has spread. If the cancer has spread outside the bladder (metastasized), staging describes where it has spread to and whether it\u2019s affecting other parts of the body. Staging uses your test results to identify and locate your cancer. Staging helps you and your care team select the best therapy. There are five stages of bladder cancer: 0, 1, 2, 3, and Some stages are also divided into subgroups. You may see the cancer stage written with a T, where the T stands for tumor: T0, T1, T2, T3, and T An important thing about bladder cancer is whether the tumor has or hasn\u2019t grown into the bladder muscle. Cancer in stage 0 and stage 1 haven\u2019t grown into the muscle layer (non\u2013 muscle-invasive). "
+      },
+      "output": {
+       "answer": "Stages 0 and 1 are considered non\u2013muscle-invasive bladder cancer because they have not grown into the bladder\u2019s muscle layer. [C35]"
+      },
+      "tags": [
+       "graphrag-medical",
+       "train"
+      ]
+     },
+     {
+      "sample_id": "med_all_1608",
+      "input": {
+       "draft": null,
+       "audit": null,
+       "question": "Which anatomical locations and cell types are most commonly involved in basal cell carcinoma?",
+       "evidence": "[C17] \nBasal cell skin cancer occurs when some basal cells become abnormal and grow out of control. Basal cells are in the lower part of the epidermis and divide to form new cells that replace squamous cells at the skin's surface. Basal cell skin cancer is the most common skin cancer type; if caught early, it is easily treatable and curable because it rarely metastasizes, or spreads. It usually develops in sun-exposed areas, including the face, head, neck, arms, legs, and trunk, but can occur anywhere on the body. Separately, skin cancers often occur in the epidermis and less commonly in the dermis; these locations are not stated to be exclusive.\n\n[C1] Chapter 1: Overview & Basics (Part 1 of 2)\nBasal cell skin cancer is often found on the face, head, and neck.\n\n[C37] \nHere is a basal cell lesion pictured on a person's cheek. Skin basics Did you know that your skin is your body\u2019s largest organ and if you measured it it would stretch to about 20 square feet? Working as a barrier, your skin protects you from bacteria and chemicals and helps control your body temperature. It has 3 layers: Epidermis \u2013 The top layer of skin provides a waterproof barrier and creates skin color (melanin). Dermis \u2013 The middle layer involves connective tissue, blood vessels, oil and sweat glands, nerves, and hair follicles. Hypodermis \u2013 The deepest tissue layer is made up of fat and connective tissue. Most skin cancers form in the cells of the epidermis. It has 3 main types of cells: Squamous cells \u2013 These cells are flat cells found in the upper part of the epidermis. Basal cells \u2013 Found in the lower part of the epidermis, basal cells constantly divide to form new cells that replace the squamous cells on the skin\u2019s surface. Melanocytes \u2013 Melanocytes are cells located in the lower part of the epidermis that produce melanin. Melanin is responsible for our hair, skin, and eye color. It also protects our skin from harmful ultraviolet (UV) rays. "
+      },
+      "output": {
+       "answer": "Basal cell carcinoma often occurs on the face, head, and neck. It usually develops in sun-exposed areas but can occur anywhere on the body. [C1] [C17]\n\nIt begins in basal cells, which are in the lower part of the epidermis, the skin\u2019s top layer. [C17] [C37]"
+      },
+      "tags": [
+       "graphrag-medical",
+       "train"
+      ]
+     },
+     {
+      "sample_id": "med_all_0137",
+      "input": {
+       "draft": null,
+       "audit": null,
+       "question": "Which chromosomes are involved in the translocation that creates the BCR::ABL1 fusion gene?",
+       "evidence": "[C22] \nInside your bone marrow are early blood-forming cells called blood (hematopoietic) stem cells. All types of blood cells are created from blood stem cells. At any given time, the bone marrow will have cells in various stages of development, from very young (immature) to almost fully mature. This process is called differentiation. Blood stem cells give rise to red blood cells (RBCs), white blood cells (WBCs), and platelets (PLTs), which are then released into your bloodstream as needed. The role of blood stem cells is to make cells called intermediaries that will become red blood cells, white blood cells, and platelets. These intermediaries are called progenitor cells or precursor cells. There are different types of progenitor cells: Lymphoid progenitor cells form into lymphoblasts that mature into lymphocytes. Philadelphia chromosome Chronic myeloid leukemia (CML) is caused by a single, specific abnormal gene that is created when a piece of chromosome 9 and a piece of chromosome 22 break off and trade places. The result is a fused gene called BCR::ABL1 and a shortened chromosome 22 called the Philadelphia (Ph) chromosome. "
+      },
+      "output": {
+       "answer": "Chromosomes 9 and 22 are involved in the translocation that creates the BCR::ABL1 fusion gene. [C22]"
+      },
+      "tags": [
+       "graphrag-medical",
+       "train"
+      ]
+     }
+    ],
+    "retrieve.planner.config": {
+     "backend": "gateways_ai",
+     "model": "gpt-6-luna",
+     "host": null,
+     "api": "responses",
+     "reasoning_effort": "none",
+     "temperature": null,
+     "max_output_tokens": null,
+     "timeout_s": 120.0
+    },
+    "retrieve.planner.examples": [
+     {
+      "sample_id": "med_all_0848",
+      "input": {
+       "query": "Which stages of bladder cancer are considered non\u2013muscle-invasive?"
+      },
+      "output": {
+       "lexical": "bladder cancer non\u2013muscle-invasive stages",
+       "conceptual": "urothelial carcinoma superficial disease TNM classification tumor invasion muscularis propria"
+      },
+      "tags": [
+       "graphrag-medical",
+       "train"
+      ]
+     },
+     {
+      "sample_id": "med_all_1608",
+      "input": {
+       "query": "Which anatomical locations and cell types are most commonly involved in basal cell carcinoma?"
+      },
+      "output": {
+       "lexical": "basal cell carcinoma common anatomical locations cell types involved",
+       "conceptual": "basal cell skin cancer typical sites sun-exposed head neck epidermal basal keratinocytes hair follicle cells origin"
+      },
+      "tags": [
+       "graphrag-medical",
+       "train"
+      ]
+     },
+     {
+      "sample_id": "med_all_0137",
+      "input": {
+       "query": "Which chromosomes are involved in the translocation that creates the BCR::ABL1 fusion gene?"
+      },
+      "output": {
+       "lexical": "BCR::ABL1 fusion gene translocation chromosomes",
+       "conceptual": "Philadelphia chromosome reciprocal chromosomal translocation BCR ABL1 fusion"
+      },
+      "tags": [
+       "graphrag-medical",
+       "train"
+      ]
+     }
+    ]
+   },
+   "n": 40,
+   "mean": 0.5532,
+   "per_stratum": {
+    "complex_reasoning": 0.5567,
+    "contextual_summarization": 0.5032,
+    "creative_generation": 0.4041,
+    "fact_retrieval": 0.7487
+   },
+   "cost_microusd_mean": 568.2,
+   "latency_p50_ms": 24,
+   "latency_p95_ms": 27,
+   "grounding_vetoes": 0,
+   "errors": 0,
+   "model_latency_ms": {
+    "p50": 3218,
+    "p95": 4436
+   },
+   "replay_mean": 0.5532,
+   "delta_vs_teacher": 0.0396
+  },
+  {
+   "values": {
+    "answer.loop.body.writer.config": {
+     "backend": "gateways_ai",
+     "model": "gpt-6-luna",
+     "host": null,
+     "api": "responses",
+     "reasoning_effort": "none",
+     "temperature": null,
+     "max_output_tokens": null,
+     "timeout_s": 120.0
+    },
+    "answer.loop.body.writer.examples": [
+     {
+      "sample_id": "med_all_0848",
+      "input": {
+       "draft": null,
+       "audit": null,
+       "question": "Which stages of bladder cancer are considered non\u2013muscle-invasive?",
+       "evidence": "[C35] \nThe next chapters explain how these ratings are used to choose treatments. But first, let\u2019s get to know more about staging and grading. Layers of the bladder The wall of the bladder has four main layers. From the inside to the outside, they are: Inner lining (urothelial layer) Connective tissue layer Muscle layer Outer fatty layer Stage Staging is a way to describe how much cancer is in your body, how much it has grown, and how far it has spread. If the cancer has spread outside the bladder (metastasized), staging describes where it has spread to and whether it\u2019s affecting other parts of the body. Staging uses your test results to identify and locate your cancer. Staging helps you and your care team select the best therapy. There are five stages of bladder cancer: 0, 1, 2, 3, and Some stages are also divided into subgroups. You may see the cancer stage written with a T, where the T stands for tumor: T0, T1, T2, T3, and T An important thing about bladder cancer is whether the tumor has or hasn\u2019t grown into the bladder muscle. Cancer in stage 0 and stage 1 haven\u2019t grown into the muscle layer (non\u2013 muscle-invasive). "
+      },
+      "output": {
+       "answer": "Stages 0 and 1 are considered non\u2013muscle-invasive bladder cancer because they have not grown into the bladder\u2019s muscle layer. [C35]"
+      },
+      "tags": [
+       "graphrag-medical",
+       "train"
+      ]
+     },
+     {
+      "sample_id": "med_all_1608",
+      "input": {
+       "draft": null,
+       "audit": null,
+       "question": "Which anatomical locations and cell types are most commonly involved in basal cell carcinoma?",
+       "evidence": "[C17] \nBasal cell skin cancer occurs when some basal cells become abnormal and grow out of control. Basal cells are in the lower part of the epidermis and divide to form new cells that replace squamous cells at the skin's surface. Basal cell skin cancer is the most common skin cancer type; if caught early, it is easily treatable and curable because it rarely metastasizes, or spreads. It usually develops in sun-exposed areas, including the face, head, neck, arms, legs, and trunk, but can occur anywhere on the body. Separately, skin cancers often occur in the epidermis and less commonly in the dermis; these locations are not stated to be exclusive.\n\n[C1] Chapter 1: Overview & Basics (Part 1 of 2)\nBasal cell skin cancer is often found on the face, head, and neck.\n\n[C37] \nHere is a basal cell lesion pictured on a person's cheek. Skin basics Did you know that your skin is your body\u2019s largest organ and if you measured it it would stretch to about 20 square feet? Working as a barrier, your skin protects you from bacteria and chemicals and helps control your body temperature. It has 3 layers: Epidermis \u2013 The top layer of skin provides a waterproof barrier and creates skin color (melanin). Dermis \u2013 The middle layer involves connective tissue, blood vessels, oil and sweat glands, nerves, and hair follicles. Hypodermis \u2013 The deepest tissue layer is made up of fat and connective tissue. Most skin cancers form in the cells of the epidermis. It has 3 main types of cells: Squamous cells \u2013 These cells are flat cells found in the upper part of the epidermis. Basal cells \u2013 Found in the lower part of the epidermis, basal cells constantly divide to form new cells that replace the squamous cells on the skin\u2019s surface. Melanocytes \u2013 Melanocytes are cells located in the lower part of the epidermis that produce melanin. Melanin is responsible for our hair, skin, and eye color. It also protects our skin from harmful ultraviolet (UV) rays. "
+      },
+      "output": {
+       "answer": "Basal cell carcinoma often occurs on the face, head, and neck. It usually develops in sun-exposed areas but can occur anywhere on the body. [C1] [C17]\n\nIt begins in basal cells, which are in the lower part of the epidermis, the skin\u2019s top layer. [C17] [C37]"
+      },
+      "tags": [
+       "graphrag-medical",
+       "train"
+      ]
+     },
+     {
+      "sample_id": "med_all_0137",
+      "input": {
+       "draft": null,
+       "audit": null,
+       "question": "Which chromosomes are involved in the translocation that creates the BCR::ABL1 fusion gene?",
+       "evidence": "[C22] \nInside your bone marrow are early blood-forming cells called blood (hematopoietic) stem cells. All types of blood cells are created from blood stem cells. At any given time, the bone marrow will have cells in various stages of development, from very young (immature) to almost fully mature. This process is called differentiation. Blood stem cells give rise to red blood cells (RBCs), white blood cells (WBCs), and platelets (PLTs), which are then released into your bloodstream as needed. The role of blood stem cells is to make cells called intermediaries that will become red blood cells, white blood cells, and platelets. These intermediaries are called progenitor cells or precursor cells. There are different types of progenitor cells: Lymphoid progenitor cells form into lymphoblasts that mature into lymphocytes. Philadelphia chromosome Chronic myeloid leukemia (CML) is caused by a single, specific abnormal gene that is created when a piece of chromosome 9 and a piece of chromosome 22 break off and trade places. The result is a fused gene called BCR::ABL1 and a shortened chromosome 22 called the Philadelphia (Ph) chromosome. "
+      },
+      "output": {
+       "answer": "Chromosomes 9 and 22 are involved in the translocation that creates the BCR::ABL1 fusion gene. [C22]"
+      },
+      "tags": [
+       "graphrag-medical",
+       "train"
+      ]
+     }
+    ]
+   },
+   "n": 40,
+   "mean": 0.5222,
+   "per_stratum": {
+    "complex_reasoning": 0.5081,
+    "contextual_summarization": 0.5029,
+    "creative_generation": 0.393,
+    "fact_retrieval": 0.6846
+   },
+   "cost_microusd_mean": 1047.7,
+   "latency_p50_ms": 25,
+   "latency_p95_ms": 26,
+   "grounding_vetoes": 0,
+   "errors": 0,
+   "model_latency_ms": {
+    "p50": 2949,
+    "p95": 4081
+   },
+   "replay_mean": 0.5222,
+   "delta_vs_teacher": 0.0086
+  },
+  {
+   "values": {
+    "answer.loop.body.writer.config": {
+     "backend": "gateways_ai",
+     "model": "gpt-6-luna",
+     "host": null,
+     "api": "responses",
+     "reasoning_effort": "none",
+     "temperature": null,
+     "max_output_tokens": null,
+     "timeout_s": 120.0
+    },
+    "answer.loop.body.writer.examples": [
+     {
+      "sample_id": "med_all_0848",
+      "input": {
+       "draft": null,
+       "audit": null,
+       "question": "Which stages of bladder cancer are considered non\u2013muscle-invasive?",
+       "evidence": "[C35] \nThe next chapters explain how these ratings are used to choose treatments. But first, let\u2019s get to know more about staging and grading. Layers of the bladder The wall of the bladder has four main layers. From the inside to the outside, they are: Inner lining (urothelial layer) Connective tissue layer Muscle layer Outer fatty layer Stage Staging is a way to describe how much cancer is in your body, how much it has grown, and how far it has spread. If the cancer has spread outside the bladder (metastasized), staging describes where it has spread to and whether it\u2019s affecting other parts of the body. Staging uses your test results to identify and locate your cancer. Staging helps you and your care team select the best therapy. There are five stages of bladder cancer: 0, 1, 2, 3, and Some stages are also divided into subgroups. You may see the cancer stage written with a T, where the T stands for tumor: T0, T1, T2, T3, and T An important thing about bladder cancer is whether the tumor has or hasn\u2019t grown into the bladder muscle. Cancer in stage 0 and stage 1 haven\u2019t grown into the muscle layer (non\u2013 muscle-invasive). "
+      },
+      "output": {
+       "answer": "Stages 0 and 1 are considered non\u2013muscle-invasive bladder cancer because they have not grown into the bladder\u2019s muscle layer. [C35]"
+      },
+      "tags": [
+       "graphrag-medical",
+       "train"
+      ]
+     },
+     {
+      "sample_id": "med_all_1608",
+      "input": {
+       "draft": null,
+       "audit": null,
+       "question": "Which anatomical locations and cell types are most commonly involved in basal cell carcinoma?",
+       "evidence": "[C17] \nBasal cell skin cancer occurs when some basal cells become abnormal and grow out of control. Basal cells are in the lower part of the epidermis and divide to form new cells that replace squamous cells at the skin's surface. Basal cell skin cancer is the most common skin cancer type; if caught early, it is easily treatable and curable because it rarely metastasizes, or spreads. It usually develops in sun-exposed areas, including the face, head, neck, arms, legs, and trunk, but can occur anywhere on the body. Separately, skin cancers often occur in the epidermis and less commonly in the dermis; these locations are not stated to be exclusive.\n\n[C1] Chapter 1: Overview & Basics (Part 1 of 2)\nBasal cell skin cancer is often found on the face, head, and neck.\n\n[C37] \nHere is a basal cell lesion pictured on a person's cheek. Skin basics Did you know that your skin is your body\u2019s largest organ and if you measured it it would stretch to about 20 square feet? Working as a barrier, your skin protects you from bacteria and chemicals and helps control your body temperature. It has 3 layers: Epidermis \u2013 The top layer of skin provides a waterproof barrier and creates skin color (melanin). Dermis \u2013 The middle layer involves connective tissue, blood vessels, oil and sweat glands, nerves, and hair follicles. Hypodermis \u2013 The deepest tissue layer is made up of fat and connective tissue. Most skin cancers form in the cells of the epidermis. It has 3 main types of cells: Squamous cells \u2013 These cells are flat cells found in the upper part of the epidermis. Basal cells \u2013 Found in the lower part of the epidermis, basal cells constantly divide to form new cells that replace the squamous cells on the skin\u2019s surface. Melanocytes \u2013 Melanocytes are cells located in the lower part of the epidermis that produce melanin. Melanin is responsible for our hair, skin, and eye color. It also protects our skin from harmful ultraviolet (UV) rays. "
+      },
+      "output": {
+       "answer": "Basal cell carcinoma often occurs on the face, head, and neck. It usually develops in sun-exposed areas but can occur anywhere on the body. [C1] [C17]\n\nIt begins in basal cells, which are in the lower part of the epidermis, the skin\u2019s top layer. [C17] [C37]"
+      },
+      "tags": [
+       "graphrag-medical",
+       "train"
+      ]
+     },
+     {
+      "sample_id": "med_all_0137",
+      "input": {
+       "draft": null,
+       "audit": null,
+       "question": "Which chromosomes are involved in the translocation that creates the BCR::ABL1 fusion gene?",
+       "evidence": "[C22] \nInside your bone marrow are early blood-forming cells called blood (hematopoietic) stem cells. All types of blood cells are created from blood stem cells. At any given time, the bone marrow will have cells in various stages of development, from very young (immature) to almost fully mature. This process is called differentiation. Blood stem cells give rise to red blood cells (RBCs), white blood cells (WBCs), and platelets (PLTs), which are then released into your bloodstream as needed. The role of blood stem cells is to make cells called intermediaries that will become red blood cells, white blood cells, and platelets. These intermediaries are called progenitor cells or precursor cells. There are different types of progenitor cells: Lymphoid progenitor cells form into lymphoblasts that mature into lymphocytes. Philadelphia chromosome Chronic myeloid leukemia (CML) is caused by a single, specific abnormal gene that is created when a piece of chromosome 9 and a piece of chromosome 22 break off and trade places. The result is a fused gene called BCR::ABL1 and a shortened chromosome 22 called the Philadelphia (Ph) chromosome. "
+      },
+      "output": {
+       "answer": "Chromosomes 9 and 22 are involved in the translocation that creates the BCR::ABL1 fusion gene. [C22]"
+      },
+      "tags": [
+       "graphrag-medical",
+       "train"
+      ]
+     }
+    ],
+    "retrieve.planner.config": {
+     "backend": "gateways_ai",
+     "model": "gpt-5.4-nano",
+     "host": null,
+     "api": "responses",
+     "reasoning_effort": "none",
+     "temperature": null,
+     "max_output_tokens": null,
+     "timeout_s": 120.0
+    },
+    "retrieve.planner.examples": [
+     {
+      "sample_id": "med_all_0848",
+      "input": {
+       "query": "Which stages of bladder cancer are considered non\u2013muscle-invasive?"
+      },
+      "output": {
+       "lexical": "bladder cancer non\u2013muscle-invasive stages",
+       "conceptual": "urothelial carcinoma superficial disease TNM classification tumor invasion muscularis propria"
+      },
+      "tags": [
+       "graphrag-medical",
+       "train"
+      ]
+     },
+     {
+      "sample_id": "med_all_1608",
+      "input": {
+       "query": "Which anatomical locations and cell types are most commonly involved in basal cell carcinoma?"
+      },
+      "output": {
+       "lexical": "basal cell carcinoma common anatomical locations cell types involved",
+       "conceptual": "basal cell skin cancer typical sites sun-exposed head neck epidermal basal keratinocytes hair follicle cells origin"
+      },
+      "tags": [
+       "graphrag-medical",
+       "train"
+      ]
+     },
+     {
+      "sample_id": "med_all_0137",
+      "input": {
+       "query": "Which chromosomes are involved in the translocation that creates the BCR::ABL1 fusion gene?"
+      },
+      "output": {
+       "lexical": "BCR::ABL1 fusion gene translocation chromosomes",
+       "conceptual": "Philadelphia chromosome reciprocal chromosomal translocation BCR ABL1 fusion"
+      },
+      "tags": [
+       "graphrag-medical",
+       "train"
+      ]
+     }
+    ]
+   },
+   "n": 40,
+   "mean": 0.5215,
+   "per_stratum": {
+    "complex_reasoning": 0.4956,
+    "contextual_summarization": 0.4685,
+    "creative_generation": 0.4302,
+    "fact_retrieval": 0.6917
+   },
+   "cost_microusd_mean": 672.5,
+   "latency_p50_ms": 25,
+   "latency_p95_ms": 82,
+   "grounding_vetoes": 0,
+   "errors": 0,
+   "model_latency_ms": {
+    "p50": 2640,
+    "p95": 3985
+   },
+   "replay_mean": 0.5215,
+   "delta_vs_teacher": 0.0079
+  }
+ ],
+ "chosen": {
+  "values": {
+   "answer.loop.body.writer.config": {
+    "backend": "gateways_ai",
+    "model": "gpt-6-luna",
+    "host": null,
+    "api": "responses",
+    "reasoning_effort": "none",
+    "temperature": null,
+    "max_output_tokens": null,
+    "timeout_s": 120.0
+   },
+   "answer.loop.body.writer.examples": [
+    {
+     "sample_id": "med_all_0848",
+     "input": {
+      "draft": null,
+      "audit": null,
+      "question": "Which stages of bladder cancer are considered non\u2013muscle-invasive?",
+      "evidence": "[C35] \nThe next chapters explain how these ratings are used to choose treatments. But first, let\u2019s get to know more about staging and grading. Layers of the bladder The wall of the bladder has four main layers. From the inside to the outside, they are: Inner lining (urothelial layer) Connective tissue layer Muscle layer Outer fatty layer Stage Staging is a way to describe how much cancer is in your body, how much it has grown, and how far it has spread. If the cancer has spread outside the bladder (metastasized), staging describes where it has spread to and whether it\u2019s affecting other parts of the body. Staging uses your test results to identify and locate your cancer. Staging helps you and your care team select the best therapy. There are five stages of bladder cancer: 0, 1, 2, 3, and Some stages are also divided into subgroups. You may see the cancer stage written with a T, where the T stands for tumor: T0, T1, T2, T3, and T An important thing about bladder cancer is whether the tumor has or hasn\u2019t grown into the bladder muscle. Cancer in stage 0 and stage 1 haven\u2019t grown into the muscle layer (non\u2013 muscle-invasive). "
+     },
+     "output": {
+      "answer": "Stages 0 and 1 are considered non\u2013muscle-invasive bladder cancer because they have not grown into the bladder\u2019s muscle layer. [C35]"
+     },
+     "tags": [
+      "graphrag-medical",
+      "train"
+     ]
+    },
+    {
+     "sample_id": "med_all_1608",
+     "input": {
+      "draft": null,
+      "audit": null,
+      "question": "Which anatomical locations and cell types are most commonly involved in basal cell carcinoma?",
+      "evidence": "[C17] \nBasal cell skin cancer occurs when some basal cells become abnormal and grow out of control. Basal cells are in the lower part of the epidermis and divide to form new cells that replace squamous cells at the skin's surface. Basal cell skin cancer is the most common skin cancer type; if caught early, it is easily treatable and curable because it rarely metastasizes, or spreads. It usually develops in sun-exposed areas, including the face, head, neck, arms, legs, and trunk, but can occur anywhere on the body. Separately, skin cancers often occur in the epidermis and less commonly in the dermis; these locations are not stated to be exclusive.\n\n[C1] Chapter 1: Overview & Basics (Part 1 of 2)\nBasal cell skin cancer is often found on the face, head, and neck.\n\n[C37] \nHere is a basal cell lesion pictured on a person's cheek. Skin basics Did you know that your skin is your body\u2019s largest organ and if you measured it it would stretch to about 20 square feet? Working as a barrier, your skin protects you from bacteria and chemicals and helps control your body temperature. It has 3 layers: Epidermis \u2013 The top layer of skin provides a waterproof barrier and creates skin color (melanin). Dermis \u2013 The middle layer involves connective tissue, blood vessels, oil and sweat glands, nerves, and hair follicles. Hypodermis \u2013 The deepest tissue layer is made up of fat and connective tissue. Most skin cancers form in the cells of the epidermis. It has 3 main types of cells: Squamous cells \u2013 These cells are flat cells found in the upper part of the epidermis. Basal cells \u2013 Found in the lower part of the epidermis, basal cells constantly divide to form new cells that replace the squamous cells on the skin\u2019s surface. Melanocytes \u2013 Melanocytes are cells located in the lower part of the epidermis that produce melanin. Melanin is responsible for our hair, skin, and eye color. It also protects our skin from harmful ultraviolet (UV) rays. "
+     },
+     "output": {
+      "answer": "Basal cell carcinoma often occurs on the face, head, and neck. It usually develops in sun-exposed areas but can occur anywhere on the body. [C1] [C17]\n\nIt begins in basal cells, which are in the lower part of the epidermis, the skin\u2019s top layer. [C17] [C37]"
+     },
+     "tags": [
+      "graphrag-medical",
+      "train"
+     ]
+    },
+    {
+     "sample_id": "med_all_0137",
+     "input": {
+      "draft": null,
+      "audit": null,
+      "question": "Which chromosomes are involved in the translocation that creates the BCR::ABL1 fusion gene?",
+      "evidence": "[C22] \nInside your bone marrow are early blood-forming cells called blood (hematopoietic) stem cells. All types of blood cells are created from blood stem cells. At any given time, the bone marrow will have cells in various stages of development, from very young (immature) to almost fully mature. This process is called differentiation. Blood stem cells give rise to red blood cells (RBCs), white blood cells (WBCs), and platelets (PLTs), which are then released into your bloodstream as needed. The role of blood stem cells is to make cells called intermediaries that will become red blood cells, white blood cells, and platelets. These intermediaries are called progenitor cells or precursor cells. There are different types of progenitor cells: Lymphoid progenitor cells form into lymphoblasts that mature into lymphocytes. Philadelphia chromosome Chronic myeloid leukemia (CML) is caused by a single, specific abnormal gene that is created when a piece of chromosome 9 and a piece of chromosome 22 break off and trade places. The result is a fused gene called BCR::ABL1 and a shortened chromosome 22 called the Philadelphia (Ph) chromosome. "
+     },
+     "output": {
+      "answer": "Chromosomes 9 and 22 are involved in the translocation that creates the BCR::ABL1 fusion gene. [C22]"
+     },
+     "tags": [
+      "graphrag-medical",
+      "train"
+     ]
+    }
+   ],
+   "retrieve.planner.config": {
+    "backend": "gateways_ai",
+    "model": "gpt-5.4-nano",
+    "host": null,
+    "api": "responses",
+    "reasoning_effort": "none",
+    "temperature": null,
+    "max_output_tokens": null,
+    "timeout_s": 120.0
+   },
+   "retrieve.planner.examples": [
+    {
+     "sample_id": "med_all_0848",
+     "input": {
+      "query": "Which stages of bladder cancer are considered non\u2013muscle-invasive?"
+     },
+     "output": {
+      "lexical": "bladder cancer non\u2013muscle-invasive stages",
+      "conceptual": "urothelial carcinoma superficial disease TNM classification tumor invasion muscularis propria"
+     },
+     "tags": [
+      "graphrag-medical",
+      "train"
+     ]
+    },
+    {
+     "sample_id": "med_all_1608",
+     "input": {
+      "query": "Which anatomical locations and cell types are most commonly involved in basal cell carcinoma?"
+     },
+     "output": {
+      "lexical": "basal cell carcinoma common anatomical locations cell types involved",
+      "conceptual": "basal cell skin cancer typical sites sun-exposed head neck epidermal basal keratinocytes hair follicle cells origin"
+     },
+     "tags": [
+      "graphrag-medical",
+      "train"
+     ]
+    },
+    {
+     "sample_id": "med_all_0137",
+     "input": {
+      "query": "Which chromosomes are involved in the translocation that creates the BCR::ABL1 fusion gene?"
+     },
+     "output": {
+      "lexical": "BCR::ABL1 fusion gene translocation chromosomes",
+      "conceptual": "Philadelphia chromosome reciprocal chromosomal translocation BCR ABL1 fusion"
+     },
+     "tags": [
+      "graphrag-medical",
+      "train"
+     ]
+    }
+   ]
+  },
+  "n": 40,
+  "mean": 0.5215,
+  "per_stratum": {
+   "complex_reasoning": 0.4956,
+   "contextual_summarization": 0.4685,
+   "creative_generation": 0.4302,
+   "fact_retrieval": 0.6917
+  },
+  "cost_microusd_mean": 672.5,
+  "latency_p50_ms": 27,
+  "latency_p95_ms": 29,
+  "grounding_vetoes": 0,
+  "errors": 0,
+  "model_latency_ms": {
+   "p50": 2640,
+   "p95": 3985
+  },
+  "delta_vs_teacher": 0.0079
+ },
+ "chosen_rule": "fit",
+ "chosen_vs_teacher_val": {
+  "mean_delta": 0.00792162719039991,
+  "ci_low": -0.038734284517129264,
+  "ci_high": 0.05955616529966979,
+  "p_ge_zero": 0.6185,
+  "n": 40,
+  "verdict": "Yellow"
+ },
+ "chosen_spec_digest": "c96c6aca1545679f03fd6f93c9827958160b92e8209f0c2e28a382acda18cef8",
+ "fit_spent_microusd": 0,
+ "live_spend": {
+  "microusd": 0,
+  "new_effects": {},
+  "search_lexical_fallbacks": 0
+ },
+ "fit_judge_cost_microusd": 0,
+ "leak_check": {
+  "retrieve.planner.task": [],
+  "retrieve.planner.rules": [],
+  "retrieve.planner.examples": [],
+  "retrieve.screen.axes": [],
+  "answer.loop.body.writer.task": [],
+  "answer.loop.body.writer.rules": [],
+  "answer.loop.body.writer.examples": []
+ },
+ "events": [
+  {
+   "type": "candidate",
+   "path": "answer.loop.body.writer.config",
+   "mean": 0.522156063223353,
+   "delta": 0.008593555623616966,
+   "cost_cut": 0.8016047500601782,
+   "latency_cut": -0.019303982003775477,
+   "teacher_cost_cut": 0.8016047500601782,
+   "teacher_latency_cut": -0.019303982003775477,
+   "measured_on": 80
+  },
+  {
+   "type": "candidate",
+   "path": "answer.loop.body.writer.config",
+   "mean": 0.4687583456481719,
+   "delta": -0.0448041619515641,
+   "cost_cut": 0.6850425831890969,
+   "latency_cut": -1.2824107757934344,
+   "teacher_cost_cut": 0.6850425831890969,
+   "teacher_latency_cut": -1.2824107757934344,
+   "measured_on": 80
+  },
+  {
+   "type": "rejected",
+   "path": "answer.loop.body.writer.config",
+   "delta": -0.0448041619515641,
+   "cost_cut": 0.6850425831890969,
+   "latency_cut": -1.2824107757934344,
+   "teacher_cost_cut": 0.6850425831890969,
+   "teacher_latency_cut": -1.2824107757934344,
+   "vetoed": false
+  },
+  {
+   "type": "promoted",
+   "path": "answer.loop.body.writer.config",
+   "mean": 0.522156063223353,
+   "cost_cut": 0.8016047500601782,
+   "latency_cut": -0.019303982003775477,
+   "teacher_cost_cut": 0.8016047500601782,
+   "teacher_latency_cut": -0.019303982003775477
+  },
+  {
+   "type": "candidate",
+   "path": "retrieve.planner.config",
+   "mean": 0.5531638172184904,
+   "delta": 0.03960130961875432,
+   "cost_cut": 0.4460660265076669,
+   "latency_cut": -0.03798081508301521,
+   "teacher_cost_cut": 0.89010213087883,
+   "teacher_latency_cut": -0.05801797805764175,
+   "measured_on": 80
+  },
+  {
+   "type": "candidate",
+   "path": "retrieve.planner.config",
+   "mean": 0.5214841347901359,
+   "delta": 0.00792162719039991,
+   "cost_cut": 0.3592285737396148,
+   "latency_cut": 0.14927696399727597,
+   "teacher_cost_cut": 0.8728739927327747,
+   "teacher_latency_cut": 0.13285462182008223,
+   "measured_on": 80
+  },
+  {
+   "type": "skipped",
+   "reason": "alternative",
+   "path": "retrieve.planner.config",
+   "mean": 0.5531638172184904,
+   "cost_cut": 0.4460660265076669,
+   "latency_cut": -0.03798081508301521,
+   "teacher_cost_cut": 0.89010213087883,
+   "teacher_latency_cut": -0.05801797805764175
+  },
+  {
+   "type": "promoted",
+   "path": "retrieve.planner.config",
+   "mean": 0.5214841347901359,
+   "cost_cut": 0.3592285737396148,
+   "latency_cut": 0.14927696399727597,
+   "teacher_cost_cut": 0.8728739927327747,
+   "teacher_latency_cut": 0.13285462182008223
+  },
+  {
+   "type": "done",
+   "val_history": [
+    0.5135625075997361,
+    0.522156063223353,
+    0.4687583456481719,
+    0.5531638172184904,
+    0.5214841347901359
+   ],
+   "spent_microusd": 0,
+   "diffs": [
+    "answer.loop.body.writer.config",
+    "answer.loop.body.writer.examples",
+    "retrieve.planner.config",
+    "retrieve.planner.examples"
+   ],
+   "abstained": false
+  }
+ ]
+}
