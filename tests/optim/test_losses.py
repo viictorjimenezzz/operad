@@ -89,7 +89,7 @@ async def test_rubric_judge_sees_evidence_and_trace() -> None:
     assert out.score == 0.3 and out.gradient.message == "cite the fee" and out.tags == ["missing_fee"]
 
 
-async def test_composite_unrated_non_veto_falls_back_to_veto_scores() -> None:
+async def test_composite_unrated_non_veto_stays_unrated() -> None:
     class Fixed:
         def __init__(self, score: float, veto: bool) -> None:
             self.name, self.score, self.veto = "f", score, veto
@@ -98,7 +98,9 @@ async def test_composite_unrated_non_veto_falls_back_to_veto_scores() -> None:
             return EvalOutcome(score=self.score)
 
     out = await CompositeCriterion([Fixed(1.0, True), Fixed(math.nan, False)])(ctx("x"))
-    assert out.score == 1.0
+    assert math.isnan(out.score)  # a scorer-excluded item never becomes the grounding check's 1.0
+    assert (await CompositeCriterion([Fixed(1.0, True), Fixed(0.4, False)])(ctx("x"))).score == 0.4
+    assert (await CompositeCriterion([Fixed(1.0, True)])(ctx("x"))).score == 1.0  # veto-only: mean over them
     assert math.isnan((await CompositeCriterion([Fixed(math.nan, True)])(ctx("x"))).score)
 
 

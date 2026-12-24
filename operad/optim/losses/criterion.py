@@ -35,9 +35,10 @@ def _merge_gradients(grads: Sequence[TextualGradient]) -> TextualGradient:
 
 
 class CompositeCriterion:
-    """Vetoed if any veto criterion vetoes (score 0.0); else weighted mean of non-veto scores.
+    """Vetoed if any veto criterion vetoes (score 0.0); else weighted mean of the rated non-veto scores.
 
-    With only veto criteria, the mean runs over all of them.
+    With only veto criteria, the mean runs over all of them. Non-veto criteria that are all unrated (NaN) give NaN:
+    an item the suite scorer excludes stays unrated, never the veto criteria's pass score.
     """
 
     name = "composite"
@@ -53,7 +54,8 @@ class CompositeCriterion:
         outs = await asyncio.gather(*(c(ctx) for c in self.criteria))
         rows = list(zip(self.criteria, outs, self.weights))
         rated = lambda ps: [(s, w) for s, w in ps if not math.isnan(s)]  # noqa: E731
-        pool = rated([(o.score, w) for c, o, w in rows if not c.veto]) or rated([(o.score, w) for _, o, w in rows])
+        non_veto = [(o.score, w) for c, o, w in rows if not c.veto]
+        pool = rated(non_veto if non_veto else [(o.score, w) for _, o, w in rows])
         total = sum(w for _, w in pool)
         vetoed = any(o.veto for o in outs)
         return EvalOutcome(
