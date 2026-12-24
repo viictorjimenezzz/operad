@@ -20,7 +20,7 @@ from operad.core.operators import Fn, Guard, Loop, Map, MapIn, MapOut, Parallel,
 from operad.core.parameters import floating, hyper, rules
 from operad.ir.expr import Const, PredicateExpr, RefExpr, as_predicate
 from operad.ir.spec import NodeSpec, load, type_key
-from operad.platform.sidecar import _MARKERS, ArtifactSidecar, matches_quote
+from operad.platform.sidecar import _CODE, _MARKERS, ArtifactSidecar, matches_quote
 from operad.runtime.context import current_context
 from operad.tools import Tool, ToolNode
 from operad.utils.errors import BuildError
@@ -313,7 +313,6 @@ class PatchIn(BaseModel, Generic[O]):
 PATCH_RULE = "When `audit` is set, copy every unflagged `draft` sentence verbatim; change ONLY the citation/quote/claim its `errors` name."
 _QUOTE = re.compile(r'["“]([^"“”]{20,})["”]')
 _ELLIPSIS = re.compile(r"\s*(?:\.\.\.|…)\s*")
-_CODE = re.compile(r"`[^`]*`")  # inline code spans: literals, never quote marks or range / list markers
 
 
 def _grounding(draft: Any) -> tuple[bool, list[str], list[str], list[str], list[Any], list[str]]:
@@ -340,7 +339,7 @@ class DraftAuditor(Module):
     input, output = DraftIn, Audit
 
     async def forward(self, x: DraftIn) -> Audit:
-        uncited, unknown, cited, misquoted, bound, compound = _grounding(x.draft)
+        uncited, unknown, cited, misquoted, bound, compound = _grounding(current_context().sidecar.expand(x.draft))  # type: ignore[union-attr]
         errors = [f"unknown citation {m}: cite only aliases present in the evidence" for m in unknown if m[1:].isdigit()]
         if compound:
             errors.append(f"Write each citation as its own bracketed tag (e.g. [C38] [C39]), never ranges or comma/semicolon "
@@ -384,6 +383,9 @@ class VerifiedSynthesizer(_Pattern):
     def forward(self, x):
         s = self.loop(question=x)
         return {f: s.draft[f] for f in self.output.model_fields}
+
+    async def _forward(self, x: Any, path: str) -> Any:  # $0, no graph node (same spec): the output the audit checked
+        return current_context().sidecar.expand(await super()._forward(x, path))  # type: ignore[union-attr]
 
 
 # -- ConfidenceCascade (escalation gate: $0 grounding + self-confidence or a 1-call s1-decision verifier) ---------

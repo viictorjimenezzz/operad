@@ -237,8 +237,9 @@ def _bind(ctx: Any) -> None:
     ('Listed as "Preferred regimen for stage II disease" [T1].', True, None, None),
     ('Query `a_total{code=~"5.."}`, then `b_total{instance=~"<host>"}` per notice [C1].', True, None, None),  # code: no quote
     *[(f"Notice {m}.", False, f"own bracketed tag (e.g. [C38] [C39]), never ranges or comma/semicolon lists: {m}.", None)
-      for m in ("[C1-C2]", "[C1–C2]", "[C1, T1]", "[C1,T1]", "[T1-T2]", "[C1; T1]", "[C1-C2] [C1, T1]")],
-    ("Notice [C1] [T1], syntax `[C1-C2]`.", True, None, None),  # separate tags; a code span is no marker
+      for m in ("[C1-C3]", "[C2–C1]", "[C1, T2]", "[C1,C3]", "[T1-T2]", "[C1; T2]", "[C1-C3] [C1, T2]")],  # unbound / inverted
+    ("Notice [C1] [T1], syntax `[C1-C3]`.", True, None, None),  # separate tags; a code span is no marker
+    ("Notice [C1-C2], [C1–C2], [C1, T1] and [C1; T1].", True, None, "[C2] retracted"),  # bound: audited expanded
 ])  # fmt: skip
 async def test_draft_auditor(text, ok, error, warning):
     async with run_context() as ctx:
@@ -268,16 +269,27 @@ async def test_verified_synthesizer_fast_finalize_patch_exhaustion(text, calls, 
     assert out.response.text == {1: text, 2: f"{text} [C1]"}[calls]
 
 
-@pytest.mark.parametrize("marker", ["[C1-C2]", "[C1–C2]", "[C1, T1]", "[T1-T2]"])
-async def test_verified_synthesizer_repairs_compound_markers(marker):
+@pytest.mark.parametrize("marker", ["[C1-C3]", "[C2–C1]", "[C1, T2]", "[T1-T2]"])
+async def test_verified_synthesizer_repairs_compound_markers(marker):  # unbound / inverted: flagged, one patch turn
     def write(x: Draft) -> dict[str, Any]:  # the patch turn splits only the marker its audit names
-        return {"text": x.text if x.audit is None else x.draft.text.replace(marker, "[C1] [T1]" if marker in x.audit.errors[0] else marker)}
+        return {"text": x.text if x.audit is None else x.draft.text.replace(marker, "[C1] [T1]" if marker in " ".join(x.audit.errors) else marker)}
 
     writer = FakeLeaf(write, input=Draft, output=A)
     async with run_context() as ctx:
         _bind(ctx)
         out = await VerifiedSynthesizer(writer)(Draft(text=f"Notice {marker}."))
     assert writer._calls == 2 and out.response.text == "Notice [C1] [T1]."
+
+
+async def test_verified_synthesizer_expands_bound_ranges_at_0_calls():  # no patch turn; the writer frame keeps its text
+    text = "Rates [C33–C36, C27]; fees [C51, C56–C58]; syntax `[C1-C3]`."
+    writer = FakeLeaf(lambda x: {"text": x.text}, input=Draft, output=A)
+    async with run_context() as ctx:
+        for i in range(58):
+            ctx.sidecar.bind(PIN, {"id": i}, text=SOURCE)
+        out = await VerifiedSynthesizer(writer)(Draft(text=text))
+    assert writer._calls == 1 and out.trace.by_path("loop.body.writer")[0].output_dump == {"text": text}
+    assert out.response.text == "Rates [C33] [C34] [C35] [C36] [C27]; fees [C51] [C56] [C57] [C58]; syntax `[C1-C3]`."
 
 
 async def test_verified_synthesizer_patch_agent_round_trip():

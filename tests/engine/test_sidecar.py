@@ -44,6 +44,21 @@ def test_markers_resolve_and_fabricated():
     assert sc.unknown_markers(text) == ["C9", "T4", "C1-C2"]
 
 
+@pytest.mark.parametrize(("text", "expanded"), [
+    ("Rates [C33–C36, C27].", "Rates [C33] [C34] [C35] [C36] [C27]."),
+    ("Fees [C51, C56–C58].", "Fees [C51] [C56] [C57] [C58]."),
+    ("[C1; C2] [C1,T1] [C2—C4]", "[C1] [C2] [C1] [T1] [C2] [C3] [C4]"),
+    ("[C1-C11]", " ".join(f"[C{i}]" for i in range(1, 12))),  # 11 aliases: the cap
+    *[(m, m) for m in ("[C59-C61]", "[C1-C99]", "[C5-C2]", "[C1-C12]", "[C1-C50]", "[C1-T3]", "[C1-3]", "[C1, T2]", "`[C1-C3]`")],
+])  # fmt: skip
+def test_expand_only_bound_sane_markers(text, expanded):  # an unbound, inverted, huge or mixed marker stays (audit flags it)
+    sc = ArtifactSidecar()
+    for i in range(60):
+        sc.bind(PIN, ref(i), text="x")
+    sc.add_table(PIN, "SELECT 1", [[1]], ["one"])
+    assert sc.expand(Pin(database_id=text, publication_id="p", revision="r", source_snapshot_sha256="s")).database_id == expanded
+
+
 def test_receipts_bounded_and_deterministic():
     sc = ArtifactSidecar()
     meta = {"authority": "Board", "status": "active", "date": "2024-01-02", "supersedes": "ko-0"}

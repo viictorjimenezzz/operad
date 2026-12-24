@@ -18,6 +18,8 @@ CITATION_VERSION = "knowledge-citations.v1"
 QUOTE_MAX = 220
 RECEIPT_MAX = 250
 _MARKERS = re.compile(r"\s*\[([CT][1-9]\d*(?:\s*[-–—,;]\s*[CT]?\d+)*)\]")  # [C1], [C1, T2]; also [C1-C3], [C1; C2]
+_CODE = re.compile(r"`[^`]*`")  # inline code spans: literals, never quote marks or range / list markers
+_SPAN = re.compile(r"\s*([CT])(\d+)\s*(?:[-–—]\s*\1(\d+)\s*)?")  # one list item: C27 or C33–C36 (one prefix)
 _TYPED_EDGES = frozenset({"supersedes", "superseded_by", "replaces", "replaced_by", "amends", "amended_by", "restates",
                           "restated_by"})
 _RESTATEMENTS = frozenset({"restates", "restated_by"})
@@ -250,6 +252,14 @@ class ArtifactSidecar:
     def unknown_markers(self, text: str) -> list[str]:
         """`[C#]`/`[T#]` markers in `text` that were never minted this run (fabricated citations)."""
         return [m for m in self.markers(text) if m not in self._citations and m not in self._tables]
+
+    def expand(self, draft: BaseModel) -> BaseModel:  # bound range / list markers as one tag per alias (README section 10)
+        def tags(m: re.Match[str]) -> str:  # a code span, an unbound alias, an inverted, mixed or > 11-alias range: as is
+            spans = [(s[1], int(s[2]), int(s[3] or s[2])) if (s := _SPAN.fullmatch(p)) else ("", 1, 0) for p in re.split("[,;]", m[1] or "")]
+            aliases = [f"{c}{i}" for c, a, b in spans for i in range(a, b + 1)] if all(0 <= b - a <= 10 for _, a, b in spans) else []
+            bound = aliases and all(a in self._citations or a in self._tables for a in aliases)
+            return m[0].replace(f"[{m[1]}]", " ".join(f"[{a}]" for a in aliases)) if bound else m[0]
+        return type(draft).model_validate_json(re.sub(f"{_CODE.pattern}|{_MARKERS.pattern}", tags, draft.model_dump_json()))
 
     async def coalesce(self, key: Hashable, factory: Callable[[], Awaitable[T]]) -> T:
         """Share one in-flight/completed call per key within the run; failures reach all waiters, uncached."""
