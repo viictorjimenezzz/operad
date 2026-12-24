@@ -243,8 +243,8 @@ Import every name from `operad.agents`. Retrieval patterns, `QueryPlanner`, `SQL
 | --- | --- | --- |
 | `SelfRefine` | `(generator, critic, refiner, *, stop_score=0.85, max_iter=3)` | Generate, then Loop(critique -> Guard(score >= `stop_score`)). A passing first draft costs 0 refiner calls. |
 | `BestOfN` | `(generator, judge, *, n=3)` | Map(generate -> judge) over one generator; argmax `score`, first max wins. |
-| `VerifiedSynthesizer` | `(draft_agent, patch_agent=None, *, max_iter=2)` | Loop(write -> `DraftAuditor`) until `audit.ok`. The writer input subclasses `PatchIn[Out]` (`draft`, `audit`). |
-| `DraftAuditor` | `()` | $0. Errors: unknown `[C#]`/`[T#]`, a range or list marker (`[C1-C3]`, `[C1, C2]`, `[C1; C2]`; not in inline code), no citation while evidence exists, quote (>= 20 chars) not verbatim. One error lists all range and list markers; the patch turn writes one tag per alias. Warnings: typed conflicts. |
+| `VerifiedSynthesizer` | `(draft_agent, patch_agent=None, *, max_iter=2)` | Loop(write -> `DraftAuditor`) until `audit.ok`. The writer input subclasses `PatchIn[Out]` (`draft`, `audit`). The output is the draft that the audit checked: each bound range or list marker is one tag per alias (`ArtifactSidecar.expand`). This step is $0 and adds no graph node, so the spec digest does not change. The writer frame keeps the text that the writer wrote. |
+| `DraftAuditor` | `()` | $0. It audits `ArtifactSidecar.expand(draft)`, so a bound range or list (`[C33–C36, C27]`) is not an error and uses no patch turn. Errors: unknown `[C#]`/`[T#]`, a range or list marker that stays after the expansion (`[C1-C99]` with `C99` unbound; not in inline code), no citation while evidence exists, quote (>= 20 chars) not verbatim. One error lists all range and list markers; the patch turn writes one tag per alias. Warnings: typed conflicts. |
 | `Debate` | `(proposers, critic, synthesizer, *, rounds=1)` | Loop(Parallel proposers -> critic) -> synthesizer. Proposer input declares `feedback: str`. |
 | `ReAct` | `(reasoner, tools, *, max_steps=4)` | Reasoner output: `label: Literal[<tools>, "finish"]`, `args_json: str`. Returns the last decision. A reasoner input that subclasses `Scratchpad` (`from operad import Scratchpad`; also `operad.agents`; default field `steps`) sends turn 1's exact prompt + one trailing `<update>` with the steps, so turns 2..N reuse turn 1's cached prefix (live 3-turn: turns 2-3 cached 97.6% / 95.9%, 1,188 -> 543 µ$). |
 | `SearchScreenRead` | `(database, *, top_k=16, keep_k=8, exceptions=False, expand=False, deep=False, reasoning=False, source=None, kinds=None, primary_axis=None, straggler_grace_s=None, per_source=None, min_keep=0)` | Search -> 1 `DecisionBatchScorer` screen -> approve <= `keep_k` -> read. See flags below. |
@@ -402,11 +402,12 @@ order, so live runs and replays mint the same aliases.
 | `window(alias, focus=None, max_chars=1200)` | `FocusedVerbatimWindow` on the exact phrase, else the densest token hit, else the head. |
 | `add_table(pin, sql, rows, columns)` | `KnowledgeTableRef`, alias `T#`. |
 | `markers`, `resolve_markers`, `unknown_markers` | Parse `[C1]`, `[C1, T2]`; list known bindings / fabricated markers. A range or `;` list (`[C1-C3]`) binds no alias: it is one unknown marker. |
+| `expand(draft)` | Returns a copy of the model `draft`. Each range or list marker outside inline code becomes one tag per alias (`[C33–C36, C27]` -> `[C33] [C34] [C35] [C36] [C27]`, `[C1; C2]` -> `[C1] [C2]`). It does this only when all aliases are bound in this run and each range has one prefix, goes up, and has at most 11 aliases. Other markers stay as they are (`[C1-C99]`, `[C5-C2]`, `[C1-C50]`, `[C1-T3]`, `[C1-3]`), so the audit flags them. It never makes a citation. |
 | `matches_quote(quote, source)` | Verbatim test modulo case, whitespace, quote chars; `...` elides; numbers match whole. |
 
 ## 11. `Workflow.from_intent`
 
-`await Workflow.from_intent(goal, *, knowledge=(), config=None, straggler_grace_s=None)` returns a built workflow. `straggler_grace_s` is a caller latency policy passed to `compile_plan(..., straggler_grace_s=)`; the architect never plans it (see "Straggler grace").
+`await Workflow.from_intent(goal, *, knowledge=(), config=None, straggler_grace_s=None)` returns a built workflow. `straggler_grace_s` is a caller latency policy passed to `compile_plan(..., straggler_grace_s=)`; the architect never plans it (see "Straggler grace"). `knowledge` is a sequence of database names, or one `str` name (`knowledge="t2-ragbench"`). A blank `str` gives no database. A `str` is never read as a sequence of characters.
 
 | Stage | Cost | Detail |
 | --- | --- | --- |

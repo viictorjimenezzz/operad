@@ -15,6 +15,7 @@ from operad.core.llm import LLMResponse
 from operad.ir.intent import (
     ANSWER_RULE, CALC_RULE, HOP_RULE, SYNTHESIS_CONFIG, TASK_MAX, IntentArchitect, WorkflowPlanSpec, catalog_digest, compile_plan, lint_plan,
 )  # fmt: skip
+from operad.ir import intent
 from operad.ir.spec import from_spec
 from operad.platform import knowledge
 from operad.tools.calc import NumericCalcTool
@@ -219,6 +220,20 @@ async def test_from_intent_repairs_once_and_runs_verified(kn, monkeypatch):
     out = await back.invoke({"question": "Notice period?"})
     assert out.response.answer == "60 days [C1]." and len(requests) == 3  # clean audit: fast-finalize, 1 call
     assert "Clause 0" in requests[2].messages[1]["content"] and "retrieve" in back.to_mermaid()
+
+
+@pytest.mark.parametrize(("names", "databases"), [(DB, [DB]), (" ", []), ((DB,), [DB])])
+async def test_from_intent_takes_a_str_as_one_database_name(monkeypatch, names, databases):
+    seen = []
+
+    async def catalog(dbs):  # records the databases, then stops before the architect call
+        seen.append(dbs)
+        raise LookupError
+
+    monkeypatch.setattr(intent, "_catalog", catalog)
+    with pytest.raises(LookupError):
+        await Workflow.from_intent("Answer it", knowledge=names)
+    assert seen == [databases]
 
 
 @pytest.mark.parametrize("fix, kept", [("Fixed [C#].", "Fixed [C#]."), ("x" * 301, "Answer [C#].")])

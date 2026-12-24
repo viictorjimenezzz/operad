@@ -342,12 +342,12 @@ def test_gates_per_suite_latest_wave_gate5_any_suite_and_guarded():
     ev = {"holdout_gate5": [((3, False, "w3_", True, 0), g5("a", 0.0)), ((3, False, "w3_", True, 0), g5("b", -0.02))],  # b: mean +0.0 but CI low -2 pp
           "replay_parity": [((3, False, "w3_", True, 0), parity("a")), ((3, False, "w3_", True, 0), parity("b"))],
           "holdout_gate4": [((1, False, "w1_", True, 0), g4("a", "Green")), ((2, False, "w2_", True, 0), g4("a", "Red")), ((0, False, "", True, 0), g4("b", "Green"))]}  # fmt: skip
-    _, _, _, gate4, gate5 = gates([], {}, ev)
+    _, _, _, gate4, gate5 = gates([], {}, ev, {})
     assert [c["label"] for c in gate4["checks"] if c["ok"] is False] == ["a holdout fit vs Day-0 seed"]  # a: wave 2; b: its own wave 0
     assert len(gate4["checks"]) == 10 and gate5["status"] == "pass"  # suite a meets every Gate 5 criterion
     assert [c["ok"] for c in gate5["checks"] if "quality" in c["label"]] == [True, False]
     broken = gates([{"suite": "s", "split": "val", "gate_metric": "m", "primary_metric": "m",
-                     "arms": [{"arm": "baseline_a", "n": 1}, {"arm": "b_seed"}]}], {}, {})  # a malformed arm  # fmt: skip
+                     "arms": [{"arm": "baseline_a", "n": 1}, {"arm": "b_seed"}]}], {}, {}, {})  # a malformed arm  # fmt: skip
     assert broken[0]["status"] == "pending" and broken[0]["checks"][0]["label"] == "evaluation error"
 
 
@@ -554,6 +554,25 @@ def test_gate4_newer_seed_ending_fit_supersedes_its_holdout_and_keeps_abstained(
     put("w7_fit_quality.d.json", fit("d", ["w.rules"]))  # newer, but shipped a diff: d keeps its latest holdout rows
     g4 = benchmarks(tmp_path)["gates"][3]
     assert g4["status"] == "fail" and [c["label"] for c in g4["checks"] if c["ok"] is False] == ["d holdout fit vs Day-0 seed"]
+
+
+def test_gate4_baseline_c_row_bootstraps_fit_minus_blind_scores(tmp_path):
+    """A `baseline_c_blind.<suite>.<split>` arm pairs its `scores` with the Gate 4 prefix's `holdout_fit_quality` arm on
+    that split: fit - blind Green is an ok row with both files; without the arm the row stays pending."""
+    from operad_dashboard.scorecards import benchmarks
+
+    (tmp_path / "results").mkdir()
+    put = lambda name, doc: (tmp_path / "results" / name).write_text(json.dumps(doc))  # noqa: E731
+    arm = lambda name, xs: {"name": name, "suite": "t2", "split": "holdout", "n": len(xs), "primary_mean": sum(xs) / len(xs),  # noqa: E731
+                            "scores": {f"s{i}": x for i, x in enumerate(xs)}}  # fmt: skip
+    boot = {"mean_delta": 0.5, "ci_low": 0.3, "ci_high": 0.6, "p_ge_zero": 1.0, "n": 5, "verdict": "Green"}
+    put("w7_holdout_gate4.t2.json", {"suite": "t2", "seed": {"grounding_vetoes": 0}, "fit_quality": {"grounding_vetoes": 0}, "fit_vs_seed": boot})
+    put("w7_holdout_fit_quality.t2.holdout.json", arm("w7_holdout_fit_quality", [1, 1, 1, 1, 0]))
+    row = lambda: benchmarks(tmp_path)["gates"][3]["checks"][1]  # noqa: E731
+    assert (row()["label"], row()["value"], row()["ok"]) == ("t2 holdout fit vs blind rewrite (baseline_c)", "no holdout run", None)
+    put("w8_baseline_c_blind.t2.holdout.json", arm("w8_baseline_c_blind", [0, 0, 1, 0, 0]))
+    assert (row()["value"], row()["ok"], row()["evidence"]) == ("+60.0 pp [+20.0 pp, +100.0 pp] Green", True, [
+        "results/w7_holdout_fit_quality.t2.holdout.json", "results/w8_baseline_c_blind.t2.holdout.json"])  # fmt: skip
 
 
 def test_gate2_grounding_is_scoped_to_the_latest_wave_per_suite_and_split(tmp_path):

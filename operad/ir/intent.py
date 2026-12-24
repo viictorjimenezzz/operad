@@ -438,12 +438,12 @@ async def catalog_digest(databases: Sequence[str]) -> str:
 
 
 async def from_intent(
-    goal: str, *, knowledge: Sequence[str] = (), config: Configuration | None = None, straggler_grace_s: float | None = None
+    goal: str, *, knowledge: str | Sequence[str] = (), config: Configuration | None = None, straggler_grace_s: float | None = None
 ) -> Module:
     """Goal -> built workflow: catalog digest, 1 architect call, $0 lint + compile, <= 1 plan repair; `straggler_grace_s`
-    goes to `compile_plan`, never to the architect (README section 11)."""
+    goes to `compile_plan`, never to the architect (README section 11). A `str` `knowledge` is one database name."""
     opts = {"goal": goal, "straggler_grace_s": straggler_grace_s}
-    catalog = await _catalog(list(knowledge))
+    catalog = await _catalog(knowledge.split() if isinstance(knowledge, str) else list(knowledge))  # never its characters
     tables = {db: t for db, (_, t) in catalog.items()}
     architect = IntentArchitect(config=config)
     x = ArchitectIn(goal=goal, catalog=_render(catalog), previous_plan="", build_error="")
