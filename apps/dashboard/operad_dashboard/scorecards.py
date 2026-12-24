@@ -2,7 +2,8 @@
 
 A file name may carry a wave prefix (`w3_`, `w4b_`, or with a run variant `w4b_axes_`, `w4b_axes_v2_`): arm names keep
 it; per (evidence kind, suite[, split]) the latest wave wins (`w4_` < `w4b_` < `w5_`; of one wave's files, `evidence/` then the newest). Gate 4 pairs with the `fit_quality` run of its prefix, Gate 5 with the
-replays of its prefix. Arm files: Baseline A per-suite summaries (`day0_monolithic.json` -> `baseline_a`), harness summaries
+replays of its prefix, its baseline_c row with the `scores` of `<prefix>holdout_fit_quality.<suite>.<split>` minus the
+latest-wave `baseline_c_blind.<suite>.<split>` arm. Arm files: Baseline A per-suite summaries (`day0_monolithic.json` -> `baseline_a`), harness summaries
 (`<name>.<suite>.<split>[.limitN].json`: `b_seed`, `baseline_c`, `pareto_front0`, ...) and raw `Scorecard` dumps.
 Optimizer runs: `fit_quality.<suite>.json` / `pareto_fit.<suite>.json` (on their declared `split` / `val_split`, else the
 chosen arm's lexicographically first holdout/val split, e.g. `val60`, else `val`). Gate evidence: `gate3_report[.after_fix].json`,
@@ -25,6 +26,7 @@ from fnmatch import fnmatch
 from pathlib import Path
 from typing import Any
 
+from operad.eval.stats import paired_bootstrap
 from operad.utils.errors import error_text
 from operad_dashboard.store import jsonable
 
@@ -288,16 +290,19 @@ def _gate3(r: dict[str, Any]) -> list[dict[str, Any]]:
     ]  # fmt: skip
 
 
-def _gate4(d: dict[str, Any], fit: dict[str, Any] | None) -> list[dict[str, Any]]:
+def _gate4(d: dict[str, Any], fit: dict[str, Any] | None, blind: dict[str, dict[str, float]] | None) -> list[dict[str, Any]]:
     """`holdout_gate4.<suite>` (seed vs fit(quality) on the locked holdout) + that wave's `fit_quality` run (val
-    verdict as evidence text, edited-value leaks, canary rejections). No holdout baseline_c run yet: pending.
+    verdict as evidence text, edited-value leaks, canary rejections) + `blind` {fit arm source: its scores, baseline_c
+    arm source: its scores}: fit - blind (Green passes, Red fails; no baseline_c arm: pending).
     Rows 0, 2, 3 (holdout Green, 0 vetoes, 0 leaks) decide a passing suite."""
     s, b, run, val = d["suite"], d["fit_vs_seed"], d["fit_quality"], (fit or {}).get("vs", {}).get("seed")
+    bc = blind and paired_bootstrap(*blind.values()).model_dump()
     leaks, canary = (fit or {}).get("leaks"), (fit or {}).get("canary_rejections")
     ev, fev = (d.get("_file"),), (d.get("_file"), (fit or {}).get("source"))
     return [
         _check(f"{s} holdout fit vs Day-0 seed", _boot(b) + (f" (val {_boot(val)})" if val else ""), b["verdict"] == "Green", _GREEN, fev),
-        _check(f"{s} holdout fit vs blind rewrite (baseline_c)", "no holdout run", None, _GREEN),
+        _check(f"{s} holdout fit vs blind rewrite (baseline_c)", _boot(bc) if bc else "no holdout run",
+               bc and {"Green": True, "Red": False}.get(bc["verdict"]), _GREEN, tuple(blind or ())),
         _check(f"{s} holdout grounding vetoes", run["grounding_vetoes"], run["grounding_vetoes"] == 0, "0", ev),
         _check(f"{s} leaks (edited values)", leaks, None if leaks is None else leaks == 0, "0", fev[1:]),
         _check(f"{s} canary-regressing candidates rejected", "no fit run" if canary is None else f"{canary} rejected; regressing total not recorded", None, "all", fev[1:]),
@@ -352,7 +357,7 @@ def _src_wave(x: dict[str, Any]) -> tuple[int, str]:
 
 def _top(items: list[Any], key: Any, wave: Any) -> list[Any]:
     """The items of each `key`'s latest `wave` (a `_wave` rank): Gate 1 envelopes per suite, Gate 2 grounding arms per
-    (suite, split), Gate 4 fit runs per suite."""
+    (suite, split), Gate 4 fit runs and baseline_c arms per suite."""
     top: dict[Any, tuple[int, str]] = {}
     for x in items:
         top[key(x)] = max(top.get(key(x), (-1, "")), wave(x))
@@ -364,12 +369,12 @@ def _status(checks: list[dict[str, Any]]) -> str:
     return "fail" if False in oks else "pass" if oks and all(oks) else "pending"
 
 
-def gates(suites: list[dict[str, Any]], fits: dict[str, list[dict[str, Any]]], ev: dict[str, list[Any]]) -> list[dict[str, Any]]:
+def gates(suites: list[dict[str, Any]], fits: dict[str, list[dict[str, Any]]], ev: dict[str, list[Any]], scores: dict[str, dict[str, float]]) -> list[dict[str, Any]]:
     """Gates 1/2 from the latest envelope per kind, suite and split (Gate 1: of the suite's latest wave only, + the latest
     pooled meta-bootstrap); Gate 3 from the latest (after-fix) report; Gates 4/5 per suite from its latest holdout gate +
     replay parity files. Gate 4: a suite whose latest-wave `fit_quality` runs are newer than its holdout and all ended on
     the seed shows one neutral row per run instead; it passes with no failing row and one suite's holdout Green at 0
-    vetoes and 0 leaks. Gate 5 passes when one suite meets all its criteria; an evaluation error makes a gate pending, never a 500."""
+    vetoes and 0 leaks (`scores`: per-sample scores of each arm source, for the baseline_c row). Gate 5 passes when one suite meets all its criteria; an evaluation error makes a gate pending, never a 500."""
     g3, meta = (max(ev.get(k, []), key=lambda e: e[0], default=None) for k in ("gate3_report", "gate1_meta_bootstrap"))
     ev = {**ev, "gate1_seed_vs_a": _top(ev.get("gate1_seed_vs_a", []), lambda e: e[1]["suite"], lambda e: e[0][0])}
     g4, g5 = _latest(ev.get("holdout_gate4", [])), _latest(ev.get("holdout_gate5", []))
@@ -379,12 +384,16 @@ def gates(suites: list[dict[str, Any]], fits: dict[str, list[dict[str, Any]]], e
     fit4 = _top([(s, f) for s, fs in fits.items() for f in fs if f["mode"] == "quality" and not f.get("blocked")], lambda x: x[0], lambda x: _src_wave(x[1]))
     newer = lambda s, pre: [f for k, f in fit4 if k == s and _src_wave(f) > _wave(pre)]  # noqa: E731
     on_seed = lambda fs: bool(fs) and all(f["abstained"] or not f["diffs"] for f in fs)  # noqa: E731
+    src = {(s["suite"], s["split"], a["arm"]): a["source"] for s in suites for a in s["arms"] if a.get("source") in scores}
+    blinds = _top([k for k in src if _stem(k[2])[1] == "baseline_c_blind"], lambda k: k[0], lambda k: _wave(k[2]))
+    pairs = lambda s, pre: [(src.get((s, k[1], f"{pre}holdout_fit_quality")), src[k]) for k in blinds if k[0] == s]  # noqa: E731
+    blind = lambda s, pre: next(({f: scores[f] for f in p} for p in pairs(s, pre) if p[0]), None)  # noqa: E731
     runs = lambda: [{**v, "_file": d.get("_file")} for _, d in (*g4, *g5) for v in d.values() if isinstance(v, dict) and "grounding_vetoes" in v]  # noqa: E731
     groups = {  # gate -> its checks, grouped per suite for Gate 5
         1: lambda: [_gate1(suites, g12["gate1_seed_vs_a"]) + (_meta(meta[1]) if meta else [])],
         2: lambda: [_gate2(suites, runs(), g12)],
         3: lambda: [_gate3(g3[1]) if g3 else []],
-        4: lambda: [[_seed_end(d["suite"], f) for f in fs] if on_seed(fs := newer(d["suite"], pre)) else _gate4(d, quality(d["suite"], pre)) for pre, d in g4],
+        4: lambda: [[_seed_end(d["suite"], f) for f in fs] if on_seed(fs := newer(d["suite"], pre)) else _gate4(d, quality(d["suite"], pre), blind(d["suite"], pre)) for pre, d in g4],
         5: lambda: [_gate5(d, [r for p, r in replays if r["suite"] == d["suite"] and p == pre]) for pre, d in g5],
     }
     out = []
@@ -409,8 +418,9 @@ def benchmarks(root: Path) -> dict[str, Any]:
     suites: dict[tuple[str, str], dict[str, Any]] = {}
     fits: dict[str, list[dict[str, Any]]] = {}
     ev: dict[str, list[Ev]] = {}
+    scores: dict[str, dict[str, float]] = {}  # arm source -> its per-sample `scores` (Gate 4 baseline_c row)
     validate = {"gate1_seed_vs_a": _seed_vs_a, "gate1_meta_bootstrap": _meta, **{k: f for k, (_, f, _) in _G2.items()}, "gate3_report": _gate3,
-                "holdout_gate4": lambda d: _gate4(d, None), "holdout_gate5": lambda d: _gate5(d, []), "replay_parity": _parity}  # fmt: skip
+                "holdout_gate4": lambda d: _gate4(d, None, None), "holdout_gate5": lambda d: _gate5(d, []), "replay_parity": _parity}  # fmt: skip
     errors = []
     for path in sorted(p for sub in ("baselines", "results", "evidence") for p in (root / sub).glob("*.json")):
         source, bare = str(path.relative_to(root)), _stem(path.name)[1]
@@ -435,6 +445,8 @@ def benchmarks(root: Path) -> dict[str, Any]:
                 fits.setdefault(doc["suite"], []).append(_fit(doc, source))
                 continue
             rows = _rows(path, doc, source)
+            if isinstance(doc.get("scores"), dict):
+                scores[source] = doc["scores"]
         except (OSError, ValueError, TypeError, KeyError, AttributeError, ZeroDivisionError) as e:  # one bad file never fails the listing
             errors.append({"file": source, "error": error_text(e)})
             continue
@@ -454,4 +466,4 @@ def benchmarks(root: Path) -> dict[str, Any]:
         row["gate_metric"] = GATE_METRIC.get(row["suite"], m)
         row["fits"] = [f for f in fits.get(row["suite"], []) if (f["split"] or split_of.get((row["suite"], f.get("chosen")), "val")) == row["split"]]
     out = list(suites.values())
-    return jsonable({"suites": out, "gates": gates(out, fits, ev), "errors": errors})
+    return jsonable({"suites": out, "gates": gates(out, fits, ev, scores), "errors": errors})
