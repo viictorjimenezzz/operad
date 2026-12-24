@@ -44,6 +44,8 @@ GRB_QUESTIONS = U / "bench-import/evals/medical/dataset/medical_questions.json" 
 GRB_EXPORT = U / "bench-hub/exports/graphrag-bench-med/raw/questions.jsonl"  # hard90 (holds dev24)
 GRB_FULL300 = U / "bench-import/evals/medical/full300/sample.txt"  # `med_all_*` ids
 GRB_PANELS = (U / "bench-import/evals/medical/questions.jsonl", U / "bench-import/evals/medical/luna/questions.jsonl")
+GRB_NAMED = (U / "bench-hub/audits/w11-med-retrieval-gate200-manifest.json", U / "bench-hub/audits/w11-graphrag-orch-forensics.md",
+             U / "bench-hub/audits/w11-graphrag-final-verify.md", U / "bench-hub/designs/w12-medical-retrieval-breakthrough.md")  # fmt: skip
 SOURCE_DESCRIPTIONS = U / "bench-import/prod/{suite}-single/source-descriptions.json"
 
 
@@ -284,7 +286,9 @@ def _grb_rows() -> dict[str, dict[str, Any]]:
 
 def _grb_splits() -> tuple[dict[str, list[str]], dict[str, dict[str, Any]]]:
     """Equal quotas per official question type, drawn from the 2,062 minus every earlier panel (hard90 = dev24 +
-    export, full300, the 14 + 15 hand-checked questions) and minus any question whose text occurs twice."""
+    export, full300, the 14 + 15 hand-checked questions) and minus any question whose text occurs twice.
+    `holdout_fresh` (W9, 15 per type) comes from what is left after train, val and holdout, also minus the
+    `med_all_*` ids that earlier retrieval audits name (`GRB_NAMED`: the gate200 panel, W11/W12 forensics)."""
     rows, export = _grb_rows(), _jsonl(GRB_EXPORT)
     assert set(_dev24("graphrag-bench-med")) <= {r["id"] for r in export}
     taken = {r["original_id"] for r in [*export, *(r for p in GRB_PANELS for r in _jsonl(p))]}
@@ -298,7 +302,14 @@ def _grb_splits() -> tuple[dict[str, list[str]], dict[str, dict[str, Any]]]:
     for split, n in (("holdout", 15), ("val", 10), ("train", 10)):  # per type; locked holdout drawn first
         ids[split] = _stratified(by, dict.fromkeys(by, n), f"graphrag-medical:{split}")
         by = {k: [q for q in v if q not in set(ids[split])] for k, v in by.items()}
-    return {s: ids[s] for s in SPLITS}, rows
+    named = {q for p in GRB_NAMED for q in re.findall(r"med_all_\d{4}", p.read_text())}
+    by = {k: [q for q in v if q not in named] for k, v in by.items()}
+    ids["holdout_fresh"] = _stratified(by, dict.fromkeys(by, 15), "graphrag-medical:holdout_fresh")
+    used = [rows[q] for s in SPLITS for q in ids[s]]
+    fresh = [rows[q] for q in ids["holdout_fresh"]]
+    assert not {r["original_id"] for r in fresh} & (taken | {r["original_id"] for r in used}), "holdout_fresh: original_id reused"
+    assert not {_norm(r["question"]) for r in fresh} & {_norm(r["question"]) for r in used}, "holdout_fresh: question reused"
+    return {**{s: ids[s] for s in SPLITS}, "holdout_fresh": ids["holdout_fresh"]}, rows
 
 
 # ---------------------------------------------------------------------------------------------- public API

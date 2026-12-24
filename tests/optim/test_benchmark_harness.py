@@ -17,7 +17,7 @@ pytestmark = pytest.mark.skipif(not all(p.exists() for p in SOURCES), reason="re
 
 COUNTS = {"legalbench-rag": {"train": 64, "val": 24, "holdout": 72}, "t2-ragbench": {"train": 51, "val": 24, "holdout": 66},
           "enterpriserag": {"train": 70, "val": 30, "holdout": 60, "val60": 60, "holdout_fresh": 80, "val100": 100}, "frames": {"train": 40, "val": 20, "holdout": 40},
-          "graphrag-medical": {"train": 40, "val": 40, "holdout": 60}}
+          "graphrag-medical": {"train": 40, "val": 40, "holdout": 60, "holdout_fresh": 60}}
 
 
 @pytest.mark.parametrize("suite", ds.SUITES)
@@ -54,6 +54,18 @@ def test_frames_splits_avoid_every_earlier_panel_and_resolve_docs() -> None:
     assert not {rows[q]["original_id"] for q in used} & set().union(*ds.frames_excluded().values())
     docs = set(ds.source_doc_ids("frames").values())
     assert all(rows[q]["gold_doc_ids"] and set(rows[q]["gold_doc_ids"]) <= docs for q in used)
+
+
+def test_graphrag_holdout_fresh_is_untouched_by_id_text_and_original_id() -> None:
+    ids, rows = ds.regenerate("graphrag-medical")
+    fresh, prior = [rows[q] for q in ids["holdout_fresh"]], [rows[q] for s in ("train", "val", "holdout") for q in ids[s]]
+    panels = [*ds._jsonl(ds.GRB_EXPORT), *(r for p in ds.GRB_PANELS for r in ds._jsonl(p))]
+    panels += [rows[q] for q in ds.GRB_FULL300.read_text().split()]
+    assert {r["stratum"] for r in fresh} == set(ds.GRB_TYPES.values()) and len({r["stratum"] for r in fresh}) * 15 == len(fresh)
+    assert not {r["id"] for r in fresh} & {r.get("id") or r["question_id"] for r in [*prior, *panels]}
+    assert not {r["original_id"] for r in fresh} & {r["original_id"] for r in [*prior, *panels]}
+    assert not {ds._norm(r["question"]) for r in fresh} & {ds._norm(r["question"]) for r in [*prior, *panels]}
+    assert not set(ids["holdout_fresh"]) & {q for p in ds.GRB_NAMED for q in ds.re.findall(r"med_all_\d{4}", p.read_text())}
 
 
 def test_legalbench_perfect_record_scores_one() -> None:

@@ -137,14 +137,17 @@ class Budget:
     spent: int = 0
     unit: float = 0.0
     judged: int = 0  # `per_run` (judge) spend since the last `charge`
+    judge_unit: float = 0.0  # highest per-sample `per_run` (judge) spend of one `charge`
 
-    def affords(self, n: int) -> bool:
-        return self.cap is None or self.spent + n * self.unit <= self.cap
+    def affords(self, n: int, unit: float | None = None) -> bool:
+        """`unit`: the projected cost per sample (default `self.unit`, the highest observed one)."""
+        return self.cap is None or self.spent + n * (self.unit if unit is None else unit) <= self.cap
 
     def charge(self, ctxs: Collection[EvalContext]) -> None:
         live = sum(c.cost_microusd - c.trace.replayed_cost_microusd for c in ctxs)
         self.spent += live
         self.unit = max(self.unit, (live + self.judged) / max(1, len(ctxs)))
+        self.judge_unit = max(self.judge_unit, self.judged / max(1, len(ctxs)))
         self.judged = 0
 
     def meter(self, leaf: Leaf | None, *, per_run: bool = False) -> Leaf | None:

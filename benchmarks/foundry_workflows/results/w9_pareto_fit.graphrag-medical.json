@@ -1,0 +1,236 @@
+{
+ "suite": "graphrag-medical",
+ "mode": "pareto",
+ "val_split": "val",
+ "steps": 4,
+ "max_cost_microusd": 200000,
+ "teacher_model": {
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "low"
+ },
+ "parity": "noisy",
+ "blamer": "heuristic",
+ "trainable": [
+  "retrieve.planner.examples",
+  "retrieve.planner.config",
+  "retrieve.search.body.top_k",
+  "retrieve.screen.confidence_threshold",
+  "answer.loop.body.writer.examples",
+  "answer.loop.body.writer.config"
+ ],
+ "teacher_val": {
+  "n": 40,
+  "mean": 0.5136,
+  "per_stratum": {
+   "complex_reasoning": 0.512,
+   "contextual_summarization": 0.4806,
+   "creative_generation": 0.3887,
+   "fact_retrieval": 0.673
+  },
+  "cost_microusd_mean": 5118.1,
+  "latency_p50_ms": 27,
+  "latency_p95_ms": 28,
+  "grounding_vetoes": 0,
+  "errors": 0,
+  "model_latency_ms": {
+   "p50": 3427,
+   "p95": 4424
+  }
+ },
+ "val_history": [
+  0.5135625075997361,
+  0.522156063223353,
+  0.4687583456481719
+ ],
+ "event_counts": {
+  "candidate": 2,
+  "rejected": 2,
+  "done": 1
+ },
+ "fit_final_values": {},
+ "front": [
+  {
+   "values": {
+    "answer.loop.body.writer.config": {
+     "backend": "gateways_ai",
+     "model": "gpt-6-luna",
+     "host": null,
+     "api": "responses",
+     "reasoning_effort": "none",
+     "temperature": null,
+     "max_output_tokens": null,
+     "timeout_s": 120.0
+    },
+    "answer.loop.body.writer.examples": [
+     {
+      "sample_id": "med_all_0848",
+      "input": {
+       "draft": null,
+       "audit": null,
+       "question": "Which stages of bladder cancer are considered non\u2013muscle-invasive?",
+       "evidence": "[C35] \nThe next chapters explain how these ratings are used to choose treatments. But first, let\u2019s get to know more about staging and grading. Layers of the bladder The wall of the bladder has four main layers. From the inside to the outside, they are: Inner lining (urothelial layer) Connective tissue layer Muscle layer Outer fatty layer Stage Staging is a way to describe how much cancer is in your body, how much it has grown, and how far it has spread. If the cancer has spread outside the bladder (metastasized), staging describes where it has spread to and whether it\u2019s affecting other parts of the body. Staging uses your test results to identify and locate your cancer. Staging helps you and your care team select the best therapy. There are five stages of bladder cancer: 0, 1, 2, 3, and Some stages are also divided into subgroups. You may see the cancer stage written with a T, where the T stands for tumor: T0, T1, T2, T3, and T An important thing about bladder cancer is whether the tumor has or hasn\u2019t grown into the bladder muscle. Cancer in stage 0 and stage 1 haven\u2019t grown into the muscle layer (non\u2013 muscle-invasive). "
+      },
+      "output": {
+       "answer": "Stages 0 and 1 are considered non\u2013muscle-invasive bladder cancer because they have not grown into the bladder\u2019s muscle layer. [C35]"
+      },
+      "tags": [
+       "graphrag-medical",
+       "train"
+      ]
+     },
+     {
+      "sample_id": "med_all_1608",
+      "input": {
+       "draft": null,
+       "audit": null,
+       "question": "Which anatomical locations and cell types are most commonly involved in basal cell carcinoma?",
+       "evidence": "[C17] \nBasal cell skin cancer occurs when some basal cells become abnormal and grow out of control. Basal cells are in the lower part of the epidermis and divide to form new cells that replace squamous cells at the skin's surface. Basal cell skin cancer is the most common skin cancer type; if caught early, it is easily treatable and curable because it rarely metastasizes, or spreads. It usually develops in sun-exposed areas, including the face, head, neck, arms, legs, and trunk, but can occur anywhere on the body. Separately, skin cancers often occur in the epidermis and less commonly in the dermis; these locations are not stated to be exclusive.\n\n[C1] Chapter 1: Overview & Basics (Part 1 of 2)\nBasal cell skin cancer is often found on the face, head, and neck.\n\n[C37] \nHere is a basal cell lesion pictured on a person's cheek. Skin basics Did you know that your skin is your body\u2019s largest organ and if you measured it it would stretch to about 20 square feet? Working as a barrier, your skin protects you from bacteria and chemicals and helps control your body temperature. It has 3 layers: Epidermis \u2013 The top layer of skin provides a waterproof barrier and creates skin color (melanin). Dermis \u2013 The middle layer involves connective tissue, blood vessels, oil and sweat glands, nerves, and hair follicles. Hypodermis \u2013 The deepest tissue layer is made up of fat and connective tissue. Most skin cancers form in the cells of the epidermis. It has 3 main types of cells: Squamous cells \u2013 These cells are flat cells found in the upper part of the epidermis. Basal cells \u2013 Found in the lower part of the epidermis, basal cells constantly divide to form new cells that replace the squamous cells on the skin\u2019s surface. Melanocytes \u2013 Melanocytes are cells located in the lower part of the epidermis that produce melanin. Melanin is responsible for our hair, skin, and eye color. It also protects our skin from harmful ultraviolet (UV) rays. "
+      },
+      "output": {
+       "answer": "Basal cell carcinoma often occurs on the face, head, and neck. It usually develops in sun-exposed areas but can occur anywhere on the body. [C1] [C17]\n\nIt begins in basal cells, which are in the lower part of the epidermis, the skin\u2019s top layer. [C17] [C37]"
+      },
+      "tags": [
+       "graphrag-medical",
+       "train"
+      ]
+     },
+     {
+      "sample_id": "med_all_0137",
+      "input": {
+       "draft": null,
+       "audit": null,
+       "question": "Which chromosomes are involved in the translocation that creates the BCR::ABL1 fusion gene?",
+       "evidence": "[C22] \nInside your bone marrow are early blood-forming cells called blood (hematopoietic) stem cells. All types of blood cells are created from blood stem cells. At any given time, the bone marrow will have cells in various stages of development, from very young (immature) to almost fully mature. This process is called differentiation. Blood stem cells give rise to red blood cells (RBCs), white blood cells (WBCs), and platelets (PLTs), which are then released into your bloodstream as needed. The role of blood stem cells is to make cells called intermediaries that will become red blood cells, white blood cells, and platelets. These intermediaries are called progenitor cells or precursor cells. There are different types of progenitor cells: Lymphoid progenitor cells form into lymphoblasts that mature into lymphocytes. Philadelphia chromosome Chronic myeloid leukemia (CML) is caused by a single, specific abnormal gene that is created when a piece of chromosome 9 and a piece of chromosome 22 break off and trade places. The result is a fused gene called BCR::ABL1 and a shortened chromosome 22 called the Philadelphia (Ph) chromosome. "
+      },
+      "output": {
+       "answer": "Chromosomes 9 and 22 are involved in the translocation that creates the BCR::ABL1 fusion gene. [C22]"
+      },
+      "tags": [
+       "graphrag-medical",
+       "train"
+      ]
+     }
+    ]
+   },
+   "n": 40,
+   "mean": 0.5222,
+   "per_stratum": {
+    "complex_reasoning": 0.5081,
+    "contextual_summarization": 0.5029,
+    "creative_generation": 0.393,
+    "fact_retrieval": 0.6846
+   },
+   "cost_microusd_mean": 1047.7,
+   "latency_p50_ms": 28,
+   "latency_p95_ms": 30,
+   "grounding_vetoes": 0,
+   "errors": 0,
+   "model_latency_ms": {
+    "p50": 2949,
+    "p95": 4081
+   },
+   "replay_mean": 0.5222,
+   "delta_vs_teacher": 0.0086
+  }
+ ],
+ "chosen": {
+  "values": {},
+  "n": 40,
+  "mean": 0.5136,
+  "per_stratum": {
+   "complex_reasoning": 0.512,
+   "contextual_summarization": 0.4806,
+   "creative_generation": 0.3887,
+   "fact_retrieval": 0.673
+  },
+  "cost_microusd_mean": 5118.1,
+  "latency_p50_ms": 35,
+  "latency_p95_ms": 116,
+  "grounding_vetoes": 0,
+  "errors": 0,
+  "model_latency_ms": {
+   "p50": 3427,
+   "p95": 4424
+  },
+  "delta_vs_teacher": 0.0
+ },
+ "chosen_rule": "fit",
+ "chosen_vs_teacher_val": {
+  "mean_delta": 0.0,
+  "ci_low": 0.0,
+  "ci_high": 0.0,
+  "p_ge_zero": 0.5,
+  "n": 40,
+  "verdict": "Yellow"
+ },
+ "chosen_spec_digest": "a5dcc7c41014a26cce81ad1b152bb926beffabea00bc8b17d8a5f7a964092481",
+ "fit_spent_microusd": 87239,
+ "live_spend": {
+  "microusd": 87239,
+  "new_effects": {
+   "llm": 81
+  },
+  "search_lexical_fallbacks": 0
+ },
+ "fit_judge_cost_microusd": 352509,
+ "leak_check": {
+  "retrieve.planner.task": [],
+  "retrieve.planner.rules": [],
+  "retrieve.planner.examples": [],
+  "retrieve.screen.axes": [],
+  "answer.loop.body.writer.task": [],
+  "answer.loop.body.writer.rules": [],
+  "answer.loop.body.writer.examples": []
+ },
+ "events": [
+  {
+   "type": "candidate",
+   "path": "answer.loop.body.writer.config",
+   "mean": 0.522156063223353,
+   "delta": 0.008593555623616966,
+   "cost_cut": 0.8016047500601782,
+   "latency_cut": -0.019303982003775477,
+   "teacher_latency_cut": -0.019303982003775477,
+   "measured_on": 80
+  },
+  {
+   "type": "rejected",
+   "path": "answer.loop.body.writer.config",
+   "delta": 0.008593555623616966,
+   "cost_cut": 0.8016047500601782,
+   "latency_cut": -0.019303982003775477,
+   "teacher_latency_cut": -0.019303982003775477,
+   "vetoed": false
+  },
+  {
+   "type": "candidate",
+   "path": "answer.loop.body.writer.config",
+   "mean": 0.4687583456481719,
+   "delta": -0.0448041619515641,
+   "cost_cut": 0.6850425831890969,
+   "latency_cut": -1.2824107757934344,
+   "teacher_latency_cut": -1.2824107757934344,
+   "measured_on": 80
+  },
+  {
+   "type": "rejected",
+   "path": "answer.loop.body.writer.config",
+   "delta": -0.0448041619515641,
+   "cost_cut": 0.6850425831890969,
+   "latency_cut": -1.2824107757934344,
+   "teacher_latency_cut": -1.2824107757934344,
+   "vetoed": false
+  },
+  {
+   "type": "done",
+   "val_history": [
+    0.5135625075997361,
+    0.522156063223353,
+    0.4687583456481719
+   ],
+   "spent_microusd": 87239,
+   "diffs": [],
+   "abstained": false
+  }
+ ]
+}
