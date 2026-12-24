@@ -1,0 +1,1432 @@
+{
+ "name": "w8_seed_stock",
+ "spec_digest": "7f976aff8515d80d816fdab202b0f5dec7521ee8d720db1b68aa08f4794a0c49",
+ "card": {
+  "n": 20,
+  "mean": 0.75,
+  "per_stratum": {
+   "multiple_constraints": 0.7778,
+   "numerical": 0.3333,
+   "postprocessing": 1.0,
+   "tabular": 0.75,
+   "temporal": 1.0
+  },
+  "cost_microusd_mean": 1043.5,
+  "latency_p50_ms": 92795,
+  "latency_p95_ms": 160354,
+  "grounding_vetoes": 0,
+  "errors": 0
+ },
+ "live_spend": {
+  "microusd": 22670
+ },
+ "judge_cost_microusd": 0,
+ "model_latency_ms": {
+  "p50": 10616,
+  "p95": 22590
+ },
+ "straggler_grace_s": 5.0,
+ "trimmed_stragglers": 11,
+ "outage_samples": {
+  "seed": [],
+  "baseline_a": []
+ },
+ "baseline_a_live_spend_microusd": 46270,
+ "graphrag_judge_cost_microusd_both_arms": null,
+ "interleave": {
+  "scheme": "per sample, both arms start together (asyncio.gather); <= 2 samples in flight, so <= 2 per arm; Knowledge lanes 2 per arm (seed SLOTS knowledge + knowledge-hedge, Baseline A Bridge.knowledge_slots); fresh W6 cassettes, record_missing, replay_errors=True",
+  "runs": [
+   {
+    "tag": "",
+    "window_epoch_s": [
+     1798068680,
+     1798069865
+    ],
+    "wall_s": 1185.5,
+    "cassettes": [
+     "w8_gate1.frames.stock.jsonl",
+     "w8_baseline_a.frames.jsonl"
+    ],
+    "n": 20
+   },
+   {
+    "tag": ".rerun1",
+    "window_epoch_s": [
+     1798069900,
+     1798070091
+    ],
+    "wall_s": 190.5,
+    "cassettes": [
+     "w8_gate1.frames.stock.rerun1.jsonl",
+     "w8_baseline_a.frames.rerun1.jsonl"
+    ],
+    "n": 2
+   }
+  ],
+  "rerun_ids": [
+   "frames_full_280",
+   "frames_full_478"
+  ]
+ },
+ "runs": [
+  {
+   "tag": "",
+   "ids": [
+    "frames_full_031",
+    "frames_full_063",
+    "frames_full_096",
+    "frames_full_280",
+    "frames_full_337",
+    "frames_full_380",
+    "frames_full_398",
+    "frames_full_500",
+    "frames_full_778",
+    "frames_full_176",
+    "frames_full_361",
+    "frames_full_478",
+    "frames_full_256",
+    "frames_full_141",
+    "frames_full_183",
+    "frames_full_207",
+    "frames_full_379",
+    "frames_full_009",
+    "frames_full_518",
+    "frames_full_549"
+   ],
+   "window_epoch_s": [
+    1798068680,
+    1798069865
+   ],
+   "wall_s": 1185.5,
+   "cassettes": [
+    "w8_gate1.frames.stock.jsonl",
+    "w8_baseline_a.frames.jsonl"
+   ],
+   "seed_live_spend": {
+    "microusd": 19605,
+    "new_effects": {
+     "knowledge_query": 155,
+     "decision": 56,
+     "llm": 69
+    },
+    "search_lexical_fallbacks": 21
+   },
+   "seed_judge_cost_microusd": 0,
+   "baseline_a_live_spend_microusd": 40240,
+   "baseline_a_judge_cost_microusd": 0,
+   "graphrag_judge_cost_microusd_both_arms": null
+  },
+  {
+   "tag": ".rerun1",
+   "ids": [
+    "frames_full_280",
+    "frames_full_478"
+   ],
+   "window_epoch_s": [
+    1798069900,
+    1798070091
+   ],
+   "wall_s": 190.5,
+   "cassettes": [
+    "w8_gate1.frames.stock.rerun1.jsonl",
+    "w8_baseline_a.frames.rerun1.jsonl"
+   ],
+   "seed_live_spend": {
+    "microusd": 3065,
+    "new_effects": {
+     "knowledge_query": 16,
+     "decision": 6,
+     "llm": 8
+    },
+    "search_lexical_fallbacks": 3
+   },
+   "seed_judge_cost_microusd": 0,
+   "baseline_a_live_spend_microusd": 6030,
+   "baseline_a_judge_cost_microusd": 0,
+   "graphrag_judge_cost_microusd_both_arms": null
+  }
+ ],
+ "traces": {
+  "frames_full_009": {
+   "spec_digest": "7f976aff8515d80d816fdab202b0f5dec7521ee8d720db1b68aa08f4794a0c49",
+   "model_latency_ms": 8747.7,
+   "hash_content": "8894b7eaa11a11efdcea9bae691b9e12cb99f9585758021948b659dbea035215"
+  },
+  "frames_full_031": {
+   "spec_digest": "7f976aff8515d80d816fdab202b0f5dec7521ee8d720db1b68aa08f4794a0c49",
+   "model_latency_ms": 5371.4,
+   "hash_content": "fcee36eed9d339bde97c5ec63ad755f05ba5910d849bee15c27a6cf5e85d37b2"
+  },
+  "frames_full_063": {
+   "spec_digest": "7f976aff8515d80d816fdab202b0f5dec7521ee8d720db1b68aa08f4794a0c49",
+   "model_latency_ms": 4989.6,
+   "hash_content": "7ecba9a3da349b0b531cdc4533cd5b1fef21b413b3e19475af6863b9b533c2c6"
+  },
+  "frames_full_096": {
+   "spec_digest": "7f976aff8515d80d816fdab202b0f5dec7521ee8d720db1b68aa08f4794a0c49",
+   "model_latency_ms": 7166.5,
+   "hash_content": "2df0ee673f23d70afa465246f49d435a483383c6ddf55dd0b630c938d2b98bb6"
+  },
+  "frames_full_141": {
+   "spec_digest": "7f976aff8515d80d816fdab202b0f5dec7521ee8d720db1b68aa08f4794a0c49",
+   "model_latency_ms": 13017.4,
+   "hash_content": "fc5f2cad8d433dc835c3eb142a944492afae30ac530223654542e37e7c305ad0"
+  },
+  "frames_full_176": {
+   "spec_digest": "7f976aff8515d80d816fdab202b0f5dec7521ee8d720db1b68aa08f4794a0c49",
+   "model_latency_ms": 11045.7,
+   "hash_content": "6fef4c4846e93dabac8c46d09217296a6e2f9cf697e8384c35bb7fa5caa9a771"
+  },
+  "frames_full_183": {
+   "spec_digest": "7f976aff8515d80d816fdab202b0f5dec7521ee8d720db1b68aa08f4794a0c49",
+   "model_latency_ms": 11339.7,
+   "hash_content": "efb8fab008714c99cfc8419ddb32c054ee1a4dd081da35af474723fb14a66d5a"
+  },
+  "frames_full_207": {
+   "spec_digest": "7f976aff8515d80d816fdab202b0f5dec7521ee8d720db1b68aa08f4794a0c49",
+   "model_latency_ms": 24428.4,
+   "hash_content": "640b25758a0c060e1441fe0c4f8eb01bc4023910f422fd51cac06285170b4af2"
+  },
+  "frames_full_256": {
+   "spec_digest": "7f976aff8515d80d816fdab202b0f5dec7521ee8d720db1b68aa08f4794a0c49",
+   "model_latency_ms": 14246.6,
+   "hash_content": "6f283cc73ec4ffbd5b8070960842203641ce548f990710cf6eba93c775cf1d05"
+  },
+  "frames_full_280": {
+   "spec_digest": "7f976aff8515d80d816fdab202b0f5dec7521ee8d720db1b68aa08f4794a0c49",
+   "model_latency_ms": 13801.2,
+   "hash_content": "178163017af32b9bcff37c27690430ec34c2363bff4c38422411e0fd993eebe6"
+  },
+  "frames_full_337": {
+   "spec_digest": "7f976aff8515d80d816fdab202b0f5dec7521ee8d720db1b68aa08f4794a0c49",
+   "model_latency_ms": 4987.9,
+   "hash_content": "df4de56974aa3694e6215604caaf7e19a0534bef6a6477381ceae283432c0281"
+  },
+  "frames_full_361": {
+   "spec_digest": "7f976aff8515d80d816fdab202b0f5dec7521ee8d720db1b68aa08f4794a0c49",
+   "model_latency_ms": 4398.5,
+   "hash_content": "400619717cb89bda26334ed9335df74ee070f2cb0d47416d173092d0d408f67a"
+  },
+  "frames_full_379": {
+   "spec_digest": "7f976aff8515d80d816fdab202b0f5dec7521ee8d720db1b68aa08f4794a0c49",
+   "model_latency_ms": 5158.3,
+   "hash_content": "8fd062e3e0d32df311f7f201fc07a2dc75b03cf4e5e8ca9088cfda101b199860"
+  },
+  "frames_full_380": {
+   "spec_digest": "7f976aff8515d80d816fdab202b0f5dec7521ee8d720db1b68aa08f4794a0c49",
+   "model_latency_ms": 10187.1,
+   "hash_content": "fb8d87ca4577029275947d9e22e883c5e7e3b16c31ec09100ee3545d92491d7d"
+  },
+  "frames_full_398": {
+   "spec_digest": "7f976aff8515d80d816fdab202b0f5dec7521ee8d720db1b68aa08f4794a0c49",
+   "model_latency_ms": 22493.2,
+   "hash_content": "858ea7c6830051a8ba277bcbc02551aa65540a642bb7c9385ec010f3228d1855"
+  },
+  "frames_full_478": {
+   "spec_digest": "7f976aff8515d80d816fdab202b0f5dec7521ee8d720db1b68aa08f4794a0c49",
+   "model_latency_ms": 21157.0,
+   "hash_content": "53d75212854c6cf94f6819328c0971ed2d3a1139985a2735a8a407f052ac75eb"
+  },
+  "frames_full_500": {
+   "spec_digest": "7f976aff8515d80d816fdab202b0f5dec7521ee8d720db1b68aa08f4794a0c49",
+   "model_latency_ms": 4259.1,
+   "hash_content": "fc3b8d87183fa8c61a3b603c645579130a84265ef5b501ce909c2d06244edeb5"
+  },
+  "frames_full_518": {
+   "spec_digest": "7f976aff8515d80d816fdab202b0f5dec7521ee8d720db1b68aa08f4794a0c49",
+   "model_latency_ms": 11358.7,
+   "hash_content": "a46ad56217fc8d2cf2c554d2ab46c87be8843929f25d6e4f975885edb1610891"
+  },
+  "frames_full_549": {
+   "spec_digest": "7f976aff8515d80d816fdab202b0f5dec7521ee8d720db1b68aa08f4794a0c49",
+   "model_latency_ms": 5438.0,
+   "hash_content": "b9320a3b95e276d0dbd3f42e9d1b7634ddfc1269ceebc1347c1b0cb0a4209b47"
+  },
+  "frames_full_778": {
+   "spec_digest": "7f976aff8515d80d816fdab202b0f5dec7521ee8d720db1b68aa08f4794a0c49",
+   "model_latency_ms": 11417.7,
+   "hash_content": "aa52fc2da5e42e901415925a2eebaf7b75b54a8ad27e0c9b200efacaf93ffedf"
+  }
+ },
+ "per_sample": {
+  "frames_full_031": {
+   "outcome": {
+    "score": 1.0,
+    "gradient": {
+     "message": "",
+     "by_field": {},
+     "severity": 0.0,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "started_at": 1798068679.5,
+   "ctx": {
+    "error": null,
+    "latency_ms": 133977.25958295632,
+    "cost_microusd": 899
+   },
+   "trimmed": 1,
+   "outages": [],
+   "details": {
+    "score": {
+     "primary": 1,
+     "judge_correct": 1,
+     "judged": 1,
+     "hop_bucket": "hops_3",
+     "all_support_retrieved": 0,
+     "gold_recall_retrieved": 0.6667,
+     "all_support_cited": 0,
+     "gold_recall_cited": 0.6667,
+     "all_support_r10": 0,
+     "gold_recall_r10": 0.6667,
+     "all_support_r10_cited_first": 0,
+     "gold_recall_r10_cited_first": 0.6667
+    },
+    "cited_doc_ids": [
+     "wiki_a34a9969_virginia_woolf",
+     "wiki_923b3741_list_of_presidents_of_the_united_states_"
+    ]
+   },
+   "trace": {
+    "spec_digest": "7f976aff8515d80d816fdab202b0f5dec7521ee8d720db1b68aa08f4794a0c49",
+    "model_latency_ms": 5371.4,
+    "hash_content": "fcee36eed9d339bde97c5ec63ad755f05ba5910d849bee15c27a6cf5e85d37b2"
+   }
+  },
+  "frames_full_063": {
+   "outcome": {
+    "score": 1.0,
+    "gradient": {
+     "message": "",
+     "by_field": {},
+     "severity": 0.0,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "started_at": 1798068679.5,
+   "ctx": {
+    "error": null,
+    "latency_ms": 42825.179625011515,
+    "cost_microusd": 633
+   },
+   "trimmed": 0,
+   "outages": [],
+   "details": {
+    "score": {
+     "primary": 1,
+     "judge_correct": 1,
+     "judged": 1,
+     "hop_bucket": "hops_4",
+     "all_support_retrieved": 1,
+     "gold_recall_retrieved": 1.0,
+     "all_support_cited": 0,
+     "gold_recall_cited": 0.75,
+     "all_support_r10": 0,
+     "gold_recall_r10": 0.75,
+     "all_support_r10_cited_first": 1,
+     "gold_recall_r10_cited_first": 1.0
+    },
+    "cited_doc_ids": [
+     "wiki_5c7b372b_mikhail_theodoropoulos",
+     "wiki_4862efba_greco_roman_wrestling",
+     "wiki_e0ee6592_list_of_world_and_olympic_champions_in_g"
+    ]
+   },
+   "trace": {
+    "spec_digest": "7f976aff8515d80d816fdab202b0f5dec7521ee8d720db1b68aa08f4794a0c49",
+    "model_latency_ms": 4989.6,
+    "hash_content": "7ecba9a3da349b0b531cdc4533cd5b1fef21b413b3e19475af6863b9b533c2c6"
+   }
+  },
+  "frames_full_096": {
+   "outcome": {
+    "score": 0.0,
+    "gradient": {
+     "message": "judge_correct=0.000",
+     "by_field": {},
+     "severity": 1.0,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "started_at": 1798068751.2,
+   "ctx": {
+    "error": null,
+    "latency_ms": 33216.825958981644,
+    "cost_microusd": 593
+   },
+   "trimmed": 0,
+   "outages": [],
+   "details": {
+    "score": {
+     "primary": 0,
+     "judge_correct": 0,
+     "judged": 1,
+     "hop_bucket": "hops_3",
+     "all_support_retrieved": 1,
+     "gold_recall_retrieved": 1.0,
+     "all_support_cited": 0,
+     "gold_recall_cited": 0.6667,
+     "all_support_r10": 1,
+     "gold_recall_r10": 1.0,
+     "all_support_r10_cited_first": 1,
+     "gold_recall_r10_cited_first": 1.0
+    },
+    "cited_doc_ids": [
+     "wiki_82eeacc5_septifer_bilocularis",
+     "wiki_caf1c201_intertidal_zone"
+    ]
+   },
+   "trace": {
+    "spec_digest": "7f976aff8515d80d816fdab202b0f5dec7521ee8d720db1b68aa08f4794a0c49",
+    "model_latency_ms": 7166.5,
+    "hash_content": "2df0ee673f23d70afa465246f49d435a483383c6ddf55dd0b630c938d2b98bb6"
+   }
+  },
+  "frames_full_280": {
+   "outcome": {
+    "score": 1.0,
+    "gradient": {
+     "message": "",
+     "by_field": {},
+     "severity": 0.0,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "started_at": 1798069900.1,
+   "ctx": {
+    "error": null,
+    "latency_ms": 112688.97387501784,
+    "cost_microusd": 1290
+   },
+   "trimmed": 1,
+   "outages": [],
+   "details": {
+    "score": {
+     "primary": 1,
+     "judge_correct": 1,
+     "judged": 1,
+     "hop_bucket": "hops_4",
+     "all_support_retrieved": 1,
+     "gold_recall_retrieved": 1.0,
+     "all_support_cited": 0,
+     "gold_recall_cited": 0.5,
+     "all_support_r10": 1,
+     "gold_recall_r10": 1.0,
+     "all_support_r10_cited_first": 1,
+     "gold_recall_r10_cited_first": 1.0
+    },
+    "cited_doc_ids": [
+     "wiki_2a3cc0a0_lou_henry_hoover",
+     "wiki_618768cc_herbert_hoover"
+    ]
+   },
+   "trace": {
+    "spec_digest": "7f976aff8515d80d816fdab202b0f5dec7521ee8d720db1b68aa08f4794a0c49",
+    "model_latency_ms": 13801.2,
+    "hash_content": "178163017af32b9bcff37c27690430ec34c2363bff4c38422411e0fd993eebe6"
+   }
+  },
+  "frames_full_337": {
+   "outcome": {
+    "score": 0.0,
+    "gradient": {
+     "message": "judge_correct=0.000",
+     "by_field": {},
+     "severity": 1.0,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "started_at": 1798068814.9,
+   "ctx": {
+    "error": null,
+    "latency_ms": 93055.56174996309,
+    "cost_microusd": 556
+   },
+   "trimmed": 1,
+   "outages": [],
+   "details": {
+    "score": {
+     "primary": 0,
+     "judge_correct": 0,
+     "judged": 1,
+     "hop_bucket": "hops_3",
+     "all_support_retrieved": 1,
+     "gold_recall_retrieved": 1.0,
+     "all_support_cited": 0,
+     "gold_recall_cited": 0.3333,
+     "all_support_r10": 1,
+     "gold_recall_r10": 1.0,
+     "all_support_r10_cited_first": 1,
+     "gold_recall_r10_cited_first": 1.0
+    },
+    "cited_doc_ids": [
+     "wiki_c23e860e_hoxie_arkansas",
+     "wiki_2cada90c_wolfgang_hutter"
+    ]
+   },
+   "trace": {
+    "spec_digest": "7f976aff8515d80d816fdab202b0f5dec7521ee8d720db1b68aa08f4794a0c49",
+    "model_latency_ms": 4987.9,
+    "hash_content": "df4de56974aa3694e6215604caaf7e19a0534bef6a6477381ceae283432c0281"
+   }
+  },
+  "frames_full_380": {
+   "outcome": {
+    "score": 1.0,
+    "gradient": {
+     "message": "",
+     "by_field": {},
+     "severity": 0.0,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "started_at": 1798068915.8,
+   "ctx": {
+    "error": null,
+    "latency_ms": 65194.32516704546,
+    "cost_microusd": 897
+   },
+   "trimmed": 0,
+   "outages": [],
+   "details": {
+    "score": {
+     "primary": 1,
+     "judge_correct": 1,
+     "judged": 1,
+     "hop_bucket": "hops_2",
+     "all_support_retrieved": 1,
+     "gold_recall_retrieved": 1.0,
+     "all_support_cited": 0,
+     "gold_recall_cited": 0.5,
+     "all_support_r10": 1,
+     "gold_recall_r10": 1.0,
+     "all_support_r10_cited_first": 1,
+     "gold_recall_r10_cited_first": 1.0
+    },
+    "cited_doc_ids": [
+     "wiki_3297ce90_attempted_assassination_of_ronald_reagan"
+    ]
+   },
+   "trace": {
+    "spec_digest": "7f976aff8515d80d816fdab202b0f5dec7521ee8d720db1b68aa08f4794a0c49",
+    "model_latency_ms": 10187.1,
+    "hash_content": "fb8d87ca4577029275947d9e22e883c5e7e3b16c31ec09100ee3545d92491d7d"
+   }
+  },
+  "frames_full_398": {
+   "outcome": {
+    "score": 1.0,
+    "gradient": {
+     "message": "",
+     "by_field": {},
+     "severity": 0.0,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "started_at": 1798068991.4,
+   "ctx": {
+    "error": null,
+    "latency_ms": 55615.012374997605,
+    "cost_microusd": 1681
+   },
+   "trimmed": 0,
+   "outages": [],
+   "details": {
+    "score": {
+     "primary": 1,
+     "judge_correct": 1,
+     "judged": 1,
+     "hop_bucket": "hops_4",
+     "all_support_retrieved": 1,
+     "gold_recall_retrieved": 1.0,
+     "all_support_cited": 0,
+     "gold_recall_cited": 0.75,
+     "all_support_r10": 1,
+     "gold_recall_r10": 1.0,
+     "all_support_r10_cited_first": 1,
+     "gold_recall_r10_cited_first": 1.0
+    },
+    "cited_doc_ids": [
+     "wiki_c0fe7f2e_wisconsin_highway_34",
+     "wiki_b4459d50_marathon_county_wisconsin",
+     "wiki_d1f48941_wood_county_wisconsin"
+    ]
+   },
+   "trace": {
+    "spec_digest": "7f976aff8515d80d816fdab202b0f5dec7521ee8d720db1b68aa08f4794a0c49",
+    "model_latency_ms": 22493.2,
+    "hash_content": "858ea7c6830051a8ba277bcbc02551aa65540a642bb7c9385ec010f3228d1855"
+   }
+  },
+  "frames_full_500": {
+   "outcome": {
+    "score": 1.0,
+    "gradient": {
+     "message": "",
+     "by_field": {},
+     "severity": 0.0,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "started_at": 1798069026.6,
+   "ctx": {
+    "error": null,
+    "latency_ms": 87227.9040000285,
+    "cost_microusd": 521
+   },
+   "trimmed": 1,
+   "outages": [],
+   "details": {
+    "score": {
+     "primary": 1,
+     "judge_correct": 1,
+     "judged": 1,
+     "hop_bucket": "hops_2",
+     "all_support_retrieved": 1,
+     "gold_recall_retrieved": 1.0,
+     "all_support_cited": 1,
+     "gold_recall_cited": 1.0,
+     "all_support_r10": 1,
+     "gold_recall_r10": 1.0,
+     "all_support_r10_cited_first": 1,
+     "gold_recall_r10_cited_first": 1.0
+    },
+    "cited_doc_ids": [
+     "wiki_5076a291_tennessee_centennial_and_international_e",
+     "wiki_29f04931_william_mckinley"
+    ]
+   },
+   "trace": {
+    "spec_digest": "7f976aff8515d80d816fdab202b0f5dec7521ee8d720db1b68aa08f4794a0c49",
+    "model_latency_ms": 4259.1,
+    "hash_content": "fc3b8d87183fa8c61a3b603c645579130a84265ef5b501ce909c2d06244edeb5"
+   }
+  },
+  "frames_full_778": {
+   "outcome": {
+    "score": 1.0,
+    "gradient": {
+     "message": "",
+     "by_field": {},
+     "severity": 0.0,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "started_at": 1798069048.3,
+   "ctx": {
+    "error": null,
+    "latency_ms": 92534.99433398247,
+    "cost_microusd": 1016
+   },
+   "trimmed": 0,
+   "outages": [],
+   "details": {
+    "score": {
+     "primary": 1,
+     "judge_correct": 1,
+     "judged": 1,
+     "hop_bucket": "hops_2",
+     "all_support_retrieved": 1,
+     "gold_recall_retrieved": 1.0,
+     "all_support_cited": 0,
+     "gold_recall_cited": 0.5,
+     "all_support_r10": 0,
+     "gold_recall_r10": 0.5,
+     "all_support_r10_cited_first": 0,
+     "gold_recall_r10_cited_first": 0.5
+    },
+    "cited_doc_ids": [
+     "wiki_f361ecf3_the_song_2014_film"
+    ]
+   },
+   "trace": {
+    "spec_digest": "7f976aff8515d80d816fdab202b0f5dec7521ee8d720db1b68aa08f4794a0c49",
+    "model_latency_ms": 11417.7,
+    "hash_content": "aa52fc2da5e42e901415925a2eebaf7b75b54a8ad27e0c9b200efacaf93ffedf"
+   }
+  },
+  "frames_full_176": {
+   "outcome": {
+    "score": 0.0,
+    "gradient": {
+     "message": "judge_correct=0.000",
+     "by_field": {},
+     "severity": 1.0,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "started_at": 1798069115.4,
+   "ctx": {
+    "error": null,
+    "latency_ms": 85425.88016699301,
+    "cost_microusd": 1363
+   },
+   "trimmed": 0,
+   "outages": [],
+   "details": {
+    "score": {
+     "primary": 0,
+     "judge_correct": 0,
+     "judged": 1,
+     "hop_bucket": "hops_2",
+     "all_support_retrieved": 1,
+     "gold_recall_retrieved": 1.0,
+     "all_support_cited": 1,
+     "gold_recall_cited": 1.0,
+     "all_support_r10": 1,
+     "gold_recall_r10": 1.0,
+     "all_support_r10_cited_first": 1,
+     "gold_recall_r10_cited_first": 1.0
+    },
+    "cited_doc_ids": [
+     "wiki_c56f9b94_demographics_of_east_timor",
+     "wiki_de58c738_demographics_of_japan"
+    ]
+   },
+   "trace": {
+    "spec_digest": "7f976aff8515d80d816fdab202b0f5dec7521ee8d720db1b68aa08f4794a0c49",
+    "model_latency_ms": 11045.7,
+    "hash_content": "6fef4c4846e93dabac8c46d09217296a6e2f9cf697e8384c35bb7fa5caa9a771"
+   }
+  },
+  "frames_full_361": {
+   "outcome": {
+    "score": 1.0,
+    "gradient": {
+     "message": "",
+     "by_field": {},
+     "severity": 0.0,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "started_at": 1798069142.3,
+   "ctx": {
+    "error": null,
+    "latency_ms": 48437.9213329521,
+    "cost_microusd": 767
+   },
+   "trimmed": 0,
+   "outages": [],
+   "details": {
+    "score": {
+     "primary": 1,
+     "judge_correct": 1,
+     "judged": 1,
+     "hop_bucket": "hops_2",
+     "all_support_retrieved": 1,
+     "gold_recall_retrieved": 1.0,
+     "all_support_cited": 1,
+     "gold_recall_cited": 1.0,
+     "all_support_r10": 1,
+     "gold_recall_r10": 1.0,
+     "all_support_r10_cited_first": 1,
+     "gold_recall_r10_cited_first": 1.0
+    },
+    "cited_doc_ids": [
+     "wiki_7b8863ef_northern_river_painting",
+     "wiki_1a672b39_tom_thomson"
+    ]
+   },
+   "trace": {
+    "spec_digest": "7f976aff8515d80d816fdab202b0f5dec7521ee8d720db1b68aa08f4794a0c49",
+    "model_latency_ms": 4398.5,
+    "hash_content": "400619717cb89bda26334ed9335df74ee070f2cb0d47416d173092d0d408f67a"
+   }
+  },
+  "frames_full_478": {
+   "outcome": {
+    "score": 0.0,
+    "gradient": {
+     "message": "judge_correct=0.000",
+     "by_field": {},
+     "severity": 1.0,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "started_at": 1798069900.1,
+   "ctx": {
+    "error": null,
+    "latency_ms": 159076.18887495482,
+    "cost_microusd": 1775
+   },
+   "trimmed": 0,
+   "outages": [],
+   "details": {
+    "score": {
+     "primary": 0,
+     "judge_correct": 0,
+     "judged": 1,
+     "hop_bucket": "hops_3",
+     "all_support_retrieved": 0,
+     "gold_recall_retrieved": 0.6667,
+     "all_support_cited": 0,
+     "gold_recall_cited": 0.3333,
+     "all_support_r10": 0,
+     "gold_recall_r10": 0.6667,
+     "all_support_r10_cited_first": 0,
+     "gold_recall_r10_cited_first": 0.6667
+    },
+    "cited_doc_ids": [
+     "wiki_310283bb_heath_ledger"
+    ]
+   },
+   "trace": {
+    "spec_digest": "7f976aff8515d80d816fdab202b0f5dec7521ee8d720db1b68aa08f4794a0c49",
+    "model_latency_ms": 21157.0,
+    "hash_content": "53d75212854c6cf94f6819328c0971ed2d3a1139985a2735a8a407f052ac75eb"
+   }
+  },
+  "frames_full_256": {
+   "outcome": {
+    "score": 1.0,
+    "gradient": {
+     "message": "",
+     "by_field": {},
+     "severity": 0.0,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "started_at": 1798069305.7,
+   "ctx": {
+    "error": null,
+    "latency_ms": 67008.17799998913,
+    "cost_microusd": 1191
+   },
+   "trimmed": 0,
+   "outages": [],
+   "details": {
+    "score": {
+     "primary": 1,
+     "judge_correct": 1,
+     "judged": 1,
+     "hop_bucket": "hops_2",
+     "all_support_retrieved": 1,
+     "gold_recall_retrieved": 1.0,
+     "all_support_cited": 0,
+     "gold_recall_cited": 0.5,
+     "all_support_r10": 1,
+     "gold_recall_r10": 1.0,
+     "all_support_r10_cited_first": 1,
+     "gold_recall_r10_cited_first": 1.0
+    },
+    "cited_doc_ids": [
+     "wiki_f5eefed3_list_of_supernova_remnants"
+    ]
+   },
+   "trace": {
+    "spec_digest": "7f976aff8515d80d816fdab202b0f5dec7521ee8d720db1b68aa08f4794a0c49",
+    "model_latency_ms": 14246.6,
+    "hash_content": "6f283cc73ec4ffbd5b8070960842203641ce548f990710cf6eba93c775cf1d05"
+   }
+  },
+  "frames_full_141": {
+   "outcome": {
+    "score": 0.0,
+    "gradient": {
+     "message": "judge_correct=0.000",
+     "by_field": {},
+     "severity": 1.0,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "started_at": 1798069373.1,
+   "ctx": {
+    "error": null,
+    "latency_ms": 141518.0446660379,
+    "cost_microusd": 1029
+   },
+   "trimmed": 1,
+   "outages": [],
+   "details": {
+    "score": {
+     "primary": 0,
+     "judge_correct": 0,
+     "judged": 1,
+     "hop_bucket": "hops_3",
+     "all_support_retrieved": 1,
+     "gold_recall_retrieved": 1.0,
+     "all_support_cited": 0,
+     "gold_recall_cited": 0.6667,
+     "all_support_r10": 1,
+     "gold_recall_r10": 1.0,
+     "all_support_r10_cited_first": 1,
+     "gold_recall_r10_cited_first": 1.0
+    },
+    "cited_doc_ids": [
+     "wiki_701f2768_egon_sendler",
+     "wiki_40766658_nemanja_markovic"
+    ]
+   },
+   "trace": {
+    "spec_digest": "7f976aff8515d80d816fdab202b0f5dec7521ee8d720db1b68aa08f4794a0c49",
+    "model_latency_ms": 13017.4,
+    "hash_content": "fc5f2cad8d433dc835c3eb142a944492afae30ac530223654542e37e7c305ad0"
+   }
+  },
+  "frames_full_183": {
+   "outcome": {
+    "score": 1.0,
+    "gradient": {
+     "message": "",
+     "by_field": {},
+     "severity": 0.0,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "started_at": 1798069415.2,
+   "ctx": {
+    "error": null,
+    "latency_ms": 142042.0912919799,
+    "cost_microusd": 1167
+   },
+   "trimmed": 2,
+   "outages": [],
+   "details": {
+    "score": {
+     "primary": 1,
+     "judge_correct": 1,
+     "judged": 1,
+     "hop_bucket": "hops_2",
+     "all_support_retrieved": 1,
+     "gold_recall_retrieved": 1.0,
+     "all_support_cited": 1,
+     "gold_recall_cited": 1.0,
+     "all_support_r10": 1,
+     "gold_recall_r10": 1.0,
+     "all_support_r10_cited_first": 1,
+     "gold_recall_r10_cited_first": 1.0
+    },
+    "cited_doc_ids": [
+     "wiki_98e2b1d7_burj_khalifa",
+     "wiki_375d633a_list_of_tallest_buildings_and_structures"
+    ]
+   },
+   "trace": {
+    "spec_digest": "7f976aff8515d80d816fdab202b0f5dec7521ee8d720db1b68aa08f4794a0c49",
+    "model_latency_ms": 11339.7,
+    "hash_content": "efb8fab008714c99cfc8419ddb32c054ee1a4dd081da35af474723fb14a66d5a"
+   }
+  },
+  "frames_full_207": {
+   "outcome": {
+    "score": 1.0,
+    "gradient": {
+     "message": "",
+     "by_field": {},
+     "severity": 0.0,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "started_at": 1798069516.1,
+   "ctx": {
+    "error": null,
+    "latency_ms": 184625.67999999737,
+    "cost_microusd": 2197
+   },
+   "trimmed": 2,
+   "outages": [],
+   "details": {
+    "score": {
+     "primary": 1,
+     "judge_correct": 1,
+     "judged": 1,
+     "hop_bucket": "hops_2",
+     "all_support_retrieved": 0,
+     "gold_recall_retrieved": 0.5,
+     "all_support_cited": 0,
+     "gold_recall_cited": 0.5,
+     "all_support_r10": 0,
+     "gold_recall_r10": 0.5,
+     "all_support_r10_cited_first": 0,
+     "gold_recall_r10_cited_first": 0.5
+    },
+    "cited_doc_ids": [
+     "wiki_8fdc91ce_terrorism_in_the_united_states"
+    ]
+   },
+   "trace": {
+    "spec_digest": "7f976aff8515d80d816fdab202b0f5dec7521ee8d720db1b68aa08f4794a0c49",
+    "model_latency_ms": 24428.4,
+    "hash_content": "640b25758a0c060e1441fe0c4f8eb01bc4023910f422fd51cac06285170b4af2"
+   }
+  },
+  "frames_full_379": {
+   "outcome": {
+    "score": 1.0,
+    "gradient": {
+     "message": "",
+     "by_field": {},
+     "severity": 0.0,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "started_at": 1798069558.8,
+   "ctx": {
+    "error": null,
+    "latency_ms": 99711.50020800997,
+    "cost_microusd": 526
+   },
+   "trimmed": 0,
+   "outages": [],
+   "details": {
+    "score": {
+     "primary": 1,
+     "judge_correct": 1,
+     "judged": 1,
+     "hop_bucket": "hops_2",
+     "all_support_retrieved": 1,
+     "gold_recall_retrieved": 1.0,
+     "all_support_cited": 0,
+     "gold_recall_cited": 0.5,
+     "all_support_r10": 0,
+     "gold_recall_r10": 0.5,
+     "all_support_r10_cited_first": 0,
+     "gold_recall_r10_cited_first": 0.5
+    },
+    "cited_doc_ids": [
+     "wiki_13564d82_treaty_of_resht",
+     "wiki_c3445a6b_george_washington"
+    ]
+   },
+   "trace": {
+    "spec_digest": "7f976aff8515d80d816fdab202b0f5dec7521ee8d720db1b68aa08f4794a0c49",
+    "model_latency_ms": 5158.3,
+    "hash_content": "8fd062e3e0d32df311f7f201fc07a2dc75b03cf4e5e8ca9088cfda101b199860"
+   }
+  },
+  "frames_full_009": {
+   "outcome": {
+    "score": 1.0,
+    "gradient": {
+     "message": "",
+     "by_field": {},
+     "severity": 0.0,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "started_at": 1798069659.9,
+   "ctx": {
+    "error": null,
+    "latency_ms": 129707.8506660182,
+    "cost_microusd": 861
+   },
+   "trimmed": 1,
+   "outages": [],
+   "details": {
+    "score": {
+     "primary": 1,
+     "judge_correct": 1,
+     "judged": 1,
+     "hop_bucket": "hops_4",
+     "all_support_retrieved": 0,
+     "gold_recall_retrieved": 0.5,
+     "all_support_cited": 0,
+     "gold_recall_cited": 0.5,
+     "all_support_r10": 0,
+     "gold_recall_r10": 0.5,
+     "all_support_r10_cited_first": 0,
+     "gold_recall_r10_cited_first": 0.5
+    },
+    "cited_doc_ids": [
+     "wiki_5ec6a62c_pope_paul_ii",
+     "wiki_b58e57dd_thirteen_years_war_14541466"
+    ]
+   },
+   "trace": {
+    "spec_digest": "7f976aff8515d80d816fdab202b0f5dec7521ee8d720db1b68aa08f4794a0c49",
+    "model_latency_ms": 8747.7,
+    "hash_content": "8894b7eaa11a11efdcea9bae691b9e12cb99f9585758021948b659dbea035215"
+   }
+  },
+  "frames_full_518": {
+   "outcome": {
+    "score": 1.0,
+    "gradient": {
+     "message": "",
+     "by_field": {},
+     "severity": 0.0,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "started_at": 1798069726.8,
+   "ctx": {
+    "error": null,
+    "latency_ms": 97476.3547499897,
+    "cost_microusd": 1263
+   },
+   "trimmed": 1,
+   "outages": [],
+   "details": {
+    "score": {
+     "primary": 1,
+     "judge_correct": 1,
+     "judged": 1,
+     "hop_bucket": "hops_2",
+     "all_support_retrieved": 0,
+     "gold_recall_retrieved": 0.5,
+     "all_support_cited": 0,
+     "gold_recall_cited": 0.5,
+     "all_support_r10": 0,
+     "gold_recall_r10": 0.5,
+     "all_support_r10_cited_first": 0,
+     "gold_recall_r10_cited_first": 0.5
+    },
+    "cited_doc_ids": [
+     "wiki_2980f13f_orlando_magic"
+    ]
+   },
+   "trace": {
+    "spec_digest": "7f976aff8515d80d816fdab202b0f5dec7521ee8d720db1b68aa08f4794a0c49",
+    "model_latency_ms": 11358.7,
+    "hash_content": "a46ad56217fc8d2cf2c554d2ab46c87be8843929f25d6e4f975885edb1610891"
+   }
+  },
+  "frames_full_549": {
+   "outcome": {
+    "score": 1.0,
+    "gradient": {
+     "message": "",
+     "by_field": {},
+     "severity": 0.0,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "started_at": 1798069791.0,
+   "ctx": {
+    "error": null,
+    "latency_ms": 54098.208750016056,
+    "cost_microusd": 646
+   },
+   "trimmed": 0,
+   "outages": [],
+   "details": {
+    "score": {
+     "primary": 1,
+     "judge_correct": 1,
+     "judged": 1,
+     "hop_bucket": "hops_3",
+     "all_support_retrieved": 1,
+     "gold_recall_retrieved": 1.0,
+     "all_support_cited": 0,
+     "gold_recall_cited": 0.6667,
+     "all_support_r10": 1,
+     "gold_recall_r10": 1.0,
+     "all_support_r10_cited_first": 1,
+     "gold_recall_r10_cited_first": 1.0
+    },
+    "cited_doc_ids": [
+     "wiki_10477244_9k38_igla",
+     "wiki_b6caf585_fgm_148_javelin"
+    ]
+   },
+   "trace": {
+    "spec_digest": "7f976aff8515d80d816fdab202b0f5dec7521ee8d720db1b68aa08f4794a0c49",
+    "model_latency_ms": 5438.0,
+    "hash_content": "b9320a3b95e276d0dbd3f42e9d1b7634ddfc1269ceebc1347c1b0cb0a4209b47"
+   }
+  }
+ },
+ "scorecard": {
+  "n": 20,
+  "mean": 0.75,
+  "scores": {
+   "frames_full_031": 1.0,
+   "frames_full_063": 1.0,
+   "frames_full_096": 0.0,
+   "frames_full_280": 1.0,
+   "frames_full_337": 0.0,
+   "frames_full_380": 1.0,
+   "frames_full_398": 1.0,
+   "frames_full_500": 1.0,
+   "frames_full_778": 1.0,
+   "frames_full_176": 0.0,
+   "frames_full_361": 1.0,
+   "frames_full_478": 0.0,
+   "frames_full_256": 1.0,
+   "frames_full_141": 0.0,
+   "frames_full_183": 1.0,
+   "frames_full_207": 1.0,
+   "frames_full_379": 1.0,
+   "frames_full_009": 1.0,
+   "frames_full_518": 1.0,
+   "frames_full_549": 1.0
+  },
+  "outcomes": {
+   "frames_full_031": {
+    "score": 1.0,
+    "gradient": {
+     "message": "",
+     "by_field": {},
+     "severity": 0.0,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "frames_full_063": {
+    "score": 1.0,
+    "gradient": {
+     "message": "",
+     "by_field": {},
+     "severity": 0.0,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "frames_full_096": {
+    "score": 0.0,
+    "gradient": {
+     "message": "judge_correct=0.000",
+     "by_field": {},
+     "severity": 1.0,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "frames_full_280": {
+    "score": 1.0,
+    "gradient": {
+     "message": "",
+     "by_field": {},
+     "severity": 0.0,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "frames_full_337": {
+    "score": 0.0,
+    "gradient": {
+     "message": "judge_correct=0.000",
+     "by_field": {},
+     "severity": 1.0,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "frames_full_380": {
+    "score": 1.0,
+    "gradient": {
+     "message": "",
+     "by_field": {},
+     "severity": 0.0,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "frames_full_398": {
+    "score": 1.0,
+    "gradient": {
+     "message": "",
+     "by_field": {},
+     "severity": 0.0,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "frames_full_500": {
+    "score": 1.0,
+    "gradient": {
+     "message": "",
+     "by_field": {},
+     "severity": 0.0,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "frames_full_778": {
+    "score": 1.0,
+    "gradient": {
+     "message": "",
+     "by_field": {},
+     "severity": 0.0,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "frames_full_176": {
+    "score": 0.0,
+    "gradient": {
+     "message": "judge_correct=0.000",
+     "by_field": {},
+     "severity": 1.0,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "frames_full_361": {
+    "score": 1.0,
+    "gradient": {
+     "message": "",
+     "by_field": {},
+     "severity": 0.0,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "frames_full_478": {
+    "score": 0.0,
+    "gradient": {
+     "message": "judge_correct=0.000",
+     "by_field": {},
+     "severity": 1.0,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "frames_full_256": {
+    "score": 1.0,
+    "gradient": {
+     "message": "",
+     "by_field": {},
+     "severity": 0.0,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "frames_full_141": {
+    "score": 0.0,
+    "gradient": {
+     "message": "judge_correct=0.000",
+     "by_field": {},
+     "severity": 1.0,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "frames_full_183": {
+    "score": 1.0,
+    "gradient": {
+     "message": "",
+     "by_field": {},
+     "severity": 0.0,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "frames_full_207": {
+    "score": 1.0,
+    "gradient": {
+     "message": "",
+     "by_field": {},
+     "severity": 0.0,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "frames_full_379": {
+    "score": 1.0,
+    "gradient": {
+     "message": "",
+     "by_field": {},
+     "severity": 0.0,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "frames_full_009": {
+    "score": 1.0,
+    "gradient": {
+     "message": "",
+     "by_field": {},
+     "severity": 0.0,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "frames_full_518": {
+    "score": 1.0,
+    "gradient": {
+     "message": "",
+     "by_field": {},
+     "severity": 0.0,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "frames_full_549": {
+    "score": 1.0,
+    "gradient": {
+     "message": "",
+     "by_field": {},
+     "severity": 0.0,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   }
+  },
+  "per_stratum": {
+   "multiple_constraints": 0.7777777777777778,
+   "numerical": 0.3333333333333333,
+   "postprocessing": 1.0,
+   "tabular": 0.75,
+   "temporal": 1.0
+  },
+  "veto_rate": 0.0,
+  "citation_grounding_rate": 1.0,
+  "cost_microusd_mean": 1043.55,
+  "cost_microusd_total": 20871,
+  "latency_p50_ms": 92795.27804197278,
+  "latency_p95_ms": 160353.66343120698,
+  "vs_baseline": null,
+  "verdict": null
+ }
+}

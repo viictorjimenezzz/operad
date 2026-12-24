@@ -1,0 +1,213 @@
+{
+ "suite": "frames",
+ "mode": "quality",
+ "steps": 8,
+ "minibatch": 8,
+ "max_cost_microusd": 1400000,
+ "helper_config": {
+  "backend": "gateways_ai",
+  "model": "gpt-6.1-terra",
+  "host": null,
+  "api": "responses",
+  "reasoning_effort": "medium",
+  "temperature": null,
+  "max_output_tokens": null,
+  "timeout_s": 120.0
+ },
+ "pass_threshold": null,
+ "trainable": [
+  "retrieve.loop.body.screen.axes",
+  "retrieve.loop.body.audit.otherwise.auditor.task",
+  "retrieve.loop.body.audit.otherwise.auditor.rules",
+  "answer.loop.body.writer.task",
+  "answer.loop.body.writer.rules",
+  "answer.loop.body.writer.examples"
+ ],
+ "val_split": "val",
+ "variant": null,
+ "judge_votes": 1,
+ "train_canary": null,
+ "val": {
+  "seed": {
+   "n": 20,
+   "mean": 0.65,
+   "per_stratum": {
+    "multiple_constraints": 0.6667,
+    "numerical": 0.3333,
+    "postprocessing": 1.0,
+    "tabular": 0.5,
+    "temporal": 1.0
+   },
+   "cost_microusd_mean": 1087.8,
+   "latency_p50_ms": 21,
+   "latency_p95_ms": 71918,
+   "grounding_vetoes": 0,
+   "errors": 0
+  },
+  "fit": {
+   "n": 20,
+   "mean": 0.65,
+   "per_stratum": {
+    "multiple_constraints": 0.6667,
+    "numerical": 0.3333,
+    "postprocessing": 1.0,
+    "tabular": 0.5,
+    "temporal": 1.0
+   },
+   "cost_microusd_mean": 1087.8,
+   "latency_p50_ms": 37,
+   "latency_p95_ms": 87,
+   "grounding_vetoes": 0,
+   "errors": 0
+  },
+  "fit_vs_seed": {
+   "mean_delta": 0.0,
+   "ci_low": 0.0,
+   "ci_high": 0.0,
+   "p_ge_zero": 0.5,
+   "n": 20,
+   "verdict": "Yellow"
+  },
+  "baseline_a_mean": 0.85,
+  "fit_vs_a": {
+   "mean_delta": -0.2,
+   "ci_low": -0.45,
+   "ci_high": 0.05,
+   "p_ge_zero": 0.06575,
+   "n": 20,
+   "verdict": "Red"
+  },
+  "seed_vs_a": {
+   "mean_delta": -0.2,
+   "ci_low": -0.45,
+   "ci_high": 0.05,
+   "p_ge_zero": 0.06575,
+   "n": 20,
+   "verdict": "Red"
+  }
+ },
+ "val_history": [
+  0.65
+ ],
+ "event_counts": {
+  "skipped:blame": 8,
+  "done": 1
+ },
+ "canary_rejections": 0,
+ "train_canary_rejections": 0,
+ "diffs": [],
+ "final_values": {},
+ "bootstrapped_examples_count": 0,
+ "data_gaps": [
+  "frames_full_010",
+  "frames_full_514",
+  "frames_full_453",
+  "frames_full_047"
+ ],
+ "val_verdict": null,
+ "abstained": false,
+ "abstain_reason": null,
+ "fit_spent_microusd": 109490,
+ "live_spend": {
+  "microusd": 115974,
+  "new_effects": {
+   "knowledge_query": 251,
+   "llm": 131,
+   "decision": 86
+  },
+  "search_lexical_fallbacks": 32
+ },
+ "fit_judge_cost_microusd": 0,
+ "leak_check": {
+  "retrieve.loop.body.screen.axes": [],
+  "retrieve.loop.body.audit.otherwise.auditor.task": [],
+  "retrieve.loop.body.audit.otherwise.auditor.rules": [],
+  "retrieve.loop.body.audit.otherwise.auditor.examples": [],
+  "retrieve.table.otherwise.planner.task": [],
+  "retrieve.table.otherwise.planner.rules": [],
+  "retrieve.table.otherwise.planner.examples": [],
+  "answer.loop.body.writer.task": [],
+  "answer.loop.body.writer.rules": [],
+  "answer.loop.body.writer.examples": []
+ },
+ "spec_digest": "0c67ff6e398a9674d74ee56d997ba2f874ba4843977864ba6109cacb29d68ff7",
+ "leak_check_edited": {},
+ "archive": [
+  {
+   "paths": [],
+   "n": 20,
+   "mean": 0.65,
+   "per_stratum": {
+    "multiple_constraints": 0.6667,
+    "numerical": 0.3333,
+    "postprocessing": 1.0,
+    "tabular": 0.5,
+    "temporal": 1.0
+   },
+   "cost_microusd_mean": 1087.8,
+   "latency_p50_ms": 25,
+   "latency_p95_ms": 43,
+   "grounding_vetoes": 0,
+   "errors": 0
+  }
+ ],
+ "events": [
+  {
+   "type": "skipped",
+   "stage": "blame",
+   "reason": "min_blamed",
+   "failing": 2
+  },
+  {
+   "type": "skipped",
+   "stage": "blame",
+   "reason": "min_blamed",
+   "failing": 2
+  },
+  {
+   "type": "skipped",
+   "stage": "blame",
+   "reason": "min_blamed",
+   "failing": 2
+  },
+  {
+   "type": "skipped",
+   "stage": "blame",
+   "reason": "min_blamed",
+   "failing": 1
+  },
+  {
+   "type": "skipped",
+   "stage": "blame",
+   "reason": "min_blamed",
+   "failing": 1
+  },
+  {
+   "type": "skipped",
+   "stage": "blame",
+   "reason": "min_blamed",
+   "failing": 2
+  },
+  {
+   "type": "skipped",
+   "stage": "blame",
+   "reason": "min_blamed",
+   "failing": 2
+  },
+  {
+   "type": "skipped",
+   "stage": "blame",
+   "reason": "min_blamed",
+   "failing": 2
+  },
+  {
+   "type": "done",
+   "val_history": [
+    0.65
+   ],
+   "spent_microusd": 109490,
+   "diffs": [],
+   "abstained": false
+  }
+ ]
+}

@@ -93,8 +93,8 @@ async def probe(suite: str) -> dict[str, Any]:
 
 
 # -- Gate 1 --------------------------------------------------------------------------------------
-def _arm(suite: str, variant: str, split: str, prefix: str = PREFIX) -> dict[str, Any] | None:
-    path = RESULTS / f"{prefix}seed_{variant}.{suite}.{split}.json"
+def _arm(suite: str, variant: str, split: str, prefix: str | None = None) -> dict[str, Any] | None:
+    path = RESULTS / f"{prefix or PREFIX}seed_{variant}.{suite}.{split}.json"  # PREFIX read at call time
     return json.loads(path.read_text()) if path.exists() else None
 
 
@@ -180,7 +180,7 @@ async def gate1(a: argparse.Namespace) -> None:
         })  # fmt: skip
 
 
-_TRIM = "external_service: trimmed stragglers: "
+_TRIM = "degraded: trimmed stragglers: "
 
 
 def _trims(ctx: Any) -> int:
@@ -205,6 +205,8 @@ async def _graced_seed(fit_runs: Any, suite: str, variant: str) -> Any:
     wf = await fit_runs.seed(suite)
     if suite == "graphrag-medical":  # = SearchScreenRead(..., straggler_grace_s=GRACE_S): searches and deep reads
         wf.retrieve.straggler_grace_s = wf.retrieve.read.grace_s = GRACE_S
+    if suite == "frames":  # = IterativeRetrieve(..., straggler_grace_s=GRACE_S): its per-hop deep reads (searches: no grace)
+        wf.retrieve.loop.body.read.grace_s = GRACE_S
     return wf
 
 
@@ -299,7 +301,7 @@ async def gate1_live(a: argparse.Namespace) -> None:
     variant = chosen(suite) if len(VARIANTS[suite]) > 1 else VARIANTS[suite][0]
     name, a_path = f"{PREFIX}seed_{variant}", _a_path(suite, split)
     side_path = RESULTS / f"{name}.{suite}.{split}.traces.json"
-    fit_runs = await _fit_runs(suite, variant, cassette=f"{PREFIX}gate1.{suite}.{variant}.jsonl", judge=f"{PREFIX}gate1.judge.jsonl")
+    fit_runs = await _fit_runs(suite, variant, cassette=f"{PREFIX}gate1.{suite}.{variant}.jsonl", judge=f"{PREFIX}gate1.judge{'.frames' if suite == 'frames' else ''}.jsonl")  # frames: own memo (concurrent W8 runs)
     SLOTS.limits.update({"knowledge": 2, "knowledge-hedge": 2})
     samples = datasets.load(suite, split)
     if a.rerun:
@@ -322,7 +324,7 @@ async def gate1_live(a: argparse.Namespace) -> None:
     per, runs = state["seed"], state["runs"]
     sc = scorecard(samples, [(SimpleNamespace(**per[x.id]["ctx"]), EvalOutcome.model_validate(per[x.id]["outcome"])) for x in samples])
     details = {i: p["details"] for i, p in per.items() if p["details"] is not None}
-    crit = SimpleNamespace(details=details, judge_usage=SimpleNamespace(cost_microusd=sum(r["seed_judge_cost_microusd"] for r in runs)))
+    crit = SimpleNamespace(details=details, judge_cost_microusd=sum(r["seed_judge_cost_microusd"] for r in runs))  # = SuiteCriterion field (harness.summary)
     out = harness.summary(sc, crit, suite=suite, split=split, name=name, wall_s=sum(r["wall_s"] for r in runs))
     traces = {i: p["trace"] for i, p in sorted(per.items()) if p["trace"]}
     spend = lambda k: sum(r[k] or 0 for r in runs)  # noqa: E731
