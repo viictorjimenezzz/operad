@@ -58,9 +58,9 @@ Output parsing: the first JSON object, decoded from the first `{` that decodes (
 
 | Item | Rule |
 | --- | --- |
-| Fields | `url`, `data_base64`, `media_type="image/png"`, `detail` (`low`, `high`, `auto`). Exactly one of `url` / `data_base64`, else `ValueError`. `src`: `url` or the `data:` URL. |
+| Fields | `url`, `data_base64`, `media_type="image/png"`, `detail` (`low`, `high`, `auto`). `media_type` must be `image/<subtype>`. Exactly one of `url` / `data_base64`, else `ValueError`. `src`: `url` or the `data:` URL. |
 | URL | `url` is a `data:` URL or an `https://` URL (no DNS lookup). A `data:` URL must be `data:image/<subtype>[;param=value]*;base64,<data>`; other media types (for example `data:text/html`) are rejected. An `https://` URL has no userinfo. Its host is a global IP literal (not NAT64 `64:ff9b::/96`; IPv4-mapped addresses are checked as IPv4), or a dotted name whose last label is letters only. So `127.1`, `0177.0.0.1`, `0x7f.0.0.1` and `169.254.43518` are rejected. A name that ends in `.localhost`, `.local` or `.internal` is rejected. `ValidationError`: http, file, ftp or other schemes. |
-| Base64 | `data_base64` and the payload of a `data:` URL must be valid base64. Whitespace or newlines inside it are removed (stored unwrapped). A `sha256:` ref is rejected (re-run from the raw input). A `data:` URL that is not `data:<type>/<subtype>;base64,<data>`: `ValueError`. |
+| Base64 | `data_base64` and the payload of a `data:` URL must be valid base64. Whitespace or newlines inside it are removed (stored unwrapped). A `sha256:` ref is rejected (re-run from the raw input). A `data:` URL that is not `data:image/<subtype>;base64,<data>`: `ValueError`. |
 | Where | Top-level input fields typed `ImagePart`, `list[ImagePart]` or `Sequence[ImagePart]`, each also `\| None`. Any other input shape with an image, or any image in `output`: `BuildError("port_mismatch")` at build. |
 | Rendering | The prompt dump redacts images (`context=REDACT`): no base64 is serialized for the text. The text JSON holds `"<image n>"` (1-based, render order). `agent.request(x)` gives the user content as `[{"type": "text"}, {"type": "image", "url", "detail"}, ...]`. `/v1/responses` sends `input_text` + `input_image`; `/v1/chat/completions` sends `text` + `image_url`. |
 | Keys | Effect keys and trace dumps hash each `data:` URL (from `url` or `data_base64`) as `sha256:<hex>` (`blob_ref`): no base64 in keys, cassettes or traces. |
@@ -644,7 +644,7 @@ Example (no network): `operad openapi --out workflows-v1.json`.
 | `workflows(tenant)` | Rows of the tenant's namespace, then the shared one (`None`: shared only). |
 | `import_bundle(bundle, name, tenant)` | Publish `draft` in the tenant's namespace -> `(name, digest)`. |
 | `new_run(digest, x, cap, cassette, tenant, run_id=None, *, namespace=, **context)` | `(run_id, execute)`. `ValueError` before any run exists: input or `approvals` override rejected. Loads (registry, spec, `from_spec`, validation) run off the event loop. `run_id` set: resume that paused run, budget = its cap less its live spend; no longer paused: `409`. |
-| `spawn(coro)`, `events(run_id, after)` | Start a task tracked for shutdown; replay then follow the SSE log. |
+| `spawn(coro, *, name=None)`, `events(run_id, after)` | Start a task tracked for shutdown (a run: `name=run_id`, so an erasure cancels it before it starts); replay then follow the SSE log. |
 | `run(id)` | `{summary, output, ...}`. `output`: `WorkflowOutput` JSON (paused, `error`, `rejected`: the run so far); `None` while running or `cancelled`. Summary: `run_id`, `status`, `digest`, `tenant`, `caller_scope`, `budget_cap_microusd`, `cost_microusd`, `replayed_cost_microusd`, `latency_ms`, `error`, `cassette`, `approvals`, `checkpoint` (while paused), `last_seq`. |
 | `async erase(tenant)`, `erasure(erasure_id)` | Erase a tenant -> its receipt dict; read a receipt (`KeyError` if unknown). See "Tenant erasure". |
 | Conformance | A host store passes `apps/dashboard/tests/test_store_contract.py`: add its factory (`data_dir -> WorkflowStore`) to `FACTORIES`. The `WorkflowStore` docstring states exception -> status and dict shapes. |

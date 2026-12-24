@@ -9,7 +9,7 @@ BAD = ["http://example.com/a.png", "file:///etc/passwd", "ftp://x/y", "https://l
        "https://192.168.0.1/x", "https://u:p@example.com/a.png", "https://metadata/x", "https://a.localhost/x",
        "https://127.1/x", "https://0177.0.0.1/x", "https://0x7f.0.0.1/x", "https://169.254.43518/latest",  # IPv4 short forms
        "https://[64:ff9b::127.0.0.1]/x", "https://metadata.google.internal/x", "https://printer.local/x",
-       "data:text/html;base64,PGgxPg=="]  # NAT64, internal names, a non-image data: URL
+       "https://[::ffff:0:127.0.0.1]/x", "data:text/html;base64,PGgxPg=="]  # NAT64, SIIT, internal names, non-image data:
 
 
 @pytest.mark.parametrize("url", OK)
@@ -21,3 +21,10 @@ def test_url_allowed(url):
 def test_url_rejected(url):
     with pytest.raises(ValidationError):
         ImagePart(url=url)
+
+
+def test_media_type_is_an_image_type():
+    assert ImagePart(data_base64="iVBORw0KGgo=", media_type="image/svg+xml").media_type == "image/svg+xml"
+    for bad in ("text/html", "image/", "application/json", "image/png\nX-Evil: 1"):
+        with pytest.raises(ValidationError):
+            ImagePart(data_base64="iVBORw0KGgo=", media_type=bad)
