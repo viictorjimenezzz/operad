@@ -38,9 +38,8 @@ def field_type(tp: Any, key: str | int) -> Any:
     tp = _strip_optional(tp)
     if tp is Any:
         return Any
-    if isinstance(key, str) and isinstance(tp, type) and issubclass(tp, BaseModel):
-        if key in tp.model_fields:
-            return tp.model_fields[key].annotation
+    if isinstance(key, str) and isinstance(tp, type) and issubclass(tp, BaseModel) and key in tp.model_fields:
+        return tp.model_fields[key].annotation
     origin, args = get_origin(tp), get_args(tp)
     if isinstance(key, int) and origin in (list, tuple) and args:
         if origin is list or args[-1] is Ellipsis:

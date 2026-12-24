@@ -100,14 +100,13 @@ class Parameter(Generic[T]):
     def read(self) -> T:
         return self.value
 
-    def write(self, value: T) -> None:
-        self.set(value)
-
     def set(self, value: T) -> None:
         self.value = self._checked(value)
         if self._owner is not None:
             self._owner._touch()
             self._owner._on_param_write(self.name)
+
+    write = set
 
     def to_json(self) -> Any:
         return self.value

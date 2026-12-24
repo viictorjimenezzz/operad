@@ -204,8 +204,7 @@ def to_io_graph(spec: WorkflowSpec, trace: WorkflowTrace | None = None) -> dict[
     nodes = [_node(spec, n, kids[n.path], ran, n.path in in_body) for n in spec.nodes]
     edges: dict[str, dict[str, Any]] = {}  # by id: duplicates keep the first
     for s, d, kind, maps in _typed_edges(spec, kids):
-        eid = f"{kind}:{s}->{d}"
-        if eid in edges:
+        if (eid := f"{kind}:{s}->{d}") in edges:
             continue
         hit: bool | None = None
         if trace is not None:
