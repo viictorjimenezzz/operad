@@ -217,6 +217,9 @@ def test_spec_host_must_be_the_gateway_or_allowed(respx_mock, monkeypatch):  # S
     assert Configuration(host="http://a.example:1").host and Configuration(host="https://b.example:8443").host
     with pytest.raises(ValueError):
         Configuration(host="https://b.example")
+    for host in ("file://a.example/etc/passwd", "http://user:pass@a.example", "ftp://a.example"):  # a listed name: http(s) only
+        with pytest.raises(ValueError, match="OPERAD_ALLOWED_GATEWAY_HOSTS"):
+            Configuration(host=host)
 
 
 # -- truncation (status incomplete / finish_reason length) ----------------------------------------

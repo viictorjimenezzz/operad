@@ -45,12 +45,13 @@ GATEWAY_URL = "http://127.0.0.1:18443"  # `GATEWAYS_AI_URL` overrides it
 
 
 def check_host(host: str | None) -> None:
-    """SSRF guard: ValueError unless `host` is None, its origin is the gateway's, or its origin or host name is listed in
-    `OPERAD_ALLOWED_GATEWAY_HOSTS` (comma-separated, case-insensitive)."""
+    """SSRF guard: ValueError unless `host` is None, or an http(s) URL with no userinfo whose origin is the gateway's or
+    whose origin or host name is listed in `OPERAD_ALLOWED_GATEWAY_HOSTS` (comma-separated, case-insensitive)."""
     names = [os.environ.get("GATEWAYS_AI_URL") or GATEWAY_URL, *os.environ.get("OPERAD_ALLOWED_GATEWAY_HOSTS", "").split(",")]
     allowed = {f"{(u := urlsplit(n)).scheme}://{u.netloc}" if "://" in n else n for n in (n.strip().lower() for n in names) if n}
     u = urlsplit((host or "").strip().lower())
-    if host is not None and not {f"{u.scheme}://{u.netloc}", u.hostname} & allowed:
+    ok = u.scheme in ("http", "https") and "@" not in u.netloc and {f"{u.scheme}://{u.netloc}", u.hostname} & allowed
+    if host is not None and not ok:
         raise ValueError(f"host {host!r} is not the gateway's or in OPERAD_ALLOWED_GATEWAY_HOSTS")
 
 

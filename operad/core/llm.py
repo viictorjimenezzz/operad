@@ -22,7 +22,7 @@ def _is_base64(v: str) -> bool:
 
 
 _DATA_URL = re.compile(r"data:image/[\w.+-]+(?:;[\w.+-]+=[\w.+-]+)*;base64,(.*)", re.S)  # images only
-_NAT64 = ip_network("64:ff9b::/96")  # is_global, yet it reaches the embedded IPv4 host
+_TRANSLATED = (ip_network("64:ff9b::/96"), ip_network("::ffff:0:0:0/96"))  # NAT64, SIIT: is_global, yet reach the IPv4 host
 
 
 def _public_https(v: str) -> bool:
@@ -31,7 +31,7 @@ def _public_https(v: str) -> bool:
     u = urlsplit(v)
     h, ok = (u.hostname or "").rstrip("."), u.scheme == "https" and "@" not in u.netloc
     try:
-        return ok and (getattr(ip := ip_address(h), "ipv4_mapped", None) or ip).is_global and ip not in _NAT64
+        return ok and (getattr(ip := ip_address(h), "ipv4_mapped", None) or ip).is_global and not any(ip in n for n in _TRANSLATED)
     except ValueError:
         return ok and "." in h and h.rsplit(".", 1)[-1].isalpha() and not h.endswith((".localhost", ".local", ".internal"))
 
@@ -70,6 +70,8 @@ class ImagePart(BaseModel):
     def _one_source(self) -> Self:
         if (self.url is None) == (self.data_base64 is None):
             raise ValueError("ImagePart needs exactly one of url / data_base64")
+        if not re.fullmatch(r"image/[\w.+-]+", self.media_type):  # as `url`: images only (a validator: the schema stays)
+            raise ValueError(f"ImagePart.media_type {self.media_type!r} is not image/<subtype>")
         return self
 
     @field_serializer("url", "data_base64")
