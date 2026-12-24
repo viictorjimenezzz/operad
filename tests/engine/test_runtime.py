@@ -330,12 +330,12 @@ def test_extract_strings_and_dump_json():
     assert dump_json({"é": 1, "a": None}) == '{"a":null,"é":1}'
 
 
-def test_prime_once_is_true_once_per_key_and_shares_the_eval_alias():
-    from operad.core.operators import _WARM
+def test_prime_once_is_true_once_per_key_and_records_it():
     from operad.runtime import prime_once
+    from operad.runtime.context import _WARM
 
     assert prime_once(("m", "prime-once-test")) and not prime_once(("m", "prime-once-test"))
-    assert ("m", "prime-once-test") in _WARM  # the same set `operad/eval` still imports
+    assert ("m", "prime-once-test") in _WARM  # the process-wide set `prime_once` records keys in
 
 
 @pytest.mark.parametrize(("exc", "external"), [

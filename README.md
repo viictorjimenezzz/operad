@@ -74,7 +74,7 @@ print(wf.summary())  # Markdown table: path, class, kind, model, trainable, pinn
 | Workflow | `Workflow` | Graph composite. Its sync `forward` is traced once to a static dataflow graph. |
 | Operators | `Select`, `Fn`, `Sequential` (`>>`), `Parallel`, `Router`, `Guard`, `Map`, `Loop`, `ApprovalGate` | Closed set of structural composites and $0 transforms. `ApprovalGate` pauses a run until a human decides; resume replays the prefix at $0. |
 | Platform nodes | `KnowledgeSearch`, `KnowledgeRetrieve`, `KnowledgeRead`, `KnowledgeTabular`, `KnowledgeAsk`, `ToolNode`, `PredictNode`, `SolveNode`, `OfficeNode` | Knowledge, tool and Foundry mesh calls as typed nodes; citations bind in `ArtifactSidecar` (`[C#]`, `[T#]`); tables travel to Predict, Solve and Office by `KnowledgeTableRef`. |
-| Patterns | `SelfRefine`, `BestOfN`, `VerifiedSynthesizer`, `Debate`, `ReAct`, `SearchScreenRead`, `HybridTabularRetrieve`, `IterativeRetrieve`, `ConfidenceCascade`, `rrf_fuse` | Higher-order graphs made of operators and leaves; `ConfidenceCascade` runs a cheap model first, optionally scores it with one s1-decision `verify` call, and escalates on weak grounding or low confidence; `rrf_fuse` is the $0 rank-fusion function. |
+| Patterns | `SelfRefine`, `BestOfN`, `VerifiedSynthesizer`, `Debate`, `ReAct`, `SearchScreenRead`, `HybridTabularRetrieve`, `IterativeRetrieve`, `ConfidenceCascade`, `rrf_fuse` | Higher-order graphs made of operators and leaves. Import the 9 pattern names from `operad.agents`. `ConfidenceCascade` is also in top-level `operad`. `ConfidenceCascade` runs a cheap model first, optionally scores it with one s1-decision `verify` call, and escalates on weak grounding or low confidence; `rrf_fuse` is the $0 rank-fusion function. |
 | Spec | `WorkflowSpec`, `WorkflowBundle`, `WorkflowRegistry`, `from_spec`, `load` | JSON IR, SHA-256 `spec_digest`, bundles, `@alias` registry. |
 | Client | `WorkflowClient`, `FoundryServiceError` | Typed async client of `/workflows/v1`: one method per route, resumable event stream. `await client.export_otlp(run_id)` sends the spans of a run to an OTLP collector (False on failure, never raises). |
 | Intent | `Workflow.from_intent(goal, knowledge=..., straggler_grace_s=None)` | Goal -> 1 architect call -> $0 lint + compile -> built workflow. `straggler_grace_s` is a caller latency policy. |
@@ -117,6 +117,14 @@ GatewaysAI and Knowledge when `run_context` sets them. Spans carry `uthereal.*` 
 | `OPERAD_KNOWLEDGE_CACHE_DIR` | unset (off) | Knowledge client | Disk cache of pinned search, read-objects, tabular answers. |
 | `OPERAD_TRUSTED_IMPORTS` | unset | `from_spec`, `load` | Comma-separated import prefixes to trust (`operad` is always trusted). |
 | `OPERAD_PRIMER_MS` | `400` | `Map` | Wait of items 1..n for item 0 to warm the prompt cache; `0`: off. |
+| `FOUNDRY_URL` | `GATEWAYS_AI_URL` | `PredictNode`, `SolveNode`, `OfficeNode` | Base URL of the Foundry mesh nodes. |
+| `FOUNDRY_TOKEN` | `GATEWAYS_AI_TOKEN` if the base is the gateway, else the local placeholder | `PredictNode`, `SolveNode`, `OfficeNode` | Bearer token. |
+| `OPERAD_KNOWLEDGE_SLOTS` | `8` | slot registry | Width of the `knowledge` lane per event loop. An integer >= 1; else the default. |
+| `OPERAD_ALLOWED_GATEWAY_HOSTS` | empty | `Configuration` | Extra host names or origins that `Configuration.host` may use. Other hosts raise `ValueError`. See [`operad/README.md`](operad/README.md#4-configuration). |
+| `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`, `OTEL_EXPORTER_OTLP_HEADERS`, `OTEL_EXPORTER_OTLP_TRACES_HEADERS` | unset | `export_otlp` | OTLP/HTTP JSON endpoint and headers. Details: [`operad/README.md` section 12](operad/README.md#12-runtime-operadruntime). |
+| `OPERAD_OTLP_AUTO_EXPORT` | unset (off) | Studio `Store` | `1` with an OTLP endpoint: each finished run pushes its trace. |
+| `OPERAD_MAX_RUNS` | unset (no cap) | Studio `Store` | Finished runs kept on disk. An integer >= 1; else a warning and no cap. |
+| `OPERAD_STUDIO_HOSTS` | unset | Studio | Extra `Host` names that Studio answers. |
 | `OPERAD_DATA_DIR` | `.operad-studio` | Studio `create_app()` | Studio data directory. |
 | `OPERAD_BENCHMARKS_DIR` | `benchmarks/foundry_workflows` | Studio | Scorecard JSON root. |
 | `OPERAD_CASSETTE_DIR` | `<data-dir>/cassettes` | Studio | Cassette root. |

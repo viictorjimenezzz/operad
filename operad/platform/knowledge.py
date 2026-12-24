@@ -23,13 +23,7 @@ from pydantic import BaseModel, Field
 from operad.core.parameters import hyper
 from operad.platform._http import Secret, ServiceNode, credentials, headers, send, tenant_key
 from operad.platform.gateways import _memo
-from operad.platform.sidecar import (
-    ArtifactSidecar,
-    BindTicket,
-    FocusedVerbatimWindow,
-    Pin,
-    VerifiedCitationBinding,
-)
+from operad.platform.sidecar import ArtifactSidecar, BindTicket, FocusedVerbatimWindow, Pin, VerifiedCitationBinding
 from operad.runtime.context import current_context, current_frame, current_slots, current_tenant
 from operad.runtime.effects import effect
 from operad.runtime.fanout import bounded, gather, grace, note_trimmed

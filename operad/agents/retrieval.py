@@ -22,22 +22,9 @@ from operad.core.module import Module
 from operad.core.operators import Fn, Guard, Loop, Map, MapIn, MapOut, Router, Select
 from operad.core.parameters import hyper
 from operad.platform.knowledge import (
-    Evidence,
-    EvidenceSet,
-    KnowledgeExpand,
-    KnowledgeQuery,
-    KnowledgeRead,
-    KnowledgeRetrieve,
-    KnowledgeSearch,
-    KnowledgeTabular,
-    ReadRequest,
-    TOTAL_CHARS,
-    TableOut,
-    VerbatimSet,
-    empty_table,
-    rrf_fuse,
-    source_of,
-)
+    Evidence, EvidenceSet, KnowledgeExpand, KnowledgeQuery, KnowledgeRead, KnowledgeRetrieve, KnowledgeSearch,
+    KnowledgeTabular, ReadRequest, TOTAL_CHARS, TableOut, VerbatimSet, empty_table, rrf_fuse, source_of,
+)  # fmt: skip
 from operad.platform.sidecar import ArtifactSidecar, FocusedVerbatimWindow
 from operad.runtime.context import current_context
 from operad.runtime.fanout import grace

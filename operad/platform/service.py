@@ -112,7 +112,7 @@ class WorkflowStore(Protocol):
     async def new_run(self, digest: str, x: dict[str, Any], cap: int | None, cassette: dict[str, Any] | None, tenant: str | None,
                       run_id: str | None = None, *, namespace: Any = ..., **context: Any,
                       ) -> tuple[str, Coroutine[Any, Any, tuple[dict[str, Any], WorkflowOutput | None, BaseException | None]]]: ...  # fmt: skip
-    def spawn(self, coro: Coroutine[Any, Any, Any]) -> asyncio.Task[Any]: ...  # any coroutine: the router's idempotent answers too
+    def spawn(self, coro: Coroutine[Any, Any, Any], *, name: str | None = None) -> asyncio.Task[Any]: ...  # any coroutine; a run: name=run_id
     def run(self, run_id: str) -> dict[str, Any]: ...
     def events(self, run_id: str, after: int = 0) -> AsyncIterator[dict[str, Any]]: ...
     async def erase(self, tenant: str) -> dict[str, Any]: ...
@@ -321,10 +321,10 @@ def workflows_router(store: WorkflowStore, *, include_health: bool = True, requi
             run_id, execute = await start()
             try:  # the run started: from here every failure is a cached response, never a re-run
                 if h["async"]:
-                    store.spawn(execute)
+                    store.spawn(execute, name=run_id)
                     return JSONResponse({"run_id": run_id, "status": "running"}, 202, headers={
                         "Location": f"/workflows/v1/runs/{run_id}", "Preference-Applied": "respond-async", "X-Operad-Run-Id": run_id})  # fmt: skip
-                summary, out, exc = await asyncio.shield(store.spawn(execute))
+                summary, out, exc = await asyncio.shield(store.spawn(execute, name=run_id))
                 headers = {"X-Uth-Cost-Microusd": _live_cost(summary), "X-Operad-Run-Id": run_id}
                 if isinstance(exc, ApiError):
                     return _error(*exc.args, headers=headers)

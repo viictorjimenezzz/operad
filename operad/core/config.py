@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import os
 from typing import Literal, Self
+from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, model_validator
 
@@ -39,6 +41,19 @@ def reasoning_efforts(model: str) -> tuple[str, ...] | None:
     return next((v for t in resolve_model(model).split("-") if (v := REASONING_EFFORTS.get(t)) is not None), None)
 
 
+GATEWAY_URL = "http://127.0.0.1:18443"  # `GATEWAYS_AI_URL` overrides it
+
+
+def check_host(host: str | None) -> None:
+    """SSRF guard: ValueError unless `host` is None, its origin is the gateway's, or its origin or host name is listed in
+    `OPERAD_ALLOWED_GATEWAY_HOSTS` (comma-separated, case-insensitive)."""
+    names = [os.environ.get("GATEWAYS_AI_URL") or GATEWAY_URL, *os.environ.get("OPERAD_ALLOWED_GATEWAY_HOSTS", "").split(",")]
+    allowed = {f"{(u := urlsplit(n)).scheme}://{u.netloc}" if "://" in n else n for n in (n.strip().lower() for n in names) if n}
+    u = urlsplit((host or "").strip().lower())
+    if host is not None and not {f"{u.scheme}://{u.netloc}", u.hostname} & allowed:
+        raise ValueError(f"host {host!r} is not the gateway's or in OPERAD_ALLOWED_GATEWAY_HOSTS")
+
+
 def check_reasoning(model: str, effort: str | None) -> None:
     """ValueError when `model` takes reasoning efforts but not `effort` (it would answer HTTP 400)."""
     if effort is not None and (allowed := reasoning_efforts(model)) is not None and effort not in allowed:
@@ -58,6 +73,7 @@ class Configuration(BaseModel):
     timeout_s: float = 120.0
 
     @model_validator(mode="after")
-    def _check_reasoning(self) -> Self:
+    def _check(self) -> Self:
         check_reasoning(self.model, self.reasoning_effort)
+        check_host(self.host)  # a bundle's host: README section 9
         return self

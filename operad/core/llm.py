@@ -5,7 +5,7 @@ from __future__ import annotations
 import binascii
 import re
 from base64 import b64decode
-from ipaddress import ip_address
+from ipaddress import ip_address, ip_network
 from typing import Any, Literal, Protocol, Self
 from urllib.parse import urlsplit
 
@@ -21,17 +21,19 @@ def _is_base64(v: str) -> bool:
         return False
 
 
-_DATA_URL = re.compile(r"data:[\w.+-]+/[\w.+-]+(?:;[\w.+-]+=[\w.+-]+)*;base64,(.*)", re.S)
+_DATA_URL = re.compile(r"data:image/[\w.+-]+(?:;[\w.+-]+=[\w.+-]+)*;base64,(.*)", re.S)  # images only
+_NAT64 = ip_network("64:ff9b::/96")  # is_global, yet it reaches the embedded IPv4 host
 
 
 def _public_https(v: str) -> bool:
-    """SSRF guard, literal-host only (no DNS): https, no userinfo, a dotted public name or a global IP literal."""
+    """SSRF guard, literal-host only (no DNS): https, no userinfo, a global IP literal (not NAT64) or a dotted name with
+    a letters-only last label (never a short / octal / hex / decimal IPv4 form) outside `.localhost` / `.local` / `.internal`."""
     u = urlsplit(v)
     h, ok = (u.hostname or "").rstrip("."), u.scheme == "https" and "@" not in u.netloc
     try:
-        return ok and (getattr(ip := ip_address(h), "ipv4_mapped", None) or ip).is_global
+        return ok and (getattr(ip := ip_address(h), "ipv4_mapped", None) or ip).is_global and ip not in _NAT64
     except ValueError:
-        return ok and "." in h and not h.endswith(".localhost")
+        return ok and "." in h and h.rsplit(".", 1)[-1].isalpha() and not h.endswith((".localhost", ".local", ".internal"))
 
 
 class ImagePart(BaseModel):
@@ -55,7 +57,7 @@ class ImagePart(BaseModel):
         elif v.startswith("data:"):
             m = _DATA_URL.fullmatch(v)
             if m is None or not _is_base64(payload := "".join(m.group(1).split())):
-                raise ValueError("ImagePart.url is a malformed data: URL (want data:<type>/<subtype>;base64,<data>)")
+                raise ValueError("ImagePart.url is a malformed data: URL (want data:image/<subtype>;base64,<data>)")
             v = v[: m.start(1)] + payload
         elif info.field_name == "url" and not v.startswith("sha256:") and not _public_https(v):
             raise ValueError("ImagePart.url must be a data:image URL or an https:// URL to a public host")

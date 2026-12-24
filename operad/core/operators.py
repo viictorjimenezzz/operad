@@ -20,7 +20,7 @@ from operad.core.module import Module
 from operad.core.render import static_prefix
 from operad.ir.expr import PredicateExpr, RefExpr, evaluate, resolve
 from operad.ir.spec import NodeSpec, join
-from operad.runtime.context import _WARM as _WARM, current_context, current_frame, prime_once  # _WARM: eval's, for now
+from operad.runtime.context import current_context, current_frame, prime_once
 from operad.runtime.fanout import gather
 from operad.runtime.trace import trace_dump
 from operad.utils.cassette import current_cassette
@@ -387,12 +387,11 @@ class Loop(Module):
         _require(compatible(self.body.output, self.body.input), "body must map state -> state", "body")
 
     async def _forward(self, x: Any, path: str) -> Any:
-        s = x
         for i in range(self.max_iter):
-            s = await self.body._run(coerce(self.body.input, s), join(path, "body"), i)
-            if evaluate(self._predicate, {"state": s}):
+            x = await self.body._run(coerce(self.body.input, x), join(path, "body"), i)
+            if evaluate(self._predicate, {"state": x}):
                 break
         else:
             if (frame := current_frame()) is not None:
                 frame.converged = False
-        return s
+        return x

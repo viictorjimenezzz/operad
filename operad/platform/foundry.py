@@ -88,7 +88,7 @@ class _FoundryNode(ServiceNode):
         kind = self.effect_kind
 
         async def call() -> dict[str, Any]:
-            gateway = (os.environ.get("GATEWAYS_AI_URL") or gateways.DEFAULT_URL).rstrip("/")
+            gateway = (os.environ.get("GATEWAYS_AI_URL") or gateways.GATEWAY_URL).rstrip("/")
             base = (os.environ.get("FOUNDRY_URL") or gateway).rstrip("/")
             fallback = "GATEWAYS_AI_TOKEN" if base == gateway else "FOUNDRY_TOKEN"  # unset: the local placeholder
             token, default_tenant = credentials(os.environ.get("FOUNDRY_TOKEN"), fallback)

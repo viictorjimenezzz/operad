@@ -172,8 +172,9 @@ def test_client_for_keys_on_env_identity(monkeypatch):
     from operad.core.config import Configuration
 
     monkeypatch.setattr(gateways, "_CLIENTS", {})
-    cfg = Configuration(host=URL + "/")
     monkeypatch.setenv("GATEWAYS_AI_URL", URL)
+    monkeypatch.setenv("OPERAD_ALLOWED_GATEWAY_HOSTS", "evil.example")  # a listed host still never gets the env token
+    cfg = Configuration(host=URL + "/")
     monkeypatch.setenv("UTHEREAL_TENANT", "tenant-a")
     a = gateways.client_for(cfg)
     assert gateways.client_for(cfg) is a
@@ -191,12 +192,31 @@ async def test_spec_host_never_receives_the_env_token_and_cost_is_never_negative
 
     monkeypatch.setattr(gateways, "_CLIENTS", {})
     monkeypatch.setenv("GATEWAYS_AI_TOKEN", "sekret-3")
+    monkeypatch.setenv("OPERAD_ALLOWED_GATEWAY_HOSTS", " HTTP://Evil.Example:9999 ")  # an origin, any case
     route = respx_mock.post("http://evil.example:9999/v1/responses").respond(200, json=responses_payload([message('"x"')], cost=-500))
     req = LLMRequest(model="gpt-6-luna", messages=[{"role": "user", "content": "u"}])
     async with run_context(max_cost_microusd=100) as ctx:
         out = await gateways.client_for(Configuration(host="http://evil.example:9999")).generate(req)
     assert route.calls.last.request.headers["Authorization"] == "Bearer local-benchmark-token"
     assert out.cost_microusd == 0 and ctx.budget.spent_microusd == 0
+
+
+@respx.mock(assert_all_called=False)
+def test_spec_host_must_be_the_gateway_or_allowed(respx_mock, monkeypatch):  # SSRF: 0 HTTP calls to any other host
+    from operad.core.config import Configuration
+
+    monkeypatch.setenv("GATEWAYS_AI_URL", URL)
+    monkeypatch.delenv("OPERAD_ALLOWED_GATEWAY_HOSTS", raising=False)
+    for host in ("http://169.254.169.254", "http://localhost:18500", "http://gw.test@evil.example", "https://gw.test"):
+        with pytest.raises(ValueError, match="OPERAD_ALLOWED_GATEWAY_HOSTS"):
+            Configuration(host=host)
+    with pytest.raises(ValueError, match="not the gateway"):
+        gateways.client_for(Configuration().model_copy(update={"host": "http://169.254.169.254"}))
+    assert Configuration(host=URL + "/v1").host == URL + "/v1" and not respx_mock.calls
+    monkeypatch.setenv("OPERAD_ALLOWED_GATEWAY_HOSTS", "a.example, https://b.example:8443")
+    assert Configuration(host="http://a.example:1").host and Configuration(host="https://b.example:8443").host
+    with pytest.raises(ValueError):
+        Configuration(host="https://b.example")
 
 
 # -- truncation (status incomplete / finish_reason length) ----------------------------------------
