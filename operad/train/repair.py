@@ -1,21 +1,16 @@
 """`repair()`: one failing run -> blame -> patch only the blamed node -> verify + canary gate.
 
-Upstream replay: pass `cassette_path` (to `repair` or `fit`) and the whole call runs inside the
-engine's `cassette_context(path, "record_missing", replay_errors=True)`, so effects upstream of the
-blamed node replay from the run's cassette at $0 and only the patched node onward re-executes live. A
-recorded error envelope replays too (never retried, never overwritten), so reruns stay deterministic.
+`cassette_path` (on `repair` or `fit`) runs the call in `cassette_context(path, "record_missing", replay_errors=True)`:
+upstream effects (and recorded errors) replay at $0; only the patched node onward re-executes live.
 
-`on_event` (Studio hooks) receives small JSON-safe dicts `{"type": "blame" | "proposal" |
-"candidate" | "promoted" | "rejected" | "done", ...}`; `blame()` is the one-shot verdict hook. Every
-edit dropped by the guards (`load`, `apply_rewrite`, `propose`) emits
-`{"type": "rejected", "reason": "rewrite", "path": ..., "error": ...}`: no silent drops. A blamer error
-(e.g. a `GatewayError` after retries) abstains for that sample only (`external_service`) and emits
-`{"type": "rejected", "reason": "blame", "sample": ..., "error": ...}`.
+`on_event` (Studio hooks) receives small JSON-safe dicts `{"type": ..., ...}` (shapes: `operad/train/README.md`);
+`blame()` is the one-shot verdict hook. Every edit a guard drops (`load`, `apply_rewrite`, `propose`) emits
+`rejected` with `reason: "rewrite"`; a blamer error abstains for that sample only (`external_service`) and emits
+`rejected` with `reason: "blame"`: no silent drops.
 
-Also home of the candidate helpers shared with `fit`: a candidate is an *assignment*
-`{param_path: value}` over a base snapshot of the single live workflow; `load` resets to
-the base and writes the assignment through `apply_rewrite` (LeakageGuard, PinnedLock and
-the rule cap always hold), `restore` writes an already-accepted snapshot back directly.
+Also home of the candidate helpers shared with `fit`: a candidate is an *assignment* `{param_path: value}` over a
+base snapshot of the single live workflow; `load` resets to the base and writes the assignment through
+`apply_rewrite`, `restore` writes an already-accepted snapshot back directly.
 """
 
 from __future__ import annotations
@@ -33,6 +28,7 @@ from operad.eval.evaluate import run_samples, scorecard
 from operad.eval.grounding import GROUNDING_TAGS
 from operad.eval.seam import Leaf, Workflow
 from operad.optim.blamer import Blamer, BlameVerdict
+from operad.optim.bootstrap import node_views
 from operad.optim.gradient import TextualGradient
 from operad.optim.backward import pullback
 from operad.optim.rewrite import LeakageGuard, PinnedLock, Rewrite, RewriteRejected, apply_rewrite, proposable, propose
@@ -148,11 +144,6 @@ def grounding_vetoes(sc: Scorecard, ids: Collection[str] | None = None) -> int:
     )
 
 
-def node_views(ctx: EvalContext, node: str) -> list[dict[str, Any]]:
-    """`(input, output)` of every frame of `node` in one run: failure/anchor payloads for `propose`."""
-    return [{"input": f.input_dump, "output": f.output_dump} for f in ctx.trace.frames if f.node_path == node]
-
-
 def _score(o: EvalOutcome) -> float:
     return 0.0 if o.veto else o.score
 
@@ -180,10 +171,8 @@ async def blame(
 ) -> dict[str, Any]:
     """Studio hook: `BlameVerdict` dump for one finished `WorkflowOutput` (no re-run).
 
-    `wf` is the hook contract's module (unused: the trace already names every node). `input`
-    defaults to the first frame's input; `score` (default 0.0: failing) and `critique` stand
-    in for a criterion's outcome.
-    """
+    `wf` is the hook contract's module (unused: the trace names every node). `input` defaults to the first frame's
+    input; `score` (default 0.0: failing) and `critique` stand in for a criterion's outcome."""
     trace = output.trace
     ctx = EvalContext(
         sample_id=output.run_id,
@@ -215,13 +204,11 @@ async def repair(
 ) -> RepairReport:
     """Single-trace surgery: patch only the blamed node, then gate on the sample and the canary.
 
-    The patch is promoted only if the sample improves, the canary mean does not drop and no
-    grounding veto is added; otherwise (or on any exception) the pre-repair snapshot is restored.
-    A NaN canary mean (empty or all-unrated canary) is never promoted. The canary baseline (pre-patch)
-    runs only for a patch that improved the sample. Every run re-invokes from `Sample.input`, never from a
-    trace's redacted `input_dump`, so image inputs work. `propose` gets no anchors:
-    canary runs are typically val, so passing them would leak val into the rewriter; contrastive
-    anchors come only from train, in `fit`. `pass_threshold` resolves as in `calibrated`.
+    The patch is promoted only if the sample improves, the canary mean does not drop (a NaN mean never passes) and
+    no grounding veto is added; otherwise (or on any exception) the pre-repair snapshot is restored. The pre-patch
+    canary runs only for a patch that improved the sample. Runs re-invoke from `Sample.input`, never a redacted
+    `input_dump`. `propose` gets no anchors: canary runs are typically val, which must not leak into the rewriter.
+    `pass_threshold` resolves as in `calibrated`.
     """
     emit = on_event or (lambda _: None)
     with cassette(cassette_path):
@@ -245,7 +232,7 @@ async def _repair(wf, sample, criterion, blamer, rewriter, guard, canary, critiq
     diff: list[Rewrite] = []
     accepted = False
     try:  # any exception (provider, validation; a rewriter error only drops its proposal) propagates, never a partial patch
-        views = lambda p: node_views(before, grads[p].target_paths[0])  # noqa: E731
+        views = lambda p: node_views(before.trace, grads[p].target_paths[0])  # noqa: E731
         for path, new in (await proposals(rewriter, params, grads, failures=views, anchors=[], on_event=emit)).items():
             try:
                 diff.append(apply_rewrite(wf, path, new, guard=guard, lock=lock))
@@ -264,7 +251,6 @@ async def _repair(wf, sample, criterion, blamer, rewriter, guard, canary, critiq
             base_sc = await evaluate(wf, canary, criterion)
             restore(wf, patched)
             can_sc = await evaluate(wf, canary, criterion)
-            # NaN-safe: an empty / all-unrated canary has a NaN mean, which fails `>=` and is rejected.
             accepted = can_sc.mean >= base_sc.mean and grounding_vetoes(can_sc) <= grounding_vetoes(base_sc)
         emit({"type": "promoted" if accepted else "rejected", "paths": [d.path for d in diff], "improved": improved,
               "canary_mean": None if can_sc is None else can_sc.mean})  # fmt: skip

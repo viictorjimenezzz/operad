@@ -2,60 +2,33 @@
 
 Conventions (shared with `pullback`, `rewrite`, `bootstrap`):
 
-- Parameter path is `f"{node_path}.{field}"` (`planner.task`, `planner.rules`,
-  `planner.config`, `search.top_k`); a node owns the params under `node_path + "."`.
-- `node_kind`: `cognitive` (prompt params), `platform` (Knowledge*/ToolNode: only
-  declared hyperparams), `transform` (Select/Fn/auditors: 0 params), `composite`
-  (Sequential/Parallel/Router/Guard/Map/Loop: 0 params). A Router's selector is the
-  cognitive child frame `f"{router_path}.selector"`. A Guard (a router with no selector
-  frame) decides on its input: its latest executed cognitive/platform producer owns the choice
+- A parameter path is `f"{node_path}.{field}"` (`planner.rules`, `planner.config`, `search.top_k`); a node owns the
+  params under `node_path + "."`. Frames are in execution order, a topological order of the DAG; Map/Loop items are
+  frames sharing `node_path` with distinct `iteration_or_item_index`.
+- `node_kind`: `cognitive` (prompt params), `platform` (Knowledge*/ToolNode: only declared hyperparams), `transform`
+  (Select/Fn/auditors) and `composite` (Sequential/Parallel/Router/Guard/Map/Loop) have 0 params. A Router's selector
+  is the cognitive child frame `f"{router_path}.selector"`; a Guard (no selector frame) is decided by `_decider`
   (`ConfidenceCascade.escalate` -> `verify`, else `fast`).
-- Retrieval evidence is the output of `platform` frames other than Foundry `PredictNode` /
-  `SolveNode` (their outputs are model results, not source text).
-- Map/Loop items are several frames sharing `node_path` with distinct
-  `iteration_or_item_index`.
-- Frames are in execution order, which is a topological order of the DAG.
-- Control flow: a frame with `composite_kind == "loop"` whose `output_dump` has
-  `converged: False` (or `frame.converged is False`) and no executed cognitive node downstream of it
-  via `edges` (a terminal loop: its last draft is the answer), a `BudgetExceeded` frame (or run)
-  error, or a run paused at an `ApprovalGate` (`ctx.error` starts with `seam.PAUSED`; checked first:
-  never a node's fault). A capped loop with a downstream cognitive consumer (e.g. a bounded retrieval
-  loop feeding a writer) is no stop: blame goes on, and the LLM critique notes the cap. External:
-  `frame.error` (or, for a frame-less run, `ctx.error`) being the engine's fail-soft
-  `external_service:` stamp or the `error_text` of an `is_external_error` failure (status 0/408/429/5xx, timeout, transport);
-  the verdict targets the first failing leaf (frames are parents-first, so the root
-  composite that re-raised it comes earlier).
-- Gold key content comes from `gold_answer_text(expected)` only (answer-bearing fields,
-  never ids/metadata).
-- Node verdicts carry a closed `FailureTag`; `backward.TAG_KINDS` maps it to the param
-  kinds it may edit (`retrieval_miss` keeps blame on a platform node's knobs,
-  `decision_boundary` -> criteria/axes/threshold, `capacity` -> `.config`, else prompt);
-  only kinds `rewrite.proposable` accepts count, so `capacity` falls back to prompt.
-- Passing is `not veto and score >= pass_threshold`. `PASS_THRESHOLD` (0.8) is only the
-  fallback: `fit`/`repair` resolve the run's bar as explicit arg > `criterion.pass_threshold`
-  > the `Blamer`'s own, and hand that one bar to the blamer and the example miner.
-- Node summaries show `trace.full_prompt(frame)` (registry prefix + suffix) and clip every
-  text to head(220) + " ... " + tail(220) so tail exception clauses stay visible. A screen frame
-  (`DecisionBatchScorer`-shaped output: `items[].scores[axis].choice`) keeps head/tail(400) of its
-  prompt and input (criteria/axes) and shows its output as
-  `axis: relevant=[...], irrelevant=[...] [criteria label: description | ...]` (criteria head/tail(400)),
-  so an inverted criterion is visible next to the split it produced.
-- The LLM blamer's `critique` is the outcome's message plus its `gradient.by_field` (per-field /
-  per-fact verdicts) as `Per field: k: v; ...` (head/tail(400)).
+- Retrieval evidence is the output of `platform` frames other than `_SERVICES` (model results, not source text).
+  Gold key content comes from `gold_answer_text(expected)` only (answer-bearing fields, never ids/metadata).
+- Passing is `passed(outcome, threshold)`; `fit`/`repair` resolve the run's bar (`repair.calibrated`) and hand it to
+  the blamer and the example miner, so `PASS_THRESHOLD` is only the fallback.
+- A node verdict carries a closed `FailureTag`; `backward.TAG_KINDS` maps it to the param kinds it may edit.
+- Node views (`_cone`) clip every text to head + " ... " + tail (`_HEAD`; a `_screen` frame: `_SCREEN_HEAD`), so tail
+  exception clauses stay visible. The LLM's critique is the outcome's message plus `Per field: k: v; ...`.
 
 Decision (deterministic first, LLM second):
-1. passing outcome -> `no_fault`; `error` frame (or run error) `_external` ->
-   `external_service`, even when the node then returned an empty result; terminal loop cap, guard,
-   budget stop or approval pause -> `control_flow`; answer-novel gold key content < 50% covered by all retrieval outputs
-   (`_evidence_lacks`) -> `data_gap` unless the LLM blames a node other than a wide search
-   (>= 8 hits on a query holding >= half the question's content words) or returns `no_fault`.
-2. LLM names the earliest defective node (or `no_fault` for purely stylistic
-   critiques); the answer is validated against the trace, routers/unfired branches
-   credit the selector (a Guard: its deciding producer), transforms credit their upstream producer, and platform
-   nodes credit the upstream cognitive producer of their query (except under
-   `retrieval_miss`). Without an LLM (or on an invalid answer) the earliest leaf the
-   critique names wins, else the last cognitive frame; its tag is the first closed
-   tag among `outcome.tags`, else `no_fault`.
+1. Passing or unrated -> `no_fault`. A run paused at an `ApprovalGate` (`ctx.error` starts with `PAUSED`; checked
+   first: never a node's fault) -> `control_flow`. An `_external` frame (else run) error -> `external_service` on the
+   first failing leaf (frames are parents-first), even when the node then returned an empty result. A `BudgetExceeded`
+   frame or run error, or a `_capped` loop that does not `_feeds_cognitive` (its last draft is the answer) ->
+   `control_flow`; a capped loop feeding a cognitive consumer is no stop (the LLM critique notes the cap).
+2. `_evidence_lacks` -> `data_gap`, unless the LLM returns `no_fault` or blames a node other than a `_wide_search`.
+3. The LLM names the earliest defective node (or `no_fault` for purely stylistic critiques); the answer is validated
+   against the trace and re-credited (`credit_path`: routers/unfired branches -> the selector or a Guard's decider,
+   transforms -> their upstream producer; platform nodes -> the upstream cognitive producer of their query, except
+   under `retrieval_miss`). Without an LLM (or on an invalid answer) the earliest leaf the critique names wins, else
+   the last cognitive frame; its tag is the first closed tag among `outcome.tags`, else `no_fault`.
 """
 
 from __future__ import annotations
@@ -319,13 +292,15 @@ def _first_frames(trace: WorkflowTrace) -> dict[str, TraceFrame]:
     return first
 
 
+def query_writer(path: str, trace: WorkflowTrace) -> str:
+    """A platform node's upstream cognitive producer (the writer of its query), if any; else `path`."""
+    platform = any(f.node_path == path and f.node_kind == "platform" for f in trace.frames)
+    return (upstream(path, trace, ("cognitive",)) or path) if platform else path
+
+
 def _resolve(path: str | None, trace: WorkflowTrace, tag: str) -> str | None:
     path = credit_path(path, trace) if path else None
-    if path is not None and tag != "retrieval_miss" and any(
-        f.node_path == path and f.node_kind == "platform" for f in trace.frames
-    ):
-        path = upstream(path, trace, ("cognitive",)) or path
-    return path
+    return query_writer(path, trace) if path is not None and tag != "retrieval_miss" else path
 
 
 def _external(error: str) -> bool:

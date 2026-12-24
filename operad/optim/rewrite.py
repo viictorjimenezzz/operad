@@ -1,28 +1,17 @@
 """Guarded parameter rewrites (04-SOTA-DESIGN §2.2.1, §2.4.1-2).
 
-`apply_rewrite` is the only write path an optimizer uses: it rejects leaking or
-over-long values *before* writing, writes via `Param.write` (a value the parameter itself
-rejects, `ValueError` / pydantic `ValidationError`, is a `RewriteRejected`), re-verifies the
-`Module.pinned_rules_digest()` lock, and rolls back on any failure. `propose` asks a
-`RewriteAgent` for a contrastive edit (fix the failure cluster, keep the hardest passing
-anchors from `bootstrap.hard_anchors` unchanged) of a `text`/`rules` value, or a JSON value
-for `criteria` (DecisionAgent criteria, DecisionBatchScorer axes: keys and nesting must
-stay identical, only string leaves change) and bounded `hyper`/`float` knobs (the param's
-constraint `.check` must pass; unconstrained knobs are not proposed). Path conventions are
-documented in `operad.optim.blamer`.
+`apply_rewrite` is the only write path an optimizer uses: it rejects leaking or invalid values *before* writing,
+writes via `Param.write` (a value the parameter itself rejects, `ValueError` / pydantic `ValidationError`, is a
+`RewriteRejected`), re-verifies the `PinnedLock`, and rolls back on any failure. `propose` asks a `RewriteAgent` for a
+contrastive edit (fix the failure cluster, keep the `bootstrap.hard_anchors` unchanged) of a `text`/`rules` value, or
+a JSON value for `criteria` (keys and nesting must stay identical, only string leaves change) and constrained
+`hyper`/`float` knobs (`proposable`). A `text`/`rules` proposal over `growth_cap` (a `text` value also over
+`max(2 * len(current), 400)`) is a `RewriteRejected`; the rewriter's `constraint` states the cap.
 
-Parsimony: a `text`/`rules` proposal may grow the value's text (`prompt_chars`: a rule list's items joined by newlines)
-by at most 20% or a fixed allowance, whichever is more (`growth_cap`): two rules (560 characters) for `rules`, one rule
-(280 characters) for `text`; a `text` value is also capped at
-`max(2 * len(current), 400)`. The rewriter's `constraint` states the cap; a longer proposal is a `RewriteRejected`.
-
-`LeakageGuard` flags: multi-token proper-noun spans from train inputs/expected
-(leading/trailing function words stripped), hex/UUID-like IDs anywhere plus any other ID-like token seen in train,
-gold numbers (from `blamer.gold_answer_text` only: never ids/metadata; integers 0-12 and
-powers of ten such as 10, 100 (percent scale) and 1000 are too generic to signal leakage), and
-any 5-word n-gram of a train input (inputs read via `as_text`: `ImagePart` data redacted); it runs on every string leaf of every kind but
-`config` (model names are not leakage). `examples` values skip text checks but every
-item must carry a `sample_id` from the train split (see `bootstrap.Demo`).
+`LeakageGuard` flags multi-token proper-noun spans from train inputs/expected (leading/trailing function words
+stripped), hex/UUID-like IDs anywhere plus any other ID-like token seen in train, `gold_answer_text` numbers (bar
+`_generic` ones), and any 5-word n-gram of a train input (read via `as_text`). It checks every string leaf of every
+kind but `config` (model names are not leakage); an `examples` value instead needs a train `sample_id` on every item.
 """
 
 from __future__ import annotations
@@ -45,7 +34,7 @@ from operad.utils.text import extract_strings
 
 RULES_CONSTRAINT = ListConstraint(max_count=8, item=TextConstraint(max_length=280))
 _TEXT_MIN_CAP = 400  # `propose` caps a `text` value at max(2 * its current length, this)
-GROWTH, RULE_CHARS, RULES_GROWTH = 1.2, 280, 560  # parsimony (module doc): +280 chars for text, +560 (2 rules) for rules
+GROWTH, RULE_CHARS, RULES_GROWTH = 1.2, 280, 560  # parsimony (`growth_cap`): +280 chars for text, +560 (2 rules) for rules
 _RULES_HINT = "At most 8 rules, each at most 280 characters; general procedural rules only, no facts from the cases."
 _CAP = r"[A-Z][\w&'-]*"
 _ENTITY = re.compile(rf"{_CAP}(?:\s+(?:(?:of|de|&)\s+)?{_CAP})+")  # connectors: of, de, &

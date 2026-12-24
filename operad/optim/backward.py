@@ -1,21 +1,13 @@
 """Sparse reverse-DAG `pullback`: one `BlameVerdict` -> per-parameter gradients (C4.3).
 
-Only the parameters of the blamed nodes receive a gradient (`requires_grad=True`
-only; path conventions in `operad.optim.blamer`). Each target is re-credited via
-`credit_path`: a Router or its unfired branch -> the selector, a 0-LLM transform ->
-its upstream producer along `edges`. Map/Loop items of one node merge into a
-single gradient: `targeted_critiques` may key a node (`"extract"`) or one item
-(`"extract[2]"`); messages are de-duplicated and joined, severity is the mean over
-the node's frames (verdict severity where critiqued, 0 elsewhere).
+Only `requires_grad` params of the blamed nodes (re-credited via `credit_path`) receive a gradient; abstaining verdict
+kinds yield `{}`. Map/Loop items of one node merge into a single gradient: `targeted_critiques` may key a node
+(`"extract"`) or one item (`"extract[2]"`); messages are de-duplicated and joined, severity is the verdict's times the
+share of the node's frames that were critiqued.
 
-`failure_tag` picks the param kinds (`TAG_KINDS`, default `PROMPT_KINDS`):
-`retrieval_miss` -> platform `hyper` knobs (`top_k`, `mode`), `decision_boundary` ->
-`criteria` (incl. axes) + `float` (`confidence_threshold`), `capacity` -> `config`.
-Tag-matched params are kept only if `rewrite.proposable` (so `config`, which `propose`
-never rewrites, and unconstrained knobs never absorb a gradient). When the node has no
-such trainable param, the prompt params get the gradient instead, and a platform node
-hands it to its upstream cognitive producer.
-Abstaining verdict kinds yield `{}`.
+`failure_tag` picks the param kinds (`TAG_KINDS`, default `PROMPT_KINDS`); tag-matched params count only if
+`rewrite.proposable`, so `config` and unconstrained knobs never absorb a gradient. A node with no such param hands the
+gradient to its prompt params, and a platform node to its upstream cognitive producer.
 """
 
 from __future__ import annotations
@@ -23,7 +15,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 
 from operad.eval.seam import Param, WorkflowTrace
-from operad.optim.blamer import BlameVerdict, credit_path, upstream
+from operad.optim.blamer import BlameVerdict, credit_path, query_writer
 from operad.optim.gradient import TextualGradient
 from operad.optim.rewrite import proposable
 
@@ -59,8 +51,8 @@ def pullback(verdict: BlameVerdict, trace: WorkflowTrace, params: Mapping[str, P
         severity = verdict.severity * sum(map(bool, notes)) / len(notes)
         kinds = TAG_KINDS.get(verdict.failure_tag, PROMPT_KINDS)
         paths = [p for p in _owned(params, node, kinds) if kinds is PROMPT_KINDS or proposable(params[p])]
-        if not paths and any(f.node_path == node and f.node_kind == "platform" for f in trace.frames):
-            node = upstream(node, trace, ("cognitive",)) or node
+        if not paths:
+            node = query_writer(node, trace)
         paths = paths or _owned(params, node, PROMPT_KINDS)
         grad = TextualGradient(message="\n".join(merged), severity=severity, target_paths=[node])
         grads.update(dict.fromkeys(paths, grad))

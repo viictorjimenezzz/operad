@@ -28,12 +28,10 @@ from .stats import Bootstrap, Verdict, paired_bootstrap, quantile
 class Scorecard(BaseModel):
     """Aggregates over one `evaluate` run.
 
-    `scores` holds rated samples only: vetoed samples score 0.0 (lexicographic), errored
-    samples score 0.0 (tag `error`), and NaN-scored samples (tag `unrated`) are left out of
-    `scores` and every mean but stay in `outcomes`. Cost means/latency cover every run whose workflow
-    finished (ctx without `error`); `cost_microusd_total` is the spend of every run, errored included
-    (`fit`'s `Budget` charges it minus cassette-replayed cost). `vs_baseline` pairs on the baseline's rated ids: an id the baseline
-    rated but this run left unrated scores 0.0 there, so unrating a sample cannot hide a regression.
+    `scores` holds rated samples only: vetoed and errored (tag `error`) samples score 0.0; NaN-scored samples (tag
+    `unrated`) stay in `outcomes` only. Cost means/latency cover runs whose workflow finished (no `ctx.error`);
+    `cost_microusd_total` covers every run. `vs_baseline` pairs on the baseline's rated ids: an id this run left
+    unrated scores 0.0 there, so unrating a sample cannot hide a regression.
     """
 
     model_config = ConfigDict(frozen=True)
@@ -86,14 +84,11 @@ async def run_samples(
 ) -> list[tuple[EvalContext, EvalOutcome]]:
     """Per-sample `(ctx, outcome)` aligned with `samples`; feed them to `scorecard`.
 
-    Each sample runs in its own `run_context` (sharing an enclosing run's budget, observers and
-    cassette), so a run that raises still yields a ctx with `error` set and the partial `trace`
-    recorded before the exception (score 0, tag `error`). A run that pauses at an `ApprovalGate`
-    (`WorkflowPaused`) fails the same way: `workflow paused at <node_path>`.
-
-    1-leader priming, as `Map` (sharing its process-level warm set): when `wf` has agent prompts not
-    primed yet in this process and no cassette replays, the other samples wait up to `OPERAD_PRIMER_MS`
-    (default 400; 0 disables) for the first one to finish, so it warms the provider prompt cache for them.
+    Each sample runs in its own `run_context` (sharing an enclosing run's budget, observers and cassette), so a run
+    that raises, or pauses at an `ApprovalGate` (`PAUSED` + node path), still yields a ctx with `error` set and the
+    partial `trace` (score 0, tag `error`). 1-leader priming, as `Map`: when `wf` has agent prompts not primed yet in
+    this process and no cassette replays, the other samples wait up to `OPERAD_PRIMER_MS` (default 400; 0 disables)
+    for the first one, so it warms the provider prompt cache for them.
     """
     if len({s.id for s in samples}) != len(samples):
         raise ValueError("evaluate: duplicate sample ids")

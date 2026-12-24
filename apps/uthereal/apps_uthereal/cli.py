@@ -222,7 +222,7 @@ async def cmd_fix(a: argparse.Namespace) -> int:
     if verdict.kind != "node":
         print(f"blame abstained ({verdict.kind}): {verdict.rationale}", file=sys.stderr)
         return 1
-    wf = build(_root(a), _client(a)).mark_trainable("*.task")  # rules: selfserve lists exceed operad's 8 x 160-char rule cap
+    wf = build(_root(a), _client(a)).mark_trainable("*.task")  # rules: selfserve lists exceed operad's 8 x 280-char rule cap
     sample, cfg = Sample(id=d.name, input=x), tier_to_config("thinking_low")
     judge = RubricJudgeLoss(RubricJudge(config=cfg), f"The answer must resolve this human critique:\n{fb.text}")
     rep = await repair(  # upstream of the patched leaf replays from the run's cassette at $0
