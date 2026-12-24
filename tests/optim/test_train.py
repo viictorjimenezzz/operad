@@ -11,13 +11,13 @@ from types import SimpleNamespace
 import pytest
 from pydantic import BaseModel
 
-from operad.core.config import Configuration
+from operad.core.config import Configuration, reasoning_efforts
 from operad.eval.seam import EvalContext, EvalOutcome, Sample
 from operad.optim import Blamer, LeakageGuard
 from operad.optim.gradient import TextualGradient
 from operad.train import blame, calibrate, default_downshift, fit, repair
 from operad.train.fit import Budget, _stratified, _top, canary_floor, crossover, non_dominated
-from operad.train.pareto import FAST_TIERS, _objectives, _ranked, at_parity
+from operad.train.pareto import FAST_TIERS, LIVE_PRICE, TIER_LATTICE, _objectives, _ranked, at_parity
 from operad.runtime.context import current_context
 from operad.runtime.trace import TraceFrame
 from operad.utils.cassette import current_cassette
@@ -300,11 +300,11 @@ async def test_pareto_only_moves_and_distills_trainable_params() -> None:
     assert wf.params["plan.config"].value.model == "gpt-6.1-sol"
 
 
-async def test_pareto_needs_model_latency_cut_and_ranks_train_only_leaves() -> None:
+async def test_pareto_chooses_an_advance_faster_than_the_teacher_and_ranks_train_only_leaves() -> None:
     wf = tier_wf(lambda x, v: False, lat={"gpt-6.1-sol": 100, "gpt-6.1-terra": 50, "gpt-6-luna": 200})
     rep = await fit(wf, TRAIN, VAL, Exact(), mode="pareto", steps=3)
     assert wf.params["plan.config"].value.model == "gpt-6.1-terra"  # sol -> terra: cheaper and faster; luna: slower
-    assert len(rep.val_history) == 3  # terra -> luna was evaluated and rejected on latency alone
+    assert len(rep.val_history) == 3  # terra -> luna advanced (cheaper, 1.33x the teacher's p95), but is not chosen
     wf, events, train_qs = tier_wf(lambda x, v: False), [], {s.input["q"] for s in TRAIN}
     wf.params["plan.config"].requires_grad = False
     wf.params["routed.config"] = Param("routed.config", "config", Cfg(model="gpt-6.1-sol"))
@@ -343,6 +343,51 @@ async def test_pareto_budget_projects_downshift_at_candidate_cost() -> None:
     rep = await fit(wf, TRAIN, VAL, Exact(), mode="pareto", steps=1, max_cost_microusd=700)
     assert (wf.params["plan.config"].value.model, wf.params["plan.config"].value.reasoning_effort) == ("gpt-6-luna", "none")
     assert rep.spent_microusd == 640  # the candidate's val run; its train run (projected 705 > 700) is skipped
+
+
+def two_node_wf(slow_a: int, cost=None, lat=None) -> FakeWorkflow:
+    """`a` and `b` at tier `t`, each with one move to `s`: `a` cuts 80% of the run cost at model p95 500 -> `slow_a` ms,
+    `b` cuts 2 µ$ (10% of a `a`-moved run) and 206 ms (20% of a 1,030 ms run). `cost` / `lat` replace the tiers."""
+    cost = cost or {"a": {"t": 85, "s": 5}, "b": {"t": 15, "s": 13}}
+    lat = lat or {"a": {"t": 500, "s": slow_a}, "b": {"t": 500, "s": 294}}
+
+    def fn(x, v):
+        frames = [Frame(n, cost_microusd=cost[n][m], latency_ms=lat[n][m]) for n, m in ((n, v[f"{n}.config"].model) for n in "ab")]
+        return Out(response=x["q"].upper(), trace=Trace(frames=frames), cost_microusd=sum(f.cost_microusd for f in frames))
+
+    return FakeWorkflow({"a.config": ("config", Cfg(model="t")), "b.config": ("config", Cfg(model="t"))}, fn)
+
+
+async def test_pareto_advances_on_non_dominated_moves_and_chooses_the_joint_winner() -> None:
+    events: list[dict] = []
+    down = lambda p, v: [Cfg(model="s")] if v.model == "t" else []  # noqa: E731
+    rep = await fit(two_node_wf(530), TRAIN, VAL, Exact(), mode="pareto", steps=2, downshift=down, on_event=events.append)
+    # `a` alone: -80% cost, +3% model p95 vs. the teacher (the old rule rejected it); then `b`: -10% cost, -20% p95
+    assert {d.path: d.new.model for d in rep.diffs} == {"a.config": "s", "b.config": "s"}
+    a, b = [e for e in events if e["type"] == "promoted"]
+    assert a["teacher_latency_cut"] == pytest.approx(-0.03) and a["teacher_cost_cut"] == pytest.approx(0.80)
+    assert b["teacher_cost_cut"] == pytest.approx(0.82) and b["teacher_latency_cut"] == pytest.approx(1 - 824 / 1000)
+    # a blowup past `MAX_SLOWDOWN` x the teacher's p95 (writer -> nano: +128%) is rejected; `b` alone (-2% cost,
+    # -21% p95) advances, but misses the 15% cost target, so it is chosen only by the fallback (the last advance)
+    events.clear()
+    rep = await fit(two_node_wf(1100), TRAIN, VAL, Exact(), mode="pareto", steps=2, downshift=down, on_event=events.append)
+    assert [(e["type"], e["path"]) for e in events if e["type"] in ("promoted", "rejected")] == [
+        ("rejected", "a.config"), ("promoted", "b.config")]  # fmt: skip
+    assert [d.path for d in rep.diffs] == ["b.config"]
+
+
+async def test_pareto_step_evaluates_alternatives_and_continues_from_the_joint_winner() -> None:
+    # `a`'s cheapest alternative `s1` advances (-80% cost) but is 3% slower than the teacher; the pricier `s2`
+    # (-70% cost, -10% p95) is a joint winner: the step continues from `s2`, and `b` then moves on top of it
+    cost = {"a": {"t": 85, "s1": 5, "s2": 15}, "b": {"t": 15, "s": 13}}
+    lat = {"a": {"t": 500, "s1": 530, "s2": 400}, "b": {"t": 500, "s": 480}}
+    down = lambda p, v: ([Cfg(model="s1"), Cfg(model="s2")] if p == "a.config" else [Cfg(model="s")]) if v.model == "t" else []  # noqa: E731
+    events: list[dict] = []
+    rep = await fit(two_node_wf(0, cost, lat), TRAIN, VAL, Exact(), mode="pareto", steps=2, downshift=down, on_event=events.append)
+    assert [(e["type"], e["path"]) for e in events if e["type"] in ("promoted", "skipped")] == [
+        ("skipped", "a.config"), ("promoted", "a.config"), ("promoted", "b.config")]  # fmt: skip
+    assert {d.path: d.new.model for d in rep.diffs} == {"a.config": "s2", "b.config": "s"}  # -72% cost, -12% p95
+    assert len(rep.val_history) == 4 and len(rep.pareto_front) == 2  # teacher, s1, s2, s2 + b; s1 and s2 + b on the front
 
 
 def test_front_is_non_dominated() -> None:
@@ -450,6 +495,12 @@ async def test_pareto_calibrates_threshold_through_val_gate_and_ranks_by_blame()
     assert moves("gpt-5.4-nano") == [luna0, nano0, ("gpt-5.4-nano", "low")] and moves("gpt-5.4-nano", "none") == [luna0]
     assert moves("gpt-6.1-sol", "low") == [luna0, nano0, ("gpt-6.1-terra", "low")]
     assert moves("decision") == []  # L1: decision leaves (s1-decision) take no effort move
+    llms = (*TIER_LATTICE[:-1], "gpt-5.4-nano", "gpt-5.4-mini")  # LIVE_PRICE is complete: every accepted effort + default
+    assert set(LIVE_PRICE) == {(m, e) for m in llms for e in (None, *reasoning_efforts(m))}
+    for m, e in LIVE_PRICE:  # and closed: every default move from a priced tier lands on a priced tier (or s1-decision)
+        for path in ("w.config", "w.selector.config"):
+            cfgs = default_downshift(path, Configuration(model=m, reasoning_effort=e))
+            assert all((c.model, c.reasoning_effort) in LIVE_PRICE for c in cfgs if c.model != "s1-decision")
     assert default_downshift("search.top_k", 16) == []  # never bust the search cache
 
 
