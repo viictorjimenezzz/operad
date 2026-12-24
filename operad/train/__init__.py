@@ -1,7 +1,6 @@
 """Self-improvement: `repair()` one failing run, `fit()` a workflow on a dataset (C4.3).
 
-Studio hooks: `blame(wf, output, **kw) -> dict`, and `on_event` on `repair`/`fit` (event shapes in
-`operad.train.repair`).
+Studio hooks: `blame(wf, output, **kw) -> dict`, and `on_event` on `repair`/`fit` (see `operad.train.repair`).
 """
 
 from __future__ import annotations

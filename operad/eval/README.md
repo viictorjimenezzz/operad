@@ -1,17 +1,17 @@
 # operad.eval
 
-`operad.eval` scores a workflow on a list of samples. It runs each sample, calls a criterion on the full run context, and returns one `Scorecard`. It also holds the statistics that decide whether a candidate beats a baseline. `operad.train` uses this package for every comparison. Contracts: [C4](../../.conductor/foundry-workflows/01-CONTRACTS.md).
+`operad.eval` scores a workflow on a list of samples. It runs each sample, calls a criterion on the full run context, and returns one `Scorecard`. It also holds the paired statistics that decide if a candidate beats a baseline. [`operad.train`](../train/README.md) uses this package for every comparison. Contracts: [C4](../../.conductor/foundry-workflows/01-CONTRACTS.md).
 
 ## Public names
 
 | Name | Kind | What it does | Key arguments |
 |---|---|---|---|
-| `evaluate` | async function | Runs a workflow on samples. Applies the criterion. Returns a `Scorecard`. | `wf`, `samples`, `criterion`, `baseline`, `concurrency=8`, `B=2000`, `seed=0` |
+| `evaluate` | async function | Runs a workflow on samples. Applies the criterion. Returns a `Scorecard`. | `wf`, `samples`, `criterion`, `baseline=None`, `concurrency=8`, `B=2000`, `seed=0` |
 | `Scorecard` | frozen model | Holds the aggregates of one run. | `n`, `mean`, `scores`, `outcomes`, `per_stratum`, `veto_rate`, `citation_grounding_rate`, `cost_microusd_mean`, `cost_microusd_total`, `latency_p50_ms`, `latency_p95_ms`, `vs_baseline`, `verdict` |
-| `Sample` | frozen model | One dataset row. `id` is the pairing key. | `id`, `input`, `expected`, `stratum="all"`, `tags` |
+| `Sample` | frozen model | One dataset row. `id` is the pairing key. | `id`, `input`, `expected=None`, `stratum="all"`, `tags=()` |
 | `EvalContext` | frozen model | Gives a criterion everything about one run. | `sample_id`, `input`, `predicted`, `expected`, `trace`, `citations`, `tables` (`[T#]` tables; None if not recorded), `cost_microusd`, `latency_ms`, `error` |
 | `EvalOutcome` | model | The result of one criterion call. | `score`, `gradient`, `veto=False`, `tags` |
-| `paired_bootstrap` | function | Compares two score maps on shared ids. Returns a `Bootstrap`. | `a`, `b`, `B=2000`, `seed=0` |
+| `paired_bootstrap` | function | Compares two score maps on shared ids. Returns a `Bootstrap`. No shared id gives `n=0` and Yellow. | `a`, `b`, `B=2000`, `seed=0` |
 | `stats.bootstrap_means` | function | Returns the resampled mean deltas that `paired_bootstrap` reads. | `a`, `b`, `B=2000`, `seed=0` |
 | `Bootstrap` | frozen model | Holds the paired difference `a - b`. | `mean_delta`, `ci_low`, `ci_high`, `p_ge_zero`, `n`, `verdict` |
 | `Verdict` | type alias | `"Green"`, `"Yellow"` or `"Red"`. | none |
@@ -51,15 +51,9 @@ print(card.verdict, card.vs_baseline.p_ge_zero, card.citation_grounding_rate)
 | Ties | A tie counts half in `p_ge_zero`. |
 | Pairing | `vs_baseline` pairs on the baseline's rated ids. An id the baseline rated, but this run left unrated, scores 0.0. |
 | Veto | A vetoed sample scores 0.0. |
-| Failure | A workflow that raises scores 0.0 with tag `error`. The run does not stop. The partial trace stays in `EvalContext.trace`. A run that pauses at an `ApprovalGate` fails the same way, with the message `workflow paused at <node_path>`. |
+| Failure | A workflow or criterion that raises scores 0.0 with tag `error`. The run does not stop. The partial trace stays in `EvalContext.trace`. A run that pauses at an `ApprovalGate` fails the same way, with the message `workflow paused at <node_path>`. |
 | Priming | As in `Map`: if the workflow has agent prompts that are not warm in this process, the first sample runs alone. The other samples wait for it, at most `OPERAD_PRIMER_MS` (default 400; 0 turns it off). There is no wait for one sample or in cassette replay. |
 | Unrated | A NaN score has tag `unrated`. It stays out of `scores` and every mean. |
-| Cost | `cost_microusd_total` counts every run, including errored runs. Cassette-replayed cost is included. |
+| Cost | `cost_microusd_total` counts every run, including errored runs and cassette-replayed cost. `cost_microusd_mean` and the latencies count only runs whose workflow finished. |
 | Grounding | `citation_grounding_rate` is the share of non-errored samples without a grounding tag. |
 | Determinism | The bootstrap uses `seed`. The same inputs give the same verdict. |
-
-## See also
-
-- [`../optim/README.md`](../optim/README.md): criteria, blame, guarded rewrites.
-- [`../train/README.md`](../train/README.md): `repair` and `fit`.
-- [`01-CONTRACTS.md`](../../.conductor/foundry-workflows/01-CONTRACTS.md), section C4.

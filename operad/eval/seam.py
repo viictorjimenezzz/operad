@@ -38,7 +38,6 @@ class TraceFrame(Protocol):
     input_dump: Any
     output_dump: Any
     rendered_prompt: str | None
-    tool_calls: Sequence[Mapping[str, Any]]
     minted_citations: Sequence[str]
     cost_microusd: int
     replayed_cost_microusd: int  # the part of `cost_microusd` served from a cassette ($0 live)

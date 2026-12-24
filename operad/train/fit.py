@@ -1,44 +1,22 @@
 """`fit()`: dataset-level optimization of one live workflow (04-SOTA-DESIGN §2.2-2.4).
 
-`mode="quality"` runs TBR-GEPA (below); `mode="pareto"` runs tier compression +
-teacher-trace distillation (`operad.train.pareto`). Candidates are assignments over the
-seed snapshot (see `operad.train.repair`), evaluated one at a time on `val`.
+`mode="quality"` runs TBR-GEPA (below); `mode="pareto"` runs `operad.train.pareto`. Candidates are assignments over
+the seed snapshot (see `operad.train.repair`), evaluated one at a time. A `val` of >= `SPLIT_MIN` samples splits once
+(`_split`) into `val_dev` (every in-loop selection) and `val_confirm` (only the final check); else all is `val_dev`.
 
-Split val: with `len(val) >= 50`, `val` splits once (stratified, seeded) into `val_dev` (60%: every in-loop selection)
-and `val_confirm` (40%: untouched until the end). A smaller `val` is all `val_dev`, and the final check reuses it.
+Step: parent <- archive; blame the failures of a stratified train minibatch seeded by `(seed, step)` (`data_gap` ids
+are recorded, never edited for). Node verdicts accumulate per `(node, failure_tag)` cluster by train id (a later pass
+drops the id); the ripe cluster (>= `MIN_BLAMED` ids, highest summed severity) yields one-axis candidates: its merged
+gradient on one param (`_axis`) with anchors and contrasts from the cumulative bank of passing train runs, the node's
+mined demos, and a crossover of the two best archive members. Anchors and demos never come from the step's held-out
+train ids. A cluster is consumed once it yields a text edit.
 
-TBR-GEPA step: parent <- archive; stratified train minibatch (its RNG is seeded by `(seed, step)` and
-visits the strata in a random order, so each step samples fresh strata, deterministically); blame failures
-(`data_gap` ids are recorded, never edited for). Node verdicts accumulate across steps per `(node, failure_tag)`
-cluster, keyed by train sample id (a later pass drops the id); only a cluster of >= `MIN_BLAMED` distinct failures
-(highest summed severity first) yields edits, and is consumed once it yields a text edit (a rejected or failed
-proposal keeps it for a later step). Proposals have one axis each: the cluster's merged
-pullback gradient is proposed for one param of the node, by kind `rules` > `criteria` > `text` > knobs (never `.task`
-and `.rules` together), with contrastive anchors from the cumulative bank of passing train runs
-(`bootstrap.hard_anchors`; anchors and demos exclude the step's held-out train canary ids) and `(critique, failure output chars, mean anchor output chars)` contrasts; `propose`
-rejects a proposal over the parent's `rewrite.growth_cap` (+20%, or +560 chars for rules and +280 for text). Demos mined from the bank for
-the node are a separate candidate (parent + demos); a
-module-level crossover of the two best archive members is a third.
-
-Gates, cheapest first; every paired delta (`paired`) drops ids where either run raised an upstream outage (an `error`
-outcome whose text is `external_service`): they are unpaired, not 0.0.
-1. Train canary (`train_canary=k`, default 12; 0: off): the candidate runs `k` train samples outside the minibatch and
-   the cluster (seeded by `(seed, step)`, round-robin over strata, the cluster's strata last) plus the cluster's
-   failures. Rejected (`reason`) on a grounding-veto increase or `delta < -1 / k` vs. `best` on the held-out ids
-   (`train_canary`: one net loss is tolerated; a binary metric moves in steps of 1/k, so a floor such as -0.01 at k=12
-   rejects on any single flip, which judge noise alone produces), answers > 20% longer with `delta <= 0` (`length`), or
-   a pass rate < 0.5 on the cluster's failures (`cluster_fix_rate`; crossover has no cluster). `best`'s train runs are
-   cached.
-2. Val canary: a seed-deterministic stratified slice of `val_dev` covering every stratum (`max(8, n_strata)`), worst
-   seed stratum first. Fast reject on a grounding-veto increase, `delta < canary_floor(n)` (one flipped sample is
-   noise), or the length rule.
-3. Full `val_dev`: a grounding-veto increase rejects; promotion needs statistical support at every n (`supported`:
-   P(delta >= 0) >= 0.90 and ci_low > 0), never a bare mean bump. The per-stratum non-dominated archive keeps <= 6
-   members; `val_history` lists full `val_dev` means.
-4. Abstention: the final `best` must again be `supported` vs. the seed on `val_confirm` (or the full `val`). Otherwise
-   `fit` reverts to the seed: `diffs == []`, `abstained`, an `abstained` event. `val_verdict` is that comparison's
-   `Bootstrap.verdict`. Every in-loop budget check reserves the confirm runs (2 x len(val_confirm)), so a capped fit
-   still affords its final check.
+Gates, cheapest first (`paired` deltas drop ids where either run hit an upstream outage): the train canary
+(`train_gate`: `train_canary` held-out train samples plus the cluster's failures), the val canary (`gate`: a
+stratified slice of `val_dev`, worst seed stratum first, floor `canary_floor`), then full `val_dev`, where promotion
+needs `supported`; a grounding-veto increase rejects at every gate. The final `best` must again be `supported` vs.
+the seed on `val_confirm` (or the full `val`), else `fit` abstains back to the seed; every in-loop budget check
+reserves those runs. Rationale, rejection reasons and event shapes: `operad/train/README.md`.
 """
 
 from __future__ import annotations
@@ -58,12 +36,12 @@ from operad.eval.seam import EvalContext, EvalOutcome, Leaf, Workflow, as_text
 from operad.eval.stats import Bootstrap, Verdict, paired_bootstrap
 from operad.optim.backward import pullback
 from operad.optim.blamer import Blamer, _external, passed
-from operad.optim.bootstrap import BootstrapExampleMiner, hard_anchors
+from operad.optim.bootstrap import BootstrapExampleMiner, hard_anchors, node_views
 from operad.optim.gradient import TextualGradient
 from operad.optim.rewrite import GROWTH, LeakageGuard, PinnedLock, Rewrite, proposable
 
-from .repair import (Assignment, CriterionFn, OnEvent, blames, calibrated, cassette, grounding_vetoes, load, node_views,
-                     proposals, scored, snapshot)  # fmt: skip
+from .repair import (Assignment, CriterionFn, OnEvent, blames, calibrated, cassette, grounding_vetoes, load, proposals,
+                     scored, snapshot)  # fmt: skip
 
 Parity = Literal["strict", "noisy"]  # pareto quality gate: deterministic vs. LLM-judged metric
 Runs = dict[str, tuple[EvalContext | None, EvalOutcome]]
@@ -124,14 +102,10 @@ class FitReport:
 
 @dataclass
 class Budget:
-    """Fail-closed cap: an evaluation starts only if its cost, projected from the highest
-    observed per-sample cost, fits, so the loop stops as soon as `spent > cap`. The cap is
-    checked after each evaluation: the first (probe) evaluation is unprojected and the
-    projection is an estimate, so overshoot is bounded by one evaluation's cost, not zero.
-    `fit` skips even the probe when `cap <= 0`. Only live spend counts: each run is charged its cost
-    minus `trace.replayed_cost_microusd` (cassette replays are $0). Helper-LLM (blamer, rewriter, and a
-    criterion's `judge` leaf, e.g. `RubricJudgeLoss`) spend is counted the same way through `meter`, from each
-    `WorkflowOutput`; judge spend (`per_run`) also counts toward the next `charge`'s per-sample `unit`."""
+    """Fail-closed cap: an evaluation starts only if its cost, projected from the highest observed per-sample cost,
+    fits; overshoot is bounded by one evaluation (the first is unprojected). Only live spend counts: a run's cost minus
+    `trace.replayed_cost_microusd`. Helper-LLM spend (blamer, rewriter, a criterion's `judge` leaf) counts through
+    `meter`; judge spend (`per_run`) also counts toward the next `charge`'s per-sample `unit`."""
 
     cap: int | None
     spent: int = 0
@@ -412,7 +386,7 @@ async def _fit(wf, train, val, criterion, mode, steps, blamer, rewriter, minibat
             seen = [r for i, r in wins.items() if i not in hids]  # anchors and demos never come from the canary's ids
             anchors = hard_anchors(node, seen, [r for r, _, _ in hit])
             a_len = round(sum(len(as_text(a["output"])) for a in anchors) / len(anchors)) if anchors else 0
-            failures = [{**x, "critique": v.targeted_critiques.get(node, "")} for _, v, c in hit for x in node_views(c, node)]
+            failures = [{**x, "critique": v.targeted_critiques.get(node, "")} for _, v, c in hit for x in node_views(c.trace, node)]
             contrasts = [(f["critique"], len(as_text(f["output"])), a_len) for f in failures]
             grads = _axis(_merge(pullback(v, r[1], params) for r, v, _ in hit), params) if rewriter is not None else {}
             edits = await proposals(rewriter, params, grads, failures=lambda _: failures, anchors=anchors, contrasts=contrasts,
@@ -456,12 +430,9 @@ async def _fit(wf, train, val, criterion, mode, steps, blamer, rewriter, minibat
                     best, best_runs = new, {**v_runs, **t_runs}
                     emit({"type": "promoted", "mean": sc.mean, "verdict": b.verdict, "paths": sorted(applied)})
                 archive = _archive([*archive, new], best)
-        if best.assignment:  # final check (module doc, 4)
-            split = "val_confirm" if confirm else "val"
-            final = None
-            if not confirm:
-                final = paired(best.scorecard, seed_sc, seed)
-            elif budget.affords(2 * len(confirm)):
+        if best.assignment:  # final check (module doc)
+            split, final = ("val_confirm", None) if confirm else ("val", paired(best.scorecard, seed_sc, seed))
+            if confirm and budget.affords(2 * len(confirm)):
                 load(wf, base, {}, guard=guard, lock=lock)
                 seed_c = (await run(confirm))[0]
                 load(wf, base, best.assignment, guard=guard, lock=lock)

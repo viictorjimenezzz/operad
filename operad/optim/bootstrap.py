@@ -1,24 +1,17 @@
 """Trace-bootstrapped few-shot mining and hard contrastive anchors (04-SOTA-DESIGN §2.2.2, B4).
 
-`BootstrapExampleMiner` harvests real `(input_dump, output_dump)` pairs of one node from
-passing train runs only (zero synthetic examples). A demo over `max_tokens` (~ len(json) / 4)
-whose output cites evidence (`[C#]`/`[T#]` aliases: a RAG writer) is first projected onto its
-cited evidence (`cited_projection`) and then budgeted at `writer_max_tokens` (writer inputs carry
-whole evidence sets, 400-5,000 tokens); any other demo over `max_tokens` is dropped. Identical
-inputs are de-duplicated, and `k` demos are picked greedily by
-`new stratum/tag coverage + 0.5 * hardness`, ties broken by fewer tokens then
-`(sample_id, input)`. `hardness = min(1, (1 - score) + max decision entropy)` rewards
-near-boundary passes, so coverage always dominates. Offering a sample id outside
-`train_ids` raises: holdout/val data never becomes an example. A frame whose input holds an
-`ImagePart` (a top-level field or list of them, as `render.image_fields` allows) is never mined: its
-dump carries a redacted `sha256:` ref, which is no image a demo could show.
+`BootstrapExampleMiner` harvests real `(input_dump, output_dump)` pairs of one node from passing train runs only (zero
+synthetic examples; a sample id outside `train_ids` raises). A demo over `max_tokens` (~ len(json) / 4) whose output
+cites evidence (`[C#]`/`[T#]`: a RAG writer, whose input carries whole evidence sets) is projected onto its cited
+evidence (`cited_projection`) and budgeted at `writer_max_tokens`; any other demo over `max_tokens` is dropped, as is
+a frame whose input holds an `ImagePart` (its dump carries a redacted ref, no image a demo could show). Identical
+inputs are de-duplicated, and `k` demos are picked greedily by `new stratum/tag coverage + 0.5 * hardness`, ties by
+fewer tokens then `(sample_id, input)`; `hardness = min(1, (1 - score) + max decision entropy)`, so coverage always
+dominates.
 
-`hard_anchors` pairs each failing stratum at a node with its `k` hardest passing runs: same
-stratum first (other strata fill in, so anchors exist whenever a passing run has a view at the
-node), then lowest score, then highest decision entropy (`DecisionOut.entropy`, nested allowed),
-then highest token Jaccard of the node input to the failures' inputs. `fit` passes every passing
-train run seen so far (all steps and parents), not only the current minibatch's.
-Path conventions are documented in `operad.optim.blamer`.
+`hard_anchors` ranks passing runs per failing stratum at a node: same stratum first (other strata fill in), then
+lowest score, highest decision entropy, highest token Jaccard of the node input to the failures' inputs. Path
+conventions are documented in `operad.optim.blamer`.
 """
 
 from __future__ import annotations
@@ -108,7 +101,8 @@ def _jaccard(a: set[str], b: set[str]) -> float:
     return len(a & b) / len(a | b) if a | b else 0.0
 
 
-def _views(trace: WorkflowTrace, node: str) -> list[dict[str, Any]]:
+def node_views(trace: WorkflowTrace, node: str) -> list[dict[str, Any]]:
+    """`(input, output)` of every frame of `node` in one run: failure/anchor payloads for `propose`."""
     return [{"input": f.input_dump, "output": f.output_dump} for f in trace.frames if f.node_path == node]
 
 
@@ -117,8 +111,8 @@ def hard_anchors(node: str, passing: Iterable[Run], failing: Iterable[Run], *, k
     is listed once."""
     fails: dict[str, list[set[str]]] = defaultdict(list)
     for s, t, _ in failing:
-        fails[s.stratum] += [_tokens(v["input"]) for v in _views(t, node)]
-    passing = [(s, o, vs) for s, t, o in passing if (vs := _views(t, node))]
+        fails[s.stratum] += [_tokens(v["input"]) for v in node_views(t, node)]
+    passing = [(s, o, vs) for s, t, o in passing if (vs := node_views(t, node))]
     chosen: dict[str, list[dict[str, Any]]] = {}
     for stratum, ftoks in sorted(fails.items()):
         ranked = sorted(
