@@ -321,8 +321,8 @@ Why it is complete: it answers all three parts, cites every claim right after it
 logs, not audit logs; a specific project; before the change), names the replaced 45-day value as outdated and why the \
 chat still repeats it, and reports the draft without treating it as in force.
 A second illustration, a question across many records: How many open pull requests on the billing service still wait \
-on a security review? Given four pull_request documents [C1]-[C4] whose passages each state the review state, a \
-complete answer counts them explicitly and names the items behind the count: Three of the four open billing pull \
+on a security review? Given four pull_request documents [C1], [C2], [C3], [C4] whose passages each state the review state, \
+a complete answer counts them explicitly and names the items behind the count: Three of the four open billing pull \
 requests still wait on a security review: the invoice-rounding fix [C1], the tax-region refactor [C2] and the refund \
 webhook retry [C3]. The fourth, the currency-format cleanup, already has security approval and waits only on QA [C4]."""
 
