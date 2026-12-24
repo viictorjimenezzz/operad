@@ -10,7 +10,7 @@ from operad.core.parameters import ChoiceConstraint, NumericConstraint
 from operad.eval.evaluate import run_samples
 from operad.eval.seam import PAUSED, EvalContext, EvalOutcome, Sample
 from operad.optim import Blamer, BlameVerdict, pullback
-from operad.optim.blamer import gold_answer_text
+from operad.optim.blamer import _external, gold_answer_text
 from operad.optim.gradient import TextualGradient
 from operad.runtime.context import current_context
 from operad.runtime.trace import TraceFrame
@@ -269,9 +269,10 @@ async def test_paused_run_abstains_as_control_flow() -> None:
 
 
 async def test_trimmed_stragglers_are_no_outage() -> None:
-    trimmed = Frame("search", node_kind="platform", error="external_service: trimmed stragglers: 3")
+    trimmed = Frame("search", node_kind="platform", error="degraded: trimmed stragglers: 503")
     leaf = llm(node_path="answer", failure_tag="precision_spill")
     v = await Blamer(leaf).blame(ctx(Trace(frames=[trimmed, Frame("answer")])), FAIL)
     assert (v.kind, v.target_paths) == ("node", ["answer"])  # straggler grace kept the other searches
+    assert not _external("degraded: trimmed stragglers: 503")  # fit's outage pairing reads the same rule
     outage = Frame("search", node_kind="platform", error="external_service: 503 database_unavailable")
     assert (await Blamer(leaf).blame(ctx(Trace(frames=[outage, Frame("answer")])), FAIL)).kind == "external_service"

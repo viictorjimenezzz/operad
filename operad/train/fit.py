@@ -16,7 +16,7 @@ proposal keeps it for a later step). Proposals have one axis each: the cluster's
 pullback gradient is proposed for one param of the node, by kind `rules` > `criteria` > `text` > knobs (never `.task`
 and `.rules` together), with contrastive anchors from the cumulative bank of passing train runs
 (`bootstrap.hard_anchors`; anchors and demos exclude the step's held-out train canary ids) and `(critique, failure output chars, mean anchor output chars)` contrasts; `propose`
-rejects a proposal over the parent's `rewrite.growth_cap` (+20% or one 280-char rule). Demos mined from the bank for
+rejects a proposal over the parent's `rewrite.growth_cap` (+20%, or +560 chars for rules and +280 for text). Demos mined from the bank for
 the node are a separate candidate (parent + demos); a
 module-level crossover of the two best archive members is a third.
 

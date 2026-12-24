@@ -17,7 +17,7 @@ Import from `operad.optim`.
 | `pullback` | function | Maps one `BlameVerdict` to `{param_path: TextualGradient}`. Only blamed nodes get a gradient. | `verdict`, `trace`, `params` |
 | `PROMPT_KINDS`, `TAG_KINDS` | constants | Parameter kinds a gradient may edit, by default and by failure tag. | none |
 | `TextualGradient` | model | A critique with a severity. Severity 0 means no update. | `message`, `by_field`, `severity`, `target_paths` |
-| `propose` | async function | Asks a rewriter for a new value of one parameter. Rejects a `task` or `rules` value whose text grows by more than 20% or one rule (280 characters), whichever is more (`growth_cap`; rules are measured joined by newlines). A `text` value is also at most twice the current value or 400 characters, whichever is more. The rewriter's constraint states the cap. | `rewriter`, `param`, `gradient`, `failures`, `anchors`, `contrasts` |
+| `propose` | async function | Asks a rewriter for a new value of one parameter. Rejects a value whose text grows by more than 20% or by a fixed allowance, whichever is more (`growth_cap`). The allowance is 560 characters (two rules) for `rules` and 280 characters (one rule) for a `task` (`text`). Rules are measured joined by newlines. A `text` value is also at most twice the current value or 400 characters, whichever is more. The rewriter's constraint states the cap. | `rewriter`, `param`, `gradient`, `failures`, `anchors`, `contrasts` |
 | `RewriteAgent`, `RewriteInput`, `RewriteOutput` | agent, models | Default rewriter and its contract. | `config` |
 | `apply_rewrite` | function | The only write path. Checks the guards. Writes. Rolls back on failure. Returns a `Rewrite`. | `wf`, `path`, `new_value`, `guard`, `lock` |
 | `Rewrite` | dataclass | One applied edit. | `path`, `old`, `new` |
@@ -78,7 +78,7 @@ Most callers use [`operad.train`](../train/README.md) instead. It does these ste
 | Rule cap | A `rules` value has at most 8 rules of at most 280 characters. |
 | Demos | The miner uses passing train runs only. It raises on a sample id outside `train_ids`. |
 | Abstention | Only a `node` verdict yields gradients. Other kinds give `{}`. A run paused at an `ApprovalGate` is `control_flow`, never a node fault. |
-| External outage | A frame or run error is an outage if it is the engine's `external_service:` stamp or the text of an `is_external_error` failure (status 0/408/429/5xx, timeout, transport). A trimmed-straggler note on an ok frame is a partial result, not an outage. |
+| External outage | A frame or run error is an outage if it is the engine's `external_service:` stamp or the text of an `is_external_error` failure (status 0/408/429/5xx, timeout, transport). A `degraded:` note on an ok frame (the engine writes `degraded: trimmed stragglers: N`) is a partial result. It is never an outage, also when N looks like a status code. |
 | Sparse blame | A parameter gets a gradient only if its node is blamed and `requires_grad` is true. |
 | Node views | The blamer sees each node's prompt, input and output as the first 220 and the last 220 characters. A paired test on 41 fresh failing cases (Wave 6) gave 95.8% top-1 at 220 + 220 and 87.5% at 600 + 600, at 27% more helper cost. Thus the clip stays at 220 + 220. |
 | Guard blame | Blame on a `Guard` or its unfired branch goes to the node that made the choice: the latest cognitive or platform node that feeds the guard (`ConfidenceCascade`: `verify`, else `fast`). |

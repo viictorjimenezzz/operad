@@ -1,0 +1,107 @@
+{
+ "wave": 8,
+ "gate": 1,
+ "check": "seed_vs_baseline_a",
+ "suite": "frames",
+ "split": "val",
+ "metric": "judge_correct",
+ "pass": false,
+ "checks": {
+  "quality": false,
+  "cost": true,
+  "p50": false,
+  "p95": true
+ },
+ "bootstrap": {
+  "B": 2000,
+  "seed": 0,
+  "of": "seed - baseline_a",
+  "mean_delta": -0.1,
+  "ci_low": -0.35,
+  "ci_high": 0.15,
+  "p_ge_zero": 0.197,
+  "n": 20,
+  "verdict": "Yellow"
+ },
+ "seed": {
+  "arm": "w8_seed_stock",
+  "variant": "stock",
+  "source": "results/w8_seed_stock.frames.val.json",
+  "n": 20,
+  "errors": 0,
+  "mean": 0.75,
+  "cost_microusd_mean": 1043.5,
+  "p50_latency_ms": 92795,
+  "p95_latency_ms": 160354,
+  "citation_grounding_rate": 1.0,
+  "veto_rate": 0.0,
+  "live_spend_microusd": 22670,
+  "judge_cost_microusd": 0,
+  "model_latency_ms": {
+   "p50": 10616,
+   "p95": 22590
+  },
+  "straggler_grace_s": 5.0,
+  "trimmed_stragglers": 11
+ },
+ "baseline_a": {
+  "arm": "baseline_a",
+  "source": "baselines/w8_day0_monolithic.frames.val.jsonl",
+  "n": 20,
+  "errors": 0,
+  "mean": 0.85,
+  "cost_microusd_mean": 1989.2,
+  "p50_latency_ms": 78636,
+  "p95_latency_ms": 189999,
+  "model_latency_ms": {
+   "p50": 12290,
+   "p95": 21840
+  },
+  "citation_grounding_rate": null,
+  "judge_cost_microusd": 0,
+  "live_spend_microusd": 46270
+ },
+ "interleave": {
+  "scheme": "per sample, both arms start together (asyncio.gather); <= 2 samples in flight, so <= 2 per arm; Knowledge lanes 2 per arm (seed SLOTS knowledge + knowledge-hedge, Baseline A Bridge.knowledge_slots); fresh W6 cassettes, record_missing, replay_errors=True",
+  "runs": [
+   {
+    "tag": "",
+    "window_epoch_s": [
+     1798068680,
+     1798069865
+    ],
+    "wall_s": 1185.5,
+    "cassettes": [
+     "w8_gate1.frames.stock.jsonl",
+     "w8_baseline_a.frames.jsonl"
+    ],
+    "n": 20
+   },
+   {
+    "tag": ".rerun1",
+    "window_epoch_s": [
+     1798069900,
+     1798070091
+    ],
+    "wall_s": 190.5,
+    "cassettes": [
+     "w8_gate1.frames.stock.rerun1.jsonl",
+     "w8_baseline_a.frames.rerun1.jsonl"
+    ],
+    "n": 2
+   }
+  ],
+  "rerun_ids": [
+   "frames_full_280",
+   "frames_full_478"
+  ]
+ },
+ "selection": {
+  "rule": "highest val primary mean (w8_seed_* arms)",
+  "val_means": {
+   "stock": 0.75
+  },
+  "chosen": "stock"
+ },
+ "summary": "0.750 vs A 0.850: -10.0 pp [-35.0, +15.0] Yellow; \u00b5$ 1,044 vs 1,989; p50 92.8 vs 78.6 s; p95 160.4 vs 190.0 s"
+}
