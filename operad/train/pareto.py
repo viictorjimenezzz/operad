@@ -28,21 +28,26 @@
       `luna(medium)`; only selectors step on to `s1-decision`);
    c. the next `reasoning_effort` `default -> low`, `high -> medium -> low -> none` (only efforts the
       model accepts; decision leaves (`s1-decision`) take none, so they get no effort move).
-   `top_k` is never downshifted (it busts the search cache for a few % of cost); the first untried
-   move is evaluated if the budget affords it at the move's own `projected_cost` (the current candidate's
-   mean run cost, the node's share scaled by the `LIVE_PRICE` ratio of the move) plus the judge's cost per
-   sample, never at the teacher's (higher) cost. A `.config` move immediately carries <= 3 tag-diverse
+   `top_k` is never downshifted (it busts the search cache for a few % of cost); a step takes the param of
+   the first untried move and evaluates its first `ALTERNATIVES` (2) untried moves from the same current
+   candidate (by default both `FAST_TIERS`), each if the budget affords it at the move's own `projected_cost` (the current candidate's
+   mean run cost, the node's share scaled by the `LIVE_PRICE` ratio of the move; ratio 1 for an unpriced value)
+   plus the judge's cost per sample, never at the teacher's (higher) cost. A `.config` move immediately carries <= 3 tag-diverse
    demos mined from the teacher's passing train traces into `{node}.examples` (teacher-trace distillation).
-4. Gate vs. the teacher for quality (`at_parity` on val), vs. the current candidate for cost, and vs.
-   the current candidate or the teacher for model latency: `cost_cut >= 0.15`,
-   `max(latency_cut, teacher_latency_cut) > MIN_LATENCY_CUT (0)` and no grounding-veto increase, where
-   `cost_cut` is the relative drop of the mean run cost and `latency_cut` / `teacher_latency_cut` the
-   relative drop of the p95 of `model_latency_ms` vs. the current candidate / the teacher on the same ids
-   (a cheaper tier slower than both is no Pareto move; one slower than the previous step but faster than
-   the teacher is). All are measured over train ∪ val: a move that could pass the quality gate also runs
-   on `train` (when the teacher ran there and the budget affords it), so a leaf that rarely fires on val is
-   judged on enough runs, and the p95 rests on twice the tail runs (the statistic Gate 5 checks on the
-   holdout, but less sensitive to one slow sample); a move that fails on quality is measured on val only.
+4. Advance (non-dominated search): quality parity vs. the teacher (`at_parity` on val), no grounding-veto
+   increase, and the current candidate does not dominate the move on (mean run cost, p95 of
+   `model_latency_ms`): `max(cost_cut, latency_cut) > 0`, where `cost_cut` / `latency_cut` are the relative
+   drops vs. the current candidate. A slower move (`latency_cut < 0`) also needs `teacher_latency_cut >=
+   1 - MAX_SLOWDOWN` (p95 <= 1.5x the teacher's on the same ids). So a -80% cost move at +2% p95 advances
+   and a later move on another node can win the latency back; a +128% p95 blowup does not advance.
+   Chosen: among advances with `teacher_cost_cut >= MIN_COST_CUT (0.15)` and `teacher_latency_cut > 0`
+   (vs. the teacher on the same ids), the largest `teacher_cost_cut` (ties: the faster); else the last advance.
+   Of a step's advancing alternatives, the search continues from the best by the same rule (else the largest
+   `teacher_cost_cut`); all of them stay choosable (and on the front, as below).
+   All are measured over train ∪ val: a move that could pass the quality gate also runs on `train` (when
+   the teacher ran there and the budget affords it), so a leaf that rarely fires on val is judged on enough
+   runs, and the p95 rests on twice the tail runs (the statistic Gate 5 checks on the holdout, but less
+   sensitive to one slow sample); a move that fails on quality is measured on val only.
    `at_parity`, with n = len(val):
    - n < 50: `mean_delta >= -0.010`; a distilled move (it carries demos) saving `cost_cut >= 0.40` may
      lose up to `distill_floor(n) = max(0.06, 2 / n)`: one or two flipped samples there are noise, and
@@ -53,7 +58,7 @@
    A rejected move is never retried. `pareto_front` is the
    non-dominated set over (quality up, mean cost down, val p95 of `model_latency_ms` down; never wall time,
    which a replay cuts to ~0 ms) of the teacher, the calibrated candidate and every non-vetoed downshift
-   that cut cost >= 0.15.
+   that cut cost >= 0.15 vs. the teacher.
 """
 
 from __future__ import annotations
@@ -76,17 +81,34 @@ from .fit import Budget, FitReport, Parity, ParetoCandidate, _report, _top, non_
 from .repair import CriterionFn, OnEvent, blames, grounding_vetoes, load, scored, snapshot
 
 TIER_LATTICE = ("gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-luna", "s1-decision")
-# Measured live µ$ per call on the `:18443` gateway (engine Wave 15), keyed by (model, reasoning_effort).
-LIVE_PRICE = {("gpt-6.1-sol", "low"): 398, ("gpt-6.1-terra", "low"): 189, ("gpt-5.4-nano", "none"): 66,
+# Measured live µ$ per call on the `:18443` gateway, keyed by (model, reasoning_effort; None: the gateway default): one
+# call per tier with the same tiny structured-output prompt (67 input tokens). The four reference tiers are engine
+# Wave 12's; the rest are optim Wave 10's (2026-12, that probe re-read the reference tiers at 20 / 54 / 197 / 404).
+# Complete: every tier `default_downshift` proposes from a listed tier is listed (`s1-decision` is no LLM call).
+_REFERENCE = {("gpt-6.1-sol", "low"): 398, ("gpt-6.1-terra", "low"): 189, ("gpt-5.4-nano", "none"): 66,
               ("gpt-6-luna", "none"): 20}  # fmt: skip
-_BY_PRICE = sorted(LIVE_PRICE, key=LIVE_PRICE.__getitem__)
+LIVE_PRICE = {
+    **_REFERENCE,
+    ("gpt-6.1-sol", None): 404, ("gpt-6.1-sol", "medium"): 414, ("gpt-6.1-sol", "high"): 894,
+    ("gpt-6.1-sol", "xhigh"): 944, ("gpt-6.1-sol", "max"): 2414,
+    ("gpt-6.1-terra", None): 197, ("gpt-6.1-terra", "none"): 192, ("gpt-6.1-terra", "medium"): 192,
+    ("gpt-6.1-terra", "high"): 197, ("gpt-6.1-terra", "xhigh"): 357, ("gpt-6.1-terra", "max"): 412,
+    ("gpt-5.4-mini", None): 186, ("gpt-5.4-mini", "none"): 168, ("gpt-5.4-mini", "low"): 168,
+    ("gpt-5.4-mini", "medium"): 289, ("gpt-5.4-mini", "high"): 186, ("gpt-5.4-mini", "xhigh"): 411,
+    ("gpt-5.4-nano", None): 56, ("gpt-5.4-nano", "low"): 50, ("gpt-5.4-nano", "medium"): 54,
+    ("gpt-5.4-nano", "high"): 53, ("gpt-5.4-nano", "xhigh"): 50,
+    ("gpt-6-luna", None): 20, ("gpt-6-luna", "low"): 19, ("gpt-6-luna", "medium"): 20, ("gpt-6-luna", "high"): 31,
+    ("gpt-6-luna", "xhigh"): 19, ("gpt-6-luna", "max"): 34,
+}  # fmt: skip
+_BY_PRICE = sorted(_REFERENCE, key=_REFERENCE.__getitem__)  # the model ranking: one reference tier per model
 FAST_TIERS = tuple(m for m, e in _BY_PRICE if e == "none")  # zero-reasoning targets, cheapest first
 _GENERATIVE = tuple(m for m, _ in reversed(_BY_PRICE))  # generative models, most expensive first
 EFFORT_STEP = {None: "low", "high": "medium", "medium": "low", "low": "none"}
 FLOOR_MODEL, FLOOR_EFFORT = "gpt-6-luna", "medium"  # stepping onto luna from default/high effort
 SWEEP = (0.55, 0.65, 0.70, 0.75, 0.80, 0.85, 0.90)
 MIN_RECALL, MAX_QUALITY_DROP, MIN_COST_CUT = 0.98, 0.010, 0.15
-MIN_LATENCY_CUT = 0.0  # a move must cut val `model_latency_ms` p95 by more than this fraction
+ALTERNATIVES = 2  # a step evaluates up to this many untried moves of the moved param (default: both `FAST_TIERS`)
+MAX_SLOWDOWN = 1.5  # a move slower than the current candidate advances only up to this x the teacher's model p95
 HIGH_SAVINGS, SMALL_VAL = 0.40, 50
 NOISY_CI_LOW, NOISY_MEAN_DROP, NOISY_P = 0.030, 0.025, 0.50  # `parity="noisy"` at n >= SMALL_VAL (module doc)
 _EPS = 1e-9  # float slack: a delta of exactly -1 pp (e.g. 0.06 - 0.07) is at the bar
@@ -192,7 +214,9 @@ def _ranked(ctxs: dict[str, EvalContext], blamed: Counter[str], failing: int) ->
 
 def projected_cost(ctxs: dict[str, EvalContext], node: str, old: Any, new: Any) -> float:
     """Cost per sample of moving `node` from `old` to `new`, projected from the current candidate's runs `ctxs`:
-    their mean cost, with the node's share scaled by the `LIVE_PRICE` ratio (1 when either value is unpriced)."""
+    their mean cost, with the node's share scaled by the `LIVE_PRICE` ratio (capped at 1). An unpriced value (a custom
+    `downshift` model, an `s1-decision` selector) keeps ratio 1: the current candidate's full cost, an upper bound for a
+    move onto a tier priced at or below the current one, so the fail-closed `Budget` stops early but never overspends."""
 
     def price(v: Any) -> int | None:
         return LIVE_PRICE.get((resolve_model(v.model), getattr(v, "reasoning_effort", None))) if getattr(v, "model", None) else None
@@ -254,7 +278,9 @@ async def compress(
         and (t := calibrate(_owner(p), runs, floor=base[p])) is not None and t != base[p]
     }  # fmt: skip
     current, seen, history, tried, cur_tr = teacher, [(teacher, _model_p95(t_ctxs))], [t_sc.mean], set(), tr_ctx
-    t_all = {**tr_ctx, **t_ctxs}  # the teacher's train ∪ val runs: the latency reference of every move
+    t_all = {**tr_ctx, **t_ctxs}  # the teacher's train ∪ val runs: the cost and latency reference of every move
+    advanced: list[tuple[float, float, ParetoCandidate]] = []  # (cost cut, model p95 cut) vs. the teacher, candidate
+    joint = lambda a: a[0] >= MIN_COST_CUT - _EPS and a[1] > 0  # noqa: E731  # cost target met and faster than the teacher
     gate = lambda sc, distilled: at_parity(sc, t_sc, len(val), distilled=distilled, parity=parity, seed=seed)  # noqa: E731
 
     try:  # exceptions propagate, but the live workflow always ends on `current`
@@ -275,42 +301,57 @@ async def compress(
             live = {**base, **current.assignment}
             moves = ((p, v) for n in _ranked({**tr_ctx, **cur_tr, **ctxs}, blamed, failing) for p in params if _owner(p) == n and params[p].requires_grad
                      for v in downshift(p, live[p]))  # fmt: skip
-            path, value = next(((p, v) for p, v in moves if (p, repr(v)) not in tried), (None, None))
+            path = next((p for p, v in moves if (p, repr(v)) not in tried), None)
             if path is None:
                 break
-            node = _owner(path)
-            unit = projected_cost({**cur_tr, **ctxs}, node, live[path], value) + budget.judge_unit  # the candidate's cost
-            if not budget.affords(len(val), unit):
-                break
-            tried.add((path, repr(value)))
-            cand = {**current.assignment, path: value}
+            node, wins, broke = _owner(path), [], False
             ex = f"{node}.examples" if node else "examples"
-            if (path.endswith("config") and ex in params and params[ex].requires_grad
-                    and (demos := miner.mine(node, teacher_runs, train_ids=ids))):  # fmt: skip
-                cand[ex] = demos
-            applied = load(wf, base, cand, guard=guard, lock=lock, on_event=emit)
-            if path not in applied:  # invalid move (constraint / guard): nothing to evaluate
-                continue
-            sc, cand_ctxs = await run(val, t_sc)
-            delta, vetoed = sc.vs_baseline.mean_delta, grounding_vetoes(sc) > grounding_vetoes(t_sc)
-            cand_tr: dict[str, EvalContext] = {}
-            if not vetoed and cur_tr and gate(sc, ex in applied) and budget.affords(len(train), unit):  # F1: train ∪ val
-                cand_tr = (await run(train))[1]
-            new, old = {**cand_tr, **cand_ctxs}, ({**cur_tr, **ctxs} if cand_tr else ctxs)
-            cur, cur_lat, t_lat = _cost_mean(old), _model_p95(old), _model_p95({i: t_all[i] for i in new if i in t_all})
-            cut = 1 - _cost_mean(new) / cur if cur else 0.0
-            lat_cut = 1 - _model_p95(new) / cur_lat if cur_lat else 0.0
-            t_lat_cut = 1 - _model_p95(new) / t_lat if t_lat else 0.0  # vs. the teacher on the same ids
-            seen += [] if vetoed or cut < MIN_COST_CUT else [(ParetoCandidate(applied, sc), _model_p95(cand_ctxs))]
-            history.append(sc.mean)
-            lats = {"latency_cut": lat_cut, "teacher_latency_cut": t_lat_cut}
-            emit({"type": "candidate", "path": path, "mean": sc.mean, "delta": delta, "cost_cut": cut, **lats, "measured_on": len(new)})
-            distilled = ex in applied and cut >= HIGH_SAVINGS
-            if not vetoed and gate(sc, distilled) and cut >= MIN_COST_CUT and max(lat_cut, t_lat_cut) > MIN_LATENCY_CUT:
-                current, ctxs, cur_tr = ParetoCandidate(applied, sc), cand_ctxs, cand_tr
-                emit({"type": "promoted", "path": path, "mean": sc.mean, "cost_cut": cut, **lats})
-            else:
-                emit({"type": "rejected", "path": path, "delta": delta, "cost_cut": cut, **lats, "vetoed": vetoed})
+            for value in [v for v in downshift(path, live[path]) if (path, repr(v)) not in tried][:ALTERNATIVES]:
+                unit = projected_cost({**cur_tr, **ctxs}, node, live[path], value) + budget.judge_unit  # its own cost
+                if broke := not budget.affords(len(val), unit):
+                    break
+                tried.add((path, repr(value)))
+                cand = {**current.assignment, path: value}  # every alternative moves from the same current candidate
+                if (path.endswith("config") and ex in params and params[ex].requires_grad
+                        and (demos := miner.mine(node, teacher_runs, train_ids=ids))):  # fmt: skip
+                    cand[ex] = demos
+                applied = load(wf, base, cand, guard=guard, lock=lock, on_event=emit)
+                if path not in applied:  # invalid move (constraint / guard): nothing to evaluate
+                    continue
+                sc, cand_ctxs = await run(val, t_sc)
+                delta, vetoed = sc.vs_baseline.mean_delta, grounding_vetoes(sc) > grounding_vetoes(t_sc)
+                cand_tr: dict[str, EvalContext] = {}
+                if not vetoed and cur_tr and gate(sc, ex in applied) and budget.affords(len(train), unit):  # F1: train ∪ val
+                    cand_tr = (await run(train))[1]
+                new, old = {**cand_tr, **cand_ctxs}, ({**cur_tr, **ctxs} if cand_tr else ctxs)
+                ref = {i: t_all[i] for i in new if i in t_all}  # the teacher on the same ids
+                cost, p95, cur, cur_lat = _cost_mean(new), _model_p95(new), _cost_mean(old), _model_p95(old)
+                t_cost, t_lat = _cost_mean(ref), _model_p95(ref)
+                cut, lat_cut = (1 - cost / cur if cur else 0.0), (1 - p95 / cur_lat if cur_lat else 0.0)
+                t_cut, t_lat_cut = (1 - cost / t_cost if t_cost else 0.0), (1 - p95 / t_lat if t_lat else 0.0)
+                seen += [] if vetoed or t_cut < MIN_COST_CUT else [(ParetoCandidate(applied, sc), _model_p95(cand_ctxs))]
+                history.append(sc.mean)
+                lats = {"latency_cut": lat_cut, "teacher_cost_cut": t_cut, "teacher_latency_cut": t_lat_cut}
+                emit({"type": "candidate", "path": path, "mean": sc.mean, "delta": delta, "cost_cut": cut, **lats, "measured_on": len(new)})
+                distilled = ex in applied and cut >= HIGH_SAVINGS
+                # advance on a quality-preserving move the current candidate does not dominate on (cost, model p95);
+                # a slower one only while its p95 stays <= MAX_SLOWDOWN x the teacher's
+                slow_ok = lat_cut >= 0 or t_lat_cut >= 1 - MAX_SLOWDOWN - _EPS
+                if not vetoed and gate(sc, distilled) and max(cut, lat_cut) > 0 and slow_ok:
+                    ev = {"path": path, "mean": sc.mean, "cost_cut": cut, **lats}
+                    wins.append((t_cut, t_lat_cut, ParetoCandidate(applied, sc), cand_ctxs, cand_tr, ev))
+                else:
+                    emit({"type": "rejected", "path": path, "delta": delta, "cost_cut": cut, **lats, "vetoed": vetoed})
+            if wins:  # continue from the advancing alternative the `chosen` rule ranks best; all stay choosable
+                best = max(wins, key=lambda w: (joint(w), w[0], w[1]))
+                current, ctxs, cur_tr = best[2:5]
+                advanced += [w[:3] for w in wins]
+                for w in wins:
+                    emit({"type": "promoted", **w[5]} if w is best else {"type": "skipped", "reason": "alternative", **w[5]})
+            if broke:
+                break
+        # chosen: the cheapest advance (vs. the teacher) that meets the cost target and is faster, else the last advance
+        current = max(filter(joint, advanced), key=lambda a: a[:2], default=(0, 0, current))[2]
     finally:
         load(wf, base, current.assignment, guard=guard, lock=lock)
     front = [c for c, _ in non_dominated(seen, _objectives)]
@@ -318,6 +359,6 @@ async def compress(
 
 
 __all__ = [
-    "EFFORT_STEP", "FAST_TIERS", "LIVE_PRICE", "MIN_LATENCY_CUT", "MIN_RECALL", "SWEEP", "TIER_LATTICE", "at_parity",
+    "ALTERNATIVES", "EFFORT_STEP", "FAST_TIERS", "LIVE_PRICE", "MAX_SLOWDOWN", "MIN_RECALL", "SWEEP", "TIER_LATTICE", "at_parity",
     "calibrate", "compress", "default_downshift", "distill_floor", "model_latency_ms", "projected_cost",
 ]  # fmt: skip

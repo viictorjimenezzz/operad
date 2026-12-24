@@ -1,0 +1,734 @@
+{
+ "name": "w10_pareto_front1",
+ "pythonhashseed": "1",
+ "spec_digest": "d97f5819c4ff3e4561d37b5c991e574d798da183d85fe705736eda0f2aadfe76",
+ "card": {
+  "n": 40,
+  "mean": 0.5222,
+  "per_stratum": {
+   "complex_reasoning": 0.5081,
+   "contextual_summarization": 0.5029,
+   "creative_generation": 0.393,
+   "fact_retrieval": 0.6846
+  },
+  "cost_microusd_mean": 1047.7,
+  "latency_p50_ms": 24,
+  "latency_p95_ms": 27,
+  "grounding_vetoes": 0,
+  "errors": 0
+ },
+ "live_spend": {
+  "microusd": 0,
+  "new_effects": {},
+  "search_lexical_fallbacks": 0
+ },
+ "judge_cost_microusd": 0,
+ "model_latency_ms": {
+  "p50": 2949,
+  "p95": 4081
+ },
+ "traces": {
+  "med_all_0037": {
+   "spec_digest": "d97f5819c4ff3e4561d37b5c991e574d798da183d85fe705736eda0f2aadfe76",
+   "model_latency_ms": 2265.7,
+   "hash_content": "5ba70e7b80cb27c688aaf3c4c2902e42dec1e0afa9adbe4011ee4a04e07be02e"
+  },
+  "med_all_0061": {
+   "spec_digest": "d97f5819c4ff3e4561d37b5c991e574d798da183d85fe705736eda0f2aadfe76",
+   "model_latency_ms": 2355.4,
+   "hash_content": "13a545e663bbfd1417ea0cd17c10cc6b8d3f93cc4fefe4e1b5dd1c37d97bcdaa"
+  },
+  "med_all_0179": {
+   "spec_digest": "d97f5819c4ff3e4561d37b5c991e574d798da183d85fe705736eda0f2aadfe76",
+   "model_latency_ms": 2778.2,
+   "hash_content": "600de8be1a44ee60b3733516f4bf776143737be8a67566eff4ec59f407337609"
+  },
+  "med_all_0194": {
+   "spec_digest": "d97f5819c4ff3e4561d37b5c991e574d798da183d85fe705736eda0f2aadfe76",
+   "model_latency_ms": 2539.4,
+   "hash_content": "d42ec4b66da14a9819a26eef975f0ef141cde32c617b0deb27be7a2c8e4beb57"
+  },
+  "med_all_0313": {
+   "spec_digest": "d97f5819c4ff3e4561d37b5c991e574d798da183d85fe705736eda0f2aadfe76",
+   "model_latency_ms": 2730.3,
+   "hash_content": "f2e0d7b3284960dfe1ed7e686c5a529fd5050c807dd1597dfac5bb5cb952efe9"
+  },
+  "med_all_0414": {
+   "spec_digest": "d97f5819c4ff3e4561d37b5c991e574d798da183d85fe705736eda0f2aadfe76",
+   "model_latency_ms": 2349.1,
+   "hash_content": "3e8a93b78e043a01885d77dbd502f7eddcbdab1758ab652bcb908ebb885fcbab"
+  },
+  "med_all_0422": {
+   "spec_digest": "d97f5819c4ff3e4561d37b5c991e574d798da183d85fe705736eda0f2aadfe76",
+   "model_latency_ms": 2830.6,
+   "hash_content": "057a409a9faa4b10d25264f4d00386df95ddf0ecc224b3dc8e5a4f44c7f438d7"
+  },
+  "med_all_0453": {
+   "spec_digest": "d97f5819c4ff3e4561d37b5c991e574d798da183d85fe705736eda0f2aadfe76",
+   "model_latency_ms": 2634.3,
+   "hash_content": "2cb5d8218ebeb6a0549895fe8421526ebb14e4d69d8646a7b3076fb964d46ed4"
+  },
+  "med_all_0525": {
+   "spec_digest": "d97f5819c4ff3e4561d37b5c991e574d798da183d85fe705736eda0f2aadfe76",
+   "model_latency_ms": 2326.3,
+   "hash_content": "e10b2a158241792f4503ddcbcafc6f25d71db76d2ca8c62b057664585fa28649"
+  },
+  "med_all_0579": {
+   "spec_digest": "d97f5819c4ff3e4561d37b5c991e574d798da183d85fe705736eda0f2aadfe76",
+   "model_latency_ms": 2644.2,
+   "hash_content": "6ee5bf59fd10a370dd1d4b6b9ed51c937365ebf6741a057ebeb64e4323f0f823"
+  },
+  "med_all_1151": {
+   "spec_digest": "d97f5819c4ff3e4561d37b5c991e574d798da183d85fe705736eda0f2aadfe76",
+   "model_latency_ms": 3227.5,
+   "hash_content": "b376afba6e53cf8b25e28918b8fdf79637960c05febc76eb7b12fdd6736196f3"
+  },
+  "med_all_1203": {
+   "spec_digest": "d97f5819c4ff3e4561d37b5c991e574d798da183d85fe705736eda0f2aadfe76",
+   "model_latency_ms": 2406.4,
+   "hash_content": "b949cb351971a3a78001b0c4f79797500b51ca4880e408c612b1e938d1f29ef0"
+  },
+  "med_all_1293": {
+   "spec_digest": "d97f5819c4ff3e4561d37b5c991e574d798da183d85fe705736eda0f2aadfe76",
+   "model_latency_ms": 3041.1,
+   "hash_content": "88b096b88f3ec4a989eae9726124c0041f4489c9035538fc8be93256eab14274"
+  },
+  "med_all_1350": {
+   "spec_digest": "d97f5819c4ff3e4561d37b5c991e574d798da183d85fe705736eda0f2aadfe76",
+   "model_latency_ms": 2612.4,
+   "hash_content": "5cbd6d1d37dd6339a4800090c5aba8db313fcb5ebbfae868cbd72a740b899356"
+  },
+  "med_all_1374": {
+   "spec_digest": "d97f5819c4ff3e4561d37b5c991e574d798da183d85fe705736eda0f2aadfe76",
+   "model_latency_ms": 3237.8,
+   "hash_content": "b366170c5772ed75562048fe920201f5db7e479dfd76eab275902c09f6b9c459"
+  },
+  "med_all_1377": {
+   "spec_digest": "d97f5819c4ff3e4561d37b5c991e574d798da183d85fe705736eda0f2aadfe76",
+   "model_latency_ms": 3820.5,
+   "hash_content": "8132575cffeaa31269099f4b7706cecc182fa24e729e5c87aeb493bda9901f21"
+  },
+  "med_all_1378": {
+   "spec_digest": "d97f5819c4ff3e4561d37b5c991e574d798da183d85fe705736eda0f2aadfe76",
+   "model_latency_ms": 3575.4,
+   "hash_content": "653f8fc1faea99bb9c9ab6fc82a0ba5d5cbadbeb25206240d1bcd1d1182806ff"
+  },
+  "med_all_1446": {
+   "spec_digest": "d97f5819c4ff3e4561d37b5c991e574d798da183d85fe705736eda0f2aadfe76",
+   "model_latency_ms": 3143.8,
+   "hash_content": "777b0e67bf1fb3482375fbe64dfa8bd800811899b24f59cdc95a18f2e78dd7ac"
+  },
+  "med_all_1474": {
+   "spec_digest": "d97f5819c4ff3e4561d37b5c991e574d798da183d85fe705736eda0f2aadfe76",
+   "model_latency_ms": 3509.6,
+   "hash_content": "2b6a43e426054d84e919fe101f5e22c6f264d1733106b0cf8e83343ffbd08818"
+  },
+  "med_all_1493": {
+   "spec_digest": "d97f5819c4ff3e4561d37b5c991e574d798da183d85fe705736eda0f2aadfe76",
+   "model_latency_ms": 3179.0,
+   "hash_content": "bdc66fc6adb752816aad991011a4a4fe7ce8f8a607b8ab5a4ac751390a8ea209"
+  },
+  "med_all_1607": {
+   "spec_digest": "d97f5819c4ff3e4561d37b5c991e574d798da183d85fe705736eda0f2aadfe76",
+   "model_latency_ms": 2856.8,
+   "hash_content": "db9a350907b26263ab9c286a70af482514800e63f8b2c1e8750abe8dd53ab7b6"
+  },
+  "med_all_1634": {
+   "spec_digest": "d97f5819c4ff3e4561d37b5c991e574d798da183d85fe705736eda0f2aadfe76",
+   "model_latency_ms": 2855.9,
+   "hash_content": "ae39d8383c75be4a2658e7a40a044ca8183830638a591e728fede91d3dd47ac5"
+  },
+  "med_all_1660": {
+   "spec_digest": "d97f5819c4ff3e4561d37b5c991e574d798da183d85fe705736eda0f2aadfe76",
+   "model_latency_ms": 2836.7,
+   "hash_content": "75ead6d5f6839fddc18bda074d0cc0b220e4b5a60f50ba57a35968d9408c3325"
+  },
+  "med_all_1760": {
+   "spec_digest": "d97f5819c4ff3e4561d37b5c991e574d798da183d85fe705736eda0f2aadfe76",
+   "model_latency_ms": 2640.0,
+   "hash_content": "5861cd4d0f84339dea3c69f1620df6ba4b8cfcf3d61e780d0ad7a0799fa91a83"
+  },
+  "med_all_1782": {
+   "spec_digest": "d97f5819c4ff3e4561d37b5c991e574d798da183d85fe705736eda0f2aadfe76",
+   "model_latency_ms": 2676.9,
+   "hash_content": "af85ffc664c8bc9b4aca0fb5a2bfafd57b652befde4b533d77bf0d00a103457b"
+  },
+  "med_all_1790": {
+   "spec_digest": "d97f5819c4ff3e4561d37b5c991e574d798da183d85fe705736eda0f2aadfe76",
+   "model_latency_ms": 2669.6,
+   "hash_content": "ee6a8adfc91c195286192f3bb0536907e17fdccb4d5e0eca18f780822e014ad1"
+  },
+  "med_all_1791": {
+   "spec_digest": "d97f5819c4ff3e4561d37b5c991e574d798da183d85fe705736eda0f2aadfe76",
+   "model_latency_ms": 3900.4,
+   "hash_content": "6a84208f9534d8eab5d4b3941d34d12c241dde7e5067cff82712c2c175ed716b"
+  },
+  "med_all_1800": {
+   "spec_digest": "d97f5819c4ff3e4561d37b5c991e574d798da183d85fe705736eda0f2aadfe76",
+   "model_latency_ms": 3242.6,
+   "hash_content": "fdba7b3c1d2687a0380789b0d988672bfda636705e7b949b8eb76e78260dee45"
+  },
+  "med_all_1865": {
+   "spec_digest": "d97f5819c4ff3e4561d37b5c991e574d798da183d85fe705736eda0f2aadfe76",
+   "model_latency_ms": 3162.4,
+   "hash_content": "bdcb0a59f84d405f7c93654689e73f953d53d64dfafa97a4902b7a555e087fc4"
+  },
+  "med_all_1885": {
+   "spec_digest": "d97f5819c4ff3e4561d37b5c991e574d798da183d85fe705736eda0f2aadfe76",
+   "model_latency_ms": 2794.2,
+   "hash_content": "da4c4ce6242344d77460a88e50181fc9e3f6e65b51ab8d9dbfa99efddba07f5f"
+  },
+  "med_all_1916": {
+   "spec_digest": "d97f5819c4ff3e4561d37b5c991e574d798da183d85fe705736eda0f2aadfe76",
+   "model_latency_ms": 3444.5,
+   "hash_content": "ada8f03e903e05735921d401fdb3e0d7db8a9f119a8eb5f79b5a92cf23529397"
+  },
+  "med_all_1935": {
+   "spec_digest": "d97f5819c4ff3e4561d37b5c991e574d798da183d85fe705736eda0f2aadfe76",
+   "model_latency_ms": 4113.4,
+   "hash_content": "215a2a8e6f68fc083ba1b3c9be70ada912f86e699905c7f0527689fbda461ada"
+  },
+  "med_all_1957": {
+   "spec_digest": "d97f5819c4ff3e4561d37b5c991e574d798da183d85fe705736eda0f2aadfe76",
+   "model_latency_ms": 3065.6,
+   "hash_content": "4a60a210e1096e84d7c4d05ea450c2dd9f3432f81e65675c61c9086d1f9e792c"
+  },
+  "med_all_1966": {
+   "spec_digest": "d97f5819c4ff3e4561d37b5c991e574d798da183d85fe705736eda0f2aadfe76",
+   "model_latency_ms": 3188.4,
+   "hash_content": "6b4cf632f546072c3f4d06144a984c9b52f8364f31d9b07cc311b78adbb17f57"
+  },
+  "med_all_1972": {
+   "spec_digest": "d97f5819c4ff3e4561d37b5c991e574d798da183d85fe705736eda0f2aadfe76",
+   "model_latency_ms": 3087.9,
+   "hash_content": "098de63f2ddca2957d9de5d82b33b0a4ff2f4d115a2ad217dd6371c91d6d511e"
+  },
+  "med_all_1979": {
+   "spec_digest": "d97f5819c4ff3e4561d37b5c991e574d798da183d85fe705736eda0f2aadfe76",
+   "model_latency_ms": 3817.3,
+   "hash_content": "8173d3ad797ae727f722f0fcd26e45c68f1f888251ff24d65d86cb91f874ce9c"
+  },
+  "med_all_2010": {
+   "spec_digest": "d97f5819c4ff3e4561d37b5c991e574d798da183d85fe705736eda0f2aadfe76",
+   "model_latency_ms": 4079.7,
+   "hash_content": "d2b4b1e6dec27b38c0331f0cd7e680d04b87eef936f7843ce4b1171dd1f1e9f2"
+  },
+  "med_all_2043": {
+   "spec_digest": "d97f5819c4ff3e4561d37b5c991e574d798da183d85fe705736eda0f2aadfe76",
+   "model_latency_ms": 3883.5,
+   "hash_content": "e310b19eb6c0ad591f259e43918b54ae97b668ab9ff84604ee9ba21f9e930bc5"
+  },
+  "med_all_2052": {
+   "spec_digest": "d97f5819c4ff3e4561d37b5c991e574d798da183d85fe705736eda0f2aadfe76",
+   "model_latency_ms": 4654.6,
+   "hash_content": "80906ce34f073c4708f74caf9016bf0c9ae4b36b636faec4a6a169e5520b1cdb"
+  },
+  "med_all_2061": {
+   "spec_digest": "d97f5819c4ff3e4561d37b5c991e574d798da183d85fe705736eda0f2aadfe76",
+   "model_latency_ms": 2740.2,
+   "hash_content": "5c55624cce8203902376395d31df17c938bb33478e3704733c0e19d1a45a85c8"
+  }
+ },
+ "scorecard": {
+  "n": 40,
+  "mean": 0.522156063223353,
+  "scores": {
+   "med_all_1151": 0.20074831920909256,
+   "med_all_1203": 0.5932497325308963,
+   "med_all_1293": 0.7262784948070599,
+   "med_all_1350": 0.48956765874656155,
+   "med_all_1374": 0.508332176974607,
+   "med_all_1377": 0.4486476220356992,
+   "med_all_1378": 0.4557468352087754,
+   "med_all_1446": 0.26376532085083665,
+   "med_all_1474": 0.7859565571077368,
+   "med_all_1493": 0.6087948423468866,
+   "med_all_1607": 0.9233462303104307,
+   "med_all_1634": 0.2091485170190801,
+   "med_all_1660": 0.4963171760245892,
+   "med_all_1760": 0.21109129035455787,
+   "med_all_1782": 0.7216847676716664,
+   "med_all_1790": 0.46799551174614296,
+   "med_all_1791": 0.606514938949863,
+   "med_all_1800": 0.3047931609862437,
+   "med_all_1865": 0.3670818358970595,
+   "med_all_1885": 0.7211960107883536,
+   "med_all_1916": 0.33376124312537364,
+   "med_all_1935": 0.43439892968358196,
+   "med_all_1957": 0.40885237617526843,
+   "med_all_1966": 0.5340607618413504,
+   "med_all_1972": 0.34051065797298,
+   "med_all_1979": 0.41598119601831746,
+   "med_all_2010": 0.3531903310336222,
+   "med_all_2043": 0.5060218314824033,
+   "med_all_2052": 0.29375801894023784,
+   "med_all_2061": 0.3094538064273102,
+   "med_all_0037": 0.9682982538837887,
+   "med_all_0061": 0.5638569957479228,
+   "med_all_0179": 0.6757757469943854,
+   "med_all_0194": 0.961962810443877,
+   "med_all_0313": 0.7190808960579925,
+   "med_all_0414": 0.20588068154304404,
+   "med_all_0422": 0.20446156509591107,
+   "med_all_0453": 0.9931279812425572,
+   "med_all_0525": 0.9948673852143131,
+   "med_all_0579": 0.5586840604437439
+  },
+  "outcomes": {
+   "med_all_1151": {
+    "score": 0.20074831920909256,
+    "gradient": {
+     "message": "answer_correctness=0.201; statements TP=0 FP=1 FN=2 (precision 0.00, recall 0.00); answer 0.9x reference length",
+     "by_field": {},
+     "severity": 0.7992516807909075,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "med_all_1203": {
+    "score": 0.5932497325308963,
+    "gradient": {
+     "message": "answer_correctness=0.593; statements TP=1 FP=1 FN=1 (precision 0.50, recall 0.50); answer 1.3x reference length",
+     "by_field": {},
+     "severity": 0.4067502674691037,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "med_all_1293": {
+    "score": 0.7262784948070599,
+    "gradient": {
+     "message": "answer_correctness=0.726; statements TP=2.3 FP=2.3 FN=0 (precision 0.50, recall 1.00); answer 1.8x reference length",
+     "by_field": {},
+     "severity": 0.27372150519294014,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "med_all_1350": {
+    "score": 0.48956765874656155,
+    "gradient": {
+     "message": "answer_correctness=0.490; statements TP=1 FP=1.7 FN=2 (precision 0.37, recall 0.33); answer 2.2x reference length",
+     "by_field": {},
+     "severity": 0.5104323412534384,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "med_all_1374": {
+    "score": 0.508332176974607,
+    "gradient": {
+     "message": "answer_correctness=0.508; statements TP=1.3 FP=2.3 FN=1.3 (precision 0.36, recall 0.50); answer 1.7x reference length",
+     "by_field": {},
+     "severity": 0.491667823025393,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "med_all_1377": {
+    "score": 0.4486476220356992,
+    "gradient": {
+     "message": "answer_correctness=0.449; statements TP=3.7 FP=13.7 FN=3 (precision 0.21, recall 0.55); answer 6.8x reference length",
+     "by_field": {},
+     "severity": 0.5513523779643008,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "med_all_1378": {
+    "score": 0.4557468352087754,
+    "gradient": {
+     "message": "answer_correctness=0.456; statements TP=1.7 FP=5.7 FN=0.7 (precision 0.23, recall 0.71); answer 4.8x reference length",
+     "by_field": {},
+     "severity": 0.5442531647912245,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "med_all_1446": {
+    "score": 0.26376532085083665,
+    "gradient": {
+     "message": "answer_correctness=0.264; statements TP=0.3 FP=4 FN=2 (precision 0.08, recall 0.14); answer 4.1x reference length",
+     "by_field": {},
+     "severity": 0.7362346791491634,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "med_all_1474": {
+    "score": 0.7859565571077368,
+    "gradient": {
+     "message": "answer_correctness=0.786; statements TP=3 FP=2 FN=0 (precision 0.60, recall 1.00); answer 3.5x reference length",
+     "by_field": {},
+     "severity": 0.21404344289226318,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "med_all_1493": {
+    "score": 0.6087948423468866,
+    "gradient": {
+     "message": "answer_correctness=0.609; statements TP=1.7 FP=2.3 FN=1 (precision 0.42, recall 0.62); answer 2.5x reference length",
+     "by_field": {},
+     "severity": 0.39120515765311337,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "med_all_1607": {
+    "score": 0.9233462303104307,
+    "gradient": {
+     "message": "answer_correctness=0.923; statements TP=10.3 FP=0.7 FN=1.3 (precision 0.94, recall 0.89); answer 1.7x reference length",
+     "by_field": {},
+     "severity": 0.07665376968956927,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "med_all_1634": {
+    "score": 0.2091485170190801,
+    "gradient": {
+     "message": "answer_correctness=0.209; statements TP=0 FP=3 FN=3 (precision 0.00, recall 0.00); answer 1.3x reference length",
+     "by_field": {},
+     "severity": 0.7908514829809199,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "med_all_1660": {
+    "score": 0.4963171760245892,
+    "gradient": {
+     "message": "answer_correctness=0.496; statements TP=1 FP=1.3 FN=2 (precision 0.43, recall 0.33); answer 1.2x reference length",
+     "by_field": {},
+     "severity": 0.5036828239754108,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "med_all_1760": {
+    "score": 0.21109129035455787,
+    "gradient": {
+     "message": "answer_correctness=0.211; statements TP=0 FP=3.3 FN=2.3 (precision 0.00, recall 0.00); answer 1.4x reference length",
+     "by_field": {},
+     "severity": 0.7889087096454421,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "med_all_1782": {
+    "score": 0.7216847676716664,
+    "gradient": {
+     "message": "answer_correctness=0.722; statements TP=1 FP=0 FN=1 (precision 1.00, recall 0.50); answer 0.7x reference length",
+     "by_field": {},
+     "severity": 0.27831523232833355,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "med_all_1790": {
+    "score": 0.46799551174614296,
+    "gradient": {
+     "message": "answer_correctness=0.468; statements TP=1.3 FP=3.7 FN=2 (precision 0.27, recall 0.40); answer 1.8x reference length",
+     "by_field": {},
+     "severity": 0.532004488253857,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "med_all_1791": {
+    "score": 0.606514938949863,
+    "gradient": {
+     "message": "answer_correctness=0.607; statements TP=4.7 FP=8.3 FN=0.3 (precision 0.36, recall 0.93); answer 4.8x reference length",
+     "by_field": {},
+     "severity": 0.39348506105013703,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "med_all_1800": {
+    "score": 0.3047931609862437,
+    "gradient": {
+     "message": "answer_correctness=0.305; statements TP=1 FP=11 FN=3.3 (precision 0.08, recall 0.23); answer 5.8x reference length",
+     "by_field": {},
+     "severity": 0.6952068390137562,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "med_all_1865": {
+    "score": 0.3670818358970595,
+    "gradient": {
+     "message": "answer_correctness=0.367; statements TP=1 FP=5 FN=3 (precision 0.17, recall 0.25); answer 2.2x reference length",
+     "by_field": {},
+     "severity": 0.6329181641029404,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "med_all_1885": {
+    "score": 0.7211960107883536,
+    "gradient": {
+     "message": "answer_correctness=0.721; statements TP=3.3 FP=3.7 FN=0 (precision 0.48, recall 1.00); answer 2.0x reference length",
+     "by_field": {},
+     "severity": 0.2788039892116464,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "med_all_1916": {
+    "score": 0.33376124312537364,
+    "gradient": {
+     "message": "answer_correctness=0.334; statements TP=1.7 FP=11 FN=9.3 (precision 0.13, recall 0.15); answer 1.4x reference length",
+     "by_field": {},
+     "severity": 0.6662387568746264,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "med_all_1935": {
+    "score": 0.43439892968358196,
+    "gradient": {
+     "message": "answer_correctness=0.434; statements TP=3.7 FP=9.3 FN=9.7 (precision 0.28, recall 0.28); answer 1.0x reference length",
+     "by_field": {},
+     "severity": 0.565601070316418,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "med_all_1957": {
+    "score": 0.40885237617526843,
+    "gradient": {
+     "message": "answer_correctness=0.409; statements TP=2.7 FP=7.7 FN=8.7 (precision 0.26, recall 0.24); answer 0.6x reference length",
+     "by_field": {},
+     "severity": 0.5911476238247315,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "med_all_1966": {
+    "score": 0.5340607618413504,
+    "gradient": {
+     "message": "answer_correctness=0.534; statements TP=3 FP=3 FN=5 (precision 0.50, recall 0.38); answer 0.8x reference length",
+     "by_field": {},
+     "severity": 0.46593923815864957,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "med_all_1972": {
+    "score": 0.34051065797298,
+    "gradient": {
+     "message": "answer_correctness=0.341; statements TP=1.7 FP=6.3 FN=11.7 (precision 0.21, recall 0.13); answer 0.6x reference length",
+     "by_field": {},
+     "severity": 0.65948934202702,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "med_all_1979": {
+    "score": 0.41598119601831746,
+    "gradient": {
+     "message": "answer_correctness=0.416; statements TP=3.7 FP=5.7 FN=15 (precision 0.39, recall 0.20); answer 1.0x reference length",
+     "by_field": {},
+     "severity": 0.5840188039816825,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "med_all_2010": {
+    "score": 0.3531903310336222,
+    "gradient": {
+     "message": "answer_correctness=0.353; statements TP=2.3 FP=11 FN=9.7 (precision 0.18, recall 0.19); answer 1.6x reference length",
+     "by_field": {},
+     "severity": 0.6468096689663778,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "med_all_2043": {
+    "score": 0.5060218314824033,
+    "gradient": {
+     "message": "answer_correctness=0.506; statements TP=5.3 FP=10 FN=8 (precision 0.35, recall 0.40); answer 1.4x reference length",
+     "by_field": {},
+     "severity": 0.4939781685175967,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "med_all_2052": {
+    "score": 0.29375801894023784,
+    "gradient": {
+     "message": "answer_correctness=0.294; statements TP=1.3 FP=14.3 FN=11.3 (precision 0.09, recall 0.11); answer 1.5x reference length",
+     "by_field": {},
+     "severity": 0.7062419810597622,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "med_all_2061": {
+    "score": 0.3094538064273102,
+    "gradient": {
+     "message": "answer_correctness=0.309; statements TP=1 FP=4.3 FN=9.7 (precision 0.19, recall 0.09); answer 0.4x reference length",
+     "by_field": {},
+     "severity": 0.6905461935726898,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "med_all_0037": {
+    "score": 0.9682982538837887,
+    "gradient": {
+     "message": "answer_correctness=0.968; statements TP=1 FP=0 FN=0 (precision 1.00, recall 1.00); answer 2.1x reference length",
+     "by_field": {},
+     "severity": 0.03170174611621135,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "med_all_0061": {
+    "score": 0.5638569957479228,
+    "gradient": {
+     "message": "answer_correctness=0.564; statements TP=0.7 FP=1.3 FN=0 (precision 0.33, recall 1.00); answer 2.9x reference length",
+     "by_field": {},
+     "severity": 0.4361430042520772,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "med_all_0179": {
+    "score": 0.6757757469943854,
+    "gradient": {
+     "message": "answer_correctness=0.676; statements TP=1 FP=1.3 FN=0 (precision 0.43, recall 1.00); answer 3.0x reference length",
+     "by_field": {},
+     "severity": 0.32422425300561464,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "med_all_0194": {
+    "score": 0.961962810443877,
+    "gradient": {
+     "message": "answer_correctness=0.962; statements TP=1.7 FP=0 FN=0 (precision 1.00, recall 1.00); answer 1.1x reference length",
+     "by_field": {},
+     "severity": 0.03803718955612301,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "med_all_0313": {
+    "score": 0.7190808960579925,
+    "gradient": {
+     "message": "answer_correctness=0.719; statements TP=1 FP=1 FN=0 (precision 0.50, recall 1.00); answer 2.0x reference length",
+     "by_field": {},
+     "severity": 0.2809191039420075,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "med_all_0414": {
+    "score": 0.20588068154304404,
+    "gradient": {
+     "message": "answer_correctness=0.206; statements TP=0 FP=4 FN=2 (precision 0.00, recall 0.00); answer 2.9x reference length",
+     "by_field": {},
+     "severity": 0.7941193184569559,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "med_all_0422": {
+    "score": 0.20446156509591107,
+    "gradient": {
+     "message": "answer_correctness=0.204; statements TP=0 FP=2 FN=0 (precision 0.00, recall n/a); answer 4.3x reference length",
+     "by_field": {},
+     "severity": 0.7955384349040889,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "med_all_0453": {
+    "score": 0.9931279812425572,
+    "gradient": {
+     "message": "answer_correctness=0.993; statements TP=1 FP=0 FN=0 (precision 1.00, recall 1.00); answer 1.5x reference length",
+     "by_field": {},
+     "severity": 0.00687201875744281,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "med_all_0525": {
+    "score": 0.9948673852143131,
+    "gradient": {
+     "message": "answer_correctness=0.995; statements TP=3 FP=0 FN=0 (precision 1.00, recall 1.00); answer 1.4x reference length",
+     "by_field": {},
+     "severity": 0.00513261478568694,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   },
+   "med_all_0579": {
+    "score": 0.5586840604437439,
+    "gradient": {
+     "message": "answer_correctness=0.559; statements TP=1.3 FP=3 FN=0 (precision 0.31, recall 1.00); answer 2.2x reference length",
+     "by_field": {},
+     "severity": 0.44131593955625614,
+     "target_paths": []
+    },
+    "veto": false,
+    "tags": []
+   }
+  },
+  "per_stratum": {
+   "complex_reasoning": 0.5081087559818152,
+   "contextual_summarization": 0.5029169439747987,
+   "creative_generation": 0.39299891527004455,
+   "fact_retrieval": 0.6845996376667536
+  },
+  "veto_rate": 0.0,
+  "citation_grounding_rate": 1.0,
+  "cost_microusd_mean": 1047.65,
+  "cost_microusd_total": 41906,
+  "latency_p50_ms": 24.060416501015425,
+  "latency_p95_ms": 27.072077090269886,
+  "vs_baseline": null,
+  "verdict": null
+ }
+}
