@@ -147,6 +147,10 @@ Full contract (headers, `ErrorResponse` codes, idempotency, SSE resume): [`opera
 | GET | `/workflows/v1/runs/{run_id}` | `workflows_runs_get` |
 | GET | `/workflows/v1/runs/{run_id}/events/stream` | `workflows_runs_events_stream` |
 | GET | `/workflows/v1/runs/{run_id}/otel` | `workflows_runs_otel` |
+| POST | `/workflows/v1/erasures` | `workflows_erasures_create` |
+| GET | `/workflows/v1/erasures/{erasure_id}` | `workflows_erasures_get` |
+
+`POST /workflows/v1/erasures` needs the `X-Uthereal-Tenant` header (else `422`). It accepts an `Idempotency-Key` and answers `200` with the `Erasure` receipt. `GET /workflows/v1/erasures/{erasure_id}` answers the receipt to its owner tenant only. Any other caller gets `404`.
 
 `GET /workflows/v1` rows and the import response carry `envelope`: the static bounds of one run (`max_llm_calls`, `max_knowledge_calls`, `max_service_calls`, `max_hops`, `per_item` (kind -> paths), `models`, `bound_databases`, `has_*` flags, `pinned_rules_digest`). Fields: [`operad/README.md` section 16](../../operad/README.md#16-foundry-service-operadplatformservice).
 
@@ -163,7 +167,7 @@ The envelope has `has_checkpoints` (an `ApprovalGate`). A paused run has `status
 | Service routes | A tenant request (`X-Uthereal-Tenant`) imports into `tenants/<sha256(tenant)>/<name>` under `<data-dir>/`. It sees its own namespace + the shared one (`registry/`), never another tenant's. A digest it cannot see: unknown-digest `404`. `GET /workflows/v1` lists own rows first, then shared. No tenant: shared namespace. |
 | `/api/*` | Developer view of every namespace. Import, publish and promote write to the shared namespace. |
 | Plan roots | `PlannedWorkflow` (`from_intent`) imports as `planned_<12 hex of spec digest>` without `?name=`: no `409`; the same bundle is idempotent. |
-| Erasure | `POST /workflows/v1/erasures` (tenant required) deletes the tenant's runs and `tenants/<sha256(tenant)>/`; receipts under `<data-dir>/erasures/`. |
+| Erasure | `POST /workflows/v1/erasures` (tenant required) deletes the tenant's runs and `tenants/<sha256(tenant)>/`; receipts under `<data-dir>/erasures/`. A run task has its `run_id` as its asyncio task name from creation (`Store.spawn(coro, name=run_id)`). So an erasure cancels a queued run before it starts, and the run writes no files. |
 | Auto OTLP | `OPERAD_OTLP_AUTO_EXPORT=1` + an OTLP endpoint env var: each `ok`, `error` and `rejected` run's trace is pushed in the background (default off). |
 | Shutdown | Lifespan (Studio and `--service-only`): cancel and await run and job tasks, then pending OTLP exports, up to `DRAIN_S = 10 s`; persist live runs as `cancelled` ("server shutdown"); close pooled HTTP clients. The launcher cuts open connections (SSE) after `GRACE_S = 5 s` so the drain always runs. |
 | Bounds | Spec cache LRU 512; run index LRU 4,096. |

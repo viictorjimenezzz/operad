@@ -2,7 +2,8 @@
 
 > Scope: promote `operad` (engine, `/workflows/v1` service) into `uthereal-src/services/foundry/workflows`, aligned with
 > `services/foundry/{predict,solve,shared}` and `services/foundry/AGENTS.md`. Base: `feature/workflows-engine` @ `4177aba`
-> plus Waves 22 and 23. References are `file` + symbol (Wave 22 edits move line numbers). "Host app" = the `uthereal-src` FastAPI
+> plus Waves 1-28. It covers the store contract test (`apps/dashboard/tests/test_store_contract.py`), tenant erasures and the
+> gateway host allowlist (`OPERAD_ALLOWED_GATEWAY_HOSTS`). References are `file` + symbol (Wave 22 edits move line numbers). "Host app" = the `uthereal-src` FastAPI
 > app. "Router" = `operad.platform.service.workflows_router`. "Store" = an object that implements `WorkflowStore`.
 
 ## 0. Decisions to confirm before the port
@@ -103,9 +104,10 @@ Every `os.environ` / `os.getenv` read in `operad/` and `apps/dashboard/operad_da
 | `KNOWLEDGE_TIMEOUT_S` | `platform/knowledge.py` : `SEARCH_TIMEOUT_S` (import time) | `90` | Search read timeout; `0` disables. | Keep. |
 | `OPERAD_HYBRID_DEADLINE_S` | `platform/knowledge.py` : `HYBRID_DEADLINE_S` (import time) | `18` | Hybrid/dense attempt deadline. | Keep. |
 | `OPERAD_HEDGE_AFTER_S` | `platform/knowledge.py` : `HEDGE_AFTER_S` (import time) | `10` | Lexical hedge start; `0` disables. | Tune per bridge latency. |
-| `OPERAD_KNOWLEDGE_SLOTS` | `runtime/slots.py` : `SlotRegistry.__init__` (Wave 22, in progress) | `4` | `knowledge` lane width per loop; int >= 1, else the default. | Size with §7 quota math. |
+| `OPERAD_KNOWLEDGE_SLOTS` | `runtime/slots.py` : `SlotRegistry.__init__` | `8` | `knowledge` lane width per loop; int >= 1, else the default. | Size with §7 quota math. |
 | `OPERAD_KNOWLEDGE_CACHE_DIR` | `platform/knowledge.py` : `CACHE_DIR_ENV` | unset (no disk cache) | Disk cache of pinned, immutable answers. No retention. | Per-replica volume, or unset. |
 | `OPERAD_PRIMER_MS` | `core/operators.py` : `Map._forward`; `eval/evaluate.py` | `400` | Leader item warms the prompt cache first; `0` disables. Not an int: `ValueError`. | Keep. |
+| `OPERAD_ALLOWED_GATEWAY_HOSTS` | `core/config.py` : `Configuration` host check; model client host resolution | empty | Comma-separated host names (`gw.example.com`) or origins (`https://gw.example.com:8443`) that a `Configuration.host` may use, in addition to the gateway origin. Comparison ignores case. Any other host: `ValueError`. | Set only the hosts that tenants may use. Else leave empty. |
 | `OPERAD_TRUSTED_IMPORTS` | `ir/spec.py` : `TRUSTED_IMPORTS_ENV` | unset (`operad` only) | Extra `class_path` prefixes specs may load. | Unset, or the exact service package. |
 | `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` | `runtime/trace.py` : `post_otlp` | unset | OTLP/HTTP JSON endpoint. | Shared collector. |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | `runtime/trace.py` : `post_otlp` | unset | Base; `/v1/traces` is added. | Shared collector. |
@@ -126,7 +128,7 @@ The host adds its own `FOUNDRY_WORKFLOWS_*` (shared `FoundryServiceSettings`: ho
 | Export | `operad openapi [--out FILE]`: OpenAPI 3.1.0, sorted keys, no network, no store. Needs FastAPI (else exit 2). Includes the two erasure operations. Byte-identical over runs: record the sha256 of the Wave 23 output at promotion. |
 | Host export | `api/router.py` `build_openapi()`: `UtherealAPI(title=TITLE, version=VERSION)` + `include_router(service_routes)` (no runtime). Write `api/openapi.json`; regenerate `contract.lock.json` and the SDK partition in the same change (Predict README "API" rule). |
 | Erasure routes | CLOSED (`d09379c`): `workflows_erasures_create` (`POST /workflows/v1/erasures`), `workflows_erasures_get` (`GET /workflows/v1/erasures/{erasure_id}`): 11 operations in all, same ids as `build_erasure_router(operation_prefix="workflows")`. Role `Foundry.Erase`. The `Erasure` receipt holds counts only. Client: `WorkflowClient.create_erasure`, `get_erasure`. |
-| Cortex codegen | Generate tools from `api/openapi.json`. Operation ids are stable: `workflows_workflows_list`, `workflows_workflows_import`, `workflows_runs_invoke`, `workflows_runs_resume`, `workflows_runs_get`, `workflows_runs_events_stream`, `workflows_runs_otel` (+ `workflows_health_get`, `workflows_readiness_get`, absent with `include_health=False`, §2). |
+| Cortex codegen | Generate tools from `api/openapi.json`. Operation ids are stable. `operad openapi` gives 11 operations: `workflows_workflows_list`, `workflows_workflows_import`, `workflows_runs_invoke`, `workflows_runs_resume`, `workflows_runs_get`, `workflows_runs_events_stream`, `workflows_runs_otel`, `workflows_erasures_create`, `workflows_erasures_get`, `workflows_health_get` and `workflows_readiness_get`. The two health operations are absent with `include_health=False` (§2). |
 | CI: contract | `build_openapi()` output must equal `api/openapi.json` (diff = fail). |
 | CI: bundles | For each committed bundle: `python -m operad.cli check BUNDLE [--trust PREFIX]`. Prints one JSON line `{ok, name, digest, nodes, pinned_rules_digest, envelope}`. Exit 0 ok; 1 `BuildError` (`schema_drift`, cyclic graph, untrusted import); 2 file or JSON error. |
 | CI: imports | `--trust PREFIX` imports the prefix: it must be on `sys.path`. The `operad` console script does not add the working directory; use `python -m operad.cli` from the repo root, or install the package. |
@@ -169,7 +171,8 @@ The host adds its own `FOUNDRY_WORKFLOWS_*` (shared `FoundryServiceSettings`: ho
 | Header trust | The router trusts its headers (§3). Never expose it without the admission middleware. |
 | Token host scoping | `GATEWAYS_AI_TOKEN` goes only to the env/default gateway base; a spec `config.host` gets the placeholder (`gateways.py` `client_for`). Keep this rule after §1.1. |
 | Trusted imports | `from_spec` loads only `operad.*`, `allow_imports(...)` and `OPERAD_TRUSTED_IMPORTS`. Dunder segments, module hops and objects defined outside trusted prefixes: `invalid_spec` (`ir/spec.py` `load`). |
-| `ImagePart` SSRF | `url` = `data:image/...;base64` or `https://` to a public literal host. Rejected: http, file, userinfo, single-label, `*.localhost`, private / loopback / link-local IP literals (`core/llm.py` `_public_https`). No DNS check: the gateway fetches the URL. |
+| `ImagePart` SSRF | `url` is a `data:` URL or an `https://` URL. A `data:` URL must be `data:image/<subtype>[;param=value]*;base64,<data>`. Other media types (for example `data:text/html`) are rejected. An `https://` URL has no userinfo. Its host is a global IP literal (not NAT64 `64:ff9b::/96`; IPv4-mapped addresses are checked as IPv4), or a dotted name whose last label is letters only. So `127.1`, `0177.0.0.1`, `0x7f.0.0.1` and `169.254.43518` are rejected. A name that ends in `.localhost`, `.local` or `.internal` is rejected. No DNS lookup: the gateway fetches the URL. |
+| Gateway host allowlist | A `Configuration.host` is valid only if its origin (scheme://host:port) is the gateway origin (`GATEWAYS_AI_URL`), or its origin or host name is in `OPERAD_ALLOWED_GATEWAY_HOSTS`. Any other host: `Configuration` raises `ValueError`. A bundle with such a host fails `POST /workflows/v1/import` with `422 invalid_request` and makes 0 HTTP calls. The model client checks the host again when it resolves it. A tenant bundle cannot send model calls, tenant headers or caller headers to an internal URL (SSRF). It cannot reflect upstream error bodies from it. |
 | Body caps | 5 MiB import, 64 MiB other POSTs, read once (`service.py` `read_capped`). |
 | Studio | Never deploy Studio. `/api/*` lists every tenant's runs. Deploy only the router (`--service-only` locally). |
 | Headers out | CR/LF and non-ASCII rejected on all caller headers (`422`); tenant cannot forge `x-uth-attribution` fields. |

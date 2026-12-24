@@ -52,14 +52,14 @@ message is `<input>{sorted JSON}</input>`. Fields that the input model lists in 
 their default (a `PatchIn` patch turn) they render at the default there and in one trailing `<update>{JSON}</update>`
 user message, so the request extends the first turn's prompt whole (the bridge KV cache reuses nothing less).
 To run offline, override `async def forward(self, x)`; the root README quickstart does this.
-Output parsing: the first JSON object, decoded from the first `{` that decodes (a non-JSON brace in a preamble is skipped); markdown fences, preamble and trailing text are ignored. A reply that fails schema validation gets ONE repair turn through `_generate`: the last request sent (tool history, tools, a raised cap) plus the bad reply and its error `loc: type` list (no pydantic message text), a new effect key, charged, recorded in cassettes. With tools the repair may run its own tool rounds. A second failure raises `ValidationError`. A truncation retry (section 11) happens at most once per invocation and later calls keep the raised cap. Max LLM calls per `Agent` invocation: `2 x (1 + max_tool_rounds)`, + 1 when `config` sets `max_output_tokens` (section 16).
+Output parsing: the first JSON object, decoded from the first `{` that decodes (a non-JSON brace in a preamble is skipped); markdown fences, preamble and trailing text are ignored. A reply that fails schema validation gets ONE repair turn through `_generate`. The repair request has the last request sent (tool history, tools, a raised cap), the bad reply and its error `loc: type` list (no pydantic message text). It has a new effect key, is charged and is recorded in cassettes. With tools the repair may run its own tool rounds. A second failure raises `ValidationError`. A truncation retry (section 11) happens at most once per invocation and later calls keep the raised cap. Max LLM calls per `Agent` invocation: `2 x (1 + max_tool_rounds)`, + 1 when `config` sets `max_output_tokens` (section 16).
 
 ### Images (`ImagePart`)
 
 | Item | Rule |
 | --- | --- |
 | Fields | `url`, `data_base64`, `media_type="image/png"`, `detail` (`low`, `high`, `auto`). Exactly one of `url` / `data_base64`, else `ValueError`. `src`: `url` or the `data:` URL. |
-| URL | `url` is `data:image/...;base64` or `https://` to a public host (literal-host check, no DNS). `ValidationError`: http, file, ftp or other schemes; userinfo; single-label hosts; `*.localhost`; private, loopback, link-local or reserved IP literals (IPv4-mapped IPv6 included). |
+| URL | `url` is a `data:` URL or an `https://` URL (no DNS lookup). A `data:` URL must be `data:image/<subtype>[;param=value]*;base64,<data>`; other media types (for example `data:text/html`) are rejected. An `https://` URL has no userinfo. Its host is a global IP literal (not NAT64 `64:ff9b::/96`; IPv4-mapped addresses are checked as IPv4), or a dotted name whose last label is letters only. So `127.1`, `0177.0.0.1`, `0x7f.0.0.1` and `169.254.43518` are rejected. A name that ends in `.localhost`, `.local` or `.internal` is rejected. `ValidationError`: http, file, ftp or other schemes. |
 | Base64 | `data_base64` and the payload of a `data:` URL must be valid base64. Whitespace or newlines inside it are removed (stored unwrapped). A `sha256:` ref is rejected (re-run from the raw input). A `data:` URL that is not `data:<type>/<subtype>;base64,<data>`: `ValueError`. |
 | Where | Top-level input fields typed `ImagePart`, `list[ImagePart]` or `Sequence[ImagePart]`, each also `\| None`. Any other input shape with an image, or any image in `output`: `BuildError("port_mismatch")` at build. |
 | Rendering | The prompt dump redacts images (`context=REDACT`): no base64 is serialized for the text. The text JSON holds `"<image n>"` (1-based, render order). `agent.request(x)` gives the user content as `[{"type": "text"}, {"type": "image", "url", "detail"}, ...]`. `/v1/responses` sends `input_text` + `input_image`; `/v1/chat/completions` sends `text` + `image_url`. |
@@ -128,7 +128,7 @@ Declare a parameter as a class attribute (`top_k = hyper(8, (4, 8, 16))`). A pla
 ## 4. `Configuration`
 
 Frozen pydantic model, `extra="forbid"`. Fields (default): `backend` (`"gateways_ai"`), `model` (`"gpt-6-luna"`;
-name or tier alias), `host` (`None`: `GATEWAYS_AI_URL`), `api` (`"responses"` or `"chat"`), `reasoning_effort`
+name or tier alias), `host` (`None`: `GATEWAYS_AI_URL`; see `OPERAD_ALLOWED_GATEWAY_HOSTS` below), `api` (`"responses"` or `"chat"`), `reasoning_effort`
 (`None`), `temperature` (`None`; ignored for `gpt-6-luna*`), `max_output_tokens` (`None`), `timeout_s` (`120.0`).
 
 | Tier alias (`TIERS`) | Model | Accepted `reasoning_effort` |
@@ -141,6 +141,10 @@ name or tier alias), `host` (`None`: `GATEWAYS_AI_URL`), `api` (`"responses"` or
 | `frontier`, `sol` | `gpt-6.1-sol` | `low` to `max` (no `none`) |
 
 An effort that the model does not accept raises `ValueError` at construction and at `build()`.
+
+| Env var | Default | Rule |
+| --- | --- | --- |
+| `OPERAD_ALLOWED_GATEWAY_HOSTS` | empty | Comma-separated host names (`gw.example.com`) or origins (`https://gw.example.com:8443`). A `Configuration.host` is valid only if its origin (scheme://host:port) is the gateway origin (`GATEWAYS_AI_URL`, default `http://127.0.0.1:18443`), or its origin or host name is in this list. The comparison ignores case. Any other host: `Configuration` raises `ValueError`. A bundle with such a host fails `POST /workflows/v1/import` with `422 invalid_request` and makes 0 HTTP calls. The model client checks the host again when it resolves it. A tenant bundle cannot send model calls, tenant headers or caller headers to an internal URL (SSRF). It cannot reflect upstream error bodies from it. |
 
 ## 5. Operators
 
@@ -363,7 +367,7 @@ pin once.
 
 `KnowledgeSearch` / `KnowledgeRetrieve` read a `per_source` answer too: `objects`, then each `groups[].hits` entry not already in `objects` (same `reference`) whose `excerpt_complete` is true and `excerpt` is set. Its `excerpt` is the verbatim `content`. A partial or missing excerpt never binds.
 
-Foundry mesh nodes (`from operad import PredictNode, SolveNode`; `OfficeNode` from `operad.platform`). `node_kind="platform"`. Each call is one priced effect (`predict` / `solve` / `office`).
+Foundry mesh nodes (`from operad import PredictNode, SolveNode, OfficeNode`; also in `operad.platform`). `node_kind="platform"`. Each call is one priced effect (`predict` / `solve` / `office`).
 
 | Node | Ports | Endpoint | Notes |
 | --- | --- | --- | --- |
