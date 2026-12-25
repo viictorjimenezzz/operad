@@ -31,9 +31,9 @@ from typing import Any, Literal
 
 from pydantic import BaseModel
 
-from operad.agents import DecisionBatchScorer, VerifiedSynthesizer
+from operad.agents import ConfidenceCascade, DecisionBatchScorer, VerifiedSynthesizer
 from operad.agents.leaves import ScoredBatchOut
-from operad.agents.patterns import PatchIn
+from operad.agents.patterns import PATCH_RULE, PatchIn
 from operad.core import Agent, Configuration, Fn, Map, Workflow
 from operad.core.operators import MapIn, MapOut
 from operad.eval.seam import EvalContext
@@ -56,11 +56,15 @@ from operad.utils.errors import KnowledgeError
 DATABASE = "enterpriserag"
 TABLE = "enterpriserag_operations"
 LUNA_LOW = Configuration(model="gpt-6-luna", reasoning_effort="low")
+LUNA_NONE = Configuration(model="gpt-6-luna", reasoning_effort="none")
 SQL_LIMIT = 25  # the locator's row cap, set here rather than in a prompt
 PINPOINT = 8  # located rows at most this many pinpoint the question's record
 TOP_K = 16  # per query; the round-robin cap keeps ~the top 10 of each
 MAX_SCREEN = 20  # <= 32 receipts x 1 axis: always one /v1/decisions call
 MIN_DOCS, MAX_DOCS, MAX_ENUM = 2, 5, 8
+WIDE_MAX_DOCS, WIDE_MAX_ENUM = 8, 16
+WIDE_DOC_CHARS, WIDE_TOTAL_CHARS = 6000, 48_000
+MAPREDUCE_GRACE_S = 15.0
 PER_DOC = 12  # elements per in-document search
 WINDOW = 2400
 LEAD_CHARS, DOC_CHARS, TOTAL_CHARS = 6000, 6000, 13_000
@@ -68,7 +72,12 @@ HEADER_COLS = ("id_datasource", "title", "tool", "item_kind", "status", "updated
                "decision_status", "is_retracted_or_superseded")  # fmt: skip
 _UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 _KIND_FILTER = re.compile(r"\b(item_kind|tool|status)\s*(=|in\s*\()", re.I)  # the locator enumerates a kind of record
+_ENUM_QUESTION = re.compile(
+    r"\b(how many|count|list|all|every|total|complete|across|compare|most|least|summarize|overview|which\s+\w+s)\b", re.I
+)
 _TAIL_LIMIT = re.compile(r"\s+limit\s+\d+(\s+offset\s+\d+)?\s*$", re.I)
+_C_TAG = re.compile(r"\[([^\[\]]+)\]")
+_C_ALIAS = re.compile(r"\bC\d+\b")
 
 
 # -- ports ------------------------------------------------------------------------------------
@@ -138,6 +147,40 @@ class SynthIn(PatchIn[Answer]):
     documents: list[Document]
 
 
+class DocExtractIn(BaseModel):
+    question: str
+    document: Document
+
+
+class DocExtractOut(BaseModel):
+    relevant: bool
+    facts: list[str]
+
+
+class ExtractPrepIn(BaseModel):
+    question: str
+    dossier: Dossier
+
+
+class ExtractedDocument(BaseModel):
+    source: str
+    facts: list[str]
+
+
+class ExtractedDossier(BaseModel):
+    documents: list[ExtractedDocument]
+
+
+class ReduceIn(BaseModel):
+    dossier: Dossier
+    extracted: MapOut[DocExtractOut]
+
+
+class MapReduceSynthIn(PatchIn[Answer]):
+    question: str
+    documents: list[ExtractedDocument]
+
+
 # -- $0 transforms ----------------------------------------------------------------------------
 def fan_out(p: FanIn) -> MapIn[KnowledgeQuery]:
     """The question itself (dense semantics) plus the planner's lexical and conceptual queries, deduped (<= 3)."""
@@ -173,6 +216,43 @@ def select(x: SelectIn) -> Selection:
         relevance=[s.scores["relevance"].probabilities.get("relevant", 0.0) for s in x.scores.items], top=x.candidates.top,
         located=list(dict.fromkeys(located)), enumerate=bool(located) and _KIND_FILTER.search(x.sql) is not None,
     )  # fmt: skip
+
+
+def select_wide(x: SelectIn) -> Selection:
+    """`select` for `variant="mapreduce"`: also triggers enumeration on count/all/list/complete/across questions."""
+    sel = select(x)
+    enum = sel.enumerate or _ENUM_QUESTION.search(x.question) is not None
+    return sel.model_copy(update={"enumerate": enum})
+
+
+def to_extract_items(x: ExtractPrepIn) -> MapIn[DocExtractIn]:
+    return MapIn[DocExtractIn](items=[DocExtractIn(question=x.question, document=d) for d in x.dossier.documents])
+
+
+def _sanitize_fact(fact: str, valid: set[str], default_alias: str | None) -> str:
+    """Keep only valid `[C#]` aliases belonging to this document; expand compound tags like `[C1, C2]`."""
+    def repl(m: re.Match[str]) -> str:
+        found = [a for a in _C_ALIAS.findall(m.group(1)) if a in valid]
+        return " ".join(f"[{a}]" for a in dict.fromkeys(found)) if found else (m.group(0) if not _C_ALIAS.search(m.group(1)) else "")
+
+    cleaned = " ".join(_C_TAG.sub(repl, fact).split())
+    if cleaned and default_alias and not any(f"[{a}]" in cleaned for a in valid):
+        cleaned = f"{cleaned} [{default_alias}]"
+    return cleaned
+
+
+def assemble_extracted(x: ReduceIn) -> ExtractedDossier:
+    """$0 reduce prep: drop irrelevant docs and keep only verified per-document `[C#]` tags."""
+    kept: list[ExtractedDocument] = []
+    for doc, ext in zip(x.dossier.documents, x.extracted.items):
+        if not ext.relevant or not ext.facts:
+            continue
+        valid = {p.alias for p in doc.passages}
+        default = doc.passages[0].alias if len(doc.passages) == 1 else None
+        facts = [f for raw in ext.facts if (f := _sanitize_fact(raw, valid, default))]
+        if facts:
+            kept.append(ExtractedDocument(source=doc.source, facts=facts))
+    return ExtractedDossier(documents=kept)
 
 
 def _header(row: dict[str, Any]) -> str:
@@ -276,6 +356,160 @@ class DocumentRead(_KnowledgeNode):
                 w = sc.window(b.alias, x.question, max_chars=min(WINDOW, room))
                 seen.add(b.alias)
                 if any(w.text in q.text for q in by_doc[ds]):  # a record's summary repeated as an element
+                    continue
+                spent[ds] += len(w.text)
+                left -= len(w.text)
+                by_doc[ds].append(Passage(alias=b.alias, text=w.text))
+        return Dossier(documents=[Document(source=head.get(d, "(document metadata unavailable)"), passages=ps)
+                                  for d, ps in by_doc.items() if ps])  # fmt: skip
+
+
+class DocumentReadMapReduce(DocumentRead):
+    """Cached-target reader with 48K local char budget (`WIDE_TOTAL_CHARS`) so every already-fetched passage flows into
+    `Map(DocFactExtractor)` while keeping the exact same Knowledge queries as `DocumentRead`."""
+
+    async def _answer(self, sc: ArtifactSidecar, ticket: BindTicket, x: Selection) -> Dossier:
+        doc_of = {a: _ident(sc.get(a)).get("id_datasource") for a in x.aliases}
+        total: dict[str, float] = defaultdict(float)
+        best: dict[str, float] = defaultdict(float)
+        for a, p in zip(x.aliases, x.relevance):
+            if d := doc_of[a]:
+                total[d] += p
+                best[d] = max(best[d], p)
+        lead = [d for a in x.top if (d := doc_of.get(a))]
+        if len(x.located) <= PINPOINT:
+            lead += [d for d in x.located if d in total]
+        lead = list(dict.fromkeys(lead))
+        ranked = [*lead, *sorted(set(total) - set(lead), key=lambda d: (-best[d], -total[d]))]
+        relevant = [d for d in ranked if best[d] >= 0.5 or d in lead]
+        if x.enumerate:
+            pool, n = [*relevant, *x.located], MAX_ENUM
+        else:
+            pool = [*relevant, *(x.located[:1] if len(x.located) <= PINPOINT else []), *ranked]
+            n = min(MAX_DOCS, max(MIN_DOCS, len(relevant)))
+        targets = list(dict.fromkeys(pool))[:n]
+        db_of = {_ident(b).get("id_datasource"): _ident(b).get("id_database") for b in sc.citations()}
+        default_db = next((v for v in db_of.values() if v), None)
+        pin, client = await self._pin(sc), knowledge_client()
+
+        async def read(ds: str) -> list[Any]:
+            src = {"id_database": db_of.get(ds) or default_db, "id_datasource": ds}
+            try:
+                hits = await client.search(self.database, x.question, limit=PER_DOC, source=src, publication_id=pin.publication_id)
+            except KnowledgeError as e:
+                _outage(e)
+                return []
+            return hits.objects
+
+        async def headers() -> dict[str, str]:
+            ids = ", ".join(f"'{d}'" for d in targets if _UUID.fullmatch(d))
+            if not ids:
+                return {}
+            sql = f"SELECT {', '.join(HEADER_COLS)} FROM {TABLE} WHERE id_datasource IN ({ids})"
+            try:
+                res = await client.tabular_query(self.database, sql, max_rows=50, publication_id=pin.publication_id)
+            except KnowledgeError as e:
+                _outage(e)
+                return {}
+            return {str(r[0]): _header(dict(zip(res.columns, r))) for r in res.rows}
+
+        reads, head = await asyncio.gather(asyncio.gather(*(read(d) for d in targets)), headers())
+        extra: list[VerifiedCitationBinding] = []
+        for objs in reads:
+            extra += await self._bind(ticket, sc, pin, objs)
+        mine = [a for a, p in sorted(zip(x.aliases, x.relevance), key=lambda ap: -ap[1]) if p >= 0.5]
+        by_doc: dict[str, list[Passage]] = {d: [] for d in targets}
+        share = min(WIDE_DOC_CHARS, (WIDE_TOTAL_CHARS - LEAD_CHARS) // max(1, len(targets) - 1))
+        caps = {d: LEAD_CHARS if i == 0 else share for i, d in enumerate(targets)}
+        spent: dict[str, int] = defaultdict(int)
+        seen: set[str] = set()
+        left = WIDE_TOTAL_CHARS
+        for cap in (caps, dict.fromkeys(targets, WIDE_DOC_CHARS)):
+            for b in [*(sc.get(a) for a in mine), *extra]:
+                ds = _ident(b).get("id_datasource") or ""
+                room = min(cap.get(ds, 0) - spent[ds], left)
+                if b.alias in seen or room < 200:
+                    continue
+                w = sc.window(b.alias, x.question, max_chars=min(WINDOW, room))
+                seen.add(b.alias)
+                if any(w.text in q.text for q in by_doc[ds]):
+                    continue
+                spent[ds] += len(w.text)
+                left -= len(w.text)
+                by_doc[ds].append(Passage(alias=b.alias, text=w.text))
+        return Dossier(documents=[Document(source=head.get(d, "(document metadata unavailable)"), passages=ps)
+                                  for d, ps in by_doc.items() if ps])  # fmt: skip
+
+
+class DocumentReadWide(DocumentRead):
+    """Wide reader for `variant="mapreduce"`: MAX_DOCS=8, MAX_ENUM=16, TOTAL_CHARS=48_000, DOC_CHARS=6_000."""
+
+    async def _answer(self, sc: ArtifactSidecar, ticket: BindTicket, x: Selection) -> Dossier:
+        doc_of = {a: _ident(sc.get(a)).get("id_datasource") for a in x.aliases}
+        total: dict[str, float] = defaultdict(float)
+        best: dict[str, float] = defaultdict(float)
+        for a, p in zip(x.aliases, x.relevance):
+            if d := doc_of[a]:
+                total[d] += p
+                best[d] = max(best[d], p)
+        lead = [d for a in x.top if (d := doc_of.get(a))]
+        if len(x.located) <= PINPOINT:
+            lead += [d for d in x.located if d in total]
+        lead = list(dict.fromkeys(lead))
+        ranked = [*lead, *sorted(set(total) - set(lead), key=lambda d: (-best[d], -total[d]))]
+        relevant = [d for d in ranked if best[d] >= 0.5 or d in lead]
+        if x.enumerate:
+            pool = [*relevant, *x.located, *ranked]
+            n = WIDE_MAX_ENUM if x.located else min(WIDE_MAX_ENUM, max(WIDE_MAX_DOCS, len(relevant)))
+        else:
+            pool = [*relevant, *(x.located[:2] if len(x.located) <= PINPOINT else []), *ranked]
+            n = min(WIDE_MAX_DOCS, max(MIN_DOCS, len(relevant)))
+        targets = list(dict.fromkeys(pool))[:n]
+        db_of = {_ident(b).get("id_datasource"): _ident(b).get("id_database") for b in sc.citations()}
+        default_db = next((v for v in db_of.values() if v), None)
+        pin, client = await self._pin(sc), knowledge_client()
+
+        async def read(ds: str) -> list[Any]:
+            src = {"id_database": db_of.get(ds) or default_db, "id_datasource": ds}
+            try:
+                hits = await client.search(self.database, x.question, limit=PER_DOC, source=src, publication_id=pin.publication_id)
+            except KnowledgeError as e:
+                _outage(e)
+                return []
+            return hits.objects
+
+        async def headers() -> dict[str, str]:
+            ids = ", ".join(f"'{d}'" for d in targets if _UUID.fullmatch(d))
+            if not ids:
+                return {}
+            sql = f"SELECT {', '.join(HEADER_COLS)} FROM {TABLE} WHERE id_datasource IN ({ids})"
+            try:
+                res = await client.tabular_query(self.database, sql, max_rows=50, publication_id=pin.publication_id)
+            except KnowledgeError as e:
+                _outage(e)
+                return {}
+            return {str(r[0]): _header(dict(zip(res.columns, r))) for r in res.rows}
+
+        reads, head = await asyncio.gather(asyncio.gather(*(read(d) for d in targets)), headers())
+        extra: list[VerifiedCitationBinding] = []
+        for objs in reads:
+            extra += await self._bind(ticket, sc, pin, objs)
+        mine = [a for a, p in sorted(zip(x.aliases, x.relevance), key=lambda ap: -ap[1]) if p >= 0.5]
+        by_doc: dict[str, list[Passage]] = {d: [] for d in targets}
+        share = min(WIDE_DOC_CHARS, (WIDE_TOTAL_CHARS - LEAD_CHARS) // max(1, len(targets) - 1))
+        caps = {d: LEAD_CHARS if i == 0 else share for i, d in enumerate(targets)}
+        spent: dict[str, int] = defaultdict(int)
+        seen: set[str] = set()
+        left = WIDE_TOTAL_CHARS
+        for cap in (caps, dict.fromkeys(targets, WIDE_DOC_CHARS)):
+            for b in [*(sc.get(a) for a in mine), *extra]:
+                ds = _ident(b).get("id_datasource") or ""
+                room = min(cap.get(ds, 0) - spent[ds], left)
+                if b.alias in seen or room < 200:
+                    continue
+                w = sc.window(b.alias, x.question, max_chars=min(WINDOW, room))
+                seen.add(b.alias)
+                if any(w.text in q.text for q in by_doc[ds]):
                     continue
                 spent[ds] += len(w.text)
                 left -= len(w.text)
@@ -407,25 +641,146 @@ GENERIC: tuple[dict[str, Any], dict[str, Any]] = (
 )
 
 
-Variant = Literal["v2", "minimal", "generic"]
+class DocFactExtractor(Agent):
+    input, output = DocExtractIn, DocExtractOut
+    role = "You extract concise, lossless, grounded atomic facts from a single internal company record."
+    task = (
+        "Given `question` and one `document` (`source` header + `passages` with [C#] aliases), decide if this "
+        "document helps answer any part of `question`. If not, return `relevant=false` and `facts=[]`. If yes, "
+        "extract every relevant fact as concise, self-contained atomic statements preserving all concrete specifics "
+        "and ending each fact with its individual `[C#]` alias(es) from `document.passages`."
+    )
+    rules = (
+        "Err on the side of completeness over brevity: when a document is relevant, extract EVERY relevant detail, "
+        "fact, step, workaround, root cause, exception, condition, qualifier, owner, date/timestamp, number, threshold, "
+        "version, region, ticket/PR/doc ID, config key/flag, and status/authority (`active`, `draft`, `retracted`, "
+        "`superseded`, `open`, `closed`) so zero required facts are dropped.",
+        "Return `relevant=false, facts=[]` ONLY when the document is clearly about a different entity, customer, "
+        "project, incident, system, version, or unrelated topic.",
+        "For cross-record or enumeration questions (counts, lists, projects, comparisons), keep every matching item's "
+        "identity, status, owner, dates, and relevant metrics so the synthesizer can count and enumerate completely.",
+        "Never paraphrase away exact identifiers, commands, or literals; put code/config/literals in backticks.",
+    )
+    pinned_rules = (
+        "Cite only `[C#]` aliases present in `document.passages`, each in its own brackets (e.g. [C1] [C2], never "
+        "ranges or comma lists); never use quotation marks.",
+    )
+    config = LUNA_NONE
+
+
+class MapReduceSynthesizer(Agent):
+    input, output = MapReduceSynthIn, Answer
+    role = Synthesizer.role
+    style = _SYNTH_STYLE
+    task = (
+        "Answer every part of `question` completely and specifically using only the grounded atomic `facts` in "
+        "`documents` (each headed by its `source`: title, kind, status, updated date, authority). Preserve every "
+        "relevant detail (names, numbers, dates, identifiers, config keys, regions, versions, conditions, steps, "
+        "owners, causes, effects, and qualifiers) and cite its `[C#]` right after the claim. Prefer exact terms and "
+        "identifiers over paraphrase; no preamble, no restating the question."
+    )
+    rules = Synthesizer.rules
+    pinned_rules = (
+        "Cite each factual claim with individual [C#] aliases from `documents` only (e.g. [C1] [C2], never ranges or "
+        "comma lists); if `documents` is empty or none of the facts address what is asked, state that the available "
+        "documents do not contain this information without citing any marker; never use quotation marks.",
+        PATCH_RULE,
+    )
+    config = LUNA_LOW
+
+
+CASCADE_VERIFY_CRITERIA = (
+    "The answer directly addresses every part of the question without unnecessarily abstaining when the retrieved passages contain relevant facts.",
+    "Every specific detail, qualifier, exception, number, date, identifier, and cross-record reconciliation supported by the passages is included completely.",
+)
+
+
+Variant = Literal["v2", "minimal", "generic", "v3", "cascade", "mapreduce", "mapreduce_wide"]
 
 
 class EnterprisePolicyWorkflow(Workflow[Question, Answer]):
     def __init__(self, database: str = DATABASE, *, catalog: str = "", variant: Variant = "v2",
                  straggler_grace_s: float | None = None) -> None:
         super().__init__()
-        self.straggler_grace_s = straggler_grace_s
-        plan_kw, answer_kw = {"minimal": MINIMAL, "generic": GENERIC}.get(variant, ({}, {}))
-        self.plan = Planner(context=catalog, **plan_kw)
-        self.fanout = Fn(fan_out, input=FanIn, output=MapIn[KnowledgeQuery])
-        self.search = Map(KnowledgeSearch(database, top_k=TOP_K, fail_soft=True))
-        self.limit = Fn(limit_sql, input=RetrievalPlan, output=TabularQuery)
-        self.locate = KnowledgeTabular(database, fail_soft=True)
-        self.collect = Fn(collect, input=CollectIn, output=Candidates)
-        self.screen = DecisionBatchScorer(axes=AXES)
-        self.select = Fn(select, input=SelectIn, output=Selection)
-        self.read = DocumentRead(database)
-        self.answer = VerifiedSynthesizer(Synthesizer(**answer_kw), max_iter=2)
+        self._variant = variant
+        if variant == "cascade":
+            self.straggler_grace_s = 5.0 if straggler_grace_s is None else straggler_grace_s
+            self.plan = Planner(context=catalog)
+            self.fanout = Fn(fan_out, input=FanIn, output=MapIn[KnowledgeQuery])
+            self.search = Map(KnowledgeSearch(database, top_k=TOP_K, fail_soft=True))
+            self.limit = Fn(limit_sql, input=RetrievalPlan, output=TabularQuery)
+            self.locate = KnowledgeTabular(database, fail_soft=True)
+            self.collect = Fn(collect, input=CollectIn, output=Candidates)
+            self.screen = DecisionBatchScorer(axes=AXES)
+            self.select = Fn(select, input=SelectIn, output=Selection)
+            self.read = DocumentRead(database)
+            fast_synth = VerifiedSynthesizer(
+                Synthesizer(
+                    config=Configuration(model="gpt-6-luna", reasoning_effort="medium"),
+                    pinned_rules=(PATCH_RULE,),
+                ),
+                max_iter=2,
+            )
+            frontier_synth = VerifiedSynthesizer(
+                Synthesizer(
+                    config=Configuration(model="gpt-6.1-terra", reasoning_effort="low"),
+                    pinned_rules=(PATCH_RULE,),
+                ),
+                max_iter=2,
+            )
+            self.answer = ConfidenceCascade(
+                fast=fast_synth,
+                frontier=frontier_synth,
+                verify_criteria=CASCADE_VERIFY_CRITERIA,
+                confidence_threshold=0.72,
+            )
+        elif variant == "v3":
+            self.straggler_grace_s = 5.0 if straggler_grace_s is None else straggler_grace_s
+            self.plan = Planner(context=catalog)
+            self.fanout = Fn(fan_out, input=FanIn, output=MapIn[KnowledgeQuery])
+            self.search = Map(KnowledgeSearch(database, top_k=TOP_K, fail_soft=True))
+            self.limit = Fn(limit_sql, input=RetrievalPlan, output=TabularQuery)
+            self.locate = KnowledgeTabular(database, fail_soft=True)
+            self.collect = Fn(collect, input=CollectIn, output=Candidates)
+            self.screen = DecisionBatchScorer(axes=AXES)
+            self.select = Fn(select, input=SelectIn, output=Selection)
+            self.read = DocumentRead(database)
+            self.answer = VerifiedSynthesizer(
+                Synthesizer(
+                    config=Configuration(model="gpt-6-luna", reasoning_effort="high"),
+                    pinned_rules=(PATCH_RULE,),
+                ),
+                max_iter=2,
+            )
+        elif variant in ("mapreduce", "mapreduce_wide"):
+            wide = variant == "mapreduce_wide"
+            self.straggler_grace_s = (MAPREDUCE_GRACE_S if wide else 5.0) if straggler_grace_s is None else straggler_grace_s
+            self.plan = Planner(context=catalog)
+            self.fanout = Fn(fan_out, input=FanIn, output=MapIn[KnowledgeQuery])
+            self.search = Map(KnowledgeSearch(database, top_k=TOP_K, fail_soft=True))
+            self.limit = Fn(limit_sql, input=RetrievalPlan, output=TabularQuery)
+            self.locate = KnowledgeTabular(database, fail_soft=True)
+            self.collect = Fn(collect, input=CollectIn, output=Candidates)
+            self.screen = DecisionBatchScorer(axes=AXES)
+            self.select = Fn(select_wide if wide else select, input=SelectIn, output=Selection)
+            self.read = DocumentReadWide(database) if wide else DocumentReadMapReduce(database)
+            self.prep_extract = Fn(to_extract_items, input=ExtractPrepIn, output=MapIn[DocExtractIn])
+            self.extract = Map(DocFactExtractor())
+            self.reduce_docs = Fn(assemble_extracted, input=ReduceIn, output=ExtractedDossier)
+            self.answer = VerifiedSynthesizer(MapReduceSynthesizer(), max_iter=2)
+        else:
+            self.straggler_grace_s = straggler_grace_s
+            plan_kw, answer_kw = {"minimal": MINIMAL, "generic": GENERIC}.get(variant, ({}, {}))
+            self.plan = Planner(context=catalog, **plan_kw)
+            self.fanout = Fn(fan_out, input=FanIn, output=MapIn[KnowledgeQuery])
+            self.search = Map(KnowledgeSearch(database, top_k=TOP_K, fail_soft=True))
+            self.limit = Fn(limit_sql, input=RetrievalPlan, output=TabularQuery)
+            self.locate = KnowledgeTabular(database, fail_soft=True)
+            self.collect = Fn(collect, input=CollectIn, output=Candidates)
+            self.screen = DecisionBatchScorer(axes=AXES)
+            self.select = Fn(select, input=SelectIn, output=Selection)
+            self.read = DocumentRead(database)
+            self.answer = VerifiedSynthesizer(Synthesizer(**answer_kw), max_iter=2)
 
     def _spec_attrs(self) -> dict[str, Any]:
         g = self.straggler_grace_s  # None: spec digest unchanged
@@ -443,6 +798,10 @@ class EnterprisePolicyWorkflow(Workflow[Question, Answer]):
         scores = self.screen(items=cands.receipts, context=x.question)
         sel = self.select(question=x.question, candidates=cands, scores=scores, located=table, sql=plan.sql)
         dossier = self.read(sel)
+        if self._variant in ("mapreduce", "mapreduce_wide"):
+            extracted = self.extract(self.prep_extract(question=x.question, dossier=dossier))
+            reduced = self.reduce_docs(dossier=dossier, extracted=extracted)
+            return self.answer(question=x.question, documents=reduced.documents)
         return self.answer(question=x.question, documents=dossier.documents)
 
 
@@ -499,6 +858,6 @@ if __name__ == "__main__":
     ap.add_argument("--limit", type=int)
     ap.add_argument("--name", default="b2_seed")
     ap.add_argument("--concurrency", type=int, default=2)
-    ap.add_argument("--variant", default="v2", choices=("v2", "minimal", "generic"))
+    ap.add_argument("--variant", default="v2", choices=("v2", "minimal", "generic", "v3", "cascade", "mapreduce", "mapreduce_wide"))
     a = ap.parse_args()
     asyncio.run(main(a.split, a.limit, a.name, a.concurrency, a.variant))

@@ -23,6 +23,9 @@ Runs execute in the server process: `asyncio.create_task` inside `run_context(ob
 | `<data-dir>/registry/` | `WorkflowRegistry`: `<name>/<digest>.json` bundles and `@<alias>` files |
 | `<data-dir>/runs/<run_id>.json` | `{summary, spec_digest, output}` (`output` is the `WorkflowOutput` JSON) |
 | `<data-dir>/runs/<run_id>.jsonl` | Cassette of a workflow with an `ApprovalGate` (`record_missing`). A request cassette is copied in, never written. |
+| `<data-dir>/jobs/<job_id>.json` | Persisted fit and repair job snapshots (`GET /api/jobs`, `GET /api/jobs/{job_id}`). |
+| `<data-dir>/blobs/<sha256>` | Extracted `ImagePart` binary blobs served by `GET /api/blobs/{sha256}`. |
+| `<data-dir>/ratings.jsonl` | Human run ratings written by `POST /api/runs/{run_id}/rating` (`HumanFeedbackLoss` format). |
 | memory | Live runs, jobs and SSE event logs (the last 256 finished are kept); one summary per run file (for `GET /api/runs`) |
 
 ## Environment variables
@@ -44,11 +47,11 @@ The engine variables (tokens, tenant, timeouts, caches) are in the [root README]
 
 | Rail | Routes | Content |
 | --- | --- | --- |
-| Workflows | `/workflows`, `/workflows/:digest` | Registry list with envelope chips, build from intent (Knowledge database chips), bundle import/export, graph, run form, fit start. |
-| Runs | `/runs`, `/runs/:runId` | Run list; compound graph with fired/unfired edges; frame timeline grouped by Map/Loop item. A `degraded` pill shows on ok frames that carry an `error` note (fallbacks, `degraded: trimmed stragglers: N`) and on fail-soft `external_service:` frames (the run continued). The run header counts them. A failed or rejected run shows its frame waterfall; lazy full prompt; `[C#]` evidence drawer; Blame -> Fix -> Verify. A paused run shows a `paused` pill, the gate prompt, a collapsible payload and citations, and Approve / Reject (sends the run's tenant, its caller scope and an `Idempotency-Key`; resumes in place). |
-| Optimize | `/fit`, `/fit/:jobId` | Fit job progress (SSE) and Pareto scatter (cost vs quality). |
-| Benchmarks | `/benchmarks` | Suite x arm scorecards (`verified_acc` gate column for t2), optimizer runs, Pareto scatter per suite. Vision Gates 1–5 come from the latest wave's evidence files. Click a gate to expand its criteria (status, measured value, threshold, evidence files). Gate 5 replays must be cross-seed, miss-free and $0. See "Scorecard files". |
-| Cassettes | `/cassettes` | Cassette list and entries. |
+| Workflows | `/workflows`, `/workflows/:digest` | Registry list with envelope chips, build from intent, and bundle import/export. Graph shows `NodePromptInspector` (`task`/`rules`/`config`, `requires_grad` badges). Includes schema-driven `RunForm` (cassette selector, image upload) and `FitDrawer` (`expected`, `critique`, `trainable`, `draft_rubric`). |
+| Runs | `/runs`, `/runs/:runId` | Run list with "Pending Approvals" filter and badge; compound graph with fired/unfired edges; frame timeline grouped by Map/Loop item (`degraded` pills, tool calls, `BlobThumbnails` for `ImagePart` refs). `CheckpointBanner` shows paused gate prompt, payload, citations, comment, JSON override, and Approve/Reject (SSE updates in place). `RatingBar` saves pass/fail/score/note ratings to `ratings.jsonl`. Blame -> Fix -> Verify drawer with side-by-side diffs and 1-click Promote. |
+| Optimize | `/fit`, `/fit/:jobId` | `OptimizeConsolePage` lists persisted fit and repair jobs with status filters. `/fit/:jobId` streams SSE progress, shows a clickable `ParetoScatter` (cost vs quality) with candidate inspector, side-by-side diffs, and 1-click `PromoteButton` (`@stable`). |
+| Benchmarks | `/benchmarks` | Suite x arm scorecards (`verified_acc` gate column for t2), optimizer runs, clickable `ParetoScatter` per suite. Vision Gates 1–5 come from the latest wave's evidence files. Click a gate to expand its criteria (status, measured value, threshold, evidence files). Gate 5 replays must be cross-seed, miss-free and $0. See "Scorecard files". |
+| Cassettes | `/cassettes` | Cassette list with entry metadata, key/kind/model search and filters, expandable request/response previews, and a "Replay run with cassette" workflow link. |
 
 ### Scorecard files
 
@@ -103,9 +106,15 @@ A gate passes only when all its checks pass. It fails when one check fails. Othe
 | GET | `/api/runs/{run_id}/otel` | OTLP/JSON `ExportTraceServiceRequest` of the run trace (`WorkflowTrace.to_otlp`). `404` unknown run; `409` run has no output (running or cancelled). `ok`, paused, `error` and `rejected` runs answer `200` (a failed run: partial trace, `uthereal.outcome=error`). |
 | GET | `/api/runs/{run_id}/frames/{index}/prompt` | `{full_prompt}` of one frame. |
 | GET | `/api/runs/{run_id}/events` | SSE: `node_start`, `node_end`, `run_end`. |
+| POST | `/api/runs/{run_id}/rating` | `{score, note?}` -> save human rating to `ratings.jsonl` (`RatingBar`). |
+| GET | `/api/runs/{run_id}/rating` | Return the latest saved rating for `run_id`. |
+| GET | `/api/blobs/{sha256}` | Serve an extracted `ImagePart` binary blob (immutable cache). |
 | POST | `/api/runs/{run_id}/blame` | `RepairBody` -> blame verdict JSON. Blame, repair and fit accept `error` and `rejected` runs; `409` for a run with no output. |
 | POST | `/api/runs/{run_id}/repair` | `RepairBody` -> `202 {job_id}`; publishes a patched workflow (non-empty diff) as `@repair`. |
-| POST | `/api/workflows/{digest}/fit` | `FitBody` (`train_run_ids`, `val_run_ids`, disjoint) -> `202 {job_id}`; publishes the best workflow as `@fit`. |
+| POST | `/api/workflows/{digest}/repair` | `RepairBody` (with `run_id`) -> `202 {job_id}`; repairs a run against `digest`. |
+| POST | `/api/workflows/{digest}/draft_rubric` | `DraftRubricBody` -> `{rubric}` drafted via `RubricDrafter` for `FitDrawer`. |
+| POST | `/api/workflows/{digest}/fit` | `FitBody` (`train_run_ids`, `val_run_ids`, `expected`, `critique`, `trainable`) -> `202 {job_id}`; publishes the best workflow as `@fit`. |
+| GET | `/api/jobs[?kind=fit\|repair][&limit=100]` | List persisted and live optimization jobs (`OptimizeConsolePage`). |
 | GET | `/api/jobs/{job_id}` | `{job_id, kind, status, events, result, error}`. |
 | GET | `/api/jobs/{job_id}/events` | SSE: `node_end`, `optim`, `job_end`. |
 | GET | `/api/benchmarks` | `{suites, gates, errors}`. |
@@ -141,8 +150,12 @@ Full contract (headers, `ErrorResponse` codes, idempotency, SSE resume): [`opera
 | --- | --- | --- |
 | GET | `/healthz`, `/readyz` | `workflows_health_get`, `workflows_readiness_get` |
 | GET | `/workflows/v1` | `workflows_workflows_list` |
+| GET | `/workflows/v1/{digest}` | `workflows_get` |
 | POST | `/workflows/v1/import[?name=]` | `workflows_workflows_import` |
+| POST | `/workflows/v1/from_intent` | `workflows_from_intent` |
 | POST | `/workflows/v1/{digest}/invoke` | `workflows_runs_invoke` |
+| GET | `/workflows/v1/runs` | `workflows_runs_list` |
+| POST | `/workflows/v1/runs/{run_id}/cancel` | `workflows_runs_cancel` |
 | POST | `/workflows/v1/runs/{run_id}/resume` | `workflows_runs_resume` |
 | GET | `/workflows/v1/runs/{run_id}` | `workflows_runs_get` |
 | GET | `/workflows/v1/runs/{run_id}/events/stream` | `workflows_runs_events_stream` |

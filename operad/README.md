@@ -28,7 +28,7 @@ Terms: a **module** is a `Module[In, Out]` instance; a **node** is one module in
 
 `WorkflowOutput` fields: `response` (also `.output`), `run_id`, `spec_digest`,
 `hash_content`, `latency_ms`, `input_tokens`, `cached_input_tokens`, `output_tokens`, `cost_microusd`,
-`citations` (`VerifiedCitationBinding` list), `artifacts` (`{"tables": [...]}` when tables exist), `trace`.
+`citations` (`VerifiedCitationBinding` list), `artifacts` (`{"tables": [...], "files": [...]}` when tables or files exist), `trace`.
 
 ## 2. `Agent` (cognitive leaf)
 
@@ -241,7 +241,7 @@ Write a sync `def forward(self, x)`. `build()` calls it once with a `PortProxy`.
 ## 8. Patterns (`operad.agents`)
 
 Each pattern is a traced graph (`composite_kind="pattern"`) of plain operators. Leaves are never cloned.
-Import every name from `operad.agents`. Retrieval patterns, `QueryPlanner`, `SQLPlanner` and `rrf_fuse` live in `operad.agents.retrieval`.
+Import every name from `operad.agents`. Retrieval patterns (`ParallelMultiHopRetrieve` included), `QueryPlanner`, `SQLPlanner` and `rrf_fuse` live in `operad.agents.retrieval`.
 
 | Pattern | Constructor | Behavior and knobs |
 | --- | --- | --- |
@@ -253,7 +253,8 @@ Import every name from `operad.agents`. Retrieval patterns, `QueryPlanner`, `SQL
 | `ReAct` | `(reasoner, tools, *, max_steps=4)` | Reasoner output: `label: Literal[<tools>, "finish"]`, `args_json: str`. Returns the last decision. A reasoner input can subclass `Scratchpad` (`from operad import Scratchpad`; also `operad.agents`; default field `steps`). It sends turn 1's exact prompt + one trailing `<update>` with the steps. Turns 2..N then reuse turn 1's cached prefix (live 3-turn: turns 2-3 cached 97.6% / 95.9%, 1,188 -> 543 µ$). |
 | `SearchScreenRead` | `(database, *, top_k=16, keep_k=8, exceptions=False, expand=False, deep=False, reasoning=False, source=None, kinds=None, primary_axis=None, straggler_grace_s=None, per_source=None, min_keep=0)` | Search -> 1 `DecisionBatchScorer` screen -> approve <= `keep_k` -> read. See flags below. |
 | `HybridTabularRetrieve` | `(database, *, catalog="", tabular_mode="always")` | `KnowledgeRetrieve` windows `[C#]` + `SQLPlanner` -> `KnowledgeTabular` rows `[T#]`. Output `HybridEvidence{evidence, table}`. |
-| `IterativeRetrieve` | `(database, *, max_hops=3, top_k=8, per_hop_keep=4, tabular=None, tabular_mode="fallback", straggler_grace_s=None, dual_search=False, per_source=None)` | Loop(search -> drop seen -> screen -> `KnowledgeExpand` -> merge -> `HopAuditor`) until sufficient or a repeated query. The final hop (`max_hops`) skips the digest and the `HopAuditor` call (the loop exits there regardless): `max_hops` hops cost `max_hops - 1` audits. Output `HybridEvidence`. |
+| `IterativeRetrieve` | `(database, *, max_hops=3, top_k=8, per_hop_keep=4, tabular=None, tabular_mode="fallback", straggler_grace_s=None, dual_search=False, per_source=None, parallel_queries=False, snippet_first=False, digest_chars=None, selective_expand=False)` | Loop(search -> drop seen -> screen -> read -> merge -> auditor) until sufficient or a repeated query. The final hop skips the auditor (`max_hops - 1` audits). `parallel_queries=True` adds `QuestionDecomposer` and `MultiHopAuditor` with concurrent `Map` search; `snippet_first=True` uses $0 `KnowledgeRead` (default `digest_chars=1200`); `selective_expand=True` runs one final `KnowledgeExpand(max_docs=2)` only on flagged aliases. Output `HybridEvidence`. |
+| `ParallelMultiHopRetrieve` | `(database, *, max_hops=3, top_k=8, per_hop_keep=4, tabular=None, tabular_mode="fallback", straggler_grace_s=None, dual_search=False, per_source=None, digest_chars=1200)` | `IterativeRetrieve` preset with `parallel_queries=True`, `snippet_first=True`, `digest_chars=1200`, and `selective_expand=True`. |
 | `ConfidenceCascade` | `(fast, frontier, *, confidence_threshold=0.8, verify_criteria=(), audit_grounding=True, require_citation_when_evidence=False, min_citations=0)` | `fast` -> [`verify`] -> $0 `check` -> `Guard` `escalate`. Escalates to `frontier` (on the original input) or keeps `fast`'s answer. See the cascade table below. |
 | `QueryPlanner` | `(*, reasoning=False)` | `fast` model. `Queries{lexical, conceptual}`; with `reasoning`: `MechanismQueries{mechanisms, lexical}` on `luna`/`low`. |
 | `SQLPlanner` | `()` | One DuckDB `SELECT` over the catalog in `context`. |
@@ -387,7 +388,9 @@ Foundry mesh nodes (`from operad import PredictNode, SolveNode, OfficeNode`; als
 | Table refs | A `KnowledgeTableRef` (must equal the bound one) or a `[T#]` alias / handle, verified against the sidecar. Unknown or changed: `ValueError` before any call. |
 | Office citations | `citations=None`: the `[C#]` markers in `sections`. A list: bound aliases or handles. Unbound: `ValueError`. The request carries the full bindings. |
 
-`KnowledgeTableRef` (`operad.platform.sidecar`): `handle`, `alias`, `pin`, `sql`, `columns`, `rows`, `source_mode` (`verified_tabular` or `ko_projection`), `snapshot_sha256` (carried from the tabular answer; `None` when absent). `ArtifactSidecar.is_bound(alias_or_handle)` tests a citation.
+`KnowledgeTableRef` (`operad.platform.sidecar`): `handle`, `alias`, `pin`, `sql`, `columns`, `rows`, `source_mode` (`verified_tabular` or `ko_projection`), `snapshot_sha256` (carried from the tabular answer; `None` when absent). `StorageFileVersionRef`: `handle` (`storage-file-<24 hex>`), `alias` (`F#`), `file_id`, `version_id`, `sha256`, `filename`, `content_type`, `size_bytes`, `metadata`. `ArtifactSidecar.is_bound(alias_or_handle)` tests a citation; `is_file_bound` tests a file.
+
+`configure_transport(kind, factory)` (`operad.platform`, `operad.platform._http`): registers (or clears with `None`) a custom `httpx.AsyncClient` factory `(base_url) -> AsyncClient` for `kind` in `("gateways", "knowledge", "foundry")` (`"gateways_ai"` aliases `"gateways"`). Host apps inject Entra-signed or pinned-CA transports here without forking clients.
 
 | Client | Timeouts and retries | Sharing and caches |
 | --- | --- | --- |
@@ -396,7 +399,7 @@ Foundry mesh nodes (`from operad import PredictNode, SolveNode, OfficeNode`; als
 
 ## 10. `ArtifactSidecar` (per-run evidence ledger)
 
-`ctx.sidecar` holds every binding of a run. Aliases `C1..` (passages) and `T1..` (tables) follow call-start
+`ctx.sidecar` holds every binding of a run. Aliases `C1..` (passages), `T1..` (tables), and `F1..` (storage files) follow call-start
 order, so live runs and replays mint the same aliases.
 
 | Member | Behavior |
@@ -405,13 +408,14 @@ order, so live runs and replays mint the same aliases.
 | `receipt(alias)` | <= 250 chars, alias-free (decision keys never depend on bind order): `title \| section \| authority/date \| "quote"`. `receipts()`: `[C#] \| receipt` lines. |
 | `window(alias, focus=None, max_chars=1200)` | `FocusedVerbatimWindow` on the exact phrase, else the densest token hit, else the head. |
 | `add_table(pin, sql, rows, columns)` | `KnowledgeTableRef`, alias `T#`. |
-| `markers`, `resolve_markers`, `unknown_markers` | Parse `[C1]`, `[C1, T2]`; list known bindings / fabricated markers. A range or `;` list (`[C1-C3]`) binds no alias: it is one unknown marker. |
-| `expand(draft)` | Returns a copy of the model `draft`. Each range or list marker outside inline code becomes one tag per alias (`[C33–C36, C27]` -> `[C33] [C34] [C35] [C36] [C27]`, `[C1; C2]` -> `[C1] [C2]`). It does this only when all aliases are bound in this run and each range has one prefix, goes up, and has at most 11 aliases. Other markers stay as they are (`[C1-C99]`, `[C5-C2]`, `[C1-C50]`, `[C1-T3]`, `[C1-3]`), so the audit flags them. It never makes a citation. |
+| `add_file(file_id, version_id, sha256, *, filename="", content_type="", size_bytes=None, metadata=None)` | Mint or return `StorageFileVersionRef`, alias `F#`. Also `file`, `verify_file` (fail-closed check), `files`, `is_file_bound`. |
+| `markers`, `resolve_markers`, `unknown_markers` | Parse `[C1]`, `[C1, T2]`, `[F1]`; list known bindings / fabricated markers. A range or `;` list (`[C1-C3]`) binds no alias: it is one unknown marker. |
+| `expand(draft)` | Returns a copy of the model `draft`. Each range or list marker outside inline code becomes one tag per alias (`[C33–C36, C27]` -> `[C33] [C34] [C35] [C36] [C27]`, `[C1; C2]` -> `[C1] [C2]`). It does this only when all aliases (`C#`, `T#`, `F#`) are bound in this run and each range has one prefix, goes up, and has at most 11 aliases. Other markers stay as they are (`[C1-C99]`, `[C5-C2]`, `[C1-C50]`, `[C1-T3]`, `[C1-3]`), so the audit flags them. It never makes a citation. |
 | `matches_quote(quote, source)` | Verbatim test modulo case, whitespace, quote chars; `...` elides; numbers match whole. |
 
 ## 11. `Workflow.from_intent`
 
-`await Workflow.from_intent(goal, *, knowledge=(), config=None, straggler_grace_s=None)` returns a built workflow. `straggler_grace_s` is a caller latency policy passed to `compile_plan(..., straggler_grace_s=)`; the architect never plans it (see "Straggler grace"). `knowledge` is a sequence of database names, or one `str` name (`knowledge="t2-ragbench"`). A blank `str` gives no database. A `str` is never read as a sequence of characters.
+`await Workflow.from_intent(goal, *, knowledge=(), tools=(), approval=False, cascade=False, foundry=(), config=None, straggler_grace_s=None)` returns a built workflow. `straggler_grace_s` is a caller latency policy passed to `compile_plan(..., straggler_grace_s=)`; the architect never plans it (see "Straggler grace"). `knowledge` accepts database names or one `str` (`knowledge="t2-ragbench"`); blank `str` gives none. `tools` attaches tools to the final synthesis step. `approval=True` appends a `PlannedApprovalGate`, and `cascade=True` wraps the synthesizer in `ConfidenceCascade`. `foundry` accepts `"office[:kind]"`, `"predict:<id>"`, `"solve:<id>"`, or node instances (`OfficeNode` auto-wires `PlannedOfficeAdapter`).
 
 | Stage | Cost | Detail |
 | --- | --- | --- |
@@ -489,8 +493,8 @@ slots=None, approvals=None, tenant=None, caller_scope=None, caller=None, tracepa
 | `error.code` | Text of the error before the first `:` (error frames only) |
 | `account` | `WorkflowTrace.tenant` (set when the run has a tenant) |
 
-A `None` value drops the attribute. `to_otlp()` wraps the spans in an `ExportTraceServiceRequest`
-(`service.name="operad"`). `await trace.export_otlp(endpoint=None, *, headers=None, timeout_s=5.0) -> bool` posts it.
+A `None` value drops the attribute. `to_otlp(service_name=None)` wraps the spans in an `ExportTraceServiceRequest`
+(`service.name` = `service_name` or `OTEL_SERVICE_NAME` or `"operad"`). `await trace.export_otlp(endpoint=None, *, headers=None, timeout_s=5.0) -> bool` posts it.
 
 | `export_otlp` rule | Detail |
 | --- | --- |
@@ -544,6 +548,8 @@ A failing tool body is recorded as `{"__tool_error__": msg}`, so replay reproduc
 | `Tool.respond(arguments)` | Model call. Errors return `{"error": "<Type>: <msg>"}`. |
 | `ToolNode(tool)` | A tool as a platform node; serialized by the tool import path. |
 | `operad.tools.calc.calculate` (`NumericCalcTool`) | $0 Decimal (34 digits) `ast`-whitelist evaluator: `+ - * / **`, `abs`, `round(x, d)` (half-up), `min`, `max`, `sum`, `pct_change(old, new)`, `cagr(begin, end, years)`, `ratio(a, b)`. Returns a decimal string. |
+| `operad.tools.mcp.MCPClient` | Zero-extra-dep HTTP JSON-RPC 2.0 MCP client (`list_tools`, `call_tool`, `tools`). Records calls under `effect("mcp", ...)`. |
+| `operad.tools.mcp.MCPTool`, `tools_from_mcp_definitions` | Compiles MCP JSON Schema `inputSchema` into a typed Pydantic `Tool` usable in `Agent`, `ToolNode`, `ReAct`, and `from_intent`. |
 
 Every tool call is one `tool` effect, so cassettes record and replay it:
 
@@ -574,6 +580,8 @@ with cassette_context("calc.jsonl", mode="replay"):
 | `operad inspect BUNDLE [--mermaid] [--trust PREFIX]` | Summary, `spec_digest`, pinned-rules SHA-256, `envelope` (JSON), optional Mermaid graph. | 0; 1 `BuildError`; 2 file or JSON error |
 | `operad check BUNDLE [--trust PREFIX]` | CI pre-flight: loads and builds the bundle (no network, no provider). Prints one JSON line `{ok, name, digest, nodes, pinned_rules_digest, envelope}`. | 0; 1 `BuildError` (`schema_drift`, cyclic graph or other `invalid_spec`, untrusted import); 2 file or JSON error |
 | `operad replay BUNDLE CASSETTE --input JSON [--json] [--trust PREFIX]` | $0 replay in `replay` mode. Prints response, digest, recorded cost, `replayed_cost_microusd` (the share served at $0), latency, tokens. | 0; 1 cassette miss or `BuildError`; 2 file or input error |
+| `operad run BUNDLE --input JSON [--cassette PATH] [--mode replay\|record\|record_missing] [--json] [--trust PREFIX]` | Invoke a bundle live or under an optional cassette (default `record_missing`). Adds cwd to `sys.path` when `--trust` is set. | 0; 1 cassette miss or `BuildError`; 2 file or input error |
+| `operad from-intent GOAL [--knowledge DB] [--approval] [--cascade] [--out FILE] [--json]` | Compile a workflow from `GOAL` via `Workflow.from_intent`, save to `--out` if given, and print `{ok, name, digest, nodes, out, envelope}`. | 0; 1 `BuildError`; 2 input error |
 | `operad studio [--host] [--port] [--data-dir] [--service-only]` | Starts the Studio. `--service-only` serves only `/workflows/v1`, `/healthz`, `/readyz` (`create_app(studio=False)`): the mode Foundry deploys. Studio's `/api/*` is a local developer view without ownership checks. Needs `operad[dashboard]`. | 2 when Studio is not installed |
 | `operad openapi [--out FILE]` | Prints the OpenAPI 3.1 JSON of the `/workflows/v1` router (sorted keys; no network, no provider). Needs `operad[dashboard]`. | 0; 2 FastAPI missing |
 
@@ -587,9 +595,13 @@ Example (no network): `operad openapi --out workflows-v1.json`.
 | --- | --- | --- | --- |
 | GET | `/healthz` | `workflows_health_get` | `200 {"status": "ok"}`. |
 | GET | `/readyz` | `workflows_readiness_get` | `200 {"status": "ready"}`; `503` `ErrorResponse` when the registry or runs directory is not writable. |
-| GET | `/workflows/v1` | `workflows_workflows_list` | `[{name, digest, aliases, root, nodes, created_at}]`; header `X-Uthereal-Tenant`: own rows first, then shared. |
-| POST | `/workflows/v1/import[?name=]` | `workflows_workflows_import` | Body `WorkflowBundle` -> `{name, digest}`. |
-| POST | `/workflows/v1/{digest}/invoke` | `workflows_runs_invoke` | Body `{input, max_cost_microusd?}` -> `RunResult` (`200`) or `202` with `Prefer: respond-async`. |
+| GET | `/workflows/v1` | `workflows_workflows_list` | `[{name, digest, aliases, root, nodes, created_at, envelope}]`; header `X-Uthereal-Tenant`: own rows first, then shared. |
+| GET | `/workflows/v1/{digest}` | `workflows_get` | Return `{spec, io_graph, mermaid, envelope}` for a visible digest (`404` if unknown or another tenant's). |
+| POST | `/workflows/v1/import[?name=]` | `workflows_workflows_import` | Body `WorkflowBundle` -> `{name, digest, envelope}`. |
+| POST | `/workflows/v1/from_intent` | `workflows_from_intent` | Body `{goal, knowledge, tools, name?, approval, cascade, foundry}` -> `{digest, name, spec, io_graph}`. Supports `Idempotency-Key`. |
+| POST | `/workflows/v1/{digest}/invoke` | `workflows_runs_invoke` | Body `{input, max_cost_microusd?, cassette?, cassette_mode?}` -> `RunResult` (`200`) or `202` with `Prefer: respond-async`. |
+| GET | `/workflows/v1/runs[?limit=100]` | `workflows_runs_list` | List runs owned by the caller's `(tenant, caller_scope)`, newest first (`1 <= limit <= 1000`). |
+| POST | `/workflows/v1/runs/{run_id}/cancel` | `workflows_runs_cancel` | Cancel an active or paused run owned by the caller (`404` if unknown or not owned). |
 | POST | `/workflows/v1/runs/{run_id}/resume` | `workflows_runs_resume` | Body `{approved, comment?, override?}` -> `RunResult` (`200`) or `202` with `Prefer: respond-async`. Decides the paused run's checkpoint; see "Pause and resume". |
 | GET | `/workflows/v1/runs/{run_id}` | `workflows_runs_get` | `RunResult` (`output: null` while running). |
 | GET | `/workflows/v1/runs/{run_id}/events/stream` | `workflows_runs_events_stream` | Resumable SSE. |
@@ -647,6 +659,7 @@ Example (no network): `operad openapi --out workflows-v1.json`.
 | `spawn(coro, *, name=None)`, `events(run_id, after)` | Start a task tracked for shutdown (a run: `name=run_id`, so an erasure cancels it before it starts); replay then follow the SSE log. |
 | `run(id)` | `{summary, output, ...}`. `output`: `WorkflowOutput` JSON (paused, `error`, `rejected`: the run so far); `None` while running or `cancelled`. Summary: `run_id`, `status`, `digest`, `tenant`, `caller_scope`, `budget_cap_microusd`, `cost_microusd`, `replayed_cost_microusd`, `latency_ms`, `error`, `cassette`, `approvals`, `checkpoint` (while paused), `last_seq`. |
 | `async erase(tenant)`, `erasure(erasure_id)` | Erase a tenant -> its receipt dict; read a receipt (`KeyError` if unknown). See "Tenant erasure". |
+| Optional cloud hooks (`get_idempotency`, `set_idempotency`, `is_erasing`, `list_runs`, `cancel_run`, `get_workflow`) | Sync or async methods detected by `workflows_router`. `get_idempotency`/`set_idempotency` back multi-replica `Idempotency-Key` storage; `is_erasing(tenant)` fences writes (`409 erasure_in_progress`) during erasure; `list_runs`, `cancel_run`, and `get_workflow` serve the corresponding `/workflows/v1` routes. |
 | Conformance | A host store passes `apps/dashboard/tests/test_store_contract.py`: add its factory (`data_dir -> WorkflowStore`) to `FACTORIES`. The `WorkflowStore` docstring states exception -> status and dict shapes. |
 
 ### Tenant erasure
@@ -723,8 +736,12 @@ A failed run answers `ErrorResponse` with `details.run_id`.
 | --- | --- | --- |
 | `healthz()`, `readyz()` | `GET /healthz`, `/readyz` | `Status` |
 | `list_workflows(**who)` | `GET /workflows/v1` | `list[WorkflowInfo]` |
+| `get_workflow(digest, **who)` | `GET /workflows/v1/{digest}` | `dict` (`spec`, `io_graph`, `mermaid`, `envelope`) |
 | `import_bundle(bundle, *, name=None, **who)` | `POST /workflows/v1/import` | `Imported` |
-| `invoke(digest, input, *, max_cost_microusd=None, async_=False, **who)` | `POST /workflows/v1/{digest}/invoke` | `RunResult`; `Accepted` with `async_` |
+| `from_intent(goal, *, knowledge=(), tools=(), name=None, approval=False, cascade=False, foundry=(), **who)` | `POST /workflows/v1/from_intent` | `FromIntentResult` |
+| `invoke(digest, input, *, max_cost_microusd=None, cassette=None, cassette_mode="replay", async_=False, **who)` | `POST /workflows/v1/{digest}/invoke` | `RunResult`; `Accepted` with `async_` |
+| `list_runs(*, limit=100, **who)` | `GET /workflows/v1/runs` | `list[dict]` |
+| `cancel_run(run_id, **who)` | `POST /workflows/v1/runs/{run_id}/cancel` | `dict` |
 | `resume(run_id, *, approved, comment=None, override=None, async_=False, **who)` | `POST /workflows/v1/runs/{run_id}/resume` | `RunResult`; `Accepted` with `async_` |
 | `get_run(run_id, **who)` | `GET /workflows/v1/runs/{run_id}` | `RunResult` |
 | `get_otel(run_id, **who)` | `GET /workflows/v1/runs/{run_id}/otel` | OTLP/JSON `dict` |

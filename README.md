@@ -74,10 +74,12 @@ print(wf.summary())  # Markdown table: path, class, kind, model, trainable, pinn
 | Workflow | `Workflow` | Graph composite. Its sync `forward` is traced once to a static dataflow graph. |
 | Operators | `Select`, `Fn`, `Sequential` (`>>`), `Parallel`, `Router`, `Guard`, `Map`, `Loop`, `ApprovalGate` | Closed set of structural composites and $0 transforms. `ApprovalGate` pauses a run until a human decides; resume replays the prefix at $0. |
 | Platform nodes | `KnowledgeSearch`, `KnowledgeRetrieve`, `KnowledgeRead`, `KnowledgeTabular`, `KnowledgeAsk`, `ToolNode`, `PredictNode`, `SolveNode`, `OfficeNode` | Knowledge, tool and Foundry mesh calls as typed nodes; citations bind in `ArtifactSidecar` (`[C#]`, `[T#]`); tables travel to Predict, Solve and Office by `KnowledgeTableRef`. |
-| Patterns | `SelfRefine`, `BestOfN`, `VerifiedSynthesizer`, `Debate`, `ReAct`, `SearchScreenRead`, `HybridTabularRetrieve`, `IterativeRetrieve`, `ConfidenceCascade`, `rrf_fuse` | Higher-order graphs made of operators and leaves. Import the 9 pattern names from `operad.agents`. `ConfidenceCascade` is also in top-level `operad`. `ConfidenceCascade` runs a cheap model first, optionally scores it with one s1-decision `verify` call, and escalates on weak grounding or low confidence; `rrf_fuse` is the $0 rank-fusion function. |
+| Patterns | `SelfRefine`, `BestOfN`, `VerifiedSynthesizer`, `Debate`, `ReAct`, `SearchScreenRead`, `HybridTabularRetrieve`, `IterativeRetrieve`, `ParallelMultiHopRetrieve`, `ConfidenceCascade`, `rrf_fuse` | Higher-order graphs made of operators and leaves. Import patterns from `operad.agents` (`ParallelMultiHopRetrieve` from `operad.agents.retrieval`); `ConfidenceCascade` is also in top-level `operad`. `ParallelMultiHopRetrieve` runs parallel Hop-1 query decomposition, $0 snippet-first reads, and selective deep expansion. `rrf_fuse` is the $0 rank-fusion function. |
+| Tools & MCP | `Tool`, `@tool`, `ToolNode`, `MCPClient`, `MCPTool`, `tools_from_mcp_definitions` | Typed tools (`operad.tools`) and zero-extra-dep MCP JSON-RPC 2.0 adapters (`operad.tools.mcp`). Every call records as an effect. |
 | Spec | `WorkflowSpec`, `WorkflowBundle`, `WorkflowRegistry`, `from_spec`, `load` | JSON IR, SHA-256 `spec_digest`, bundles, `@alias` registry. |
-| Client | `WorkflowClient`, `FoundryServiceError` | Typed async client of `/workflows/v1`: one method per route, resumable event stream. `await client.export_otlp(run_id)` sends the spans of a run to an OTLP collector (False on failure, never raises). |
-| Intent | `Workflow.from_intent(goal, knowledge=..., straggler_grace_s=None)` | Goal -> 1 architect call -> $0 lint + compile -> built workflow. `straggler_grace_s` is a caller latency policy. |
+| Client | `WorkflowClient`, `FoundryServiceError` | Typed async client of `/workflows/v1`: one method per route, including `from_intent`, `get_workflow`, `list_runs`, `cancel_run`, and resumable event streams. `await client.export_otlp(run_id)` posts spans to an OTLP collector (`False` on failure, never raises). |
+| Intent | `Workflow.from_intent(goal, knowledge=..., tools=(), approval=False, cascade=False, foundry=(), straggler_grace_s=None)` | Goal -> 1 architect call -> $0 lint + compile -> built workflow. Opt in to tools, `ApprovalGate`, `ConfidenceCascade`, or Foundry nodes. |
+| Eval & Optim | `evaluate`, `draft_loss`, `repair`, `fit` | Paired bootstrap evaluation (`operad.eval`), rubric drafting (`draft_loss`), single-trace `repair`, and dataset `fit` (`quality` and `pareto`). |
 | Runtime | `run_context` (`approvals=`), `cassette_context`, `WorkflowTrace`, `BudgetExceeded`, `CassetteMiss`, `WorkflowPaused`, `ApprovalRejected` | Run scope, spend cap, record/replay, per-node trace frames. `Module.stream` yields live node events; `WorkflowTrace.to_otlp` builds OTLP/JSON spans; `await trace.export_otlp()` posts them (False on failure, never raises). |
 
 ## CLI
@@ -87,7 +89,9 @@ print(wf.summary())  # Markdown table: path, class, kind, model, trainable, pinn
 | `operad inspect BUNDLE [--mermaid]` | Print summary, `spec_digest`, pinned-rules hash, static execution `envelope` (call bounds, `per_item` kind -> paths, models, databases; `Module.envelope()` offline), Mermaid graph. |
 | `operad check BUNDLE [--trust PREFIX]` | CI pre-flight: load and build the bundle offline, then print one JSON line `{ok, name, digest, nodes, pinned_rules_digest, envelope}`. Exit 0 when valid, 1 on a `BuildError` (drift, cycle, untrusted import), 2 on a file or JSON error. |
 | `operad replay BUNDLE CASSETTE --input '{...}' [--json]` | $0 deterministic replay from a cassette. |
-| `operad studio [--host] [--port] [--data-dir] [--service-only]` | Start the Studio (needs `operad[dashboard]`). `--service-only` serves only `/workflows/v1`, `/healthz`, `/readyz`: Foundry deploys this mode. |
+| `operad run BUNDLE --input '{...}' [--cassette PATH] [--mode ...] [--json]` | Invoke a bundle live or with a cassette (`replay`, `record`, `record_missing`). |
+| `operad from-intent GOAL [--knowledge DB] [--approval] [--cascade] [--out FILE] [--json]` | Compile a workflow from a goal and optional flags, then save the bundle. |
+| `operad studio [--host] [--port] [--data-dir] [--service-only]` | Start the Studio (needs `operad[dashboard]`). Includes persisted `/fit` jobs, `NodePromptInspector`, schema-driven `RunForm`, `CheckpointBanner`, `RatingBar`, and cassette filters. `--service-only` serves only `/workflows/v1`, `/healthz`, `/readyz`. |
 | `operad openapi [--out FILE]` | Print the OpenAPI 3.1 JSON of the `/workflows/v1` service (needs `operad[dashboard]`; no network). Example: `operad openapi --out workflows-v1.json`. |
 
 Bundles with classes outside `operad.` need `--trust PREFIX` or `OPERAD_TRUSTED_IMPORTS`.
@@ -122,6 +126,7 @@ GatewaysAI and Knowledge when `run_context` sets them. Spans carry `uthereal.*` 
 | `OPERAD_KNOWLEDGE_SLOTS` | `8` | slot registry | Width of the `knowledge` lane per event loop. An integer >= 1; else the default. |
 | `OPERAD_ALLOWED_GATEWAY_HOSTS` | empty | `Configuration` | Extra host names or origins that `Configuration.host` may use. Other hosts raise `ValueError`. See [`operad/README.md`](operad/README.md#4-configuration). |
 | `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`, `OTEL_EXPORTER_OTLP_HEADERS`, `OTEL_EXPORTER_OTLP_TRACES_HEADERS` | unset | `export_otlp` | OTLP/HTTP JSON endpoint and headers. Details: [`operad/README.md` section 12](operad/README.md#12-runtime-operadruntime). |
+| `OTEL_SERVICE_NAME` | `operad` | `WorkflowTrace.to_otlp` | Default OTLP resource `service.name` when no `service_name` argument is passed. |
 | `OPERAD_OTLP_AUTO_EXPORT` | unset (off) | Studio `Store` | `1` with an OTLP endpoint: each finished run pushes its trace. |
 | `OPERAD_MAX_RUNS` | unset (no cap) | Studio `Store` | Finished runs kept on disk. An integer >= 1; else a warning and no cap. |
 | `OPERAD_STUDIO_HOSTS` | unset | Studio | Extra `Host` names that Studio answers. |
@@ -140,7 +145,7 @@ GatewaysAI and Knowledge when `run_context` sets them. Spans carry `uthereal.*` 
 | `operad/runtime` | `run_context`, `BudgetMeter`, effects, `WorkflowTrace`, model-lane slots |
 | `operad/platform` | `GatewaysAI`, Knowledge client + nodes, `ArtifactSidecar`, `WorkflowRegistry`, Foundry service router (`service.py`), `WorkflowClient` (`client.py`) |
 | `operad/agents` | Leaves (`leaves.py`), patterns (`patterns.py`), retrieval patterns (`retrieval.py`) |
-| `operad/tools` | `Tool`, `@tool`, `ToolNode`, `calc.calculate` |
+| `operad/tools` | `Tool`, `@tool`, `ToolNode`, `calc.calculate`, `mcp` (`MCPClient`, `MCPTool`, `tools_from_mcp_definitions`) |
 | `operad/utils` | Cassettes, errors, hashing, atomic files, `lazy_exports` (lazy package re-exports) |
 | `operad/eval`, `operad/optim`, `operad/train` | Evaluation, textual-gradient optimizer, `repair`/`fit` |
 | `apps/dashboard` | Studio: FastAPI backend + React SPA |

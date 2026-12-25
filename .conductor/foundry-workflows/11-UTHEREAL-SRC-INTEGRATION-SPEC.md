@@ -42,10 +42,10 @@
 | Seam | Current behavior | Required change |
 | --- | --- | --- |
 | `operad/platform/service.py` `openapi()` | Title "operad workflows"; `importlib.metadata.version("operad")`. | Keep (D1 installs the distribution). Host `build_openapi()` sets `TITLE`/`VERSION`. |
-| `operad/platform/_http.py` `pooled()`, `headers()`, `credentials()` | Static Bearer from env (`*_TOKEN`) or `PLACEHOLDER_TOKEN`. | Send model calls through `FoundryServiceSettings.gateways_ai_http` (Entra token, CA pin). Send Knowledge calls through the Entra-token client. Remove the static `Authorization` when the client signs requests. |
-| `operad/platform/foundry.py` `PredictNode`, `SolveNode`, `OfficeNode` | Raw POST to `FOUNDRY_URL`. | Call siblings through `uthereal-sdk-internal-foundry-{predict,solve,office}` (Foundry README rule). |
-| `operad/runtime/context.py` `_HEADER_MAX` | Done (Wave 22): `caller_scope` <= 16384, the same cap as `shared/api/auth.py` `CallerScopeHeader`. | — |
-| `operad/runtime/trace.py` `to_otlp()` | Resource `service.name="operad"`. | Set `foundry-workflows` (`settings.service_name`). |
+| `operad/platform/_http.py` `pooled()`, `configure_transport()` | **DONE in `operad`** (Wave A): `configure_transport(kind, factory)` registers an `httpx.AsyncClient` factory `(base_url) -> AsyncClient` for `"gateways"`, `"knowledge"`, or `"foundry"`. | Host registers `FoundryServiceSettings.gateways_ai_http` and Entra-signed Knowledge/Foundry transports at startup; zero engine fork. |
+| `operad/platform/foundry.py` `PredictNode`, `SolveNode`, `OfficeNode` | Uses `pooled("foundry", ...)`, wired through `configure_transport("foundry", ...)`. | Host registers the `uthereal-sdk-internal-foundry-{predict,solve,office}` transport via `configure_transport`. |
+| `operad/runtime/context.py` `_HEADER_MAX` | **DONE in `operad`** (Wave 22): `caller_scope` <= 16384, the same cap as `shared/api/auth.py` `CallerScopeHeader`. | — |
+| `operad/runtime/trace.py` `to_otlp()` | **DONE in `operad`** (Wave A): `to_otlp(service_name=None)` reads `service_name`, else `OTEL_SERVICE_NAME`, else `"operad"`. | Host sets `OTEL_SERVICE_NAME=foundry-workflows` (no engine edit). |
 
 ## 2. Production ASGI mount
 
@@ -127,8 +127,8 @@ The host adds its own `FOUNDRY_WORKFLOWS_*` (shared `FoundryServiceSettings`: ho
 | --- | --- |
 | Export | `operad openapi [--out FILE]`: OpenAPI 3.1.0, sorted keys, no network, no store. Needs FastAPI (else exit 2). Includes the two erasure operations. Byte-identical over runs: record the sha256 of the Wave 23 output at promotion. |
 | Host export | `api/router.py` `build_openapi()`: `UtherealAPI(title=TITLE, version=VERSION)` + `include_router(service_routes)` (no runtime). Write `api/openapi.json`; regenerate `contract.lock.json` and the SDK partition in the same change (Predict README "API" rule). |
-| Erasure routes | CLOSED (`d09379c`): `workflows_erasures_create` (`POST /workflows/v1/erasures`), `workflows_erasures_get` (`GET /workflows/v1/erasures/{erasure_id}`): 11 operations in all, same ids as `build_erasure_router(operation_prefix="workflows")`. Role `Foundry.Erase`. The `Erasure` receipt holds counts only. Client: `WorkflowClient.create_erasure`, `get_erasure`. |
-| Cortex codegen | Generate tools from `api/openapi.json`. Operation ids are stable. `operad openapi` gives 11 operations: `workflows_workflows_list`, `workflows_workflows_import`, `workflows_runs_invoke`, `workflows_runs_resume`, `workflows_runs_get`, `workflows_runs_events_stream`, `workflows_runs_otel`, `workflows_erasures_create`, `workflows_erasures_get`, `workflows_health_get` and `workflows_readiness_get`. The two health operations are absent with `include_health=False` (§2). |
+| Erasure routes | **DONE in `operad`**: `workflows_erasures_create` (`POST /workflows/v1/erasures`), `workflows_erasures_get` (`GET /workflows/v1/erasures/{erasure_id}`), same ids as `build_erasure_router(operation_prefix="workflows")`. Role `Foundry.Erase`. Client: `WorkflowClient.create_erasure`, `get_erasure`. |
+| Cortex codegen | **DONE in `operad`** (Wave A): `operad openapi` exports **15 operations** with stable ids: `workflows_health_get`, `workflows_readiness_get`, `workflows_workflows_list`, `workflows_get`, `workflows_workflows_import`, `workflows_from_intent` (`POST /workflows/v1/from_intent`), `workflows_runs_invoke`, `workflows_runs_list`, `workflows_runs_get`, `workflows_runs_cancel`, `workflows_runs_resume`, `workflows_runs_events_stream`, `workflows_runs_otel`, `workflows_erasures_create`, `workflows_erasures_get`. The two health operations are absent with `include_health=False` (§2). |
 | CI: contract | `build_openapi()` output must equal `api/openapi.json` (diff = fail). |
 | CI: bundles | For each committed bundle: `python -m operad.cli check BUNDLE [--trust PREFIX]`. Prints one JSON line `{ok, name, digest, nodes, pinned_rules_digest, envelope}`. Exit 0 ok; 1 `BuildError` (`schema_drift`, cyclic graph, untrusted import); 2 file or JSON error. |
 | CI: imports | `--trust PREFIX` imports the prefix: it must be on `sys.path`. The `operad` console script does not add the working directory; use `python -m operad.cli` from the repo root, or install the package. |
@@ -150,7 +150,7 @@ The host adds its own `FOUNDRY_WORKFLOWS_*` (shared `FoundryServiceSettings`: ho
 
 | State | Today (one process) | Multi-replica requirement |
 | --- | --- | --- |
-| Idempotency | `workflows_router` closure dict `seen`, `IDEMPOTENCY_MAX` = 1024, per process. | Shared table (Postgres `workflows.idempotency`, key = op + tenant + scope + key, fingerprint, response bytes, TTL) or Redis. Needs a router seam: today the dict is internal. |
+| Idempotency | **DONE in `operad`** (Wave A): `workflows_router` checks optional `store.get_idempotency(key)` / `store.set_idempotency(key, val)` (sync or async) before falling back to its in-memory `seen` dict (`IDEMPOTENCY_MAX` = 1024). | Host store implements `get_idempotency` / `set_idempotency` over Postgres `workflows.idempotency` or Redis; zero router fork. |
 | Runs | Store run JSON files + LRU index (`INDEX_MAX` 4096). | Postgres rows (summary, status, `last_seq`) + blob (input, output, trace) in `foundry.workflows`. |
 | Store contract | `Store` passes `apps/dashboard/tests/test_store_contract.py` (tenant scope, run ownership, idempotency, erasure). | A host store passes the same suite: add its factory (`data_dir -> WorkflowStore`) to `FACTORIES`; run `uv run --no-sync pytest apps/dashboard/tests/test_store_contract.py -q`. |
 | Per-run cassettes | `runs/<run_id>.jsonl` for gated runs (`record_missing`). Resume replays it. | Blob per run. A resume on any replica must read the same cassette. |
@@ -162,7 +162,7 @@ The host adds its own `FOUNDRY_WORKFLOWS_*` (shared `FoundryServiceSettings`: ho
 | Slots | `SLOTS` semaphores per process per loop (`DEFAULT_LIMITS`). | Total lane width = replicas x limit. Size `gateways-ai` and Knowledge quotas with that product. |
 | `prime_once` | Per-process key set. | Per replica is correct (cache warm-up hint only). |
 | Bounds | Cassette locks weak; Store LRUs 512 / 4096; Knowledge releases 1024; pools <= 32 bases per loop. | Same per replica. Retention moves to DB/blob TTLs. |
-| Erasure | CLOSED for one process (`d09379c`): `POST /workflows/v1/erasures` (section 8.1). Receipts are files, idempotency is per process. | Shared stores: runs, cassettes, registry, idempotency and erasure receipts in Postgres / Blob; `erasure_fences` closes the concurrent-run gap. |
+| Erasure | **DONE in `operad`** (Wave A): `workflows_router` calls optional `store.is_erasing(tenant)` (plus an in-process fence set) on import, from_intent, invoke, and resume, returning `409 erasure_in_progress` while erasure runs. | Host store implements `is_erasing(tenant)` over Postgres `erasure_fences` and persists runs, cassettes, registry, idempotency, and erasure receipts in Postgres / Blob. |
 
 ## 8. Security notes
 
@@ -183,7 +183,7 @@ The host adds its own `FOUNDRY_WORKFLOWS_*` (shared `FoundryServiceSettings`: ho
 | Topic | Rule |
 | --- | --- |
 | Erasure | `POST /workflows/v1/erasures` (`X-Uthereal-Tenant` required, else `422`) cancels the tenant's live runs, then deletes its runs, per-run cassettes, run index, SSE logs, cached idempotency answers and registry namespace `tenants/<sha256(tenant)>/`. Shared data and other tenants stay. Receipt: `Erasure{erasure_id, tenant, status, deleted_runs, deleted_workflows, completed_at}` (`d09379c`). |
-| Differences from `shared/api/erasures.py` | `200` receipt, not a `202` job. Tenant from the header, not a body `account`. `Idempotency-Key` memory is per process, not a persisted fence. A run that starts during the erasure is not fenced. |
+| Differences from `shared/api/erasures.py` | `200` receipt, not a `202` job. Tenant from the header, not a body `account`. **DONE in `operad`** (Wave A): `store.get_idempotency`/`set_idempotency` and `store.is_erasing(tenant)` (`409 erasure_in_progress` fence on import, from_intent, invoke, resume) close both multi-replica gaps in the router seam. |
 | Fail-soft search | `SearchScreenRead` and `IterativeRetrieve` build their Knowledge search and read nodes with `fail_soft=True` (`73b2bc9`). One `503` keeps sibling citations; all fail: the writer abstains; a client `4xx` still raises. Their `spec_digest` changed: re-save bundles. Studio marks such frames `degraded` (`a2b3636`). |
 
 ## 9. Promotion checklist

@@ -293,7 +293,8 @@ async def holdout_quality(suite: str, a: argparse.Namespace) -> None:
     st, holdout = _read(f"fit_quality.{suite}.json"), datasets.load(suite, HOLDOUT)
     if not st["diffs"] or st["val_verdict"] != "Green":  # a locked holdout is spent only on a val-Green fit
         raise SystemExit(f"{suite}: fit is not val-Green ({st['val_verdict']}, abstained={st['abstained']}); holdout stays locked")
-    await wait_for_search(suite)
+    if not a.skip_probe:
+        await wait_for_search(suite)
     await prep(suite)
     seed_h, s_side = await split_run(await seed(suite), suite, HOLDOUT, "holdout_seed", concurrency=2)
     best = with_values(await seed(suite), st["final_values"], st["spec_digest"])
@@ -352,7 +353,8 @@ async def holdout_pareto(suite: str, a: argparse.Namespace) -> None:
     st = _read(f"pareto_fit.{suite}.json")
     if not st["chosen"] or not st["chosen"]["values"]:
         raise SystemExit("no compressed candidate within -1.0 pp of the teacher on val: nothing to hold out")
-    await wait_for_search(suite)
+    if not a.skip_probe:
+        await wait_for_search(suite)
     await prep(suite)
     t_h, t_side = await split_run(await teacher(suite), suite, HOLDOUT, "holdout_pareto_teacher", concurrency=a.concurrency)
     cand = with_values(await teacher(suite), st["chosen"]["values"], st["chosen_spec_digest"])
@@ -433,6 +435,7 @@ if __name__ == "__main__":
     ap.add_argument("--grace", type=float, help="seed straggler_grace_s passed to the suite factory (e.g. 5.0)")
     ap.add_argument("--trainable", help="quality: comma-separated param globs (default: TRAINABLE)")
     ap.add_argument("--pass-threshold", type=float, help="quality: fit pass_threshold (default: the blamer's 0.8)")
+    ap.add_argument("--skip-probe", action="store_true", help="skip live Knowledge search probe (for cached-retrieval runs)")
     args = ap.parse_args()
     PREFIX, CASSETTE, VAL, VARIANT, JUDGE, VOTES, HOLDOUT = (args.prefix, args.cassette, args.val, args.variant, args.judge_cassette,
                                                          args.judge_votes, args.holdout)

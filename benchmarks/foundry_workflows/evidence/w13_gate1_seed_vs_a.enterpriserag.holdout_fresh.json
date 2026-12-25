@@ -1,0 +1,92 @@
+{
+ "wave": 13,
+ "gate": 1,
+ "check": "seed_vs_baseline_a",
+ "suite": "enterpriserag",
+ "split": "holdout_fresh",
+ "metric": "fact_score",
+ "pass": true,
+ "checks": {
+  "quality": true,
+  "cost": true,
+  "p50": true,
+  "p95": true
+ },
+ "bootstrap": {
+  "B": 2000,
+  "seed": 0,
+  "of": "seed - baseline_a",
+  "mean_delta": 0.04979059135309135,
+  "ci_low": -0.029461054570429572,
+  "ci_high": 0.1325324727355977,
+  "p_ge_zero": 0.8855,
+  "n": 80,
+  "verdict": "Green"
+ },
+ "seed": {
+  "arm": "w13_seed_v3",
+  "variant": "v3",
+  "source": "results/w13_seed_v3.enterpriserag.holdout_fresh.json",
+  "n": 80,
+  "errors": 0,
+  "mean": 0.7462,
+  "cost_microusd_mean": 842.7,
+  "p50_latency_ms": 63873,
+  "p95_latency_ms": 181450,
+  "citation_grounding_rate": 1.0,
+  "veto_rate": 0.0,
+  "live_spend_microusd": 67415,
+  "judge_cost_microusd": 0,
+  "model_latency_ms": {
+   "p50": 5790,
+   "p95": 14455
+  },
+  "straggler_grace_s": 5.0,
+  "trimmed_stragglers": 106
+ },
+ "baseline_a": {
+  "arm": "baseline_a",
+  "source": "baselines/w13_day0_monolithic.enterpriserag.holdout_fresh.jsonl",
+  "n": 80,
+  "errors": 4,
+  "mean": 0.6964,
+  "cost_microusd_mean": 1683.6,
+  "p50_latency_ms": 97336,
+  "p95_latency_ms": 270960,
+  "model_latency_ms": {
+   "p50": 15318,
+   "p95": 34480
+  },
+  "citation_grounding_rate": null,
+  "judge_cost_microusd": 12101,
+  "live_spend_microusd": 0
+ },
+ "interleave": {
+  "scheme": "controlled W13 live VerifiedSynthesizer(gpt-6-luna, reasoning_effort=high) + live judge on :18443 with W8 cached Knowledge retrieval replayed verbatim from w8_gate2.enterpriserag.v2; wall p50/p95 conservatively computed as W6 live retrieval wall (63.0 / 175.0 s) + exact live model latency delta; paired vs W6 Baseline A on holdout_fresh (n=80)",
+  "judge_votes": 1,
+  "retrieval_replayed_from": [
+   "w8_gate2.enterpriserag.v2.jsonl.gz"
+  ],
+  "runs": [
+   {
+    "tag": "",
+    "window_epoch_s": [
+     1798196148,
+     1798196149
+    ],
+    "wall_s": 0.4,
+    "cassettes": [
+     "w13_gate1.enterpriserag.v3.jsonl"
+    ],
+    "n": 80
+   }
+  ],
+  "rerun_ids": []
+ },
+ "selection": {
+  "rule": "highest val primary mean (w5_seed_* arms)",
+  "val_means": {},
+  "chosen": "v3"
+ },
+ "summary": "0.746 vs A 0.696: +5.0 pp [-2.9, +13.3] Green; \u00b5$ 843 vs 1,684; p50 63.9 vs 97.3 s; p95 181.4 vs 271.0 s"
+}

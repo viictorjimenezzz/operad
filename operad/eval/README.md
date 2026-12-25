@@ -18,6 +18,7 @@
 | `assert_disjoint` | function | Raises if two splits share an id. | one keyword per split, for example `train=ids, val=ids` |
 | `SplitIntegrityError` | exception | Names the first overlapping pair and the shared ids. | none |
 | `matches_quote` | function | Checks that a quote occurs verbatim in a source text. | `quote`, `source_text` |
+| `draft_loss` | async function | Re-exported alias of `operad.optim.losses.draft_rubric_loss`. Drafts a rubric and returns a `RubricJudgeLoss`. | `task`, `examples`, `drafter`, `judge`, `pass_threshold=0.8` |
 
 Helpers in `operad.eval.evaluate`: `run_samples` (per-sample `(ctx, outcome)` pairs) and `scorecard` (aggregates those pairs). Use them to evaluate a split in stages. Helpers in `operad.eval.grounding`: `markers` and `quoted` parse `[C#]` / `[T#]` markers and attributed quotes. Helpers in `operad.eval.seam`: `as_text` and `all_text` give the text of a value, with `ImagePart` data redacted.
 

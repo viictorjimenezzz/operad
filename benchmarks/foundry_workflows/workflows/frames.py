@@ -15,7 +15,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import re
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel
 
@@ -23,10 +23,12 @@ from benchmarks.foundry_workflows import datasets
 from operad import Agent, Configuration, Fn, Workflow
 from operad.agents import VerifiedSynthesizer
 from operad.agents.patterns import PATCH_RULE, HybridEvidence, IterativeRetrieve, PatchIn
+from operad.agents.retrieval import ParallelMultiHopRetrieve
 from operad.eval.seam import EvalContext
 from operad.runtime.context import current_context
 
 DB = SUITE = "frames"
+Variant = Literal["stock", "v2"]
 MAX_TABLE_ROWS = 40
 # `catalog_digest(["frames"])` at revision 79d85774, frozen: the live digest orders tied enum values ('days' / 'hours')
 # nondeterministically, which changes the SQLPlanner prompt and so its cassette key.
@@ -91,9 +93,14 @@ def render_evidence(x: HybridEvidence) -> EvidenceText:
 
 
 class FramesWorkflow(Workflow[Question, Answer]):
-    def __init__(self, catalog: str = CATALOG, *, straggler_grace_s: float | None = None) -> None:
+    def __init__(self, catalog: str = CATALOG, *, straggler_grace_s: float | None = None, variant: Variant = "stock") -> None:
         super().__init__()  # straggler_grace_s: the per-hop deep reads' grace (None: spec digest unchanged)
-        self.retrieve = IterativeRetrieve(DB, tabular=catalog, tabular_mode="fallback", straggler_grace_s=straggler_grace_s)
+        if variant == "v2":
+            self.retrieve = ParallelMultiHopRetrieve(
+                DB, tabular=catalog, tabular_mode="fallback", straggler_grace_s=straggler_grace_s, digest_chars=1200,
+            )
+        else:
+            self.retrieve = IterativeRetrieve(DB, tabular=catalog, tabular_mode="fallback", straggler_grace_s=straggler_grace_s)
         self.evidence = Fn(render_evidence, input=HybridEvidence, output=EvidenceText)
         self.answer = VerifiedSynthesizer(FramesWriter())
 
@@ -115,10 +122,10 @@ def to_record(ctx: EvalContext) -> dict[str, Any]:
     }
 
 
-async def main(split: str, limit: int | None, concurrency: int, name: str) -> None:
+async def main(split: str, limit: int | None, concurrency: int, name: str, variant: Variant = "stock") -> None:
     from benchmarks.foundry_workflows.harness import run
 
-    sc = await run(FramesWorkflow(), SUITE, split, to_record=to_record, name=name, concurrency=concurrency, limit=limit)
+    sc = await run(FramesWorkflow(variant=variant), SUITE, split, to_record=to_record, name=name, concurrency=concurrency, limit=limit)
     print(f"{name} {split} n={sc.n} judge_correct={sc.mean:.4f} grounding={sc.citation_grounding_rate:.2f} "
           f"p50={sc.latency_p50_ms / 1000:.1f}s p95={sc.latency_p95_ms / 1000:.1f}s cost_mean={sc.cost_microusd_mean:.0f}")  # fmt: skip
 
@@ -129,8 +136,9 @@ if __name__ == "__main__":
     ap.add_argument("--limit", type=int)
     ap.add_argument("--concurrency", type=int, default=4)
     ap.add_argument("--name", default="b_seed")
+    ap.add_argument("--variant", default="stock", choices=("stock", "v2"))
     a = ap.parse_args()
     # run the importable module, not `__main__`: tool cassette keys and spec import paths use `__module__`
     from benchmarks.foundry_workflows.workflows import frames
 
-    asyncio.run(frames.main(a.split, a.limit, a.concurrency, a.name))
+    asyncio.run(frames.main(a.split, a.limit, a.concurrency, a.name, a.variant))

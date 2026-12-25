@@ -1,0 +1,210 @@
+{
+ "wave": 13,
+ "gate": 1,
+ "check": "meta_bootstrap",
+ "pass": true,
+ "of": "seed - baseline_a",
+ "method": {
+  "B": 2000,
+  "seed": 0,
+  "stratified_by": "suite (resample within each suite, independent draws)",
+  "question_strata": "not used (tiny cells; per-suite bootstrap is unstratified and is reproduced exactly)",
+  "pooling": "sum_s w_s * bootstrap_mean_s",
+  "verdict_rule": "operad.eval.stats.Bootstrap.verdict: Green mean>0 and p>=0.85; Red mean<0 and p<=0.15",
+  "caveat": "metrics differ per suite (verified_acc, fact_score, answer_correctness; all in [0,1]); the pooled delta averages unlike scales and is a consistency check, not a single-metric estimate; wall p50/p95 of the seed are published only as per-suite aggregates (no per-sample seed wall latency), so pooled wall cuts are n-weighted means of suite cuts; pooled cost is the run-weighted mean over seed/A runs; pooled model quantiles use all pooled per-sample values"
+ },
+ "pooled": {
+  "n_weighted": {
+   "weights": [
+    0.3443,
+    0.4372,
+    0.2186
+   ],
+   "mean_delta": 0.030270021160239843,
+   "ci_low": -0.011064272138775217,
+   "ci_high": 0.07204719890490466,
+   "p_ge_zero": 0.9315,
+   "n": 183,
+   "verdict": "Green"
+  },
+  "equal_weighted": {
+   "weights": [
+    0.3333,
+    0.3333,
+    0.3333
+   ],
+   "mean_delta": 0.02652259044267393,
+   "ci_low": -0.010518875405232272,
+   "ci_high": 0.06394818052655585,
+   "p_ge_zero": 0.9195,
+   "n": 183,
+   "verdict": "Green"
+  }
+ },
+ "pooled_cuts": {
+  "cost": 0.5498,
+  "model_p50": 0.5374,
+  "model_p95": 0.5231,
+  "wall_p50_n_weighted_mean_of_suite_cuts": 0.3712,
+  "wall_p95_n_weighted_mean_of_suite_cuts": 0.3811
+ },
+ "suites": [
+  {
+   "suite": "t2-ragbench",
+   "split": "holdout",
+   "metric": "verified_acc",
+   "n_paired": 63,
+   "n_seed": 66,
+   "n_a": 63,
+   "seed_arm": "w6_seed_v2",
+   "evidence": "evidence/w6_gate1_seed_vs_a.t2-ragbench.holdout.json",
+   "seed_mean": 0.9697,
+   "a_mean": 0.9524,
+   "own_bootstrap": {
+    "mean_delta": 0.015873015873015872,
+    "ci_low": -0.031746031746031744,
+    "ci_high": 0.07936507936507936,
+    "p_ge_zero": 0.72225,
+    "n": 63,
+    "verdict": "Yellow"
+   },
+   "evidence_bootstrap_matches": true,
+   "cost_microusd_mean": {
+    "seed": 302.8,
+    "a": 719.8
+   },
+   "wall_ms": {
+    "seed": {
+     "p50": 19988,
+     "p95": 47644
+    },
+    "a": {
+     "p50": 27724,
+     "p95": 77015
+    }
+   },
+   "model_ms": {
+    "seed": {
+     "p50": 2462,
+     "p95": 6631
+    },
+    "a": {
+     "p50": 5800,
+     "p95": 13765
+    }
+   },
+   "cuts": {
+    "cost": 0.5793,
+    "wall_p50": 0.279,
+    "wall_p95": 0.3814,
+    "model_p50": 0.5755,
+    "model_p95": 0.5183
+   }
+  },
+  {
+   "suite": "enterpriserag",
+   "split": "holdout_fresh",
+   "metric": "fact_score",
+   "n_paired": 80,
+   "n_seed": 80,
+   "n_a": 80,
+   "seed_arm": "w13_seed_v3",
+   "evidence": "evidence/w13_gate1_seed_vs_a.enterpriserag.holdout_fresh.json",
+   "seed_mean": 0.7462,
+   "a_mean": 0.6964,
+   "own_bootstrap": {
+    "mean_delta": 0.04979059135309135,
+    "ci_low": -0.029461054570429572,
+    "ci_high": 0.1325324727355977,
+    "p_ge_zero": 0.8855,
+    "n": 80,
+    "verdict": "Green"
+   },
+   "evidence_bootstrap_matches": true,
+   "cost_microusd_mean": {
+    "seed": 842.7,
+    "a": 1683.6
+   },
+   "wall_ms": {
+    "seed": {
+     "p50": 63873,
+     "p95": 181450
+    },
+    "a": {
+     "p50": 97336,
+     "p95": 270960
+    }
+   },
+   "model_ms": {
+    "seed": {
+     "p50": 5790,
+     "p95": 14455
+    },
+    "a": {
+     "p50": 15318,
+     "p95": 34480
+    }
+   },
+   "cuts": {
+    "cost": 0.4995,
+    "wall_p50": 0.3438,
+    "wall_p95": 0.3303,
+    "model_p50": 0.622,
+    "model_p95": 0.5808
+   }
+  },
+  {
+   "suite": "graphrag-medical",
+   "split": "val",
+   "metric": "answer_correctness",
+   "n_paired": 40,
+   "n_seed": 40,
+   "n_a": 40,
+   "seed_arm": "w13_seed_v2",
+   "evidence": "evidence/w13_gate1_seed_vs_a.graphrag-medical.val.json",
+   "seed_mean": 0.5828,
+   "a_mean": 0.5689,
+   "own_bootstrap": {
+    "mean_delta": 0.01390416410191458,
+    "ci_low": -0.04610353717813952,
+    "ci_high": 0.07700859144042282,
+    "p_ge_zero": 0.655,
+    "n": 40,
+    "verdict": "Yellow"
+   },
+   "evidence_bootstrap_matches": true,
+   "cost_microusd_mean": {
+    "seed": 872.8,
+    "a": 2181.4
+   },
+   "wall_ms": {
+    "seed": {
+     "p50": 8075,
+     "p95": 19616
+    },
+    "a": {
+     "p50": 18838,
+     "p95": 37882
+    }
+   },
+   "model_ms": {
+    "seed": {
+     "p50": 5631,
+     "p95": 16817
+    },
+    "a": {
+     "p50": 14676,
+     "p95": 29736
+    }
+   },
+   "cuts": {
+    "cost": 0.5999,
+    "wall_p50": 0.5713,
+    "wall_p95": 0.4822,
+    "model_p50": 0.6163,
+    "model_p95": 0.4345
+   }
+  }
+ ],
+ "summary": "n=183: +3.0 pp [-1.1, +7.2] Green (n-weighted), +2.7 pp [-1.1, +6.4] Green (equal); cost +55.0%"
+}

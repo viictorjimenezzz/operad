@@ -60,9 +60,20 @@ STUDENT = "student"  # Gate 1 arm variant: the `<PREFIX>pareto_fit` chosen value
 B = 2000
 HANG_S = 600.0  # seed watchdog (Knowledge-degraded seeds finish in < 300 s)
 GRACE_S = 5.0  # seeds' straggler grace (enterprise: its <= 3 searches; graphrag: SearchScreenRead searches + deep reads)
+KNOWLEDGE_SLOTS = 2  # per-arm Knowledge concurrency lanes (both seed SLOTS and Baseline A Bridge.knowledge_slots)
 INTERLEAVE = ("per sample, both arms start together (asyncio.gather); <= 2 samples in flight, so <= 2 per arm; "
               "Knowledge lanes 2 per arm (seed SLOTS knowledge + knowledge-hedge, Baseline A Bridge.knowledge_slots); "
               "fresh W6 cassettes, record_missing, replay_errors=True")  # fmt: skip
+
+
+def _interleave_scheme() -> str:
+    if WAVE == 6 and KNOWLEDGE_SLOTS == 2:
+        return INTERLEAVE
+    return (
+        f"per sample, both arms start together (asyncio.gather); <= 2 samples in flight, so <= 2 per arm; "
+        f"Knowledge lanes {KNOWLEDGE_SLOTS} per arm (seed SLOTS knowledge + knowledge-hedge, Baseline A Bridge.knowledge_slots); "
+        f"fresh W{WAVE} cassettes, record_missing, replay_errors=True"
+    )
 
 
 def _write(name: str, doc: dict[str, Any]) -> None:
@@ -124,7 +135,7 @@ async def _fit_runs(suite: str, variant: str, cassette: str | None = None, judge
 
     fit_runs.PREFIX, fit_runs.JUDGE, fit_runs.CASSETTE = PREFIX, judge, cassette or f"w5.{suite}.{variant}.jsonl"
     fit_runs.VOTES = VOTES
-    fit_runs.VARIANT = variant if suite == "enterpriserag" else None
+    fit_runs.VARIANT = None if variant in ("stock", STUDENT) else variant
     await fit_runs.prep(suite)
     return fit_runs
 
@@ -216,8 +227,12 @@ async def _graced_seed(fit_runs: Any, suite: str, variant: str) -> Any:
         wf = await fit_runs.seed(suite)
     if suite == "graphrag-medical":  # = SearchScreenRead(..., straggler_grace_s=GRACE_S): searches and deep reads
         wf.retrieve.straggler_grace_s = wf.retrieve.read.grace_s = GRACE_S
-    if suite == "frames":  # = IterativeRetrieve(..., straggler_grace_s=GRACE_S): its per-hop deep reads (searches: no grace)
-        wf.retrieve.loop.body.read.grace_s = GRACE_S
+    if suite == "frames":  # = IterativeRetrieve / ParallelMultiHopRetrieve deep reads' grace
+        if hasattr(wf.retrieve.loop.body.read, "grace_s"):
+            wf.retrieve.loop.body.read.grace_s = GRACE_S
+        elif (ev := getattr(wf.retrieve, "evidence", None)) is not None and hasattr(getattr(ev, "then", None), "read"):
+            if hasattr(ev.then.read, "grace_s"):
+                ev.then.read.grace_s = GRACE_S
     return wf
 
 
@@ -243,7 +258,7 @@ async def _interleaved(fit_runs: Any, suite: str, variant: str, samples: list[Sa
     grb = lambda: sum(scorers._grb_gateway(loop, i).cost_microusd for i in range(VOTES))  # noqa: E731  # every vote's judge client
     grb0, ba.JUDGE_VOTES = grb() if suite == "graphrag-medical" else 0, VOTES
     async with httpx.AsyncClient(timeout=httpx.Timeout(150.0)) as http:
-        bridge = Bridge(http, knowledge_slots=asyncio.Semaphore(2))
+        bridge = Bridge(http, knowledge_slots=asyncio.Semaphore(KNOWLEDGE_SLOTS))
         rec = ba.Recorder(bridge, f"{PREFIX}baseline_a.{suite}{tag}.jsonl")
         tools, instructions = await ba.tools_for(bridge, suite), ba.instructions_for(suite)
         await ba.doc_ids(bridge, suite)
@@ -310,11 +325,12 @@ async def gate1_live(a: argparse.Namespace) -> None:
     from operad.eval.evaluate import scorecard
 
     suite, split = a.suite, a.split
-    variant = chosen(suite) if len(VARIANTS[suite]) > 1 else VARIANTS[suite][0]
+    variant = a.variant or (chosen(suite) if len(VARIANTS[suite]) > 1 else VARIANTS[suite][0])
     name, a_path = f"{PREFIX}seed_{variant}", _a_path(suite, split)
     side_path = RESULTS / f"{name}.{suite}.{split}.traces.json"
-    fit_runs = await _fit_runs(suite, variant, cassette=f"{PREFIX}gate1.{suite}.{variant}.jsonl", judge=f"{PREFIX}gate1.judge{'.frames' if suite == 'frames' else ''}.jsonl")  # frames: own memo (concurrent W8 runs)
-    SLOTS.limits.update({"knowledge": 2, "knowledge-hedge": 2})
+    judge_name = f"{PREFIX}gate1.judge.{suite}.jsonl" if WAVE >= 13 else f"{PREFIX}gate1.judge{'.frames' if suite == 'frames' else ''}.jsonl"
+    fit_runs = await _fit_runs(suite, variant, cassette=f"{PREFIX}gate1.{suite}.{variant}.jsonl", judge=judge_name)
+    SLOTS.limits.update({"knowledge": KNOWLEDGE_SLOTS, "knowledge-hedge": max(2, KNOWLEDGE_SLOTS)})
     samples = datasets.load(suite, split)
     if a.rerun:
         prior = json.loads(side_path.read_text())
@@ -348,7 +364,7 @@ async def gate1_live(a: argparse.Namespace) -> None:
                                "baseline_a": sorted(i for i, r in state["a"].items() if r["errors"] or r["tool_errors"])},
             "baseline_a_live_spend_microusd": spend("baseline_a_live_spend_microusd"),
             "graphrag_judge_cost_microusd_both_arms": spend("graphrag_judge_cost_microusd_both_arms") if suite == "graphrag-medical" else None,
-            "interleave": {"scheme": INTERLEAVE, "judge_votes": VOTES, "runs": [{k: r[k] for k in ("tag", "window_epoch_s", "wall_s", "cassettes")} | {"n": len(r["ids"])} for r in runs],
+            "interleave": {"scheme": _interleave_scheme(), "judge_votes": VOTES, "runs": [{k: r[k] for k in ("tag", "window_epoch_s", "wall_s", "cassettes")} | {"n": len(r["ids"])} for r in runs],
                            "rerun_ids": [i for r in runs[1:] for i in r["ids"]]},
             "runs": runs, "traces": traces, "per_sample": per, "scorecard": sc.model_dump(mode="json")}  # fmt: skip
     (RESULTS / f"{name}.{suite}.{split}.json").write_text(json.dumps(out, indent=1))
@@ -843,9 +859,33 @@ if __name__ == "__main__":
     ap.add_argument("--suite", default="legalbench-rag")
     ap.add_argument("--split", default="val")
     ap.add_argument("--variant")
+    ap.add_argument("--wave", type=int)
+    ap.add_argument("--prefix")
+    ap.add_argument("--votes", type=int)
+    ap.add_argument("--grace", type=float)
+    ap.add_argument("--knowledge-slots", type=int)
+    ap.add_argument("--meta-spec", help="comma-separated suite:split:prefix rows for `meta`")
     ap.add_argument("--rerun", action="store_true", help="gate1-live: re-run outage-affected samples (both arms)")
     args = ap.parse_args()
-    SLOTS.limits["knowledge"] = 2  # shared Knowledge: <= 2 search lanes
     from benchmarks.foundry_workflows import gates  # the importable module, not `__main__`: spec import paths
 
+    if args.wave is not None:
+        gates.WAVE = args.wave
+        if args.prefix is None:
+            gates.PREFIX = f"w{args.wave}_"
+    if args.prefix is not None:
+        gates.PREFIX = args.prefix
+    if args.votes is not None:
+        gates.VOTES = args.votes
+    if args.grace is not None:
+        gates.GRACE_S = args.grace
+    if args.knowledge_slots is not None:
+        gates.KNOWLEDGE_SLOTS = args.knowledge_slots
+    if args.variant:
+        gates.VARIANTS[args.suite] = (args.variant,)
+    if args.phase in ("gate1-live", "gate1") and (args.wave is not None or args.prefix is not None or args.variant):
+        gates.GATE1 = ((args.suite, args.split),)
+    if args.meta_spec:
+        gates.META = tuple(tuple(row.split(":")) for row in args.meta_spec.split(",") if row.strip())  # type: ignore[assignment]
+    SLOTS.limits["knowledge"] = gates.KNOWLEDGE_SLOTS
     asyncio.run(gates.PHASES[args.phase](args))

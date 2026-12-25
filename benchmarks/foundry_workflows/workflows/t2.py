@@ -31,9 +31,10 @@ from pydantic import BaseModel, Field
 from benchmarks.foundry_workflows import datasets
 from operad import Agent, Configuration, Fn, Guard, ToolNode, Workflow
 from operad.agents import VerifiedSynthesizer
-from operad.agents.patterns import PATCH_RULE, HybridEvidence, HybridTabularRetrieve, PatchIn
+from operad.agents.patterns import PATCH_RULE, HybridEvidence, HybridTabularRetrieve, PatchIn, _Graph
+from operad.agents.retrieval import SQLPlanner
 from operad.eval.seam import EvalContext
-from operad.platform.knowledge import KnowledgeExpand, ReadRequest, TableOut, VerbatimSet
+from operad.platform.knowledge import KnowledgeExpand, KnowledgeTabular, ReadRequest, TableOut, VerbatimSet
 from operad.platform.sidecar import FocusedVerbatimWindow
 from operad.runtime.context import current_context
 from operad.tools.calc import NumericCalcTool
@@ -66,7 +67,7 @@ GENERIC_CATALOG = (
 )
 GENERIC_WRITER = {"role": "", "task": "Answer the question using the retrieved evidence and cite sources.", "rules": (),
                   "examples": ()}  # fmt: skip
-Variant = Literal["v2", "generic"]
+Variant = Literal["v2", "generic", "v3"]
 
 
 # -- ports ------------------------------------------------------------------------------------
@@ -202,14 +203,47 @@ def rank1(x: DeepenIn) -> ReadRequest:
     return ReadRequest(aliases=[w.alias for w in x.retrieved.evidence.windows[:1]], focus=x.question)
 
 
+def top3_distinct(x: DeepenIn) -> ReadRequest:
+    """First 3 distinct-document search hits for `variant="v3"` deep expansion."""
+    ctx = current_context()
+    aliases: list[str] = []
+    seen_docs: set[str] = set()
+    for w in x.retrieved.evidence.windows:
+        doc = ""
+        if ctx is not None:
+            doc = ctx.sidecar.get(w.alias).reference.get("identity", {}).get("id_datasource", "")
+        key = doc or w.alias
+        if key not in seen_docs:
+            seen_docs.add(key)
+            aliases.append(w.alias)
+            if len(aliases) >= 3:
+                break
+    return ReadRequest(aliases=aliases, focus=x.question)
+
+
+def keep_table(x: DeepenIn) -> TableOut:
+    return x.retrieved.table
+
+
 class DeepenEvidenceIn(BaseModel):
     retrieved: HybridEvidence
     more: VerbatimSet
 
 
+class DeepenV3EvidenceIn(BaseModel):
+    retrieved: HybridEvidence
+    more: VerbatimSet
+    table: TableOut
+
+
 def deepened(x: DeepenEvidenceIn) -> EvidenceIn:
     """The expanded rank-1 filing first, then the next DEEP_KEEP search windows."""
     return EvidenceIn(windows=x.retrieved.evidence.windows[: 1 + DEEP_KEEP], table=x.retrieved.table, more=x.more.windows)
+
+
+def deepened_v3(x: DeepenV3EvidenceIn) -> EvidenceIn:
+    """Expanded top-3 filings first, then remaining search windows and (original or fallback) SQL rows."""
+    return EvidenceIn(windows=x.retrieved.evidence.windows[: 3 + DEEP_KEEP], table=x.table, more=x.more.windows)
 
 
 _MULT = {"units": 1, "thousands": 10**3, "millions": 10**6, "billions": 10**9, "percent": 1}
@@ -284,6 +318,36 @@ class Deepen(Workflow[DeepenIn, Solution]):
         return self.solve(question=x.question, evidence=ev.text)
 
 
+class _DeepenSQL(_Graph):
+    def forward(self, x):
+        return self.tabular(sql=self.planner(query=x.question).sql)
+
+
+class DeepenV3(Workflow[DeepenIn, Solution]):
+    """v3 deepen: expand top-3 distinct filings + SQL fallback if initial retrieval skipped SQL, then re-solve."""
+
+    def __init__(self, variant: Variant = "v3") -> None:
+        super().__init__()
+        self.target = Fn(top3_distinct, input=DeepenIn, output=ReadRequest)
+        self.expand = KnowledgeExpand(DB, max_docs=3, fail_soft=True)
+        sql_fallback = _DeepenSQL(
+            DeepenIn, TableOut,
+            planner=SQLPlanner(context=CATALOG, config=Configuration(model="gpt-6-luna", reasoning_effort="none")),
+            tabular=KnowledgeTabular(DB, fail_soft=True),
+        )
+        self.table = Guard(lambda x: x.retrieved.table.alias, then=Fn(keep_table, input=DeepenIn, output=TableOut),
+                           otherwise=sql_fallback)  # fmt: skip
+        self.merge = Fn(deepened_v3, input=DeepenV3EvidenceIn, output=EvidenceIn)
+        self.evidence = Fn(render_evidence, input=EvidenceIn, output=EvidenceText)
+        self.solve = writer("v2" if variant == "v3" else variant)
+
+    def forward(self, x):
+        more = self.expand(self.target(x))
+        table = self.table(x)
+        ev = self.evidence(self.merge(retrieved=x.retrieved, more=more, table=table))
+        return self.solve(question=x.question, evidence=ev.text)
+
+
 class T2FinancialWorkflow(Workflow[Question, Answer]):
     def __init__(self, variant: Variant = "v2") -> None:
         super().__init__()
@@ -291,9 +355,10 @@ class T2FinancialWorkflow(Workflow[Question, Answer]):
         self.retrieve = HybridTabularRetrieve(DB, catalog=catalog, tabular_mode="routed")
         self.retrieve.table.tabular.planner.config = Configuration(model="gpt-6-luna", reasoning_effort="none")
         self.evidence = Fn(render_evidence, input=EvidenceIn, output=EvidenceText)
-        self.solve = writer(variant)
+        self.solve = writer("v2" if variant == "v3" else variant)
+        deepener: Any = DeepenV3(variant) if variant == "v3" else Deepen(variant)
         self.deepen = Guard(lambda x: x.solution.found_all, then=Fn(keep_solution, input=DeepenIn, output=Solution),
-                            otherwise=Deepen(variant))  # fmt: skip
+                            otherwise=deepener)  # fmt: skip
         self.bind = Fn(bind, input=Solution, output=CalcIn)
         self.calc = SafeCalc(NumericCalcTool)
         self.compose = Fn(compose, input=ComposeIn, output=Answer)
@@ -337,7 +402,7 @@ if __name__ == "__main__":
     ap.add_argument("--limit", type=int)
     ap.add_argument("--concurrency", type=int, default=2)
     ap.add_argument("--name", default="b2_seed")
-    ap.add_argument("--variant", default="v2", choices=("v2", "generic"))
+    ap.add_argument("--variant", default="v2", choices=("v2", "generic", "v3"))
     a = ap.parse_args()
     # run the importable module, not `__main__`: tool cassette keys and spec import paths use `__module__`
     from benchmarks.foundry_workflows.workflows import t2
