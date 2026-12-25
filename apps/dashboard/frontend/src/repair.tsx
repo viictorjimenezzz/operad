@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Loader2, TrendingUp } from "lucide-react";
-import { useEffect, useState } from "react";
+import { Check, Loader2, Rocket, Sparkles, TrendingUp } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import {
   type BlameVerdict,
@@ -238,8 +238,66 @@ const idsIn = <S extends string>(v: Record<string, S>, s: S) =>
     .filter(([, x]) => x === s)
     .map(([id]) => id);
 
+/** 1-click "Promote to `stable`" button for any published candidate digest (resolves workflow name automatically). */
+export function PromoteButton({
+  digest,
+  workflowName,
+  to = "stable",
+  onClickStop = false,
+}: {
+  digest: string;
+  workflowName?: string | undefined;
+  to?: string;
+  onClickStop?: boolean;
+}) {
+  const qc = useQueryClient();
+  const wfs = useQuery({
+    queryKey: ["workflows"],
+    queryFn: api.workflows,
+    enabled: !workflowName,
+  });
+  const resolvedName = workflowName || wfs.data?.find((w) => w.digest === digest)?.name;
+  const promote = useMutation({
+    mutationFn: () => {
+      if (!resolvedName) throw new Error("Workflow name not found for this digest.");
+      return api.promote(resolvedName, { ref: digest, to });
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["workflows"] });
+      qc.invalidateQueries({ queryKey: ["jobs"] });
+    },
+  });
+  return (
+    <span
+      className="inline-flex items-center gap-1.5"
+      onClick={onClickStop ? (e) => e.stopPropagation() : undefined}
+      onKeyDown={onClickStop ? (e) => e.stopPropagation() : undefined}
+    >
+      {promote.isSuccess ? (
+        <Pill tone="ok" data-testid="promoted-badge">
+          <Check size={10} /> Promoted to {to}
+        </Pill>
+      ) : (
+        <Button
+          variant="primary"
+          disabled={!resolvedName || promote.isPending}
+          data-testid="promote-stable"
+          onClick={() => promote.mutate()}
+          title={
+            resolvedName ? `Promote ${short(digest, 12)} to ${resolvedName}@${to}` : "Resolving workflow…"
+          }
+        >
+          {promote.isPending ? <Loader2 size={11} className="animate-spin" /> : <Rocket size={11} />}
+          Promote to {to}
+        </Button>
+      )}
+      {promote.error && <span className="text-[11px] text-err">{String(promote.error)}</span>}
+    </span>
+  );
+}
+
 /** Line diff of one rewrite: removed lines red, added green, shared lines muted. */
-function RewriteDiff({ path, old, next }: { path: string; old: Json; next: Json }) {
+export function RewriteDiff({ path, old, next }: { path: string; old: Json; next: Json }) {
   const lines = (v: Json) => (typeof v === "string" ? v : JSON.stringify(v, null, 2)).split("\n");
   const [a, b] = [lines(old), lines(next)];
   const sa = new Set(a);
@@ -263,6 +321,30 @@ function RewriteDiff({ path, old, next }: { path: string; old: Json; next: Json 
           </div>
         ))}
       </pre>
+    </div>
+  );
+}
+
+/** Side-by-side parameter diff for Pareto candidate inspection. */
+export function SideBySideDiff({ path, old, next }: { path: string; old: Json; next: Json }) {
+  const fmt = (v: Json) => (typeof v === "string" ? v : JSON.stringify(v, null, 2));
+  return (
+    <div className="space-y-1" data-testid="side-by-side-diff">
+      <div className="font-mono text-[11px] text-accent">{path}</div>
+      <div className="grid gap-2 md:grid-cols-2">
+        <div>
+          <div className="mb-0.5 text-[10px] uppercase tracking-wider text-err">Seed (before)</div>
+          <pre className="max-h-60 overflow-auto whitespace-pre-wrap rounded border border-err/30 bg-bg p-2 font-mono text-[11px] leading-snug text-muted">
+            {fmt(old)}
+          </pre>
+        </div>
+        <div>
+          <div className="mb-0.5 text-[10px] uppercase tracking-wider text-ok">Candidate (after)</div>
+          <pre className="max-h-60 overflow-auto whitespace-pre-wrap rounded border border-ok/30 bg-bg p-2 font-mono text-[11px] leading-snug text-text">
+            {fmt(next)}
+          </pre>
+        </div>
+      </div>
     </div>
   );
 }
@@ -302,22 +384,25 @@ function Verdict({ v }: { v: BlameVerdict }) {
   );
 }
 
-function RepairResult({ result }: { result: Json }) {
+function RepairResult({ result, workflowName }: { result: Json; workflowName?: string | undefined }) {
   const diff = pick(result, "diff");
   const rewrites = Array.isArray(diff) ? diff : [];
   const digest = pick(result, "digest");
   const io = (k: string) => pick(pick(result, k), "predicted");
   return (
     <div className="space-y-2">
-      <div className="flex flex-wrap gap-1">
+      <div className="flex flex-wrap items-center gap-2">
         {pick(result, "abstained") === true && <Pill tone="warn">abstained</Pill>}
         <Pill tone={rewrites.length ? "ok" : "neutral"}>
           {rewrites.length ? `${rewrites.length} rewrite(s) promoted` : "no patch promoted"}
         </Pill>
         {typeof digest === "string" && (
-          <Link to={`/workflows/${digest}`} className="font-mono text-[11px] text-accent hover:underline">
-            patched @repair {short(digest, 12)}
-          </Link>
+          <>
+            <Link to={`/workflows/${digest}`} className="font-mono text-[11px] text-accent hover:underline">
+              patched @repair {short(digest, 12)}
+            </Link>
+            <PromoteButton digest={digest} workflowName={workflowName} />
+          </>
         )}
       </div>
       <JobFactsView result={result} diffKey="diff" />
@@ -338,22 +423,29 @@ function RepairResult({ result }: { result: Json }) {
 /** Blame → Fix → Verify against the real `operad.train.repair` / `Blamer`. */
 export function RepairDrawer({
   runId,
+  workflowName,
   onBlamed,
   onClose,
-}: { runId: string; onBlamed: (paths: string[]) => void; onClose: () => void }) {
+}: {
+  runId: string;
+  workflowName?: string | undefined;
+  onBlamed: (paths: string[]) => void;
+  onClose: () => void;
+}) {
   const [critique, setCritique] = useState("");
   const [expected, setExpected] = useState("");
   const [canary, setCanary] = useState<Record<string, "canary">>({});
-  const body = (): RepairBody => {
+  const body = (verdict?: BlameVerdict): RepairBody => {
     const ids = idsIn(canary, "canary");
     return {
       critique,
       ...(expected.trim() ? { expected } : {}),
       ...(ids.length ? { canary_run_ids: ids } : {}),
+      ...(verdict ? { blame: verdict } : {}),
     };
   };
   const blame = useMutation({ mutationFn: () => api.blame(runId, body()) });
-  const repair = useMutation({ mutationFn: () => api.repair(runId, body()) });
+  const repair = useMutation({ mutationFn: () => api.repair(runId, body(blame.data)) });
   const { q: job, events } = useJob(repair.data?.job_id);
 
   const v = blame.data;
@@ -449,7 +541,7 @@ export function RepairDrawer({
         ) : job.data?.status === "error" ? (
           <ErrorBox error={job.data.error ?? "repair failed"} />
         ) : job.data?.result != null ? (
-          <RepairResult result={job.data.result} />
+          <RepairResult result={job.data.result} workflowName={workflowName} />
         ) : (
           <div className="text-xs text-muted">The canary verdict and RepairReport diff appear here.</div>
         )}
@@ -458,27 +550,94 @@ export function RepairDrawer({
   );
 }
 
-/** `wf.fit()`: pick train / val runs, mode, steps and budget; opens `/fit/:jobId`. */
+/** `wf.fit()`: pick train / val runs, expected answers, rubric/critique, trainable params, mode, steps, budget. */
 export function FitDrawer({ digest, name, onClose }: { digest: string; name: string; onClose: () => void }) {
   const nav = useNavigate();
+  const wfQ = useQuery({ queryKey: ["workflow", digest], queryFn: () => api.workflow(digest) });
   const [split, setSplit] = useState<Record<string, "train" | "val">>({});
+  const [expectedMap, setExpectedMap] = useState<Record<string, string>>({});
+  const [critique, setCritique] = useState("");
+  const [autoDraft, setAutoDraft] = useState(false);
   const [mode, setMode] = useState<FitBody["mode"]>("quality");
   const [steps, setSteps] = useState("4");
   const [cap, setCap] = useState("");
+  const [selectedParams, setSelectedParams] = useState<string[] | null>(null);
+
+  const paramOptions = useMemo(() => {
+    const nodes = wfQ.data?.graph.nodes ?? [];
+    const out: { path: string; kind: string; defaultOn: boolean }[] = [];
+    for (const n of nodes) {
+      for (const p of n.trainable_params) {
+        const path = n.path ? `${n.path}.${p.name}` : p.name;
+        out.push({
+          path,
+          kind: p.kind,
+          defaultOn: p.name === "task" || p.name === "rules" || p.requires_grad,
+        });
+      }
+    }
+    return out;
+  }, [wfQ.data]);
+
+  const activeParams = useMemo(
+    () => selectedParams ?? paramOptions.filter((p) => p.defaultOn).map((p) => p.path),
+    [selectedParams, paramOptions],
+  );
+
+  const toggleParam = (path: string) => {
+    const cur = new Set(activeParams);
+    if (cur.has(path)) cur.delete(path);
+    else cur.add(path);
+    setSelectedParams([...cur]);
+  };
+
+  const trainIds = idsIn(split, "train");
+  const valIds = idsIn(split, "val");
+  const pickedIds = [...trainIds, ...valIds];
+
+  const expectedObj: Record<string, Json> = {};
+  for (const id of pickedIds) {
+    const raw = (expectedMap[id] ?? "").trim();
+    if (raw) {
+      try {
+        expectedObj[id] = JSON.parse(raw) as Json;
+      } catch {
+        expectedObj[id] = raw;
+      }
+    }
+  }
+
+  const hasQualitySignal = Boolean(critique.trim()) || Object.keys(expectedObj).length > 0 || autoDraft;
+
+  const draft = useMutation({
+    mutationFn: () =>
+      api.draftRubric(digest, {
+        run_ids: trainIds.length ? trainIds : pickedIds,
+        ...(Object.keys(expectedObj).length ? { expected: expectedObj } : {}),
+      }),
+    onSuccess: (r) => setCritique(r.rubric),
+  });
+
   const body: FitBody = {
-    train_run_ids: idsIn(split, "train"),
-    val_run_ids: idsIn(split, "val"),
+    train_run_ids: trainIds,
+    val_run_ids: valIds,
+    ...(Object.keys(expectedObj).length ? { expected: expectedObj } : {}),
+    ...(critique.trim() ? { critique: critique.trim() } : {}),
+    ...(autoDraft && !critique.trim() ? { draft_rubric: true } : {}),
+    ...(activeParams.length ? { trainable: activeParams } : {}),
     mode,
     steps: Number(steps) || 1,
     ...capBody(cap),
   };
+
   const fit = useMutation({
     mutationFn: () => api.startFit(digest, body),
     onSuccess: (r) => nav(`/fit/${r.job_id}`),
   });
+
   return (
-    <Drawer title={`Fit · ${name}`} onClose={onClose}>
-      <Card title="Runs → samples">
+    <Drawer title={`Fit · ${name}`} onClose={onClose} width="w-[min(620px,100vw)]">
+      <Card title="1 · Runs → train / val samples">
         <div className="mb-1 text-[11px] text-muted">
           Assign finished runs of this workflow to <b>train</b> or <b>val</b> (disjoint).
         </div>
@@ -488,8 +647,94 @@ export function FitDrawer({ digest, name, onClose }: { digest: string; name: str
           onChange={setSplit}
           filter={(r) => r.digest === digest || r.name === name}
         />
+        {pickedIds.length > 0 && (
+          <div className="mt-2 space-y-1.5 border-t border-border pt-2" data-testid="expected-inputs">
+            <div className="text-[11px] text-muted">Expected answers (optional, per run):</div>
+            {pickedIds.map((id) => (
+              <div key={id} className="flex items-center gap-2 text-[11px]">
+                <Pill tone={split[id] === "train" ? "accent" : "algo"}>{split[id]}</Pill>
+                <span className="w-20 shrink-0 font-mono text-muted">{short(id, 10)}</span>
+                <input
+                  className={field}
+                  placeholder="expected answer or JSON (optional)"
+                  value={expectedMap[id] ?? ""}
+                  onChange={(e) => setExpectedMap((prev) => ({ ...prev, [id]: e.target.value }))}
+                />
+              </div>
+            ))}
+          </div>
+        )}
       </Card>
-      <Card title="Settings">
+
+      <Card
+        title="2 · Grading rubric & critique"
+        actions={
+          <Button
+            disabled={draft.isPending}
+            onClick={() => draft.mutate()}
+            title="Use RubricDrafter to draft a grading rubric from the workflow and selected runs"
+            data-testid="draft-rubric-btn"
+          >
+            {draft.isPending ? <Loader2 size={12} className="animate-spin" /> : <Sparkles size={12} />}
+            Draft rubric
+          </Button>
+        }
+      >
+        <div className="space-y-2">
+          <textarea
+            className={cx(field, "h-20 resize-y")}
+            placeholder="Describe what makes a good answer (grading rubric / critique)…"
+            value={critique}
+            onChange={(e) => setCritique(e.target.value)}
+            data-testid="fit-critique"
+          />
+          {draft.error && <ErrorBox error={draft.error} />}
+          {!hasQualitySignal && (
+            <div
+              className="rounded border border-warn/50 bg-warn-dim/40 p-2 text-[11px] text-warn"
+              data-testid="grounding-only-warning"
+            >
+              No rubric/critique or expected answers set: fit will score on <b>citation grounding only</b>.
+              Enter a rubric, click <b>Draft rubric</b>, or enable auto-draft below.
+            </div>
+          )}
+          {!critique.trim() && (
+            <label className="flex cursor-pointer items-center gap-2 text-[11px] text-muted">
+              <input type="checkbox" checked={autoDraft} onChange={(e) => setAutoDraft(e.target.checked)} />
+              Auto-draft rubric from train samples when fit starts
+            </label>
+          )}
+        </div>
+      </Card>
+
+      {paramOptions.length > 0 && (
+        <Card title={`3 · Trainable parameters (${activeParams.length}/${paramOptions.length})`}>
+          <div className="flex flex-wrap gap-1.5" data-testid="trainable-params">
+            {paramOptions.map((p) => {
+              const on = activeParams.includes(p.path);
+              return (
+                <button
+                  key={p.path}
+                  type="button"
+                  aria-pressed={on}
+                  onClick={() => toggleParam(p.path)}
+                  className={cx(
+                    "rounded border px-2 py-0.5 font-mono text-[11px] transition-colors",
+                    on
+                      ? "border-algo bg-algo-dim text-algo"
+                      : "border-border-strong text-muted hover:text-text",
+                  )}
+                >
+                  {on ? "∇ " : ""}
+                  {p.path} <span className="opacity-60">({p.kind})</span>
+                </button>
+              );
+            })}
+          </div>
+        </Card>
+      )}
+
+      <Card title="4 · Mode & budget">
         <div className="grid grid-cols-3 gap-2">
           <select className={field} value={mode} onChange={(e) => setMode(e.target.value as FitBody["mode"])}>
             <option value="quality">quality</option>
@@ -499,6 +744,7 @@ export function FitDrawer({ digest, name, onClose }: { digest: string; name: str
             className={field}
             inputMode="numeric"
             title="steps"
+            placeholder="steps"
             value={steps}
             onChange={(e) => setSteps(e.target.value.replace(/\D/g, ""))}
           />
@@ -512,13 +758,14 @@ export function FitDrawer({ digest, name, onClose }: { digest: string; name: str
         </div>
         {capHint(cap) && <div className="mt-1 text-[11px] text-warn">{capHint(cap)}</div>}
       </Card>
+
       <Button
         variant="primary"
-        disabled={!body.train_run_ids.length || !body.val_run_ids.length || fit.isPending}
+        disabled={!trainIds.length || !valIds.length || fit.isPending}
         onClick={() => fit.mutate()}
       >
         {fit.isPending ? <Loader2 size={12} className="animate-spin" /> : <TrendingUp size={12} />} Start fit
-        ({body.train_run_ids.length} train / {body.val_run_ids.length} val)
+        ({trainIds.length} train / {valIds.length} val)
       </Button>
       {fit.error && <ErrorBox error={fit.error} />}
     </Drawer>

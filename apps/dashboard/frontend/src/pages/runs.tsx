@@ -1,22 +1,26 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Wrench } from "lucide-react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Check, Loader2, ShieldAlert, ThumbsDown, ThumbsUp, Wrench } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import {
   ApiError,
+  type Citation,
   type GraphNode,
+  type Json,
+  type RunDetail,
   type RunEvent,
   type RunSummary,
   type RunTrace,
   TERMINAL,
   type TraceFrame,
   api,
+  blobUrl,
   runEventsUrl,
 } from "../api";
 import { DecisionPanel } from "../charts";
 import { EvidenceDrawer, OutputView, verdict } from "../citations";
 import { VerdictChip, WorkflowGraph } from "../graph";
-import { RepairDrawer } from "../repair";
+import { RepairDrawer, field as input } from "../repair";
 import {
   Button,
   Card,
@@ -39,41 +43,88 @@ import {
 
 export function RunsPage() {
   const nav = useNavigate();
+  const [filter, setFilter] = useState<"all" | "paused" | "running" | "error">("all");
   const q = useQuery({ queryKey: ["runs"], queryFn: api.runs, refetchInterval: 5000 });
+  const allRows = q.data ?? [];
+  const pausedCount = allRows.filter((r) => r.status === "paused").length;
+  const runningCount = allRows.filter((r) => r.status === "running").length;
+  const errorCount = allRows.filter((r) => r.status === "error" || r.status === "rejected").length;
   return (
     <>
-      <PageTitle>Runs</PageTitle>
+      <PageTitle
+        actions={
+          <div className="flex flex-wrap items-center gap-1" data-testid="runs-filter">
+            <Button variant={filter === "all" ? "primary" : "ghost"} onClick={() => setFilter("all")}>
+              All ({allRows.length})
+            </Button>
+            <Button
+              variant={filter === "paused" ? "primary" : "ghost"}
+              onClick={() => setFilter("paused")}
+              data-testid="filter-pending-approvals"
+            >
+              Pending Approvals
+              {pausedCount > 0 && (
+                <Pill tone="warn" data-testid="pending-approvals-badge">
+                  {pausedCount}
+                </Pill>
+              )}
+            </Button>
+            <Button variant={filter === "running" ? "primary" : "ghost"} onClick={() => setFilter("running")}>
+              Running ({runningCount})
+            </Button>
+            <Button variant={filter === "error" ? "primary" : "ghost"} onClick={() => setFilter("error")}>
+              Errors ({errorCount})
+            </Button>
+          </div>
+        }
+      >
+        Runs
+      </PageTitle>
       <Query q={q}>
-        {(rows) => (
-          <DataTable
-            rows={rows}
-            onRowClick={(r) => nav(`/runs/${r.run_id}`)}
-            empty="No runs yet. Start one from a workflow."
-            columns={[
-              {
-                key: "run_id",
-                label: "Run",
-                render: (r) => <span className="font-mono">{short(r.run_id, 12)}</span>,
-              },
-              { key: "name", label: "Workflow", render: (r) => <b>{r.name}</b> },
-              {
-                key: "status",
-                label: "Status",
-                render: (r) => (r.status === "paused" ? <Paused r={r} /> : <StatusPill status={r.status} />),
-              },
-              { key: "started_at", label: "Started", render: (r) => fmtTime(r.started_at) },
-              { key: "latency_ms", label: "Latency", render: (r) => fmtMs(r.latency_ms) },
-              { key: "cost_microusd", label: "Cost", render: (r) => fmtUsd(r.cost_microusd) },
-              { key: "cached_input_tokens", label: "Cached tok" },
-              { key: "citations", label: "Citations" },
-              {
-                key: "digest",
-                label: "Digest",
-                render: (r) => <span className="font-mono text-muted">{short(r.digest)}</span>,
-              },
-            ]}
-          />
-        )}
+        {(rows) => {
+          const shown = rows.filter((r) =>
+            filter === "all"
+              ? true
+              : filter === "paused"
+                ? r.status === "paused"
+                : filter === "running"
+                  ? r.status === "running"
+                  : r.status === "error" || r.status === "rejected",
+          );
+          return (
+            <DataTable
+              rows={shown}
+              onRowClick={(r) => nav(`/runs/${r.run_id}`)}
+              empty={
+                filter === "paused" ? "No runs awaiting approval." : "No runs yet. Start one from a workflow."
+              }
+              columns={[
+                {
+                  key: "run_id",
+                  label: "Run",
+                  render: (r) => <span className="font-mono">{short(r.run_id, 12)}</span>,
+                },
+                { key: "name", label: "Workflow", render: (r) => <b>{r.name}</b> },
+                {
+                  key: "status",
+                  label: "Status",
+                  render: (r) =>
+                    r.status === "paused" ? <Paused r={r} /> : <StatusPill status={r.status} />,
+                },
+                { key: "started_at", label: "Started", render: (r) => fmtTime(r.started_at) },
+                { key: "latency_ms", label: "Latency", render: (r) => fmtMs(r.latency_ms) },
+                { key: "cost_microusd", label: "Cost", render: (r) => fmtUsd(r.cost_microusd) },
+                { key: "cached_input_tokens", label: "Cached tok" },
+                { key: "citations", label: "Citations" },
+                {
+                  key: "digest",
+                  label: "Digest",
+                  render: (r) => <span className="font-mono text-muted">{short(r.digest)}</span>,
+                },
+              ]}
+            />
+          );
+        }}
       </Query>
     </>
   );
@@ -372,7 +423,299 @@ function FullPrompt({ runId, index, suffix }: { runId: string; index: number; su
   );
 }
 
-/** SSE: node_start/node_end → per-node live status; run_end → refetch everything. */
+/** Prominent ApprovalGate Checkpoint Banner directly on `/runs/:runId` while `status === "paused"`. */
+function CheckpointBanner({
+  run,
+  traceCitations,
+  audit,
+  onOpenCitation,
+}: {
+  run: RunDetail;
+  traceCitations: Citation[];
+  audit: RunTrace["grounding_audit"] | undefined;
+  onOpenCitation: (alias: string) => void;
+}) {
+  const qc = useQueryClient();
+  const [comment, setComment] = useState("");
+  const [showOverride, setShowOverride] = useState(false);
+  const [overrideText, setOverrideText] = useState("{\n  \n}");
+  const [parseError, setParseError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<unknown>(null);
+
+  const cpQuery = useQuery({
+    queryKey: ["checkpoint", run.run_id, run.checkpoint?.checkpoint_id],
+    queryFn: () => api.checkpoint(run),
+    enabled: run.status === "paused",
+  });
+
+  if (run.status !== "paused" || !run.checkpoint) return null;
+  const cp = run.checkpoint;
+  const cpCitations = cpQuery.data?.checkpoint?.citations ?? [];
+  const citations = traceCitations.length ? traceCitations : cpCitations;
+
+  const decide = async (approved: boolean) => {
+    setParseError(null);
+    setError(null);
+    let override: Record<string, Json> | undefined;
+    if (showOverride && overrideText.trim() && overrideText.trim() !== "{}") {
+      try {
+        const parsed = JSON.parse(overrideText) as Json;
+        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+          setParseError("Override must be a JSON object.");
+          return;
+        }
+        override = parsed as Record<string, Json>;
+      } catch (e) {
+        setParseError(`Invalid override JSON: ${String(e)}`);
+        return;
+      }
+    }
+    setBusy(true);
+    try {
+      await api.resume(run, {
+        approved,
+        ...(comment.trim() ? { comment: comment.trim() } : {}),
+        ...(override ? { override } : {}),
+      });
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: ["run", run.run_id] }),
+        qc.invalidateQueries({ queryKey: ["trace", run.run_id] }),
+        qc.invalidateQueries({ queryKey: ["checkpoint", run.run_id] }),
+        qc.invalidateQueries({ queryKey: ["runs"] }),
+      ]);
+    } catch (e) {
+      setError(e);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <section
+      className="mb-4 rounded-md border border-warn/60 bg-warn-dim/30 p-4"
+      data-testid="checkpoint-banner"
+    >
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <ShieldAlert size={15} className="text-warn" />
+          <span className="text-xs font-semibold uppercase tracking-wider text-warn">
+            Approval required · {cp.node_path || "gate"}
+          </span>
+          <Pill tone="warn">{short(cp.checkpoint_id, 12)}</Pill>
+        </div>
+        <div className="flex items-center gap-2">
+          <Button variant="primary" disabled={busy} onClick={() => decide(true)} data-testid="banner-approve">
+            {busy && <Loader2 size={12} className="animate-spin" />} Approve
+          </Button>
+          <Button disabled={busy} onClick={() => decide(false)} data-testid="banner-reject">
+            Reject
+          </Button>
+        </div>
+      </div>
+
+      {cp.prompt && <div className="mb-3 text-sm font-medium text-text">{cp.prompt}</div>}
+
+      <div className="mb-3 rounded border border-border bg-bg-1 p-3">
+        <div className="mb-1 text-[10px] uppercase tracking-wider text-muted-2">Checkpoint payload</div>
+        <OutputView output={cp.payload} citations={citations} audit={audit} onOpen={onOpenCitation} />
+        {citations.length > 0 && (
+          <div className="mt-2 flex flex-wrap gap-1 border-t border-border pt-2">
+            {citations.map((c) => (
+              <button
+                key={c.alias}
+                type="button"
+                onClick={() => onOpenCitation(c.alias)}
+                className="inline-flex items-center gap-1 rounded border border-border-strong bg-bg-2 px-1.5 py-0.5 text-[11px] hover:border-accent"
+              >
+                <span className="font-mono text-accent">[{c.alias}]</span>
+                <span className="max-w-48 truncate text-muted">{c.title || c.handle}</span>
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+
+      <div className="space-y-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <input
+            className={cx(input, "min-w-64 flex-1")}
+            placeholder="Comment (optional, recorded with decision)"
+            value={comment}
+            onChange={(e) => setComment(e.target.value)}
+            data-testid="checkpoint-comment"
+          />
+          <Button variant="ghost" onClick={() => setShowOverride((v) => !v)}>
+            {showOverride ? "Hide override JSON" : "Override payload fields"}
+          </Button>
+        </div>
+        {showOverride && (
+          <textarea
+            className={cx(input, "h-24 resize-y font-mono")}
+            placeholder='{"field": "replacement value"}'
+            value={overrideText}
+            onChange={(e) => setOverrideText(e.target.value)}
+            spellCheck={false}
+            data-testid="checkpoint-override"
+          />
+        )}
+        {parseError && <ErrorBox error={parseError} />}
+        {error != null && <ErrorBox error={error} />}
+      </div>
+    </section>
+  );
+}
+
+/** Compact human feedback bar (`0–1` / Pass-Fail + note) backed by `POST /api/runs/{run_id}/rating`. */
+function RatingBar({ runId }: { runId: string }) {
+  const qc = useQueryClient();
+  const q = useQuery({ queryKey: ["rating", runId], queryFn: () => api.getRating(runId) });
+  const [score, setScore] = useState<string>("");
+  const [note, setNote] = useState("");
+  const [dirty, setDirty] = useState(false);
+
+  useEffect(() => {
+    if (!dirty && q.data) {
+      setScore(q.data.score != null ? String(q.data.score) : "");
+      setNote(q.data.note ?? "");
+    }
+  }, [q.data, dirty]);
+
+  const save = useMutation({
+    mutationFn: (payload: { score: number; note: string }) => api.rateRun(runId, payload),
+    onSuccess: (saved) => {
+      setDirty(false);
+      setScore(saved.score != null ? String(saved.score) : "");
+      setNote(saved.note ?? "");
+      qc.setQueryData(["rating", runId], saved);
+    },
+  });
+
+  const parsedScore = score.trim() === "" ? null : Number(score);
+  const validScore =
+    parsedScore != null && Number.isFinite(parsedScore) && parsedScore >= 0 && parsedScore <= 1;
+
+  const quickRate = (val: number) => {
+    setScore(String(val));
+    setDirty(true);
+    save.mutate({ score: val, note });
+  };
+
+  return (
+    <div
+      className="mb-4 flex flex-wrap items-center gap-2 rounded-md border border-border bg-bg-1 px-3 py-2 text-xs"
+      data-testid="rating-bar"
+    >
+      <span className="text-[10px] font-semibold uppercase tracking-wider text-muted">Rate run</span>
+      <Button
+        variant={parsedScore === 1 ? "primary" : "default"}
+        onClick={() => quickRate(1)}
+        disabled={save.isPending}
+        data-testid="rate-pass"
+      >
+        <ThumbsUp size={11} /> Pass (1.0)
+      </Button>
+      <Button
+        variant={parsedScore === 0 ? "primary" : "default"}
+        onClick={() => quickRate(0)}
+        disabled={save.isPending}
+        data-testid="rate-fail"
+      >
+        <ThumbsDown size={11} /> Fail (0.0)
+      </Button>
+      <input
+        type="number"
+        min={0}
+        max={1}
+        step={0.1}
+        className={cx(input, "w-20 font-mono")}
+        placeholder="0..1"
+        value={score}
+        onChange={(e) => {
+          setScore(e.target.value);
+          setDirty(true);
+        }}
+        aria-label="Rating score 0 to 1"
+        data-testid="rate-score"
+      />
+      <input
+        className={cx(input, "min-w-48 flex-1")}
+        placeholder="Note / rationale (optional, saved to ratings.jsonl)"
+        value={note}
+        onChange={(e) => {
+          setNote(e.target.value);
+          setDirty(true);
+        }}
+        data-testid="rate-note"
+      />
+      <Button
+        variant="primary"
+        disabled={!validScore || save.isPending}
+        onClick={() => validScore && parsedScore != null && save.mutate({ score: parsedScore, note })}
+        data-testid="rate-save"
+      >
+        {save.isPending ? <Loader2 size={11} className="animate-spin" /> : <Check size={11} />} Save
+      </Button>
+      {q.data?.score != null && !dirty && (
+        <Pill tone={q.data.score >= 0.8 ? "ok" : q.data.score >= 0.5 ? "warn" : "err"}>
+          Rated {q.data.score.toFixed(2)}
+        </Pill>
+      )}
+      {save.error && <span className="text-err">{String(save.error)}</span>}
+    </div>
+  );
+}
+
+const SHA_REF = /^sha256:([0-9a-f]{64})$/;
+
+/** Recursively extract `sha256:<64hex>` image `blob_ref` hashes from frame input/output dumps. */
+function extractBlobRefs(value: Json): string[] {
+  const found = new Set<string>();
+  const walk = (v: Json) => {
+    if (typeof v === "string") {
+      const m = SHA_REF.exec(v);
+      if (m?.[1]) found.add(m[1]);
+    } else if (Array.isArray(v)) {
+      for (const item of v) walk(item);
+    } else if (v && typeof v === "object") {
+      for (const child of Object.values(v)) walk(child);
+    }
+  };
+  walk(value);
+  return [...found];
+}
+
+function BlobThumbnails({ refs }: { refs: string[] }) {
+  const [hidden, setHidden] = useState<Record<string, boolean>>({});
+  const visible = refs.filter((h) => !hidden[h]);
+  if (!visible.length) return null;
+  return (
+    <Card title={`Images (${visible.length})`}>
+      <div className="flex flex-wrap gap-2" data-testid="blob-thumbnails">
+        {visible.map((sha) => (
+          <a
+            key={sha}
+            href={blobUrl(sha)}
+            target="_blank"
+            rel="noreferrer"
+            className="group overflow-hidden rounded border border-border bg-bg p-1 hover:border-accent"
+            title={`sha256:${sha}`}
+          >
+            <img
+              src={blobUrl(sha)}
+              alt={`Blob ${short(sha, 12)}`}
+              className="h-24 w-24 rounded object-cover"
+              onError={() => setHidden((p) => ({ ...p, [sha]: true }))}
+            />
+            <div className="mt-0.5 text-center font-mono text-[10px] text-muted">{short(sha, 10)}</div>
+          </a>
+        ))}
+      </div>
+    </Card>
+  );
+}
+
+/** SSE: node_start/node_end → per-node live status; run_paused/run_resumed/run_end → refetch live without refresh. */
 function useRunEvents(runId: string, active: boolean) {
   const qc = useQueryClient();
   const [live, setLive] = useState<Record<string, string>>({});
@@ -384,12 +727,22 @@ function useRunEvents(runId: string, active: boolean) {
       setLive((p) => ({ ...p, [d.node_path]: ev.type === "node_start" ? "running" : d.status }));
       if (ev.type === "node_end") qc.invalidateQueries({ queryKey: ["trace", runId] });
     };
-    es.addEventListener("node_start", onNode);
-    es.addEventListener("node_end", onNode);
-    es.addEventListener("run_end", () => {
-      es.close();
+    const refresh = () => {
       qc.invalidateQueries({ queryKey: ["run", runId] });
       qc.invalidateQueries({ queryKey: ["trace", runId] });
+      qc.invalidateQueries({ queryKey: ["checkpoint", runId] });
+      qc.invalidateQueries({ queryKey: ["runs"] });
+    };
+    es.addEventListener("node_start", onNode);
+    es.addEventListener("node_end", onNode);
+    es.addEventListener("run_paused", () => {
+      es.close();
+      refresh();
+    });
+    es.addEventListener("run_resumed", refresh);
+    es.addEventListener("run_end", () => {
+      es.close();
+      refresh();
     });
     return () => es.close();
   }, [runId, active, qc]);
@@ -403,7 +756,7 @@ export function RunPage() {
     queryFn: () => api.run(runId),
     refetchInterval: (q) => (q.state.data && TERMINAL.has(q.state.data.status) ? false : 3000),
   });
-  const active = !!run.data && !TERMINAL.has(run.data.status);
+  const active = !!run.data && !TERMINAL.has(run.data.status) && run.data.status !== "paused";
   const trace = useQuery({
     queryKey: ["trace", runId, run.data?.status],
     queryFn: () => api.trace(runId),
@@ -475,6 +828,8 @@ export function RunPage() {
             </span>
           </PageTitle>
           {r.error && <ErrorBox error={r.error} />}
+          <CheckpointBanner run={r} traceCitations={citations} audit={audit} onOpenCitation={setAlias} />
+          <RatingBar runId={r.run_id} />
           {t ? (
             <div className="mb-4">
               <Totals t={t} />
@@ -623,6 +978,39 @@ export function RunPage() {
                 ) : (
                   <ErrorBox error={frame.error} />
                 ))}
+              <BlobThumbnails
+                refs={[
+                  ...new Set([...extractBlobRefs(frame.input_dump), ...extractBlobRefs(frame.output_dump)]),
+                ]}
+              />
+              {frame.tool_calls && frame.tool_calls.length > 0 && (
+                <Card title={`Tool calls (${frame.tool_calls.length})`}>
+                  <div className="space-y-2" data-testid="frame-tool-calls">
+                    {frame.tool_calls.map((tc, idx) => (
+                      <div key={tc.id ?? idx} className="rounded border border-border bg-bg p-2 text-xs">
+                        <div className="mb-1 flex items-center gap-2">
+                          <Pill tone="accent">{tc.name ?? "tool"}</Pill>
+                          {tc.id && <span className="font-mono text-[10px] text-muted">{tc.id}</span>}
+                          {tc.error && <Pill tone="err">error</Pill>}
+                        </div>
+                        {tc.arguments !== undefined && (
+                          <div className="mt-1">
+                            <div className="text-[10px] uppercase tracking-wider text-muted-2">Arguments</div>
+                            <JsonView value={tc.arguments} className="max-h-40" />
+                          </div>
+                        )}
+                        {(tc.result !== undefined || tc.output !== undefined) && (
+                          <div className="mt-1">
+                            <div className="text-[10px] uppercase tracking-wider text-muted-2">Result</div>
+                            <JsonView value={tc.result ?? tc.output} className="max-h-40" />
+                          </div>
+                        )}
+                        {tc.error && <ErrorBox error={tc.error} />}
+                      </div>
+                    ))}
+                  </div>
+                </Card>
+              )}
               <Card title="Input">
                 <JsonView value={frame.input_dump} />
               </Card>
@@ -638,7 +1026,14 @@ export function RunPage() {
               )}
             </Drawer>
           )}
-          {repair && <RepairDrawer runId={runId} onBlamed={onBlamed} onClose={() => setRepair(false)} />}
+          {repair && (
+            <RepairDrawer
+              runId={runId}
+              workflowName={r.name}
+              onBlamed={onBlamed}
+              onClose={() => setRepair(false)}
+            />
+          )}
         </>
       )}
     </Query>

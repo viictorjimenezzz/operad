@@ -96,23 +96,22 @@ async def test_repair_rolls_back_on_canary_regression() -> None:
     assert rep.diff == [] and {p: q.value for p, q in wf.params.items()} == before
 
 
-async def test_repair_drops_failed_proposal_and_never_promotes_empty_canary() -> None:
+async def test_repair_drops_failed_proposal_and_promotes_empty_canary() -> None:
     wf = qa_wf()
     wf.params["answer.task"] = Param("answer.task", "text", "Answer.")
 
-    def flaky(x):  # the rewriter is down for one param: that proposal is dropped, the run goes on
-        if x.kind != "rules":
-            raise GatewayError(503, "down")
-        return {"rules": [UPPER]}
+    def down(x):
+        raise GatewayError(503, "down")
 
     events = []
-    rep = await repair(wf, TRAIN[0], criterion=Exact(), blamer=Blamer(), rewriter=ScriptedLeaf(flaky), guard=GUARD,
+    rep = await repair(wf, TRAIN[0], criterion=Exact(), blamer=Blamer(), rewriter=ScriptedLeaf(down), guard=GUARD,
                        canary=VAL, on_event=events.append)  # fmt: skip
-    assert [d.path for d in rep.diff] == ["answer.rules"] and wf.params["answer.task"].value == "Answer."
-    assert {"type": "rejected", "reason": "rewrite", "path": "answer.task", "error": "GatewayError: gateways_ai 503: down"} in events
-    wf.params["answer.rules"].value = []
+    assert rep.diff == [] and wf.params["answer.rules"].value == [] and wf.params["answer.task"].value == "Answer."
+    assert {"type": "rejected", "reason": "rewrite", "path": "answer.rules", "error": "GatewayError: gateways_ai 503: down"} in events
+    # Empty canary skips canary eval cleanly (no NaN rollback) and promotes when improved without grounding veto
     rep = await repair(wf, TRAIN[0], criterion=Exact(), blamer=Blamer(), rewriter=rewriter(UPPER), guard=GUARD, canary=[])
-    assert rep.diff == [] and wf.params["answer.rules"].value == []  # NaN canary never promotes
+    assert [d.path for d in rep.diff] == ["answer.rules"] and wf.params["answer.rules"].value == [UPPER]
+    assert rep.canary_scorecard is None and wf.params["answer.task"].value == "Answer."  # atomic 1-axis edit
 
 
 @pytest.mark.parametrize(
@@ -533,7 +532,7 @@ def _gauged(responder):
     return call, peak
 
 
-async def test_repair_reinvokes_raw_input_proposes_concurrently_and_runs_canary_lazily() -> None:
+async def test_repair_reinvokes_raw_input_proposes_one_axis_and_runs_canary_lazily() -> None:
     def fn(x, v):  # only the raw `Sample.input` carries the image bytes; the trace keeps a redacted blob_ref
         q = x["image"].decode()
         a = q.upper() if UPPER in v["answer.rules"] else q
@@ -547,7 +546,8 @@ async def test_repair_reinvokes_raw_input_proposes_concurrently_and_runs_canary_
         wf = FakeWorkflow({"answer.rules": ("rules", []), "answer.task": ("text", "Answer.")}, fn)
         leaf, peak = _gauged(lambda x, r=rules: {"rules": r} if x.kind == "rules" else {"text": "Answer briefly."})
         rep = await repair(wf, img("s", "alpha"), criterion=Exact(), blamer=Blamer(), rewriter=leaf, guard=GUARD, canary=canary)
-        assert peak[0] == 2 and bool(rep.diff) is promoted  # both params proposed at once
+        assert peak[0] == 1 and bool(rep.diff) is promoted  # atomic 1-axis edit: never mutates rules + task together
+        assert wf.params["answer.task"].value == "Answer."
         assert wf.calls == calls  # no improvement: the canary (baseline and patched) never runs
         assert (rep.canary_scorecard is not None) is promoted and wf.params["answer.rules"].value == (rules if promoted else [])
 
@@ -709,15 +709,15 @@ async def test_fit_proposes_one_axis_with_contrasts_and_rejects_prompt_growth() 
     await fit(wf, TRAIN, VAL8, Exact(), steps=1, rewriter=leaf)
     assert [x.kind for x in leaf.seen] == ["rules"] and wf.params["answer.task"].value == "Answer."  # never task + rules
     assert leaf.seen[0].contrasts and "failure output" in leaf.seen[0].contrasts[0]
-    assert "At most 560 characters in all rules together" in leaf.seen[0].constraint  # rules=(): two full rules fit
+    assert "At most 840 characters in all rules together" in leaf.seen[0].constraint  # rules=(): 3-rule floor fits
     text = "Check each step twice before you answer, and keep the wording plain and short. " * 4
-    filler, more = text[:280], text[:258]
-    wf = qa_wf()  # 20 + 1 + 280 + 1 + 258 = 560 item chars (its JSON is more)
-    await fit(wf, TRAIN, VAL8, Exact(), steps=1, rewriter=rewriter(UPPER, filler, more))
-    assert wf.params["answer.rules"].value == [UPPER, filler, more]  # item text, not JSON, is measured
-    wf, grow = qa_wf(), rewriter(UPPER, filler, more + "!")  # 561 > 560: rejected, and the cluster stays for the next step
+    filler, more = text[:280], text[:257]
+    wf = qa_wf()  # 20 + 1 + 280 + 1 + 280 + 1 + 257 = 840 item chars (its JSON is more)
+    await fit(wf, TRAIN, VAL8, Exact(), steps=1, rewriter=rewriter(UPPER, filler, filler, more))
+    assert wf.params["answer.rules"].value == [UPPER, filler, filler, more]  # item text, not JSON, is measured
+    wf, grow = qa_wf(), rewriter(UPPER, filler, filler, more + "!")  # 841 > 840: 1 shrink-retry per step, cluster kept
     await fit(wf, TRAIN, VAL8, Exact(), steps=2, rewriter=grow, on_event=events.append)
-    assert wf.params["answer.rules"].value == [] and len(grow.seen) == 2
+    assert wf.params["answer.rules"].value == [] and len(grow.seen) == 4  # 2 steps x (1 draft + 1 shrink-retry)
     assert any("prompt growth" in e.get("error", "") for e in events)
 
 
@@ -807,5 +807,182 @@ async def test_two_wins_no_losses_at_n24_never_promote() -> None:
     val = [Sample(id=f"u{i:02}", input={"q": f"WORD{i}" if i > 1 else f"word{i}"}, expected=f"WORD{i}") for i in range(24)]
     wf = qa_wf()
     rep = await fit(wf, TRAIN, val, Exact(), steps=1, rewriter=rewriter(UPPER))
-    assert rep.val_history[:2] == [22 / 24, 1.0]  # +2/-0 (+8.3 pp, P ~ 0.94, ci_low 0): strict at every n
-    assert wf.params["answer.rules"].value == [] and rep.diffs == [] and rep.val_verdict is None
+    assert rep.val_history[:2] == [22 / 24, 1.0]  # +2/-0 (+8.3 pp, P ~ 0.94, ci_low 0): strict final abstains!
+    assert wf.params["answer.rules"].value == [] and rep.diffs == [] and rep.abstained and rep.abstain_reason == "val: Green"
+
+
+# --- Wave A: repair ergonomics, quality breakthroughs A-D, pareto & capacity ---
+
+
+async def test_repair_reuses_before_output_and_blame_and_supports_defaults() -> None:
+    from operad.optim import BlameVerdict
+
+    wf = qa_wf()
+    before_out = wf.fn(TRAIN[0].input, {"answer.rules": []})
+    blamer_leaf = ScriptedLeaf(lambda _: (_ for _ in ()).throw(AssertionError("blamer must not run")))
+    verdict = BlameVerdict(kind="node", target_paths=["answer"], targeted_critiques={"answer": "uppercase"}, severity=1.0)
+    rep = await repair(
+        wf, TRAIN[0], criterion=Exact(), blamer=Blamer(llm=blamer_leaf), rewriter=rewriter(UPPER),
+        before_output=before_out, blame=verdict,
+    )
+    assert wf.calls == 1 and [d.path for d in rep.diff] == ["answer.rules"]  # 0 pre-patch live calls, 1 post-patch verify
+    assert blamer_leaf.seen == [] and rep.canary_scorecard is None
+    # Default criterion (CitationGroundingLoss), guard, blamer, empty canary work without boilerplate
+    from tests.optim.fakes import Cite
+
+    def cited_fn(x, v):
+        txt = "Fee applies [C1]." if "Only cite provided markers." in v["answer.rules"] else "Fee applies [C9]."
+        return Out(response=txt, citations=[Cite("C1", "h1", "Fee applies.")],
+                   trace=Trace(frames=[Frame("answer", input_dump=x, output_dump={"a": txt})]))
+
+    cwf = FakeWorkflow({"answer.rules": ("rules", [])}, cited_fn)
+    crep = await repair(cwf, Sample(id="c0", input={"q": "fee?"}), rewriter=rewriter("Only cite provided markers."))
+    assert [d.path for d in crep.diff] == ["answer.rules"] and crep.after_out.predicted == "Fee applies [C1]."
+    # Empty canary still rejects when a patch introduces a grounding veto
+    class VetoAfter:
+        name, veto = "va", False
+
+        async def __call__(self, ctx: EvalContext) -> EvalOutcome:
+            return (EvalOutcome(score=0.8, veto=True, tags=["fabricated_citation"]) if ctx.predicted == "ALPHA"
+                    else EvalOutcome(score=0.0, gradient=TextualGradient(message="bad", severity=1.0)))
+
+    vwf = qa_wf()
+    vrep = await repair(vwf, TRAIN[0], criterion=VetoAfter(), rewriter=rewriter(UPPER))
+    assert vrep.diff == [] and vwf.params["answer.rules"].value == []
+
+
+async def test_continuous_train_gate_and_auto_calibrated_bar() -> None:
+    # Continuous scorer: seed scores ~0.25..0.65 (below 0.80); patched scores rise 0.25 -> 0.65 (still < 0.80!)
+    class Continuous:
+        name, veto = "cont", False
+
+        async def __call__(self, ctx: EvalContext) -> EvalOutcome:
+            s = float(ctx.predicted["score"])
+            return EvalOutcome(score=s, gradient=TextualGradient(message=f"recall={s:.2f}", severity=1.0 - s))
+
+    def fn(x, v):
+        base_s = x["base"]
+        s = min(0.75, base_s + 0.40) if UPPER in v["answer.rules"] else base_s
+        return Out(response={"score": s}, trace=Trace(frames=[Frame("answer", input_dump=x, output_dump={"score": s})]))
+
+    train = [Sample(id=f"ct{i}", input={"q": f"q{i}", "base": 0.25 if i % 2 == 0 else 0.65}, expected="ok") for i in range(6)]
+    val = [Sample(id=f"cv{i}", input={"q": f"v{i}", "base": 0.25 if i < 6 else 0.65}, expected="ok") for i in range(10)]
+    wf, leaf = FakeWorkflow({"answer.rules": ("rules", []), "answer.examples": ("examples", [])}, fn), rewriter(UPPER)
+    rep = await fit(wf, train, val, Continuous(), steps=1, minibatch=6, rewriter=leaf)
+    # Auto-calibrated bar (~0.65) unlocked passing anchors (base=0.65) AND continuous train_gate passed 0.25 -> 0.65!
+    assert leaf.seen and len(leaf.seen[0].anchors) > 0
+    assert wf.params["answer.rules"].value == [UPPER] and rep.val_history[-1] > rep.val_history[0]
+    assert "recall=0.25" in leaf.seen[0].contrasts[0]  # diagnostic outcome.gradient.message included in contrasts
+
+
+async def test_node_level_blame_fallback_and_bank_preserved_on_rejection() -> None:
+    tags = iter(["retrieval_miss", "precision_spill", "authority_or_vintage", "schema_or_math"])
+    blamer = Blamer(llm=ScriptedLeaf(lambda _: {"kind": "node", "node_path": "answer", "failure_tag": next(tags), "critique": "fix"}))
+    # 2 failures with DIFFERENT tags on the same node -> node-level pooling makes it ripe on step 0!
+    wf, events = qa_wf(), []
+    await fit(wf, TRAIN, VAL8, Exact(), steps=1, blamer=blamer, rewriter=rewriter(UPPER), on_event=events.append)
+    assert any(e["type"] == "blame" and e["node"] == "answer" and e["blamed"] == 2 for e in events)
+    assert wf.params["answer.rules"].value == [UPPER]
+    # Single unique failing train sample: skips twice, then >= 1 fallback fires on step 2 (no infinite skipped:blame!)
+    one_fail_train = [TRAIN[0], TRAIN[1], TRAIN[3]]
+    wf2, events2 = qa_wf(), []
+    await fit(wf2, one_fail_train, VAL8, Exact(), steps=3, minibatch=3, rewriter=rewriter(UPPER), on_event=events2.append)
+    assert [e["type"] for e in events2 if e["type"] in ("skipped", "blame")][:3] == ["skipped", "skipped", "blame"]
+    assert wf2.params["answer.rules"].value == [UPPER]
+
+
+async def test_axis_rotation_active_replay_and_bank_preservation() -> None:
+    from operad.train.fit import _active_batch
+
+    # Active failure replay reserves up to 50% for previously-failing / unseen train IDs
+    pool = [Sample(id=f"t{i}", input={"q": f"q{i}"}, stratum=f"s{i % 2}") for i in range(10)]
+    batch = _active_batch(pool, 4, random.Random(0), seen={f"t{i}" for i in range(10)}, failed={"t0", "t1"})
+    assert {"t0", "t1"} <= {s.id for s in batch} and len(batch) == 4
+
+    # Axis rotation: step 0 tries rules (rejected -> bank preserved!), step 1 rotates to text and succeeds!
+    def fn(x, v):
+        q = x["q"]
+        a = q.upper() if v["answer.task"] == "UPPERCASE" else q
+        return Out(response=a, trace=Trace(frames=[Frame("answer", input_dump=x, output_dump={"a": a})]))
+
+    wf = FakeWorkflow({"answer.rules": ("rules", []), "answer.task": ("text", "Answer.")}, fn)
+    leaf = ScriptedLeaf(lambda x: {"rules": ["No-op rule."]} if x.kind == "rules" else {"text": "UPPERCASE"})
+    rep = await fit(wf, TRAIN, VAL8, Exact(), steps=2, rewriter=leaf)
+    assert [x.kind for x in leaf.seen] == ["rules", "text"]
+    assert wf.params["answer.task"].value == "UPPERCASE" and [d.path for d in rep.diffs] == ["answer.task"]
+
+
+async def test_decoupled_in_loop_stacking_passes_strict_final_certification() -> None:
+    # Two nodes (`a`, `b`): each fixes 2 of 24 val samples (+2/-0 = Green in-loop, ci_low=0 alone; stacked +4/-0 -> ci_low > 0!)
+    def fn(x, v):
+        i, q = x["i"], x["q"]
+        if i in (0, 1):
+            a = q.upper() if "FIX_A" in v["a.rules"] else q
+        elif i in (2, 3):
+            a = q.upper() if "FIX_B" in v["b.rules"] else q
+        else:
+            a = q.upper()
+        frames = [Frame("a", input_dump=x, output_dump={"a": a}), Frame("b", input_dump=x, output_dump={"b": a})]
+        return Out(response=a, trace=Trace(frames=frames, edges=[("a", "b")]))
+
+    train = [
+        Sample(id="ta0", input={"i": 0, "q": "alpha"}, expected="ALPHA"),
+        Sample(id="ta1", input={"i": 1, "q": "bravo"}, expected="BRAVO"),
+        Sample(id="tb0", input={"i": 2, "q": "delta"}, expected="DELTA"),
+        Sample(id="tb1", input={"i": 3, "q": "gamma"}, expected="GAMMA"),
+    ]
+    val = [Sample(id=f"u{i:02}", input={"i": i, "q": f"w{i}"}, expected=f"W{i}") for i in range(24)]
+    blamer = Blamer(llm=ScriptedLeaf(lambda x: {"kind": "node", "node_path": "a" if '"i": 0' in x.input or '"i": 1' in x.input else "b",
+                                                "critique": "fix"}))
+    leaf = ScriptedLeaf(lambda x: {"rules": ["FIX_A"]} if x.parameter == "a.rules" else {"rules": ["FIX_B"]})
+    wf = FakeWorkflow({"a.rules": ("rules", []), "b.rules": ("rules", [])}, fn)
+    rep = await fit(wf, train, val, Exact(), steps=2, minibatch=4, blamer=blamer, rewriter=leaf, train_canary=0)
+    assert not rep.abstained and rep.val_verdict == "Green"
+    assert wf.params["a.rules"].value == ["FIX_A"] and wf.params["b.rules"].value == ["FIX_B"]
+
+
+async def test_pareto_hyperparam_downshift_prompt_recovery_and_quality_capacity_step_up() -> None:
+    from operad.core.parameters import ChoiceConstraint
+
+    # 1. default_downshift sweeps discrete numeric HyperParameters when param has ChoiceConstraint
+    tk = Param("search.top_k", "hyper", 16, constraint=ChoiceConstraint(choices=(4, 8, 16, 32)))
+    assert default_downshift("search.top_k", 16, param=tk) == [8, 4]
+
+    def hyper_fn(x, v):
+        k = v["search.top_k"]
+        return Out(response=x["q"].upper(), trace=Trace(frames=[Frame("search", node_kind="platform", cost_microusd=k * 10, latency_ms=k * 5)]),
+                   cost_microusd=k * 10, latency_ms=k * 5)
+
+    hwf = FakeWorkflow({"search.top_k": ("hyper", 16)}, hyper_fn)
+    hwf.params["search.top_k"].constraint = ChoiceConstraint(choices=(4, 8, 16))
+    hrep = await fit(hwf, TRAIN, VAL, Exact(), mode="pareto", steps=2)
+    assert hwf.params["search.top_k"].value == 4 and [d.path for d in hrep.diffs] == ["search.top_k"]
+
+    # 2. 1-step prompt recovery in pareto mode rescues a >=30% cost cut with 2 pp val drop
+    val50 = [Sample(id=f"pv{i:02}", input={"q": f"w{i}"}, expected=f"W{i}") for i in range(50)]
+    train4 = [Sample(id=f"pt{i}", input={"q": f"t{i}"}, expected=f"T{i}") for i in range(4)]
+
+    def rec_fn(x, v):
+        m, rules = v["plan.config"].model, v["plan.rules"]
+        # Downshift sol->terra cuts 40% cost, drops 1/50 = 2 pp on val + 1 on train, rescued by prompt rule!
+        bad = m != "gpt-6.1-sol" and x["q"] in ("w0", "t0") and "RECOVER" not in rules
+        return Out(response="?" if bad else x["q"].upper(),
+                   trace=Trace(frames=[Frame("plan", input_dump=x, output_dump={"a": "?" if bad else x["q"].upper()},
+                                             cost_microusd=PRICE[m], latency_ms=PRICE[m])]),
+                   cost_microusd=PRICE[m], latency_ms=PRICE[m])
+
+    rwf = FakeWorkflow({"plan.config": ("config", Cfg(model="gpt-6.1-sol")), "plan.rules": ("rules", [])}, rec_fn)
+    rrep = await fit(rwf, train4, val50, Exact(), mode="pareto", steps=1, rewriter=rewriter("RECOVER"))
+    assert rwf.params["plan.config"].value.model == "gpt-6.1-terra" and rwf.params["plan.rules"].value == ["RECOVER"]
+    assert {d.path for d in rrep.diffs} == {"plan.config", "plan.rules"}
+
+    # 3. Quality-mode `capacity` blame steps up trainable `.config` when budgeted
+    def cap_fn(x, v):
+        m = v["answer.config"].model
+        a = x["q"].upper() if m != "gpt-6-luna" else x["q"]
+        return Out(response=a, trace=Trace(frames=[Frame("answer", input_dump=x, output_dump={"a": a})]))
+
+    cwf = FakeWorkflow({"answer.config": ("config", Cfg(model="gpt-6-luna")), "answer.rules": ("rules", [])}, cap_fn)
+    cap_blamer = Blamer(llm=ScriptedLeaf(lambda _: {"kind": "node", "node_path": "answer", "failure_tag": "capacity", "critique": "too shallow"}))
+    crep = await fit(cwf, TRAIN, VAL8, Exact(), steps=1, blamer=cap_blamer, rewriter=rewriter("No-op."))
+    assert cwf.params["answer.config"].value.model == "gpt-6.1-terra" and [d.path for d in crep.diffs] == ["answer.config"]

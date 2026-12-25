@@ -8,7 +8,7 @@ import math
 import os
 import time
 from collections.abc import Callable, Iterable
-from typing import TYPE_CHECKING, Any, ClassVar
+from typing import TYPE_CHECKING, Any, ClassVar, Literal
 from weakref import WeakKeyDictionary
 
 from pydantic import BaseModel
@@ -24,9 +24,26 @@ DEFAULT_TENANT = "722917c9-4a07-8cea-8136-a856c1e7254c"
 PLACEHOLDER_TOKEN = "local-benchmark-token"
 # `httpx.Limits` per service `kind` (the first client opened for a base URL sets its pool's limits).
 _LIMITS = {kind: {"max_connections": n, "max_keepalive_connections": n // 2, "keepalive_expiry": 60.0}
-           for kind, n in (("gateways_ai", 256), ("knowledge", 64), ("foundry", 64), ("otlp", 8))}  # fmt: skip
+           for kind, n in (("gateways", 256), ("gateways_ai", 256), ("knowledge", 64), ("foundry", 64), ("otlp", 8))}  # fmt: skip
 _POOLS_MAX = 32  # base URLs pooled per loop (spec hosts are open-ended): the oldest is dropped beyond
-_POOLS: WeakKeyDictionary[asyncio.AbstractEventLoop, dict[str, httpx.AsyncClient]] = WeakKeyDictionary()
+_POOLS: WeakKeyDictionary[asyncio.AbstractEventLoop, dict[Any, httpx.AsyncClient]] = WeakKeyDictionary()
+TransportKind = Literal["gateways", "knowledge", "foundry"]
+_TRANSPORT_ALIASES = {"gateways_ai": "gateways"}
+_TRANSPORT_FACTORIES: dict[str, Callable[[str], httpx.AsyncClient]] = {}
+
+
+def configure_transport(kind: TransportKind, factory: Callable[[str], httpx.AsyncClient] | None) -> None:
+    """Register (or clear with None) an `httpx.AsyncClient` factory `(base_url) -> AsyncClient` for `kind`."""
+    canon = _TRANSPORT_ALIASES.get(kind, kind)
+    if canon not in ("gateways", "knowledge", "foundry"):
+        raise ValueError(f"unknown transport kind {kind!r}: expected 'gateways', 'knowledge' or 'foundry'")
+    if factory is None:
+        _TRANSPORT_FACTORIES.pop(canon, None)
+    else:
+        _TRANSPORT_FACTORIES[canon] = factory
+    for pools in list(_POOLS.values()):
+        for k in [k for k in pools if isinstance(k, tuple) and k[0] == canon]:
+            pools.pop(k, None)
 
 
 class Secret:
@@ -69,15 +86,20 @@ def tenant_key(key: dict[str, Any]) -> dict[str, Any]:
 
 
 def pooled(kind: str, base: str) -> httpx.AsyncClient:
-    """The running loop's HTTP/1.1 keep-alive client of `base` (`kind`'s limits), opened on first use."""
+    """The running loop's HTTP/1.1 keep-alive client of `(kind, base)` (custom factory if configured, else pooled)."""
     import httpx
 
+    canon = _TRANSPORT_ALIASES.get(kind, kind)
+    pool_key = (canon, base)
     pools = _POOLS.setdefault(asyncio.get_running_loop(), {})
-    if (http := pools.get(base)) is None or http.is_closed:
+    if (http := pools.get(pool_key)) is None or http.is_closed:
         if len(pools) >= _POOLS_MAX:  # the oldest closes in 300 s (a sync Foundry read's cap): in-flight calls finish
             old = pools.pop(next(iter(pools)))
             asyncio.get_running_loop().call_later(300.0, lambda: asyncio.ensure_future(old.aclose()))
-        http = pools[base] = httpx.AsyncClient(base_url=base, limits=httpx.Limits(**_LIMITS[kind]))
+        factory = _TRANSPORT_FACTORIES.get(canon)
+        http = pools[pool_key] = (
+            factory(base) if factory is not None else httpx.AsyncClient(base_url=base, limits=httpx.Limits(**_LIMITS[kind]))
+        )
     return http
 
 

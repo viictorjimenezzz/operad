@@ -60,6 +60,7 @@ def test_over_budget_writer_demo_is_projected_onto_cited_evidence() -> None:
     assert [[p["alias"] for p in d["passages"]] for d in demo.input["documents"]] == [["C2"], ["C7"]]
     assert demo.input["evidence"].startswith("[T3]") and "[T1]" not in demo.input["evidence"]
     assert demo.tokens <= BootstrapExampleMiner().writer_max_tokens
+    assert BootstrapExampleMiner().writer_max_tokens == 3200
 
 
 def test_hard_anchors_fill_from_other_strata_when_the_failing_stratum_has_no_pass() -> None:

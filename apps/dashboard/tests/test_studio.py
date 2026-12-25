@@ -255,7 +255,10 @@ async def test_libraries_benchmarks_and_knowledge_databases(client, tmp_path, mo
     assert dbs == [{"id": "t2", "tables": ["t2_x"]}, {"id": "t2-ragbench", "tables": ["t2_ragbench_financials"]},
                    {"id": "bright", "tables": []}]  # longest matching prefix owns a table; non-str entries dropped
     assert (await client.get("/api/cassettes")).json()[0]["name"] == "a.jsonl"
-    assert (await client.get("/api/cassettes/a.jsonl")).json() == [{"key": "k1", "kind": "llm", "response_preview": '{"x": 1}'}]
+    assert (await client.get("/api/cassettes/a.jsonl")).json() == [{
+        "key": "k1", "kind": "llm", "model": None, "cost_microusd": None, "latency_ms": None,
+        "request": None, "response": {"x": 1}, "response_preview": '{"x": 1}',
+    }]
     assert (await client.get("/api/health")).json()["knowledge_url"] == "http://127.0.0.1:9"
 
 
@@ -706,11 +709,11 @@ async def test_blame_repair_fit_adapt_stored_runs_to_operad_train(client, monkey
     res = job["result"]
     assert res["blame"]["kind"] == "node" and not res["abstained"] and res["canary"]["mean"] == 1.0
     assert [(d["path"], d["new"]) for d in res["diff"]] == [("1.task", FIX)] and res["after"]["predicted"]["answer"].endswith("[C1].")
-    assert {"event": "node_end", "node_class": "Sequential", "status": "ok"}.items() <= job["events"][0].items()
+    assert any({"event": "node_end", "node_class": "Sequential", "status": "ok"}.items() <= e.items() for e in job["events"])
     assert res["pinned_rules"]["intact"] and list(res["pinned_rules"]["after"]) == ["1"] and res["grounding_vetoes"] == 0
     assert res["delta"] == {"metric": "canary", "before": 0.0, "after": 1.0} and res["cap_microusd"] == optimize.DEFAULT_CAP
     sse = (await client.get(f"/api/jobs/{job['job_id']}/events")).text  # finished job: full replay, then `job_end`
-    assert sse.startswith("event: node_end\n") and sse.rstrip().endswith('"status": "ok", "error": null}')
+    assert "event: node_end\n" in sse and sse.rstrip().endswith('"status": "ok", "error": null}')
     (row,) = [w for w in (await client.get("/api/workflows")).json() if w["digest"] == res["digest"]]
     assert row["aliases"] == {"repair": res["digest"]}
 
@@ -796,6 +799,130 @@ async def test_jobs_are_spend_capped_bounded_one_per_kind_and_judged_per_sample(
     while (await client.get(f"/api/jobs/{job}")).json()["status"] == "running":
         await asyncio.sleep(0.01)
     assert caps == [optimize.DEFAULT_CAP, 5]
+
+
+async def test_workflow_node_params_cassette_metadata_ratings_and_blobs(client, tmp_path):
+    from operad.optim.losses import HumanFeedbackLoss
+    from operad.eval import EvalContext
+    from operad.utils.hashing import sha256_hex
+
+    # 1. Node parameter values & input_schema on GET /api/workflows/{digest}
+    wf = Sequential(
+        Upper(task="Uppercase the text.", rules=["Keep punctuation."], pinned_rules=["Never drop words."]),
+        Cite(),
+    )
+    wf.mark_trainable("0.task")
+    digest = (await client.post("/api/workflows", json={"name": "rich", "spec": wf.to_spec().model_dump(mode="json")})).json()["digest"]
+    detail = (await client.get(f"/api/workflows/{digest}")).json()
+    n0 = next(n for n in detail["graph"]["nodes"] if n["path"] == "0")
+    assert n0["task"] == "Uppercase the text." and n0["rules"] == ["Keep punctuation."]
+    assert n0["pinned_rules"] == ["Never drop words."] and "task" in n0["requires_grad"]
+    assert n0["params"]["task"]["value"] == "Uppercase the text." and "properties" in detail["input_schema"]
+
+    # 2. Full cassette metadata (model, cost_microusd, latency_ms, request, >240-char response up to 8 KB)
+    long_text = "A" * 1000
+    (tmp_path / "tapes" / "rich.jsonl").write_text(json.dumps({
+        "key": "k_rich",
+        "kind": "llm",
+        "request": {"model": "gpt-5.4-nano", "messages": [{"role": "user", "content": "hi"}]},
+        "response": {"text": long_text, "cost_microusd": 420, "latency_ms": 123.5},
+    }) + "\n")
+    (entry,) = (await client.get("/api/cassettes/rich.jsonl")).json()
+    assert (entry["key"], entry["kind"], entry["model"], entry["cost_microusd"], entry["latency_ms"]) == (
+        "k_rich", "llm", "gpt-5.4-nano", 420, 123.5,
+    )
+    assert entry["request"]["model"] == "gpt-5.4-nano" and len(entry["response"]["text"]) == 1000
+    assert len(entry["response_preview"]) > 1000
+
+    # 3. Ratings persisted to ratings.jsonl (compatible with HumanFeedbackLoss)
+    r = await client.post(f"/api/workflows/{digest}/invoke", json={"input": {"text": "hello"}})
+    run_id = r.json()["run_id"]
+    assert (await client.get(f"/api/runs/{run_id}/rating")).json()["score"] is None
+    rated = (await client.post(f"/api/runs/{run_id}/rating", json={"score": 0.9, "note": "accurate"})).json()
+    assert rated["score"] == 0.9 and rated["note"] == "accurate"
+    assert (await client.get(f"/api/runs/{run_id}/rating")).json()["score"] == 0.9
+    assert (await client.post(f"/api/runs/{run_id}/rating", json={"score": 1.5})).status_code == 422
+    assert (await client.get("/api/runs/missing/rating")).status_code == 404
+    loss = HumanFeedbackLoss(tmp_path / "data" / "ratings.jsonl")
+    assert (await loss(EvalContext(sample_id=run_id, input={}, predicted="x"))).score == 0.9
+
+    # 4. Redacted ImagePart blobs captured & served safely via GET /api/blobs/{sha256}
+    look_d = (await client.post("/api/workflows", json={"name": "look", "spec": Look().to_spec().model_dump(mode="json")})).json()["digest"]
+    b64 = "iVBORw0KGgo="
+    res = await client.post(f"/api/workflows/{look_d}/invoke", json={"input": {"photo": {"data_base64": b64, "media_type": "image/png"}}})
+    assert res.status_code == 200
+    expected_sha = sha256_hex(f"data:image/png;base64,{b64}")
+    blob_res = await client.get(f"/api/blobs/{expected_sha}")
+    assert blob_res.status_code == 200 and blob_res.headers["content-type"] == "image/png" and len(blob_res.content) > 0
+    assert (await client.get("/api/blobs/not-a-sha")).status_code == 422
+    assert (await client.get(f"/api/blobs/{'f' * 64}")).status_code == 404
+
+
+async def test_persisted_jobs_pareto_candidate_digests_draft_rubric_and_workflow_repair(client, tmp_path, monkeypatch):
+    from operad_dashboard import optimize
+    from operad_dashboard.store import Store
+
+    from operad.optim import BlameDecision, BlamerAgent, RewriteAgent, RewriteOutput
+    from operad.optim.losses import JudgeOutput, RubricDraft, RubricDrafter, RubricJudge
+
+    fakes = {
+        BlamerAgent: Fake(BlameDecision(kind="node", node_path="1", critique="Use only real markers.")),
+        RewriteAgent: Fake(RewriteOutput(text=FIX)),
+        RubricJudge: Fake(JudgeOutput(score=0.2, critique="bad")),
+        RubricDrafter: Fake(RubricDraft(rubric="1. Cite only verified clauses.")),
+    }
+    monkeypatch.setattr(optimize, "llm", fakes.__getitem__)
+    wf = Sequential(Upper(), Fixable(pinned_rules=["Never invent markers."]))
+    spec = wf.to_spec().model_dump(mode="json")
+    runs = []
+    for text in ("lease?", "rent?"):
+        body = {"spec": spec, "output": (await wf.invoke(Q(text=text))).model_dump(mode="json"), "name": "lease"}
+        runs.append((await client.post("/api/runs", json=body)).json()["run_id"])
+
+    digest = spec["spec_digest"]
+    # Draft rubric endpoint
+    dr = (await client.post(f"/api/workflows/{digest}/draft_rubric", json={"run_ids": runs[:1]})).json()
+    assert dr["rubric"] == "1. Cite only verified clauses."
+
+    # Fit job publishes EVERY Pareto front candidate with real digest & diffs, and persists to disk
+    real_fit = optimize.fit
+
+    async def fit_two_candidates(wf_in, train, val, crit, **kw):
+        rep = await real_fit(wf_in, train, val, crit, **kw)
+        # Ensure at least 2 distinct Pareto front candidates (seed + best) to test non-best candidate publishing
+        if len(rep.pareto_front) == 1:
+            from dataclasses import replace as dc_replace
+            from operad.train.fit import ParetoCandidate
+
+            seed_cand = ParetoCandidate({}, rep.pareto_front[0].scorecard)
+            rep = dc_replace(rep, pareto_front=[seed_cand, rep.pareto_front[0]])
+        return rep
+
+    monkeypatch.setattr(optimize, "fit", fit_two_candidates)
+    body = {"train_run_ids": runs[:1], "val_run_ids": runs[1:], "steps": 1, "trainable": ["1.task"], "draft_rubric": True}
+    fit_id = (await client.post(f"/api/workflows/{digest}/fit", json=body)).json()["job_id"]
+    fit_job = await job_result(client, fit_id)
+    cands = fit_job["result"]["candidates"]
+    assert len(cands) == 2 and all(isinstance(c["digest"], str) and len(c["digest"]) == 64 for c in cands)
+    assert len({c["digest"] for c in cands}) == 2
+    assert any(c["diffs"] for c in cands) and fit_job["result"]["rubric"] == "1. Cite only verified clauses."
+    for c in cands:  # every candidate digest is resolvable in the registry
+        assert (await client.get(f"/api/workflows/{c['digest']}")).status_code == 200
+
+    # Workflow-level repair endpoint accepts run_id + Step 1 blame (reuses verdict without re-calling BlamerAgent)
+    verdict = (await client.post(f"/api/runs/{runs[0]}/blame", json={"critique": "Fabricated [C9]."})).json()
+    blamer_calls_before = len(fakes[BlamerAgent].seen)
+    rep_r = await client.post(f"/api/workflows/{digest}/repair", json={"run_id": runs[0], "blame": verdict, "trainable": ["1.task"], "canary_run_ids": [runs[1]]})
+    assert rep_r.status_code == 202
+    rep_id = rep_r.json()["job_id"]
+    await job_result(client, rep_id)
+    assert len(fakes[BlamerAgent].seen) == blamer_calls_before  # Step 1 blame reused!
+
+    # GET /api/jobs lists persisted jobs and survives a fresh Store reload
+    listed = (await client.get("/api/jobs")).json()
+    assert {j["job_id"] for j in listed} >= {fit_id, rep_id}
+    fresh = Store(tmp_path / "data")
+    assert fresh.job(fit_id)["status"] == "ok" and {j["job_id"] for j in fresh.list_jobs()} >= {fit_id, rep_id}
 
 
 async def test_bundle_export_import_round_trip_and_rejections(client, tmp_path):

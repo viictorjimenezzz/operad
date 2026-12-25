@@ -21,13 +21,20 @@ from pydantic import BaseModel, Field
 from operad import WorkflowOutput
 from operad.core.module import Module
 from operad.eval import EvalContext, EvalOutcome, Sample, Scorecard
-from operad.optim.blamer import Blamer, BlamerAgent
-from operad.optim.losses import CitationGroundingLoss, CompositeCriterion, RubricJudge, RubricJudgeLoss
+from operad.optim.blamer import Blamer, BlamerAgent, BlameVerdict
+from operad.optim.losses import (
+    CitationGroundingLoss,
+    CompositeCriterion,
+    RubricDrafter,
+    RubricJudge,
+    RubricJudgeLoss,
+    draft_rubric_loss,
+)
 from operad.optim.rewrite import LeakageGuard, RewriteAgent
 from operad.platform.sidecar import VerifiedCitationBinding
 from operad.runtime.context import run_context
 from operad.train import fit, repair
-from operad.train.repair import grounding_vetoes
+from operad.train.repair import grounding_vetoes, restore, snapshot
 from operad.utils.hashing import sha256_hex
 from operad_dashboard.store import jsonable
 
@@ -39,6 +46,8 @@ Publish = Callable[[Module], str]
 
 
 class RepairBody(BaseModel):
+    run_id: str | None = None
+    blame: dict[str, Any] | None = None
     critique: str | None = None
     expected: Any = None
     canary_run_ids: list[str] = Field(default_factory=list, max_length=16)
@@ -51,10 +60,16 @@ class FitBody(BaseModel):
     val_run_ids: list[str] = Field(default_factory=list)
     expected: dict[str, Any] = Field(default_factory=dict)  # run_id -> expected answer
     critique: str | None = None
+    draft_rubric: bool = False
     mode: Literal["quality", "pareto"] = "quality"
     steps: int = Field(1, ge=1, le=20)
     max_cost_microusd: int | None = None
     trainable: list[str] = Field(default_factory=lambda: list(TRAINABLE))
+
+
+class DraftRubricBody(BaseModel):
+    run_ids: list[str] = Field(default_factory=list)
+    expected: dict[str, Any] = Field(default_factory=dict)
 
 
 def llm(cls: type[Module]) -> Any:
@@ -158,6 +173,15 @@ async def blame(s: Sample, out: WorkflowOutput, body: RepairBody) -> dict[str, A
     return (await Blamer(llm=llm(BlamerAgent)).blame(ctx, outcome, critique=body.critique)).model_dump(mode="json")
 
 
+async def draft_rubric(wf: Module, samples_: Iterable[Sample]) -> str:
+    """Draft a grading rubric for `wf` from its node task descriptions and representative samples."""
+    spec = wf.to_spec()
+    tasks = [p["value"] for n in spec.nodes for k, p in n.params.items() if k == "task" and p.get("value")]
+    task_desc = "\n".join(str(t) for t in tasks) or f"Workflow {spec.root}"
+    loss = await draft_rubric_loss(task_desc, samples_, llm(RubricDrafter), judge=llm(RubricJudge))
+    return loss.rubric
+
+
 def _cap(body: RepairBody | FitBody) -> int:
     return body.max_cost_microusd or DEFAULT_CAP
 
@@ -171,11 +195,32 @@ async def _job(wf: Module, body: RepairBody | FitBody, emit: Emit) -> AsyncItera
         yield Blamer(llm=llm(BlamerAgent)), llm(RewriteAgent), ctx
 
 
-async def repair_job(wf: Module, s: Sample, canary: list[Sample], body: RepairBody, emit: Emit, publish: Publish) -> Any:
+def _repair_reuse(s: Sample, body: RepairBody, before_output: WorkflowOutput | None) -> dict[str, Any]:
+    """Forward stored output & Step-1 blame verdict to `operad.train.repair` when supported by its signature."""
+    sig = inspect.signature(repair).parameters
+    extra: dict[str, Any] = {}
+    if before_output is not None:
+        if "before_output" in sig:
+            extra["before_output"] = before_output
+        elif "before_out" in sig:
+            extra["before_out"] = context(s, before_output)
+    if body.blame is not None:
+        verdict = BlameVerdict.model_validate(body.blame)
+        if "blame" in sig:
+            extra["blame"] = verdict
+        elif "verdict" in sig:
+            extra["verdict"] = verdict
+    return extra
+
+
+async def repair_job(
+    wf: Module, s: Sample, canary: list[Sample], body: RepairBody, emit: Emit, publish: Publish,
+    *, before_output: WorkflowOutput | None = None,
+) -> Any:
     pins, crit = _pins(wf), StudioCriterion(body.critique)
     async with _job(wf, body, emit) as (blamer, rewriter, ctx):
         r = await repair(wf, s, criterion=crit, blamer=blamer, rewriter=rewriter, guard=LeakageGuard.from_samples([s, *canary]),
-                         canary=canary, critique=body.critique, **_hooks(repair, emit))  # fmt: skip
+                         canary=canary, critique=body.critique, **_hooks(repair, emit), **_repair_reuse(s, body, before_output))  # fmt: skip
     first = [crit.seen[c.id][0] for c in canary if crit.seen.get(c.id)]  # the pre-patch canary pass scores first
     return jsonable({
         "blame": r.blame, "abstained": r.abstained, "diff": _diff(r.diff), "digest": publish(r.patched_workflow) if r.diff else None,
@@ -185,19 +230,40 @@ async def repair_job(wf: Module, s: Sample, canary: list[Sample], body: RepairBo
 
 
 async def fit_job(wf: Module, train: list[Sample], val: list[Sample], body: FitBody, emit: Emit, publish: Publish) -> Any:
-    pins = _pins(wf)
+    pins, base = _pins(wf), snapshot(wf)
+    critique = body.critique
     async with _job(wf, body, emit) as (blamer, rewriter, ctx):
-        r = await fit(wf, train, val, StudioCriterion(body.critique), mode=body.mode, steps=body.steps,
+        if body.draft_rubric and not critique:
+            critique = await draft_rubric(wf, train)
+            emit({"event": "optim", "type": "rubric_drafted", "rubric": critique})
+        r = await fit(wf, train, val, StudioCriterion(critique), mode=body.mode, steps=body.steps,
                       blamer=blamer, rewriter=rewriter, max_cost_microusd=_cap(body), **_hooks(fit, emit))  # fmt: skip
-    best, digest = {d.path: d.new for d in r.diffs}, publish(r.best_workflow)
+    best = {d.path: d.new for d in r.diffs}
+    best_snap = {**base, **best}
+    cand_digests: list[str] = []
+    try:
+        for c in r.pareto_front:
+            if c.assignment == best:
+                cand_digests.append("")  # filled after publishing best last so `@fit` points to best
+            else:
+                restore(wf, {**base, **c.assignment})
+                cand_digests.append(publish(wf))
+    finally:
+        restore(wf, best_snap)
+    digest = publish(r.best_workflow)
     best_sc = next((c.scorecard for c in r.pareto_front if c.assignment == best), None)
     candidates = [{
-        "digest": digest if c.assignment == best else None, "quality": c.scorecard.mean,
-        "cost_microusd": c.scorecard.cost_microusd_mean, "p95_ms": c.scorecard.latency_p95_ms,
+        "digest": digest if c.assignment == best else c_digest,
+        "is_best": c.assignment == best,
+        "quality": c.scorecard.mean,
+        "cost_microusd": c.scorecard.cost_microusd_mean,
+        "p95_ms": c.scorecard.latency_p95_ms,
         "ci": [c.scorecard.vs_baseline.ci_low, c.scorecard.vs_baseline.ci_high] if c.scorecard.vs_baseline else None,
-    } for c in r.pareto_front]  # fmt: skip
+        "diffs": [{"path": p, "old": base.get(p), "new": v} for p, v in c.assignment.items()],
+    } for c, c_digest in zip(r.pareto_front, cand_digests)]  # fmt: skip
     return jsonable({
         "digest": digest, "candidates": candidates, "val_history": r.val_history, "diffs": _diff(r.diffs),
+        "rubric": critique,
         "bootstrapped_examples_count": r.bootstrapped_examples_count, "data_gaps": r.data_gaps, "spent_microusd": r.spent_microusd,
         **_verify(pins, r.best_workflow, "val", r.val_history[0] if r.val_history else None, best_sc, ctx, body),
     })  # fmt: skip

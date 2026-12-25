@@ -27,8 +27,9 @@ _EXPORTS = {
     "RewriteOutput": "rewrite",
     "RewriteRejected": "rewrite",
     "TextualGradient": "gradient",
-    "hard_anchors": "bootstrap",
     "apply_rewrite": "rewrite",
+    "draft_loss": "losses.judge",
+    "hard_anchors": "bootstrap",
     "propose": "rewrite",
     "pullback": "backward",
 }

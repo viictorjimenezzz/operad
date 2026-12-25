@@ -9,7 +9,7 @@ from urllib.parse import quote
 from pydantic import BaseModel, Field
 
 from operad.platform import gateways
-from operad.platform._http import ServiceNode, credentials, headers, send, tenant_key
+from operad.platform._http import ServiceNode, configure_transport as configure_transport, credentials, headers, send, tenant_key
 from operad.platform.sidecar import ArtifactSidecar, KnowledgeTableRef
 from operad.runtime.effects import effect, effect_digest
 from operad.utils.errors import GatewayError

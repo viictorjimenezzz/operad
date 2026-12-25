@@ -123,17 +123,39 @@ async def test_propose_caps_task_text_and_passes_length_contrasts() -> None:
     assert any(r.startswith("Prefer tightening, replacing, or pruning") for r in RewriteAgent.rules)
 
 
-async def test_rules_growth_allows_two_rules_and_task_cap_is_unchanged() -> None:
+async def test_rules_growth_allows_three_rules_floor_and_task_cap_is_unchanged() -> None:
     grad, rule = TextualGradient(message="misses steps"), "r" * 280
     empty = Param("w.rules", "rules", [])
-    assert await propose(ScriptedLeaf(lambda _: {"rules": [rule, rule[:279]]}), empty, grad, failures=[], anchors=[]) == [rule, rule[:279]]
-    with pytest.raises(RewriteRejected, match="cap of 560"):  # 281 + 280 = 561 > 0 + 560
-        await propose(ScriptedLeaf(lambda _: {"rules": [rule, rule]}), empty, grad, failures=[], anchors=[])
+    assert await propose(ScriptedLeaf(lambda _: {"rules": [rule, rule, rule[:278]]}), empty, grad, failures=[], anchors=[]) == [
+        rule, rule, rule[:278]
+    ]
+    with pytest.raises(RewriteRejected, match="cap of 840"):  # 280 + 1 + 280 + 1 + 279 = 841 > 840 floor
+        await propose(ScriptedLeaf(lambda _: {"rules": [rule, rule, rule[:279]]}), empty, grad, failures=[], anchors=[])
     with pytest.raises(RewriteRejected, match="cap of 3600"):  # 3000 chars: +20% (600) beats +560
         await propose(ScriptedLeaf(lambda _: {"rules": ["r" * 3601]}), Param("w.rules", "rules", ["r" * 3000]), grad, failures=[], anchors=[])
     with pytest.raises(RewriteRejected, match="cap of 287"):  # a 7-char task keeps +280: min(max(2x, 400), 7 + 280)
         await propose(ScriptedLeaf(lambda _: {"text": "x" * 288}), Param("w.task", "text", "Answer."), grad, failures=[], anchors=[])
-    assert growth_cap(100) == 380 and growth_cap(100, "rules") == 660
+    assert growth_cap(100) == 380 and growth_cap(100, "rules") == 840 and growth_cap(500, "rules") == 1060
+
+
+async def test_propose_shrink_retry_self_heals_before_rejecting() -> None:
+    grad = TextualGradient(message="be concise")
+    task = Param("w.task", "text", "Answer.")  # cap = 287
+    calls = 0
+
+    def shrink_once(x):
+        nonlocal calls
+        calls += 1
+        return {"text": "x" * 350} if calls == 1 else {"text": "Answer concisely."}
+
+    leaf = ScriptedLeaf(shrink_once)
+    out = await propose(leaf, task, grad, failures=[], anchors=[])
+    assert out == "Answer concisely." and len(leaf.seen) == 2
+    assert "350" in leaf.seen[1].critique and "287" in leaf.seen[1].critique
+    always_long = ScriptedLeaf(lambda _: {"text": "x" * 350})
+    with pytest.raises(RewriteRejected, match="cap of 287"):
+        await propose(always_long, task, grad, failures=[], anchors=[])
+    assert len(always_long.seen) == 2  # exactly 1 automatic shrink-retry turn
 
 
 def test_guard_subspans_connectors_and_nested_values() -> None:

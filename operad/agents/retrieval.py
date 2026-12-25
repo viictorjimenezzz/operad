@@ -13,7 +13,10 @@ from typing import Any, Literal, Self, get_args
 
 from pydantic import BaseModel, Field
 
-from operad.agents.leaves import BatchIn, DecisionAgent, DecisionBatchScorer, DecisionOut, HopAudit, HopAuditor, ScoredItem
+from operad.agents.leaves import (
+    BatchIn, DecisionAgent, DecisionBatchScorer, DecisionOut, HopAudit, HopAuditor, MultiHopAudit, MultiHopAuditor,
+    ScoredItem,
+)  # fmt: skip
 from operad.agents.patterns import _Graph, _Pattern
 from operad.core.agent import Agent
 from operad.core.build import _require
@@ -30,7 +33,8 @@ from operad.runtime.context import current_context
 from operad.runtime.fanout import grace
 
 __all__ = [
-    "HopState", "HybridTabularRetrieve", "IterativeRetrieve", "MechanismQueries", "QueryPlanner", "SQLPlanner",
+    "DecomposedQueries", "HopState", "HybridTabularRetrieve", "IterativeRetrieve", "MechanismQueries",
+    "ParallelHopState", "ParallelMultiHopRetrieve", "QueryPlanner", "QuestionDecomposer", "SQLPlanner",
     "SCREEN_AXES", "SearchScreenRead", "rrf_fuse",
 ]  # fmt: skip
 
@@ -473,6 +477,9 @@ class _Audited(_Hopped):
 
 _MAX_HOPS: ContextVar[int] = ContextVar("max_hops", default=1)  # the running `_HopLoop`'s max_iter
 DIGEST_CHARS = 300  # excerpt per source document in the HopAuditor's evidence (the synthesizer gets the full windows)
+_DIGEST_CHARS: ContextVar[int] = ContextVar("digest_chars", default=DIGEST_CHARS)
+_INCLUDE_ALIAS: ContextVar[bool] = ContextVar("include_alias", default=False)
+PARALLEL_QUERIES_MAX = 3  # max parallel queries decomposed / issued per hop
 _SENTENCE, _WORD = re.compile(r"(?<=[.!?])\s+"), re.compile(r"\w{4,}")
 FACTS_MAX = 8  # extracted bridge facts per source document in that digest
 _MONTH = (r"(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|"
@@ -508,30 +515,38 @@ def _by_source(sc: ArtifactSidecar, windows: Sequence[FocusedVerbatimWindow]) ->
     return groups
 
 
-def excerpt(text: str, focus: str) -> str:
-    """$0: <= DIGEST_CHARS of `text`: its sentences sharing the most words with `focus` (kept in reading order, gaps
-    marked "…"), else its head."""
+def excerpt(text: str, focus: str, max_chars: int | None = None) -> str:
+    """$0: <= `max_chars` (default `DIGEST_CHARS`) of `text`: its sentences sharing the most words with `focus`
+    (kept in reading order, gaps marked "…"), else its head."""
+    limit = DIGEST_CHARS if max_chars is None else max_chars
     words, sents = set(_WORD.findall(focus.lower())), _SENTENCE.split(text)
     hits = {i: len(words & set(_WORD.findall(t.lower()))) for i, t in enumerate(sents)}
-    keep, left = [], DIGEST_CHARS
+    keep, left = [], limit
     for i in sorted((i for i in hits if hits[i]), key=lambda i: -hits[i]):
         if len(sents[i]) + 3 <= left:
             keep.append(i)
             left -= len(sents[i]) + 3
     keep.sort()
     out = "".join(("" if j == 0 else " " if i == keep[j - 1] + 1 else " … ") + sents[i] for j, i in enumerate(keep))
-    return out or (text if len(text) <= DIGEST_CHARS else text[: DIGEST_CHARS - 1] + "…")
+    return out or (text if len(text) <= limit else text[: limit - 1] + "…")
 
 
-def hop_digest(sc: ArtifactSidecar, windows: Sequence[FocusedVerbatimWindow], focus: str) -> str:
-    """$0: one line per source document: its title, an `excerpt` of its windows and the bridge facts it lacks."""
+def hop_digest(
+    sc: ArtifactSidecar, windows: Sequence[FocusedVerbatimWindow], focus: str, *,
+    digest_chars: int | None = None, include_alias: bool | None = None,
+) -> str:
+    """$0: one line per source document: its title (optionally prefixed with `[C#]`), an `excerpt` of its windows,
+    and the bridge facts it lacks."""
+    limit = _DIGEST_CHARS.get() if digest_chars is None else digest_chars
+    with_alias = _INCLUDE_ALIAS.get() if include_alias is None else include_alias
     lines = []
     for ws in _by_source(sc, windows).values():
         text = " ".join(w.text for w in ws)
-        head = excerpt(text, focus)
+        head = excerpt(text, focus, limit)
         facts = bridge_facts(text, head)
         tail = f" | facts: {'; '.join(facts)}" if facts else ""
-        lines.append(f"{sc.get(ws[0].alias).title}: {head}{tail}")  # alias-free: the auditor cites nothing
+        alias_prefix = f"[{ws[0].alias}] " if with_alias else ""
+        lines.append(f"{alias_prefix}{sc.get(ws[0].alias).title}: {head}{tail}")
     return "\n".join(lines)
 
 
@@ -597,6 +612,193 @@ class _Hop(_Graph):
         return self.audit(question=s.question, merged=self.merge(state=s, new=new, read=read, scores=scores.items))
 
 
+class DecomposedQueries(BaseModel):
+    queries: list[str] = Field(description="1-3 crisp, independent entity/fact search queries for hop 1.")
+
+
+class QuestionDecomposer(Agent):
+    """Hop-1 decomposer: splits a multi-hop question into 1-3 crisp parallel entity/fact queries."""
+
+    input, output = KnowledgeQuery, DecomposedQueries
+    role = "You decompose a multi-hop question into parallel search queries for a private document collection."
+    task = ("Write 1 to 3 crisp, independent search queries targeting the distinct entities, events, or facts in "
+            "the question so they can be retrieved concurrently on hop 1.")
+    pinned_rules = ("Never answer the question; emit 1 to 3 short, keyword-rich queries.",)
+    config = Configuration(model="fast")
+
+
+class ParallelHopState(BaseModel):
+    """Parallel multi-hop loop state: 1-3 `next_queries` per hop + optional `expand_aliases` for selective expand."""
+
+    question: str
+    next_queries: list[str] = []
+    focus: str = ""
+    windows: list[FocusedVerbatimWindow] = []
+    hops: list[str] = []
+    hop_index: int = 0
+    screened: list[str] = []
+    expand_aliases: list[str] = []
+    sufficient: bool = False
+    relevant: bool = False
+
+
+class _SeedIn(BaseModel):
+    question: str
+    queries: list[str] = []
+
+
+class _ParallelFound(BaseModel):
+    state: ParallelHopState
+    hits: MapOut[EvidenceSet]
+
+
+class _ParallelRead(BaseModel):
+    state: ParallelHopState
+    new: EvidenceSet
+    read: VerbatimSet
+    scores: list[ScoredItem]
+
+
+class _ParallelMerged(BaseModel):
+    windows: list[FocusedVerbatimWindow]
+    hops: list[str]
+    hop_index: int
+    screened: list[str]
+    expand_aliases: list[str] = []
+    evidence: str
+    spare: list[FocusedVerbatimWindow] = []
+    relevant: bool = False
+    final: bool = False
+
+
+class _ParallelHopped(BaseModel):
+    question: str
+    merged: _ParallelMerged
+
+
+class _ParallelAudited(_ParallelHopped):
+    audit: MultiHopAudit
+
+
+class _ExpandMergeIn(BaseModel):
+    state: ParallelHopState
+    expanded: VerbatimSet
+
+
+def _dedup_queries(queries: Sequence[str], seen: set[str] = frozenset()) -> list[str]:  # type: ignore[assignment]
+    out: list[str] = []
+    used = set(seen)
+    for q in queries:
+        stripped = q.strip()
+        if stripped and (norm := _norm(stripped)) not in used:
+            used.add(norm)
+            out.append(stripped)
+            if len(out) >= PARALLEL_QUERIES_MAX:
+                break
+    return out
+
+
+def seed_parallel_state(x: _SeedIn) -> ParallelHopState:
+    """$0: normalize decomposed queries (1-3 distinct, fallback to `[question]`) into initial `ParallelHopState`."""
+    qs = _dedup_queries(x.queries) or ([x.question.strip()] if x.question.strip() else [x.question])
+    return ParallelHopState(question=x.question, next_queries=qs, focus=" | ".join(qs))
+
+
+def parallel_hop_queries(s: ParallelHopState) -> dict[str, Any]:
+    """$0: `ParallelHopState.next_queries` -> `MapIn[KnowledgeQuery]`."""
+    return {"items": [{"query": q} for q in s.next_queries[:PARALLEL_QUERIES_MAX] if q.strip()]}
+
+
+def fresh_parallel_hits(x: _ParallelFound) -> EvidenceSet:
+    """$0: RRF-fuse this hop's parallel query results by handle, minus handles already screened on earlier hops."""
+    seen = set(x.state.screened)
+    fused = rrf_fuse([s.items for s in x.hits.items], key=attrgetter("handle"))
+    items = [e for e in fused if e.handle not in seen]
+    return EvidenceSet(items=items, receipts=[e.receipt for e in items])
+
+
+def merge_parallel_read(x: _ParallelRead) -> _ParallelMerged:
+    """$0: merge this hop's windows within its cumulative budget share and render the digest for `MultiHopAuditor`."""
+    held = {w.handle for w in x.state.windows}
+    new = [w for w in x.read.windows if w.handle not in held]
+    hop_num = x.state.hop_index + 1
+    windows = _fill(x.state.windows, new, hop_num * TOTAL_CHARS // _MAX_HOPS.get())
+    kept = {w.handle for w in windows}
+    spare = [w for w in new if w.handle not in kept]
+    cut = {w.handle for w in spare}
+    screened = list(dict.fromkeys([*x.state.screened, *(e.handle for e in x.new.items if e.handle not in cut),
+                                   *(w.handle for w in new if w.handle in kept)]))  # fmt: skip
+    hops = list(dict.fromkeys([*x.state.hops, *x.state.next_queries]))
+    final = hop_num >= _MAX_HOPS.get()
+    focus = " ".join([x.state.question, *hops])
+    digest = "" if final else hop_digest(current_context().sidecar, windows, focus)  # type: ignore[arg-type]
+    relevant = x.state.relevant if x.state.hop_index else confident(x.scores)
+    return _ParallelMerged(windows=windows, hops=hops, hop_index=hop_num, screened=screened,
+                           expand_aliases=list(x.state.expand_aliases), evidence=digest, spare=spare,
+                           relevant=relevant, final=final)  # fmt: skip
+
+
+def next_parallel_hop(x: _ParallelAudited) -> ParallelHopState:
+    """$0: advance `ParallelHopState`; stops when sufficient or all proposed `next_queries` were already searched."""
+    m, a = x.merged, x.audit
+    searched = {_norm(q) for q in m.hops}
+    fresh_qs = _dedup_queries(a.next_queries, searched)
+    stop = a.sufficient or not fresh_qs
+    windows = _fill(m.windows, m.spare, TOTAL_CHARS) if stop else m.windows
+    ctx = current_context()
+    flagged = [al.strip("[]") for al in a.expand_aliases if al.strip("[]")]
+    if ctx is not None:
+        flagged = [al for al in flagged if ctx.sidecar.is_bound(al)]
+    expand_aliases = list(dict.fromkeys([*m.expand_aliases, *flagged]))
+    return ParallelHopState(
+        question=x.question, next_queries=fresh_qs, focus=" | ".join(fresh_qs), windows=windows,
+        hops=m.hops, hop_index=m.hop_index, screened=m.screened, expand_aliases=expand_aliases,
+        sufficient=stop, relevant=m.relevant,
+    )
+
+
+def last_parallel_hop(x: _ParallelHopped) -> ParallelHopState:
+    """$0: final parallel hop state, unaudited (keeps `spare` within `TOTAL_CHARS`)."""
+    m = x.merged
+    return ParallelHopState(
+        question=x.question, next_queries=[], focus="", windows=_fill(m.windows, m.spare, TOTAL_CHARS),
+        hops=m.hops, hop_index=m.hop_index, screened=m.screened, expand_aliases=m.expand_aliases,
+        relevant=m.relevant,
+    )
+
+
+def selective_expand_request(s: ParallelHopState) -> ReadRequest:
+    """$0: build one `ReadRequest` for the aliases flagged by `MultiHopAuditor`."""
+    return ReadRequest(aliases=s.expand_aliases, focus=s.question)
+
+
+def merge_selective_expanded(x: _ExpandMergeIn) -> VerbatimSet:
+    """$0: replace/augment snippets with selectively expanded windows (within `TOTAL_CHARS`)."""
+    by_handle = {w.handle: w for w in x.expanded.windows}
+    merged = [by_handle.pop(w.handle, w) for w in x.state.windows]
+    return VerbatimSet(windows=_fill(merged, list(by_handle.values()), TOTAL_CHARS))
+
+
+class _ParallelAudit(_Graph):
+    def forward(self, h):
+        audit = self.auditor(question=h.question, evidence=h.merged.evidence, searched=h.merged.hops)
+        return self.advance(question=h.question, merged=h.merged, audit=audit)
+
+
+class _ParallelHop(_Graph):
+    def forward(self, s):
+        hits = self.search(self.fanout(s))
+        new = self.fresh(state=s, hits=hits)
+        scores = self.screen(items=new.receipts, context=s.focus)
+        read = self.read(self.approve(query=s.focus, evidence=new.items, scores=scores.items))
+        return self.audit(question=s.question, merged=self.merge(state=s, new=new, read=read, scores=scores.items))
+
+
+class _SelectiveExpand(_Graph):
+    def forward(self, s):
+        return self.merge(state=s, expanded=self.read(self.req(s)))
+
+
 class _HopLoop(Loop):
     """`IterativeRetrieve.loop`: `max_iter` reads and writes the owner's `max_hops` (one source of truth)."""
 
@@ -611,17 +813,25 @@ class _HopLoop(Loop):
             o.max_hops = v
 
     async def _forward(self, x: Any, path: str) -> Any:
-        token = _MAX_HOPS.set(self.max_iter)  # `merge_read` splits the budget over the hops that may run
+        owner = next(iter(self._parents), None)
+        d_chars = getattr(owner, "digest_chars", DIGEST_CHARS) if owner is not None else DIGEST_CHARS
+        inc_alias = bool(getattr(owner, "selective_expand", False)) if owner is not None else False
+        tok_h = _MAX_HOPS.set(self.max_iter)  # `merge_read` splits the budget over the hops that may run
+        tok_d = _DIGEST_CHARS.set(d_chars)
+        tok_a = _INCLUDE_ALIAS.set(inc_alias)
         try:
             return await super()._forward(x, path)
         finally:
-            _MAX_HOPS.reset(token)
+            _INCLUDE_ALIAS.reset(tok_a)
+            _DIGEST_CHARS.reset(tok_d)
+            _MAX_HOPS.reset(tok_h)
 
 
 class IterativeRetrieve(_Pattern):
     """Multi-hop Loop(search -> screen -> read new [C#] -> gap audit) + gated SQL rows [T#] (tabular databases).
-    Each hop reads around <= `per_hop_keep` new approved hits within its budget share (`merge_read`) until the
-    `HopAuditor` finds the evidence sufficient or repeats a query; `table`: `table_gate`. Knobs: README section 8."""
+    Opt-in `parallel_queries`, `snippet_first`, `digest_chars` and `selective_expand` upgrade hops to concurrent
+    query decomposition, $0 snippet-first reads with richer auditor digests, and one final selective expansion.
+    Defaults preserve existing specs & cassette digests."""
 
     input, output = KnowledgeQuery, HybridEvidence
     max_hops = hyper(3, (1, 2, 3, 4))
@@ -630,29 +840,101 @@ class IterativeRetrieve(_Pattern):
     def __init__(
         self, database: str, *, max_hops: int = 3, top_k: int = 8, per_hop_keep: int = 4, tabular: str | None = None,
         tabular_mode: TabularMode = "fallback", straggler_grace_s: float | None = None, dual_search: bool = False,
-        per_source: int | None = None,
+        per_source: int | None = None, parallel_queries: bool = False, snippet_first: bool = False,
+        digest_chars: int | None = None, selective_expand: bool = False,
     ) -> None:  # fmt: skip
         super().__init__(max_hops=max_hops)
         self.database, self.tabular_mode = database, tabular_mode
-        hop = _Hop(
-            HopState, HopState,
-            search=KnowledgeSearch(database, top_k=top_k, dual_search=dual_search, per_source=per_source, fail_soft=True),
-            fresh=Fn(fresh_hits, input=_Found, output=EvidenceSet),
-            screen=DecisionBatchScorer(),
-            approve=_Approve(keep_k=per_hop_keep, fallback=False),
-            read=KnowledgeExpand(database, per_doc=6, max_docs=3, window_chars=2400, grace_s=straggler_grace_s,
-                                 fail_soft=True),  # a failed hop keeps the evidence already read
-            merge=Fn(merge_read, input=_Read, output=_Merged),
-            audit=Guard(lambda h: h.merged.final, then=Fn(last_hop, input=_Hopped, output=HopState),
-                        otherwise=_Audit(_Hopped, HopState, auditor=HopAuditor(),
-                                         advance=Fn(next_hop, input=_Audited, output=HopState))),
-        )  # fmt: skip
-        self.loop = _HopLoop(hop, until=lambda s: s.sufficient, max_iter=max_hops)
-        self.evidence = Select(HopState, VerbatimSet, windows="windows")
+        self.parallel_queries, self.snippet_first, self.selective_expand = parallel_queries, snippet_first, selective_expand
+        self.digest_chars = digest_chars if digest_chars is not None else (1200 if snippet_first else DIGEST_CHARS)
+        search_leaf = KnowledgeSearch(database, top_k=top_k, dual_search=dual_search, per_source=per_source, fail_soft=True)
+        read_node: Module = (
+            KnowledgeRead(database) if snippet_first
+            else KnowledgeExpand(database, per_doc=6, max_docs=3, window_chars=2400, grace_s=straggler_grace_s, fail_soft=True)
+        )
+        if parallel_queries or selective_expand:
+            if parallel_queries:
+                self.decompose = QuestionDecomposer()
+            self.seed = Fn(seed_parallel_state, input=_SeedIn, output=ParallelHopState)
+            hop: Module = _ParallelHop(
+                ParallelHopState, ParallelHopState,
+                fanout=Fn(parallel_hop_queries, input=ParallelHopState, output=MapIn[KnowledgeQuery]),
+                search=Map(search_leaf),
+                fresh=Fn(fresh_parallel_hits, input=_ParallelFound, output=EvidenceSet),
+                screen=DecisionBatchScorer(),
+                approve=_Approve(keep_k=per_hop_keep, fallback=False),
+                read=read_node,
+                merge=Fn(merge_parallel_read, input=_ParallelRead, output=_ParallelMerged),
+                audit=Guard(lambda h: h.merged.final, then=Fn(last_parallel_hop, input=_ParallelHopped, output=ParallelHopState),
+                            otherwise=_ParallelAudit(_ParallelHopped, ParallelHopState, auditor=MultiHopAuditor(),
+                                                     advance=Fn(next_parallel_hop, input=_ParallelAudited, output=ParallelHopState))),
+            )  # fmt: skip
+            self.loop = _HopLoop(hop, until=lambda s: s.sufficient, max_iter=max_hops)
+            if selective_expand:
+                deep_read = KnowledgeExpand(database, per_doc=6, max_docs=2, window_chars=2400,
+                                            grace_s=straggler_grace_s, fail_soft=True)
+                self.evidence: Module = Guard(
+                    lambda s: s.expand_aliases,
+                    then=_SelectiveExpand(
+                        ParallelHopState, VerbatimSet,
+                        req=Fn(selective_expand_request, input=ParallelHopState, output=ReadRequest),
+                        read=deep_read,
+                        merge=Fn(merge_selective_expanded, input=_ExpandMergeIn, output=VerbatimSet),
+                    ),
+                    otherwise=Select(ParallelHopState, VerbatimSet, windows="windows"),
+                )
+            else:
+                self.evidence = Select(ParallelHopState, VerbatimSet, windows="windows")
+        else:
+            hop = _Hop(
+                HopState, HopState,
+                search=search_leaf,
+                fresh=Fn(fresh_hits, input=_Found, output=EvidenceSet),
+                screen=DecisionBatchScorer(),
+                approve=_Approve(keep_k=per_hop_keep, fallback=False),
+                read=read_node,  # a failed hop keeps the evidence already read
+                merge=Fn(merge_read, input=_Read, output=_Merged),
+                audit=Guard(lambda h: h.merged.final, then=Fn(last_hop, input=_Hopped, output=HopState),
+                            otherwise=_Audit(_Hopped, HopState, auditor=HopAuditor(),
+                                             advance=Fn(next_hop, input=_Audited, output=HopState))),
+            )  # fmt: skip
+            self.loop = _HopLoop(hop, until=lambda s: s.sufficient, max_iter=max_hops)
+            self.evidence = Select(HopState, VerbatimSet, windows="windows")
         self.table = table_gate(database, tabular, tabular_mode)
 
+    def _spec_attrs(self) -> dict[str, Any]:
+        attrs = super()._spec_attrs()
+        for k in ("parallel_queries", "snippet_first", "selective_expand"):
+            if getattr(self, k, False):
+                attrs[k] = True
+        if getattr(self, "digest_chars", DIGEST_CHARS) != DIGEST_CHARS:
+            attrs["digest_chars"] = self.digest_chars
+        return attrs
+
     def forward(self, x):
-        s = self.loop(question=x.query, next_query=x.query)
+        if self.parallel_queries:
+            s = self.loop(self.seed(question=x.query, queries=self.decompose(x).queries))
+        elif self.selective_expand:
+            s = self.loop(self.seed(question=x.query))
+        else:
+            s = self.loop(question=x.query, next_query=x.query)
         if self.tabular_mode == "fallback":  # static (constructor) choice: the traced graph has one shape
             return {"evidence": self.evidence(s), "table": self.table(query=x.query, relevant=s.relevant)}
         return {"evidence": self.evidence(s), "table": self.table(x)}
+
+
+class ParallelMultiHopRetrieve(IterativeRetrieve):
+    """`IterativeRetrieve` preset: parallel Hop-1 query decomposition, $0 snippet-first reads (1200-char digests),
+    multi-query `MultiHopAuditor`, and one final selective `KnowledgeExpand(max_docs=2)` only for flagged docs."""
+
+    def __init__(
+        self, database: str, *, max_hops: int = 3, top_k: int = 8, per_hop_keep: int = 4, tabular: str | None = None,
+        tabular_mode: TabularMode = "fallback", straggler_grace_s: float | None = None, dual_search: bool = False,
+        per_source: int | None = None, digest_chars: int = 1200,
+    ) -> None:  # fmt: skip
+        super().__init__(
+            database, max_hops=max_hops, top_k=top_k, per_hop_keep=per_hop_keep, tabular=tabular,
+            tabular_mode=tabular_mode, straggler_grace_s=straggler_grace_s, dual_search=dual_search,
+            per_source=per_source, parallel_queries=True, snippet_first=True, digest_chars=digest_chars,
+            selective_expand=True,
+        )

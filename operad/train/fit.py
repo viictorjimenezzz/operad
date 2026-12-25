@@ -33,22 +33,20 @@ from typing import Any, Literal
 from operad.eval import Sample, Scorecard, assert_disjoint
 from operad.eval.evaluate import scorecard
 from operad.eval.seam import EvalContext, EvalOutcome, Leaf, Workflow, as_text
-from operad.eval.stats import Bootstrap, Verdict, paired_bootstrap
-from operad.optim.backward import pullback
+from operad.eval.stats import Bootstrap, Verdict, paired_bootstrap, quantile
+from operad.optim.backward import pullback, step_up_config
 from operad.optim.blamer import Blamer, _external, passed
 from operad.optim.bootstrap import BootstrapExampleMiner, hard_anchors, node_views
 from operad.optim.gradient import TextualGradient
-from operad.optim.rewrite import GROWTH, LeakageGuard, PinnedLock, Rewrite, proposable
+from operad.optim.rewrite import GROWTH, LeakageGuard, PinnedLock, Rewrite
 
 from .repair import (Assignment, CriterionFn, OnEvent, blames, calibrated, cassette, grounding_vetoes, load, proposals,
-                     scored, snapshot)  # fmt: skip
+                     scored, select_axis, snapshot)  # fmt: skip
 
 Parity = Literal["strict", "noisy"]  # pareto quality gate: deterministic vs. LLM-judged metric
 Runs = dict[str, tuple[EvalContext | None, EvalOutcome]]
-ARCHIVE, CANARY, MIN_BLAMED = 6, 8, 2
+ARCHIVE, CANARY, MIN_BLAMED, CLUSTER_RETRIES = 6, 8, 2, 3
 SPLIT_MIN, DEV_FRAC = 50, 0.6  # val_dev / val_confirm split (module doc)
-FIX_RATE = 0.5  # train canary: pass rate on the blamed failures
-AXES = ("rules", "criteria", "text")  # 1-axis proposal order; other proposable kinds (knobs) come last
 
 
 def canary_floor(n: int) -> float:
@@ -210,6 +208,20 @@ def _held_out(train: Sequence[Sample], skip: Collection[str], cluster: Collectio
     return _stratified(pool, k, rng, {g: i for i, g in enumerate(order)})
 
 
+def _active_batch(
+    train: Sequence[Sample], k: int, rng: random.Random, seen: set[str], failed: set[str]
+) -> list[Sample]:
+    """Stratified minibatch reserving up to 50% of slots for previously-failing or unseen train IDs."""
+    if not seen or len(train) <= k:
+        return _stratified(train, k, rng)
+    priority = [s for s in train if s.id in failed or s.id not in seen]
+    if not priority:
+        return _stratified(train, k, rng)
+    head = _stratified(priority, min(len(priority), k // 2), rng)
+    hids = {s.id for s in head}
+    return head + _stratified([s for s in train if s.id not in hids], k - len(head), rng)
+
+
 def _merge(grads: Iterable[dict[str, TextualGradient]]) -> dict[str, TextualGradient]:
     by: dict[str, list[TextualGradient]] = defaultdict(list)
     for g in grads:
@@ -223,13 +235,6 @@ def _merge(grads: Iterable[dict[str, TextualGradient]]) -> dict[str, TextualGrad
         )
         for p, ts in by.items()
     }
-
-
-def _axis(grads: Mapping[str, TextualGradient], params: Mapping[str, Any]) -> dict[str, TextualGradient]:
-    """The one gradient to propose: by kind in `AXES` order, then any other proposable kind, then by path."""
-    rank = lambda p: (AXES.index(params[p].kind) if params[p].kind in AXES else len(AXES), p)  # noqa: E731
-    path = min((p for p in grads if proposable(params[p])), key=rank, default=None)
-    return {} if path is None else {path: grads[path]}
 
 
 def _runs(sc: Scorecard, ctxs: Mapping[str, EvalContext]) -> Runs:
@@ -274,14 +279,15 @@ async def fit(
     emit = on_event or (lambda _: None)
     with cassette(cassette_path):
         rep = await _fit(wf, list(train), list(val), criterion, mode, steps, calibrated(blamer or Blamer(), criterion, pass_threshold),
-                         rewriter, minibatch, seed, max_cost_microusd, downshift, parity, emit, concurrency, train_canary)  # fmt: skip
+                         rewriter, minibatch, seed, max_cost_microusd, downshift, parity, emit, concurrency, train_canary,
+                         pass_threshold is None)  # fmt: skip
     emit({"type": "done", "val_history": rep.val_history, "spent_microusd": rep.spent_microusd,
           "diffs": [d.path for d in rep.diffs], "abstained": rep.abstained})  # fmt: skip
     return rep
 
 
 async def _fit(wf, train, val, criterion, mode, steps, blamer, rewriter, minibatch, seed, cap, downshift, parity, emit,
-               concurrency, train_canary) -> FitReport:  # fmt: skip
+               concurrency, train_canary, auto_bar) -> FitReport:  # fmt: skip
     assert_disjoint(train=[s.id for s in train], val=[s.id for s in val])
     guard, lock, budget = LeakageGuard.from_samples(train), PinnedLock.capture(wf), Budget(cap)
     if cap is not None and cap <= 0:  # nothing affordable: not even the seed eval
@@ -293,7 +299,7 @@ async def _fit(wf, train, val, criterion, mode, steps, blamer, rewriter, minibat
 
         return await compress(
             wf, train, val, criterion, steps=steps, seed=seed, guard=guard, lock=lock, budget=budget,
-            downshift=downshift, parity=parity, blamer=blamer, emit=emit, concurrency=concurrency,
+            downshift=downshift, parity=parity, blamer=blamer, rewriter=rewriter, emit=emit, concurrency=concurrency,
         )  # fmt: skip
     rng, base, params, ids = random.Random(seed), snapshot(wf), dict(wf.named_parameters()), {s.id for s in train}
 
@@ -304,6 +310,9 @@ async def _fit(wf, train, val, criterion, mode, steps, blamer, rewriter, minibat
 
     dev, confirm = _split(val, random.Random(f"{seed}:split"))
     seed_sc, seed_ctxs = await run(dev)
+    if auto_bar and seed_sc.scores:  # auto-calibrate `bar` from the seed's score distribution
+        bar = min(0.8, max(0.45, quantile(seed_sc.scores.values(), 0.70)))
+        blamer = replace(blamer, pass_threshold=bar)
     k = min(len(dev), max(CANARY, len({s.stratum for s in dev})))
     canary = _stratified(dev, k, random.Random(seed), seed_sc.per_stratum)
     cids = {s.id for s in canary}
@@ -327,7 +336,9 @@ async def _fit(wf, train, val, criterion, mode, steps, blamer, rewriter, minibat
         runs = {**_runs(c_sc, c_ctxs), **_runs(r_sc, r_ctxs)}
         return scorecard(dev, [runs[s.id] for s in dev], seed=seed), runs
 
-    async def train_gate(applied: Assignment, held: list[Sample], fix: list[Sample]) -> Runs | None:
+    async def train_gate(
+        applied: Assignment, held: list[Sample], fix: list[Sample], fix_outcomes: Mapping[str, EvalOutcome]
+    ) -> Runs | None:
         """`applied` (loaded) on `held` vs. `best` on the same ids, and on the blamed failures `fix`; its runs, else None."""
         if miss := [s for s in held if s.id not in best_runs]:
             load(wf, base, best.assignment, guard=guard, lock=lock)
@@ -337,18 +348,30 @@ async def _fit(wf, train, val, criterion, mode, steps, blamer, rewriter, minibat
         ref = scorecard(held, [best_runs[s.id] for s in held], seed=seed)
         delta = paired(sc, ref, seed).mean_delta
         fixed = sum(passed(sc.outcomes[s.id], bar) for s in fix) / len(fix) if fix else 1.0
-        emit({"type": "candidate", "stage": "train", "delta": delta, "cluster_fix_rate": fixed, "strata": len({s.stratum for s in held})})
+        cluster_delta = (
+            paired(sc, scorecard(fix, [best_runs.get(s.id, (None, fix_outcomes[s.id])) for s in fix], seed=seed), seed).mean_delta
+            if fix else 0.0
+        )
+        cluster_ok = not fix or cluster_delta > 0 or (delta >= 0.02 and cluster_delta >= 0)
+        emit({"type": "candidate", "stage": "train", "delta": delta, "cluster_delta": cluster_delta,
+              "cluster_fix_rate": fixed, "strata": len({s.stratum for s in held})})  # fmt: skip
         reason = ("train_canary" if grounding_vetoes(sc, ref.outcomes) > grounding_vetoes(ref) or delta < -1 / max(1, len(held))
                   else "length" if longer({s.id: ctxs.get(s.id) for s in held}, delta)
-                  else "cluster_fix_rate" if fixed < FIX_RATE else None)  # fmt: skip
+                  else "cluster_fix_rate" if not cluster_ok else None)  # fmt: skip
         if reason:
-            emit({"type": "rejected", "stage": "train", "reason": reason, "delta": delta, "cluster_fix_rate": fixed})
+            emit({"type": "rejected", "stage": "train", "reason": reason, "delta": delta, "cluster_delta": cluster_delta,
+                  "cluster_fix_rate": fixed})  # fmt: skip
             return None
         return _runs(sc, ctxs)
 
     seed_cand = best = ParetoCandidate({}, seed_sc)
     archive, history, tried, gaps, wins = [best], [best.scorecard.mean], [{}], [], {}
     bank: dict[tuple[str, str], dict[str, tuple[Any, Any, EvalContext]]] = defaultdict(dict)  # (node, tag) -> id -> blame
+    retries: dict[tuple[str, str], int] = defaultdict(int)
+    axis_idx: dict[str, int] = defaultdict(int)
+    seen_train: set[str] = set()
+    failed_train: set[str] = set()
+    blame_skips = 0
     verdict = abstain = None
     try:  # exceptions propagate, but the live workflow always ends on `best`
         for step in range(steps):
@@ -356,8 +379,9 @@ async def _fit(wf, train, val, criterion, mode, steps, blamer, rewriter, minibat
                 break
             parent = rng.choice(archive)
             load(wf, base, parent.assignment, guard=guard, lock=lock)
-            batch = _stratified(train, minibatch, random.Random(f"{seed}:{step}"))
+            batch = _active_batch(train, minibatch, random.Random(f"{seed}:{step}"), seen_train, failed_train)
             sc, ctxs = await run(batch)
+            seen_train.update(s.id for s in batch)
             if parent.assignment == best.assignment:
                 best_runs.update(_runs(sc, ctxs))
             runs = [(s, ctxs[s.id].trace, sc.outcomes[s.id]) for s in batch if s.id in ctxs]
@@ -365,34 +389,78 @@ async def _fit(wf, train, val, criterion, mode, steps, blamer, rewriter, minibat
             for r in runs:
                 if passed(r[2], bar):
                     wins[r[0].id] = r
+                    failed_train.discard(r[0].id)
                     for c in bank.values():
                         c.pop(r[0].id, None)
+                else:
+                    failed_train.add(r[0].id)
             verdicts = await blames(blamer, [(ctxs[s.id], o) for s, _, o in failing], concurrency=concurrency, on_event=emit)
-            gaps += [s.id for (s, _, _), v in zip(failing, verdicts) if v.kind == "data_gap" and s.id not in gaps]
+            for (s, _, _), v in zip(failing, verdicts):
+                if v.kind == "data_gap":
+                    failed_train.discard(s.id)
+                    if s.id not in gaps:
+                        gaps.append(s.id)
             for r, v in zip(failing, verdicts):
                 for t in v.target_paths if v.kind == "node" else ():
                     bank[(t, v.failure_tag)][r[0].id] = (r, v, ctxs[r[0].id])
-            ripe = sorted(key for key, c in bank.items() if len(c) >= min(MIN_BLAMED, len(train)))  # a 1-sample train: 1
-            if not ripe:
-                emit({"type": "skipped", "stage": "blame", "reason": "min_blamed", "failing": len(failing)})
-                continue
-            node, tag = key = max(ripe, key=lambda key: sum(v.severity for _, v, _ in bank[key].values()))
-            hit = list(bank[key].values())
+            need = min(MIN_BLAMED, len(train))  # a 1-sample train: 1
+            ripe = sorted(k for k, c in bank.items() if len(c) >= need)
+            if ripe:
+                node, tag = key = max(ripe, key=lambda k: sum(v.severity for _, v, _ in bank[k].values()))
+                used_keys, hit = [key], list(bank[key].values())
+            else:  # node-level pooling fallback across tags (drops to >= 1 after 2 consecutive blame skips)
+                by_node: dict[str, dict[str, tuple[Any, Any, EvalContext]]] = defaultdict(dict)
+                node_keys: dict[str, list[tuple[str, str]]] = defaultdict(list)
+                for (n, t), items in bank.items():
+                    if items:
+                        node_keys[n].append((n, t))
+                        for sid, item in items.items():
+                            if sid not in by_node[n] or item[1].severity > by_node[n][sid][1].severity:
+                                by_node[n][sid] = item
+                pool_need = 1 if blame_skips >= 2 else need
+                ripe_nodes = sorted(n for n, c in by_node.items() if len(c) >= pool_need)
+                if not ripe_nodes:
+                    blame_skips += 1
+                    emit({"type": "skipped", "stage": "blame", "reason": "min_blamed", "failing": len(failing)})
+                    continue
+                node = max(ripe_nodes, key=lambda n: sum(v.severity for _, v, _ in by_node[n].values()))
+                used_keys = node_keys[node]
+                tag = max(used_keys, key=lambda k: sum(v.severity for _, v, _ in bank[k].values()))[1]
+                key, hit = (node, "*"), list(by_node[node].values())
+            blame_skips = 0
             emit({"type": "blame", "node": node, "tag": tag, "failing": len(failing), "blamed": len(hit), "data_gaps": len(gaps)})
             fix = [r[0] for r, _, _ in hit]
+            fix_outcomes = {r[0].id: r[2] for r, _, _ in hit}
             held = _held_out(train, {s.id for s in [*batch, *fix]}, {s.stratum for s in fix}, train_canary,
                              random.Random(f"{seed}:{step}:train"))  # fmt: skip
             hids = {s.id for s in held}
             seen = [r for i, r in wins.items() if i not in hids]  # anchors and demos never come from the canary's ids
             anchors = hard_anchors(node, seen, [r for r, _, _ in hit])
             a_len = round(sum(len(as_text(a["output"])) for a in anchors) / len(anchors)) if anchors else 0
-            failures = [{**x, "critique": v.targeted_critiques.get(node, "")} for _, v, c in hit for x in node_views(c.trace, node)]
-            contrasts = [(f["critique"], len(as_text(f["output"])), a_len) for f in failures]
-            grads = _axis(_merge(pullback(v, r[1], params) for r, v, _ in hit), params) if rewriter is not None else {}
-            edits = await proposals(rewriter, params, grads, failures=lambda _: failures, anchors=anchors, contrasts=contrasts,
-                                    on_event=emit)  # fmt: skip
-            if edits:
-                del bank[key]
+            failures, contrasts = [], []
+            for r, v, c in hit:
+                nc = v.targeted_critiques.get(node, "").strip()
+                diag = r[2].gradient.message.strip()
+                full = f"{nc} | eval: {diag}" if diag and diag != nc and diag not in nc else (nc or diag)
+                for x in node_views(c.trace, node):
+                    failures.append({**x, "critique": nc})
+                    contrasts.append((full, len(as_text(x["output"])), a_len))
+            merged = _merge(pullback(v, r[1], params) for r, v, _ in hit)
+            edits: Assignment = {}
+            cfg_path = next((p for p in merged if params[p].kind == "config"), None)
+            if cfg_path is not None:
+                live_cfg = parent.assignment.get(cfg_path, base[cfg_path])
+                if affords(len(dev)) and (up := step_up_config(live_cfg)) is not None:
+                    edits[cfg_path] = up
+                else:  # at tier/effort ceiling or unbudgeted: fall back to the node's prompt params
+                    merged = {p: merged[cfg_path] for p, q in params.items()
+                              if q.requires_grad and _node(p) == node and q.kind in ("rules", "text")}
+            if rewriter is not None:
+                grads = select_axis(merged, params, axis_idx[node])
+                if grads:
+                    axis_idx[node] += 1
+                edits = {**edits, **(await proposals(rewriter, params, grads, failures=lambda _: failures, anchors=anchors,
+                                                     contrasts=contrasts, on_event=emit))}  # fmt: skip
             ex = f"{node}.examples" if node else "examples"
             if ex in params and params[ex].requires_grad and (
                 demos := BootstrapExampleMiner(pass_threshold=bar).mine(node, seen, train_ids=ids)
@@ -403,6 +471,7 @@ async def _fit(wf, train, val, criterion, mode, steps, blamer, rewriter, minibat
             cands = [({**parent.assignment, p: v}, fix) for p, v in edits.items()]  # one axis each: demos stand alone
             if len(archive) >= 2:
                 cands.append((crossover(archive[0].assignment, archive[1].assignment), []))
+            promoted_step = False
             for cand, cluster in cands:
                 applied = load(wf, base, cand, guard=guard, lock=lock, on_event=emit)  # drops leaking edits
                 if applied in tried or not affords(len(canary)):
@@ -413,7 +482,7 @@ async def _fit(wf, train, val, criterion, mode, steps, blamer, rewriter, minibat
                 if train_canary and (held or cluster) and not affords(2 * len(held) + len(cluster) + len(canary)):
                     emit({"type": "skipped", "stage": "train", "reason": "budget"})
                     continue
-                if train_canary and (held or cluster) and (t_runs := await train_gate(applied, held, cluster)) is None:  # type: ignore[assignment]
+                if train_canary and (held or cluster) and (t_runs := await train_gate(applied, held, cluster, fix_outcomes)) is None:  # type: ignore[assignment]
                     continue
                 if (res := await gate(best.scorecard)) is None:
                     continue
@@ -426,10 +495,22 @@ async def _fit(wf, train, val, criterion, mode, steps, blamer, rewriter, minibat
                     emit({"type": "rejected", "stage": "val", "reason": "grounding_veto"})
                     continue
                 new = ParetoCandidate(applied, sc)
-                if supported(b):
-                    best, best_runs = new, {**v_runs, **t_runs}
+                if b.verdict == "Green":  # in-loop hill-climbing: mean_delta > 0 and p_ge_zero >= 0.85
+                    best, best_runs, promoted_step = new, {**v_runs, **t_runs}, True
                     emit({"type": "promoted", "mean": sc.mean, "verdict": b.verdict, "paths": sorted(applied)})
                 archive = _archive([*archive, new], best)
+            if promoted_step:
+                for k in used_keys:
+                    bank.pop(k, None)
+                    retries.pop(k, None)
+                retries.pop(key, None)
+            else:
+                retries[key] += 1
+                if retries[key] >= CLUSTER_RETRIES:
+                    for k in used_keys:
+                        bank.pop(k, None)
+                        retries.pop(k, None)
+                    retries.pop(key, None)
         if best.assignment:  # final check (module doc)
             split, final = ("val_confirm", None) if confirm else ("val", paired(best.scorecard, seed_sc, seed))
             if confirm and budget.affords(2 * len(confirm)):

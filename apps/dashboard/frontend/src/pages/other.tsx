@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
-import { ChevronRight } from "lucide-react";
-import { useState } from "react";
-import { useParams } from "react-router-dom";
+import { ChevronRight, Play, Search } from "lucide-react";
+import { useMemo, useState } from "react";
+import { Link, useNavigate, useParams } from "react-router-dom";
 import {
   type BenchArm,
   type BenchFit,
@@ -9,20 +9,31 @@ import {
   type Bootstrap,
   type CassetteEntry,
   type Gate,
+  type Job,
   type Json,
   TERMINAL,
   api,
   pick,
 } from "../api";
 import { ParetoScatter, type Point, withFrontier } from "../charts";
-import { JobEvents, JobFactsView, JobProgress, useJob } from "../repair";
+import {
+  JobEvents,
+  JobFactsView,
+  JobProgress,
+  PromoteButton,
+  SideBySideDiff,
+  field as input,
+  useJob,
+} from "../repair";
 import {
   AutoTable,
+  Button,
   Card,
   type Column,
   DataTable,
   Empty,
   ErrorBox,
+  JsonView,
   PageTitle,
   Pill,
   Query,
@@ -30,6 +41,7 @@ import {
   cell,
   cx,
   fmtMs,
+  fmtTime,
   fmtUsd,
   short,
 } from "../ui";
@@ -59,20 +71,208 @@ const toPoints = (rows: Record<string, unknown>[]): Point[] =>
     }),
   );
 
+/** Persisted Jobs & Optimization Console (`/fit`). */
+export function OptimizeConsolePage() {
+  const nav = useNavigate();
+  const [kindFilter, setKindFilter] = useState<"all" | "fit" | "repair">("all");
+  const q = useQuery({
+    queryKey: ["jobs"],
+    queryFn: () => api.jobs(),
+    refetchInterval: 5000,
+  });
+
+  const deltaOf = (j: Job) => {
+    const d = pick(j.result, "delta");
+    const before = num(pick(d, "before"));
+    const after = num(pick(d, "after"));
+    if (before == null || after == null) return null;
+    return { before, after, diff: after - before };
+  };
+
+  return (
+    <>
+      <PageTitle
+        actions={
+          <div className="flex items-center gap-1">
+            {(["all", "fit", "repair"] as const).map((k) => (
+              <Button
+                key={k}
+                variant={kindFilter === k ? "primary" : "ghost"}
+                onClick={() => setKindFilter(k)}
+              >
+                {k}
+              </Button>
+            ))}
+          </div>
+        }
+      >
+        Optimize &amp; Repair Jobs
+      </PageTitle>
+      <Query q={q}>
+        {(jobs) => {
+          const rows = jobs.filter((j) => kindFilter === "all" || j.kind === kindFilter);
+          return (
+            <div className="space-y-4">
+              <DataTable<Job>
+                rows={rows}
+                onRowClick={(j) =>
+                  nav(j.kind === "fit" ? `/fit/${j.job_id}` : `/runs/${j.meta?.run_id ?? ""}`)
+                }
+                empty="No optimization or repair jobs yet. Open a workflow to start a Fit, or inspect a run for Blame → Fix → Verify."
+                columns={[
+                  {
+                    key: "job_id",
+                    label: "Job",
+                    render: (j) => (
+                      <Link
+                        to={`/fit/${j.job_id}`}
+                        onClick={(e) => e.stopPropagation()}
+                        className="font-mono text-accent hover:underline"
+                      >
+                        {short(j.job_id, 12)}
+                      </Link>
+                    ),
+                  },
+                  {
+                    key: "kind",
+                    label: "Kind / Mode",
+                    render: (j) => (
+                      <span className="flex items-center gap-1">
+                        <Pill tone={j.kind === "fit" ? "algo" : "accent"}>{j.kind}</Pill>
+                        {j.meta?.mode && <Pill>{j.meta.mode}</Pill>}
+                      </span>
+                    ),
+                  },
+                  {
+                    key: "workflow",
+                    label: "Workflow",
+                    render: (j) =>
+                      j.meta?.digest ? (
+                        <Link
+                          to={`/workflows/${j.meta.digest}`}
+                          onClick={(e) => e.stopPropagation()}
+                          className="text-accent hover:underline"
+                        >
+                          <b>{j.meta.workflow_name ?? short(j.meta.digest, 12)}</b>
+                        </Link>
+                      ) : (
+                        <span className="text-muted">–</span>
+                      ),
+                  },
+                  { key: "status", label: "Status", render: (j) => <StatusPill status={j.status} /> },
+                  {
+                    key: "delta",
+                    label: "Delta",
+                    render: (j) => {
+                      const d = deltaOf(j);
+                      if (!d) return <span className="text-muted-2">–</span>;
+                      return (
+                        <span className={cx("font-mono", d.diff >= 0 ? "text-ok" : "text-err")}>
+                          {d.before.toFixed(3)} → {d.after.toFixed(3)} ({d.diff >= 0 ? "+" : ""}
+                          {d.diff.toFixed(3)})
+                        </span>
+                      );
+                    },
+                  },
+                  {
+                    key: "spend",
+                    label: "Spend",
+                    render: (j) => fmtUsd(num(pick(j.result, "cost_spent_microusd", "spent_microusd"))),
+                  },
+                  {
+                    key: "created_at",
+                    label: "Started",
+                    render: (j) => fmtTime(j.created_at),
+                  },
+                  {
+                    key: "actions",
+                    label: "Actions",
+                    render: (j) => {
+                      const outDigest = pick(j.result, "digest");
+                      return (
+                        <span className="flex items-center gap-2">
+                          <Link
+                            to={`/fit/${j.job_id}`}
+                            onClick={(e) => e.stopPropagation()}
+                            className="text-xs text-accent hover:underline"
+                          >
+                            Inspect
+                          </Link>
+                          {j.status === "ok" && typeof outDigest === "string" && (
+                            <PromoteButton
+                              digest={outDigest}
+                              workflowName={j.meta?.workflow_name}
+                              onClickStop
+                            />
+                          )}
+                        </span>
+                      );
+                    },
+                  },
+                ]}
+              />
+            </div>
+          );
+        }}
+      </Query>
+    </>
+  );
+}
+
 export function FitPage() {
   const { jobId = "" } = useParams();
   const { q, events } = useJob(jobId);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
   return (
     <Query q={q}>
       {(job) => {
         const rows = rowsOf(job.result, "candidates", "pareto_front", "pareto", "frontier");
         const points = toPoints(rows);
+        const bestDigest = pick(job.result, "digest");
+        const activeId =
+          selectedId ?? (typeof bestDigest === "string" ? bestDigest : (points[0]?.id ?? null));
+        const selectedRow =
+          rows.find((r, i) => {
+            const o = r as { [k: string]: Json };
+            const id = String(pick(o, "digest", "spec_digest", "name", "id") ?? `#${i}`);
+            return id === activeId;
+          }) ?? null;
+        const selObj = selectedRow as { [k: string]: Json } | null;
+        const selDigest = selObj ? pick(selObj, "digest", "spec_digest") : null;
+        const selDiffs = selObj ? rowsOf(pick(selObj, "diffs")) : [];
+        const fallbackDiffs =
+          selDiffs.length === 0 && typeof selDigest === "string" && selDigest === bestDigest
+            ? rowsOf(pick(job.result, "diffs"))
+            : selDiffs;
+        const workflowName = job.meta?.workflow_name;
+
         return (
           <>
-            <PageTitle>
+            <PageTitle
+              actions={
+                <div className="flex items-center gap-2">
+                  <Link to="/fit" className="text-xs text-muted hover:text-text">
+                    ← All jobs
+                  </Link>
+                  {typeof bestDigest === "string" && (
+                    <PromoteButton digest={bestDigest} workflowName={workflowName} />
+                  )}
+                </div>
+              }
+            >
               <span className="flex items-center gap-2">
-                Fit <span className="font-mono text-xs text-muted">{short(jobId, 14)}</span>{" "}
+                {job.kind === "repair" ? "Repair" : "Fit"}{" "}
+                <span className="font-mono text-xs text-muted">{short(jobId, 14)}</span>{" "}
                 <StatusPill status={job.status} />
+                {job.meta?.mode && <Pill tone="algo">{job.meta.mode}</Pill>}
+                {workflowName && job.meta?.digest && (
+                  <Link
+                    to={`/workflows/${job.meta.digest}`}
+                    className="text-xs font-normal text-accent hover:underline"
+                  >
+                    {workflowName}
+                  </Link>
+                )}
               </span>
             </PageTitle>
             <div className="space-y-4">
@@ -80,21 +280,142 @@ export function FitPage() {
               <Card title="Progress">
                 <div className="space-y-3">
                   <JobProgress events={events} cap={num(pick(job.result, "cap_microusd"))} />
-                  {job.result != null && <JobFactsView result={job.result} diffKey="diffs" />}
+                  {job.result != null && (
+                    <JobFactsView result={job.result} diffKey={job.kind === "repair" ? "diff" : "diffs"} />
+                  )}
                 </div>
               </Card>
               <Card title="Cost vs quality · Pareto frontier">
                 {points.length ? (
-                  <ParetoScatter points={points} />
+                  <ParetoScatter
+                    points={points}
+                    selectedId={activeId}
+                    onSelect={(p) => setSelectedId(p.id)}
+                  />
                 ) : (
                   <Empty>
                     {TERMINAL.has(job.status) ? "No scored candidates." : "Fitting… candidates appear here."}
                   </Empty>
                 )}
               </Card>
+
+              {selObj && (
+                <Card
+                  title={
+                    <span className="flex items-center gap-2">
+                      Candidate diff{" "}
+                      <span className="font-mono text-accent">
+                        {typeof selDigest === "string" ? short(selDigest, 14) : activeId}
+                      </span>
+                      {pick(selObj, "is_best") === true && <Pill tone="ok">best</Pill>}
+                    </span>
+                  }
+                  actions={
+                    typeof selDigest === "string" ? (
+                      <div className="flex items-center gap-2">
+                        <Link
+                          to={`/workflows/${selDigest}`}
+                          className="font-mono text-[11px] text-accent hover:underline"
+                        >
+                          Open workflow
+                        </Link>
+                        <PromoteButton digest={selDigest} workflowName={workflowName} />
+                      </div>
+                    ) : null
+                  }
+                >
+                  <div className="space-y-3" data-testid="candidate-inspector">
+                    <div className="flex flex-wrap gap-2 text-xs">
+                      <Pill tone="accent">quality {f3(num(pick(selObj, "quality")))}</Pill>
+                      <Pill>{fmtUsd(num(pick(selObj, "cost_microusd")))}</Pill>
+                      <Pill>p95 {fmtMs(num(pick(selObj, "p95_ms")))}</Pill>
+                    </div>
+                    {fallbackDiffs.length > 0 ? (
+                      <div className="space-y-3">
+                        {fallbackDiffs.map((d, idx) => (
+                          <SideBySideDiff
+                            key={idx}
+                            path={String(d.path ?? "")}
+                            old={(d.old as Json) ?? null}
+                            next={(d.new as Json) ?? null}
+                          />
+                        ))}
+                      </div>
+                    ) : (
+                      <div className="text-xs text-muted">
+                        Seed baseline (no parameter changes from the starting workflow).
+                      </div>
+                    )}
+                  </div>
+                </Card>
+              )}
+
               {rows.length > 0 && (
-                <Card title="Candidates">
-                  <AutoTable rows={rows} />
+                <Card title="Candidates (click a row to inspect)">
+                  <DataTable
+                    rows={rows}
+                    onRowClick={(r) => {
+                      const idx = rows.indexOf(r);
+                      const o = r as { [k: string]: Json };
+                      setSelectedId(String(pick(o, "digest", "spec_digest", "name", "id") ?? `#${idx}`));
+                    }}
+                    columns={[
+                      {
+                        key: "digest",
+                        label: "Digest",
+                        render: (r) => {
+                          const d = (r as { [k: string]: Json }).digest;
+                          return (
+                            <span className="flex items-center gap-1.5 font-mono">
+                              {typeof d === "string" ? short(d, 12) : "–"}
+                              {(r as { [k: string]: Json }).is_best === true && <Pill tone="ok">best</Pill>}
+                            </span>
+                          );
+                        },
+                      },
+                      {
+                        key: "quality",
+                        label: "Quality",
+                        render: (r) => (
+                          <span className="font-mono">{f3(num((r as { [k: string]: Json }).quality))}</span>
+                        ),
+                      },
+                      {
+                        key: "cost_microusd",
+                        label: "Cost",
+                        render: (r) => fmtUsd(num((r as { [k: string]: Json }).cost_microusd)),
+                      },
+                      {
+                        key: "p95_ms",
+                        label: "p95",
+                        render: (r) => fmtMs(num((r as { [k: string]: Json }).p95_ms)),
+                      },
+                      {
+                        key: "diffs",
+                        label: "Changes",
+                        render: (r) => {
+                          const ds = rowsOf((r as { [k: string]: Json }).diffs);
+                          return ds.length ? (
+                            <span className="font-mono text-[11px] text-accent">
+                              {ds.map((d) => String(d.path ?? "")).join(", ")}
+                            </span>
+                          ) : (
+                            <span className="text-muted-2">seed</span>
+                          );
+                        },
+                      },
+                      {
+                        key: "promote",
+                        label: "",
+                        render: (r) => {
+                          const d = (r as { [k: string]: Json }).digest;
+                          return typeof d === "string" ? (
+                            <PromoteButton digest={d} workflowName={workflowName} onClickStop />
+                          ) : null;
+                        },
+                      },
+                    ]}
+                  />
                 </Card>
               )}
               <Card title={`Events (${events.length})`}>
@@ -355,8 +676,15 @@ export function BenchmarksPage() {
 }
 
 export function CassettesPage() {
+  const nav = useNavigate();
   const list = useQuery({ queryKey: ["cassettes"], queryFn: api.cassettes });
+  const workflows = useQuery({ queryKey: ["workflows"], queryFn: api.workflows });
   const [name, setName] = useState<string | null>(null);
+  const [search, setSearch] = useState("");
+  const [kindFilter, setKindFilter] = useState("");
+  const [modelFilter, setModelFilter] = useState("");
+  const [expanded, setExpanded] = useState<Record<number, boolean>>({});
+  const [replayDigest, setReplayDigest] = useState("");
   const entries = useQuery({
     queryKey: ["cassette", name],
     queryFn: () => api.cassette(name ?? ""),
@@ -368,10 +696,45 @@ export function CassettesPage() {
       ? list.data.filter((x): x is string => typeof x === "string").map((n) => ({ name: n }))
       : [],
   );
+
+  const rawEntries: CassetteEntry[] = useMemo(() => {
+    if (!entries.data) return [];
+    return Array.isArray(entries.data) ? entries.data : entries.data.entries;
+  }, [entries.data]);
+
+  const kinds = useMemo(
+    () => [...new Set(rawEntries.map((e) => e.kind).filter((x): x is string => Boolean(x)))].sort(),
+    [rawEntries],
+  );
+  const models = useMemo(
+    () => [...new Set(rawEntries.map((e) => e.model).filter((x): x is string => Boolean(x)))].sort(),
+    [rawEntries],
+  );
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return rawEntries.filter((e) => {
+      if (kindFilter && e.kind !== kindFilter) return false;
+      if (modelFilter && e.model !== modelFilter) return false;
+      if (!q) return true;
+      return (
+        e.key.toLowerCase().includes(q) ||
+        (e.kind ?? "").toLowerCase().includes(q) ||
+        (e.model ?? "").toLowerCase().includes(q) ||
+        e.response_preview.toLowerCase().includes(q) ||
+        JSON.stringify(e.request ?? "")
+          .toLowerCase()
+          .includes(q)
+      );
+    });
+  }, [rawEntries, kindFilter, modelFilter, search]);
+
+  const wfList = workflows.data ?? [];
+  const targetDigest = replayDigest || wfList[0]?.digest || "";
+
   return (
     <>
       <PageTitle>Cassettes</PageTitle>
-      <div className="grid gap-4 xl:grid-cols-[360px_1fr]">
+      <div className="grid gap-4 xl:grid-cols-[300px_1fr]">
         <Query q={list}>
           {() => (
             <div className="space-y-px">
@@ -380,43 +743,161 @@ export function CassettesPage() {
                 <button
                   key={nameOf(r)}
                   type="button"
-                  onClick={() => setName(nameOf(r))}
+                  onClick={() => {
+                    setName(nameOf(r));
+                    setExpanded({});
+                  }}
                   className={cx(
                     "flex w-full justify-between rounded px-2 py-1 text-left text-xs hover:bg-bg-2",
                     name === nameOf(r) && "bg-bg-2 text-accent",
                   )}
                 >
                   <span className="truncate font-mono">{nameOf(r)}</span>
-                  <span className="text-muted">{String(r.entries ?? r.count ?? "")}</span>
+                  <span className="text-muted">
+                    {typeof r.size_bytes === "number"
+                      ? `${Math.max(1, Math.round(r.size_bytes / 1024))} KB`
+                      : String(r.entries ?? r.count ?? "")}
+                  </span>
                 </button>
               ))}
             </div>
           )}
         </Query>
         {name ? (
-          <Query q={entries}>
-            {(d) => (
-              <DataTable<CassetteEntry>
-                rows={Array.isArray(d) ? d : d.entries}
-                empty="Empty cassette."
-                columns={[
-                  { key: "kind", label: "Kind" },
-                  {
-                    key: "key",
-                    label: "Key",
-                    render: (e) => <span className="font-mono text-muted">{short(e.key, 16)}</span>,
-                  },
-                  {
-                    key: "response_preview",
-                    label: "Response",
-                    render: (e) => (
-                      <span className="line-clamp-3 whitespace-pre-wrap">{e.response_preview}</span>
-                    ),
-                  },
-                ]}
-              />
-            )}
-          </Query>
+          <div className="space-y-3">
+            <Card
+              title={<span className="font-mono normal-case">{name}</span>}
+              actions={
+                <div className="flex items-center gap-2">
+                  {wfList.length > 0 && (
+                    <select
+                      className={cx(input, "w-44")}
+                      value={targetDigest}
+                      onChange={(e) => setReplayDigest(e.target.value)}
+                      aria-label="Workflow to replay with"
+                    >
+                      {wfList.map((w) => (
+                        <option key={w.digest} value={w.digest}>
+                          {w.name} ({short(w.digest, 8)})
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                  <Button
+                    variant="primary"
+                    disabled={!targetDigest}
+                    onClick={() =>
+                      nav(
+                        `/workflows/${encodeURIComponent(targetDigest)}?cassette=${encodeURIComponent(name)}`,
+                      )
+                    }
+                    data-testid="replay-with-cassette"
+                  >
+                    <Play size={12} /> Replay run with cassette
+                  </Button>
+                </div>
+              }
+            >
+              <div className="mb-3 flex flex-wrap items-center gap-2">
+                <div className="relative min-w-48 flex-1">
+                  <Search size={12} className="pointer-events-none absolute top-2 left-2 text-muted" />
+                  <input
+                    className={cx(input, "pl-7")}
+                    placeholder="Filter by key, kind, model, request/response…"
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                  />
+                </div>
+                <select
+                  className={cx(input, "w-32")}
+                  value={kindFilter}
+                  onChange={(e) => setKindFilter(e.target.value)}
+                  aria-label="Filter by kind"
+                >
+                  <option value="">All kinds</option>
+                  {kinds.map((k) => (
+                    <option key={k} value={k}>
+                      {k}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  className={cx(input, "w-40")}
+                  value={modelFilter}
+                  onChange={(e) => setModelFilter(e.target.value)}
+                  aria-label="Filter by model"
+                >
+                  <option value="">All models</option>
+                  {models.map((m) => (
+                    <option key={m} value={m}>
+                      {m}
+                    </option>
+                  ))}
+                </select>
+                <span className="text-[11px] text-muted">
+                  {filtered.length} / {rawEntries.length} entries
+                </span>
+              </div>
+              <Query q={entries}>
+                {() =>
+                  filtered.length === 0 ? (
+                    <Empty>No matching cassette entries.</Empty>
+                  ) : (
+                    <div className="space-y-1.5" data-testid="cassette-entries">
+                      {filtered.map((e, i) => {
+                        const open = !!expanded[i];
+                        return (
+                          <div key={`${e.key}-${i}`} className="rounded border border-border bg-bg">
+                            <button
+                              type="button"
+                              onClick={() => setExpanded((p) => ({ ...p, [i]: !p[i] }))}
+                              className="flex w-full flex-wrap items-center gap-2 px-2.5 py-1.5 text-left text-xs hover:bg-bg-2"
+                            >
+                              <ChevronRight
+                                size={12}
+                                className={cx(
+                                  "shrink-0 text-muted transition-transform",
+                                  open && "rotate-90",
+                                )}
+                              />
+                              <Pill tone={e.kind === "llm" ? "algo" : "accent"}>{e.kind ?? "effect"}</Pill>
+                              {e.model && <Pill tone="neutral">{e.model}</Pill>}
+                              <span className="font-mono text-[11px] text-muted">{short(e.key, 18)}</span>
+                              <span className="min-w-0 flex-1 truncate text-[11px] text-muted-2">
+                                {e.response_preview.slice(0, 120)}
+                              </span>
+                              <span className="shrink-0 font-mono text-[11px] text-muted">
+                                {fmtMs(e.latency_ms)} · {fmtUsd(e.cost_microusd)}
+                              </span>
+                            </button>
+                            {open && (
+                              <div className="space-y-2 border-t border-border p-2.5">
+                                <div className="font-mono text-[10px] text-muted">full key: {e.key}</div>
+                                {e.request !== undefined && e.request !== null && (
+                                  <div>
+                                    <div className="mb-1 text-[10px] uppercase tracking-wider text-muted-2">
+                                      Request
+                                    </div>
+                                    <JsonView value={e.request} className="max-h-72" />
+                                  </div>
+                                )}
+                                <div>
+                                  <div className="mb-1 text-[10px] uppercase tracking-wider text-muted-2">
+                                    Response
+                                  </div>
+                                  <JsonView value={e.response ?? e.response_preview} className="max-h-72" />
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )
+                }
+              </Query>
+            </Card>
+          </div>
         ) : (
           <Empty>Select a cassette to inspect its entries.</Empty>
         )}

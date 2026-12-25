@@ -11,15 +11,18 @@ from typing import Any, Literal, get_args, get_origin
 from pydantic import BaseModel, Field, create_model
 
 from operad.agents.leaves import DecisionBatchScorer, ScoredItem
-from operad.agents.patterns import PATCH_RULE, PatchIn, VerifiedSynthesizer
+from operad.agents.patterns import PATCH_RULE, ConfidenceCascade, PatchIn, VerifiedSynthesizer
 from operad.agents.retrieval import HybridEvidence, HybridTabularRetrieve, IterativeRetrieve, SearchScreenRead
 from operad.core.agent import Agent
 from operad.core.build import PortProxy, Workflow, _require
 from operad.core.config import Configuration
 from operad.core.module import Module
+from operad.core.operators import ApprovalGate
 from operad.ir.expr import RefExpr
 from operad.ir.spec import import_path, load
+from operad.platform import foundry as foundry_mod
 from operad.platform import knowledge as kn
+from operad.tools import Tool
 from operad.tools.calc import NumericCalcTool
 from operad.utils.errors import BuildError
 
@@ -27,9 +30,16 @@ FieldType = Literal["str", "int", "float", "bool", "list[str]"]
 Archetype = Literal[
     "SearchScreenRead", "HybridTabularRetrieve", "IterativeRetrieve", "KnowledgeSearch", "KnowledgeRetrieve",
     "KnowledgeRead", "KnowledgeTabular", "KnowledgeAsk", "DecisionBatchScorer", "Agent", "VerifiedSynthesizer",
+    "PredictNode", "SolveNode", "OfficeNode",
 ]  # fmt: skip
 _MACROS = {m.__name__: m for m in (SearchScreenRead, HybridTabularRetrieve, IterativeRetrieve)}
 _DATABASE = get_args(Archetype)[:8]  # steps bound to one catalog database
+_FOUNDRY = ("PredictNode", "SolveNode", "OfficeNode")
+_OFFICE_GOAL = re.compile(
+    r"\b(?:office\s+deliverable|(?:export|generate|produce)\s+(?:as\s+|to\s+)?(?:a\s+)?(docx|pptx|xlsx|pdf)\s*"
+    r"(?:deliverable|memo|report|deck|document|spreadsheet)?)\b",
+    re.I,
+)
 _PRIMITIVES: dict[str, type] = {"str": str, "int": int, "float": float, "bool": bool}
 TASK_MAX = 300  # compact goal charters (law 4); longer plan tasks are clipped at compile
 PROCEDURE_MAX = 3  # a task with more numbered/bulleted lines is a procedure, not a goal charter
@@ -189,6 +199,64 @@ def _source(env: dict[str, Any], src: str, where: str) -> Any:
     return v
 
 
+class PlannedApprovalGate(ApprovalGate):
+    """`ApprovalGate` over a `PlannedWorkflow` dynamic output model (JSON-serializable via `fields`)."""
+
+    _spec_fields = ("fields", "prompt")
+    _spec_paths = ()
+
+    def __init__(self, *, fields: Sequence[Sequence[str]], prompt: str = "Approve to continue.") -> None:
+        self.fields = _decls(fields)
+        super().__init__(_model("AgentOut", self.fields), prompt=prompt)
+
+
+class PlannedOfficeAdapter(Module):
+    """$0 adapter turning a `PlannedAgent` output into `OfficeIn` for `OfficeNode`."""
+
+    _spec_fields = ("fields", "title", "kind")
+
+    def __init__(
+        self, *, fields: Sequence[Sequence[str]], title: str = "Deliverable",
+        kind: Literal["docx", "pptx", "xlsx", "pdf"] = "docx",
+    ) -> None:
+        super().__init__()
+        self.fields, self.title, self.kind = _decls(fields), title, kind
+        self.input, self.output = _model("AgentOut", self.fields), foundry_mod.OfficeIn
+
+    async def forward(self, x: BaseModel) -> foundry_mod.OfficeIn:
+        sections = [
+            foundry_mod.OfficeSection(heading=k.replace("_", " ").title(), body=str(v))
+            for k, v in x.model_dump(mode="json").items() if v not in (None, "", [])
+        ]
+        if not sections:
+            sections = [foundry_mod.OfficeSection(heading="Summary", body="")]
+        return foundry_mod.OfficeIn(title=self.title, kind=self.kind, sections=sections)
+
+
+def _parse_foundry(foundry: Sequence[str | Module], goal: str = "") -> dict[str, str]:
+    """Parse `foundry` specs (`office[:kind]`, `predict:<id>`, `solve:<id>`, or node instances) + explicit goal cues."""
+    out: dict[str, str] = {}
+    for item in foundry:
+        if isinstance(item, foundry_mod.PredictNode):
+            out["predict"] = item.endpoint_id
+        elif isinstance(item, foundry_mod.SolveNode):
+            out["solve"] = item.snapshot_id
+        elif isinstance(item, foundry_mod.OfficeNode):
+            out["office"] = "docx"
+        elif isinstance(item, str):
+            kind, _, arg = item.strip().partition(":")
+            k = kind.lower()
+            if k in ("predict", "predictnode"):
+                out["predict"] = arg or "default"
+            elif k in ("solve", "solvenode"):
+                out["solve"] = arg or "default"
+            elif k in ("office", "officenode"):
+                out["office"] = arg.lower() if arg.lower() in ("docx", "pptx", "xlsx", "pdf") else "docx"
+    if "office" not in out and (m := _OFFICE_GOAL.search(goal)):
+        out["office"] = (m.group(1) or "docx").lower()
+    return out
+
+
 class PlannedWorkflow(Workflow):
     """Graph composite whose forward replays a JSON step plan; `build()` traces and verifies it as usual."""
 
@@ -225,7 +293,8 @@ def _ident(name: str, where: str) -> str:
 
 def _node(
     s: PlanStep, env: dict[str, Any], tables: Mapping[str, str], screen: dict[str, bool], *, verify: bool, calc: bool,
-    hop: bool, numeric: bool,
+    hop: bool, numeric: bool, extra_tools: Sequence[Tool] = (), cascade: bool = False,
+    foundry_cfg: Mapping[str, str] = {},
 ) -> Module:  # fmt: skip
     if s.archetype in ("Agent", "VerifiedSynthesizer"):
         inputs = [(_ident(b.field, s.id), _encode(_source(env, b.source, s.id)._type, s.id), "") for b in s.inputs]
@@ -234,11 +303,30 @@ def _node(
         verify = verify or s.archetype == "VerifiedSynthesizer"
         rules = (*PlannedAgent.pinned_rules, *((PATCH_RULE, ANSWER_RULE) if verify else ()), *((HOP_RULE,) if hop else ()),
                  *((CALC_RULE,) if calc else ()))
+        step_tools = [*([NumericCalcTool] if calc else ()), *extra_tools]
+        dedup_tools = list({t.name: t for t in step_tools}.values()) or None
         agent = PlannedAgent(inputs=inputs, outputs=outputs, verified=verify, task=(s.task or "")[:TASK_MAX], pinned_rules=rules,
-                             tools=[NumericCalcTool] if calc else None, config=SYNTHESIS_CONFIG if verify else None)
-        return VerifiedSynthesizer(agent) if verify else agent
+                             tools=dedup_tools, config=SYNTHESIS_CONFIG if verify else None)
+        frontier: Module = VerifiedSynthesizer(agent) if verify else agent
+        if cascade:
+            fast_cfg = Configuration(model="fast", max_output_tokens=SYNTHESIS_CONFIG.max_output_tokens if verify else None)
+            fast_agent = PlannedAgent(inputs=inputs, outputs=outputs, verified=verify, task=(s.task or "")[:TASK_MAX],
+                                      pinned_rules=rules, tools=dedup_tools, config=fast_cfg)
+            fast: Module = VerifiedSynthesizer(fast_agent) if verify else fast_agent
+            return ConfidenceCascade(fast, frontier, audit_grounding=True, require_citation_when_evidence=verify)
+        return frontier
     if s.archetype == "DecisionBatchScorer":
         return DecisionBatchScorer()
+    if s.archetype == "PredictNode":
+        ep = s.database or foundry_cfg.get("predict")
+        _require(ep, "PredictNode requires an endpoint_id (via `database` or `foundry=('predict:<id>',)`)", s.id, "invalid_spec")
+        return foundry_mod.PredictNode(ep)
+    if s.archetype == "SolveNode":
+        snap = s.database or foundry_cfg.get("solve")
+        _require(snap, "SolveNode requires a snapshot_id (via `database` or `foundry=('solve:<id>',)`)", s.id, "invalid_spec")
+        return foundry_mod.SolveNode(snap)
+    if s.archetype == "OfficeNode":
+        return foundry_mod.OfficeNode()
     _require(s.database in tables, f"{s.archetype} needs a database from {list(tables)}", s.id, "invalid_spec")
     rows = tables[s.database]
     if s.archetype == "HybridTabularRetrieve" and not rows:
@@ -263,10 +351,11 @@ def numeric(plan: WorkflowPlanSpec, goal: str = "") -> bool:
 
 
 def compile_plan(
-    plan: WorkflowPlanSpec, tables: Mapping[str, str], *, goal: str = "", straggler_grace_s: float | None = None
+    plan: WorkflowPlanSpec, tables: Mapping[str, str], *, goal: str = "", straggler_grace_s: float | None = None,
+    tools: Sequence[Tool] = (), approval: bool = False, cascade: bool = False, foundry: Sequence[str | Module] = (),
 ) -> PlannedWorkflow:
     """Plan -> built workflow over `tables` (database -> table digest, "" = text only); defects are `BuildError`s. Goal
-    wording sets the macro flags (`_KEYWORDS`, `numeric`); `straggler_grace_s` (None: same digests): README section 11."""
+    wording sets the macro flags (`_KEYWORDS`, `numeric`); `tools`, `approval`, `cascade`, `foundry` opt in cleanly."""
     grounded = any(s.archetype in _DATABASE for s in plan.steps)
     calc, policy = needs_calc(plan, goal), bool(_EXCEPTIONS.search(goal))
     hybrid = any(s.archetype == "HybridTabularRetrieve" for s in plan.steps)
@@ -274,19 +363,55 @@ def compile_plan(
               "expand": policy or bool(_MULTI.search(goal)), "deep": bool(_DEEP.search(goal)) and not _SHALLOW.search(goal),
               "reasoning": bool(_REASONING.search(goal)), "straggler_grace_s": straggler_grace_s}  # fmt: skip
     hops = any(s.archetype == "IterativeRetrieve" for s in plan.steps)
+    foundry_cfg = _parse_foundry(foundry, goal)
     inputs = [(_ident(f.name, "input"), f.type, f.description) for f in plan.input_fields]
     steps = [(s.id, {b.field: b.source for b in s.inputs}) for s in plan.steps]
     wf = PlannedWorkflow(input_fields=inputs, steps=steps, output_step=plan.output_step)
     env: dict[str, Any] = {"input": PortProxy(RefExpr(source="input"), wf.input)}
+    out_decls: dict[str, tuple[tuple[str, str, str], ...]] = {}
     for s in plan.steps:
         if s.id in env or hasattr(PlannedWorkflow, _ident(s.id, "steps")):
             raise BuildError("invalid_spec", f"step id {s.id!r} is duplicated or reserved", path=s.id)
         last = s.id == plan.output_step
         node = _node(s, env, tables, screen, verify=grounded and last, calc=(calc or hops) and last, hop=hops and last,
-                     numeric=numeric(plan, goal))  # fmt: skip
+                     numeric=numeric(plan, goal), extra_tools=tools if last else (), cascade=cascade and last,
+                     foundry_cfg=foundry_cfg)  # fmt: skip
         setattr(wf, s.id, node)
         env[s.id] = PortProxy(RefExpr(source="step", step=s.id), wf._children[s.id].output)
+        if s.archetype in ("Agent", "VerifiedSynthesizer"):
+            out_decls[s.id] = _decls([(_ident(f.name, s.id), f.type, f.description) for f in s.output_fields])
     _require(plan.output_step in wf._children, f"output_step {plan.output_step!r} is not a step id", reason="invalid_spec")
+    extra_steps: list[tuple[str, dict[str, str]]] = []
+    cur_out = plan.output_step
+    if "office" in foundry_cfg and not any(s.archetype == "OfficeNode" for s in plan.steps) and cur_out in out_decls:
+        adapter_id, office_id = "office_input", "office"
+        while adapter_id in wf._children:
+            adapter_id += "_step"
+        while office_id in wf._children:
+            office_id += "_step"
+        title = (goal.strip()[:80] or "Deliverable")
+        adapter = PlannedOfficeAdapter(fields=out_decls[cur_out], title=title, kind=foundry_cfg["office"])  # type: ignore[arg-type]
+        setattr(wf, adapter_id, adapter)
+        setattr(wf, office_id, foundry_mod.OfficeNode())
+        extra_steps.append((adapter_id, {f: f"{cur_out}.{f}" for f in adapter.input.model_fields}))
+        extra_steps.append((office_id, {f: f"{adapter_id}.{f}" for f in foundry_mod.OfficeIn.model_fields}))
+        cur_out = office_id
+    if approval:
+        gate_id = "approval_gate"
+        while gate_id in wf._children:
+            gate_id += "_step"
+        out_tp = wf._children[cur_out].output
+        prompt = f"Approve final output of {cur_out}?"
+        if cur_out in out_decls:
+            gate: Module = PlannedApprovalGate(fields=out_decls[cur_out], prompt=prompt)
+        else:
+            gate = ApprovalGate(out_tp, prompt=prompt)
+        setattr(wf, gate_id, gate)
+        extra_steps.append((gate_id, {f: f"{cur_out}.{f}" for f in out_tp.model_fields}))
+        cur_out = gate_id
+    if extra_steps:
+        wf.steps = (*wf.steps, *extra_steps)
+        wf.output_step = cur_out
     return wf.build()
 
 
@@ -307,10 +432,13 @@ def lint_plan(plan: WorkflowPlanSpec, tables: Mapping[str, str], goal: str = "")
         errors.append(f"the goal has knowledge databases {list(tables)} but no step retrieves from them")
     if retrieval:
         out = next((s for s in plan.steps if s.id == plan.output_step), None)
-        if out is None or out.archetype not in ("Agent", "VerifiedSynthesizer"):
+        has_synth = any(s.archetype in ("Agent", "VerifiedSynthesizer") for s in plan.steps)
+        ok_out = out is not None and (out.archetype in ("Agent", "VerifiedSynthesizer") or (out.archetype in _FOUNDRY and has_synth))
+        if not ok_out:
             errors.append("a knowledge-backed plan must answer in one final VerifiedSynthesizer output step")
         errors += [f"step {s.id}: only the output step may be a VerifiedSynthesizer; never add an Agent after it"
-                   for s in plan.steps if s.archetype == "VerifiedSynthesizer" and s.id != plan.output_step]  # fmt: skip
+                   for s in plan.steps if s.archetype == "VerifiedSynthesizer" and s.id != plan.output_step
+                   and (out is None or out.archetype not in _FOUNDRY)]  # fmt: skip
     # IterativeRetrieve compiles `routed` for these goals (`numeric`): its SQL can run, so it counts as tabular
     sql = ("HybridTabularRetrieve", "IterativeRetrieve", "KnowledgeTabular")
     tabular = {s.database for s in retrieval if s.archetype in sql}
@@ -348,6 +476,8 @@ def _archetypes() -> str:
     lines += [f"  {m.__name__} = {_ports(m)}" for m in models]
     lines.append("- Agent: one LLM call; its inputs are typed from the bound sources; returns `output_fields`; `task` instructs it.")
     lines.append("- VerifiedSynthesizer: an Agent whose draft gets a $0 citation/quote audit and <= 1 targeted patch.")
+    for fc in (foundry_mod.PredictNode, foundry_mod.SolveNode, foundry_mod.OfficeNode):
+        lines.append(f"- {fc.__name__}: {_ports(fc.input)} -> {_ports(fc.output)}. {fc.__doc__.splitlines()[0]}")
     return "\n".join(lines)
 
 
@@ -438,15 +568,26 @@ async def catalog_digest(databases: Sequence[str]) -> str:
 
 
 async def from_intent(
-    goal: str, *, knowledge: str | Sequence[str] = (), config: Configuration | None = None, straggler_grace_s: float | None = None
+    goal: str, *, knowledge: str | Sequence[str] = (), tools: Sequence[Tool] = (), approval: bool = False,
+    cascade: bool = False, foundry: Sequence[str | Module] = (), config: Configuration | None = None,
+    straggler_grace_s: float | None = None,
 ) -> Module:
-    """Goal -> built workflow: catalog digest, 1 architect call, $0 lint + compile, <= 1 plan repair; `straggler_grace_s`
-    goes to `compile_plan`, never to the architect (README section 11). A `str` `knowledge` is one database name."""
-    opts = {"goal": goal, "straggler_grace_s": straggler_grace_s}
+    """Goal -> built workflow: catalog digest, 1 architect call, $0 lint + compile, <= 1 plan repair.
+    Opt-in `tools`, `approval` (`ApprovalGate`), `cascade` (`ConfidenceCascade`), and `foundry`
+    (`PredictNode`/`SolveNode`/`OfficeNode`) wire cleanly onto the compiled workflow."""
+    opts: dict[str, Any] = {
+        "goal": goal, "straggler_grace_s": straggler_grace_s, "tools": tools,
+        "approval": approval, "cascade": cascade, "foundry": foundry,
+    }
     catalog = await _catalog(knowledge.split() if isinstance(knowledge, str) else list(knowledge))  # never its characters
     tables = {db: t for db, (_, t) in catalog.items()}
+    rendered = _render(catalog)
+    if tools:
+        rendered += "\n\nTools available:\n" + "\n".join(f"- {t.name}: {t.description}" for t in tools)
+    if f_cfg := _parse_foundry(foundry, goal):
+        rendered += "\n\nFoundry nodes available:\n" + "\n".join(f"- {k}: {v}" for k, v in f_cfg.items())
     architect = IntentArchitect(config=config)
-    x = ArchitectIn(goal=goal, catalog=_render(catalog), previous_plan="", build_error="")
+    x = ArchitectIn(goal=goal, catalog=rendered, previous_plan="", build_error="")
     plan = (await architect.invoke(x)).response
     errors = lint_plan(plan, tables, goal)
     try:

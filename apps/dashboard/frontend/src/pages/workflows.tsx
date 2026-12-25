@@ -1,8 +1,18 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Database, Download, Loader2, Play, Sparkles, TrendingUp, Upload } from "lucide-react";
-import { type KeyboardEvent, useRef, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
-import { type Envelope, type GraphNode, type Json, api } from "../api";
+import {
+  Database,
+  Download,
+  ImagePlus,
+  Loader2,
+  Lock,
+  Play,
+  Sparkles,
+  TrendingUp,
+  Upload,
+} from "lucide-react";
+import { type KeyboardEvent, useEffect, useMemo, useRef, useState } from "react";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { type CassetteOption, type Envelope, type GraphNode, type Json, api } from "../api";
 import { WorkflowGraph } from "../graph";
 import { FitDrawer, capBody, capHint, field as input } from "../repair";
 import {
@@ -266,34 +276,466 @@ export function WorkflowsPage() {
   );
 }
 
-function RunForm({ digest, name }: { digest: string; name: string }) {
+type SchemaObj = Record<string, Json>;
+
+function asObj(v: Json | undefined): SchemaObj | null {
+  return v && typeof v === "object" && !Array.isArray(v) ? (v as SchemaObj) : null;
+}
+
+function resolvePropSchema(prop: SchemaObj, defs: SchemaObj): { schema: SchemaObj; isImage: boolean } {
+  const ref = typeof prop.$ref === "string" ? prop.$ref : null;
+  if (ref) {
+    const defName = ref.split("/").pop() ?? "";
+    const resolved = asObj(defs[defName]) ?? prop;
+    return { schema: resolved, isImage: defName === "ImagePart" };
+  }
+  const anyOf = Array.isArray(prop.anyOf) ? prop.anyOf : null;
+  if (anyOf) {
+    const nonNull = anyOf.map((x) => asObj(x)).find((x) => x && x.type !== "null");
+    if (nonNull) return resolvePropSchema(nonNull, defs);
+  }
+  const props = asObj(prop.properties);
+  const isImage = Boolean(props && ("data_base64" in props || "media_type" in props) && "url" in props);
+  return { schema: prop, isImage };
+}
+
+function defaultForSchema(prop: SchemaObj, defs: SchemaObj): Json {
+  if (prop.default !== undefined) return prop.default;
+  const { schema, isImage } = resolvePropSchema(prop, defs);
+  if (isImage) return null;
+  if (Array.isArray(schema.enum) && schema.enum.length) return schema.enum[0] ?? "";
+  if (schema.type === "boolean") return false;
+  if (schema.type === "integer" || schema.type === "number") return 0;
+  if (schema.type === "array") return [];
+  if (schema.type === "object") return {};
+  return "";
+}
+
+function ImageFieldInput({
+  value,
+  onChange,
+}: {
+  value: Json;
+  onChange: (v: Json) => void;
+}) {
+  const fileRef = useRef<HTMLInputElement>(null);
+  const obj = asObj(value);
+  const preview =
+    obj && typeof obj.data_base64 === "string"
+      ? `data:${typeof obj.media_type === "string" ? obj.media_type : "image/png"};base64,${obj.data_base64}`
+      : obj && typeof obj.url === "string"
+        ? obj.url
+        : null;
+
+  const onFile = (f: File) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataUrl = String(reader.result ?? "");
+      const m = /^data:(image\/[\w.+-]+);base64,(.*)$/s.exec(dataUrl);
+      if (m?.[1] && m[2]) {
+        onChange({ data_base64: m[2], media_type: m[1] });
+      }
+    };
+    reader.readAsDataURL(f);
+  };
+
+  return (
+    <div className="space-y-1.5">
+      <input
+        ref={fileRef}
+        type="file"
+        accept="image/*"
+        className="hidden"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          if (f) onFile(f);
+          e.target.value = "";
+        }}
+      />
+      <div className="flex items-center gap-2">
+        <Button onClick={() => fileRef.current?.click()}>
+          <ImagePlus size={12} /> {preview ? "Replace image" : "Upload image"}
+        </Button>
+        {preview && (
+          <Button variant="ghost" onClick={() => onChange(null)}>
+            Clear
+          </Button>
+        )}
+      </div>
+      {preview && (
+        <img
+          src={preview}
+          alt="Uploaded preview"
+          className="h-20 w-20 rounded border border-border object-cover"
+        />
+      )}
+    </div>
+  );
+}
+
+/** Crisp Node Prompt Inspector displaying full parameter values from `GET /api/workflows/{digest}`. */
+function NodePromptInspector({ node }: { node: GraphNode }) {
+  const reqGrad = new Set(
+    node.requires_grad ?? node.trainable_params.filter((p) => p.requires_grad).map((p) => p.name),
+  );
+  const extraParams = Object.entries(node.params ?? {}).filter(
+    ([k]) => !["task", "rules", "examples", "config"].includes(k),
+  );
+  const configEntries = node.config ? Object.entries(node.config).filter(([, v]) => v != null) : [];
+
+  return (
+    <Card
+      title={`Node · ${node.path || "(root)"}`}
+      actions={<Pill>{node.composite_kind ?? node.node_kind}</Pill>}
+    >
+      <div className="space-y-3 text-xs" data-testid="node-prompt-inspector">
+        <div className="flex flex-wrap items-center gap-1">
+          <Pill tone="neutral">{node.class}</Pill>
+          {node.model && <Pill tone="algo">{node.model}</Pill>}
+          <Pill tone="neutral">
+            {node.input_type} → {node.output_type}
+          </Pill>
+          {[...reqGrad].map((p) => (
+            <Pill key={p} tone="algo" data-testid="requires-grad-badge">
+              ∇ {p}
+            </Pill>
+          ))}
+        </div>
+
+        {node.role && (
+          <div>
+            <div className="mb-0.5 text-[10px] font-semibold uppercase tracking-wider text-muted-2">Role</div>
+            <div className="rounded border border-border bg-bg p-2 text-muted">{node.role}</div>
+          </div>
+        )}
+
+        {node.task != null && (
+          <div>
+            <div className="mb-0.5 flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-muted-2">
+              Task {reqGrad.has("task") && <Pill tone="algo">trainable</Pill>}
+            </div>
+            <div className="whitespace-pre-wrap rounded border border-border bg-bg p-2 text-text">
+              {node.task}
+            </div>
+          </div>
+        )}
+
+        {node.pinned_rules.length > 0 && (
+          <div>
+            <div className="mb-0.5 flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-warn">
+              <Lock size={10} /> Pinned rules ({node.pinned_rules.length})
+              {node.pinned_rules_sha256 && (
+                <span className="font-mono text-[10px] text-muted-2">
+                  {short(node.pinned_rules_sha256, 12)}
+                </span>
+              )}
+            </div>
+            <ul className="space-y-1 rounded border border-warn/40 bg-warn-dim/20 p-2">
+              {node.pinned_rules.map((r, i) => (
+                <li key={i} className="whitespace-pre-wrap text-[11px] text-text">
+                  • {r}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+
+        {Array.isArray(node.rules) && node.rules.length > 0 && (
+          <div>
+            <div className="mb-0.5 flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-muted-2">
+              Rules ({node.rules.length}) {reqGrad.has("rules") && <Pill tone="algo">trainable</Pill>}
+            </div>
+            <ul className="space-y-1 rounded border border-border bg-bg p-2">
+              {node.rules.map((r, i) => (
+                <li key={i} className="whitespace-pre-wrap text-[11px] text-muted">
+                  • {r}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+
+        {Array.isArray(node.examples) && node.examples.length > 0 && (
+          <details className="rounded border border-border bg-bg p-2">
+            <summary className="cursor-pointer text-[11px] font-semibold text-muted">
+              Examples ({node.examples.length})
+            </summary>
+            <JsonView value={node.examples} className="mt-2 max-h-56" />
+          </details>
+        )}
+
+        {configEntries.length > 0 && (
+          <div>
+            <div className="mb-0.5 flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-muted-2">
+              Config {reqGrad.has("config") && <Pill tone="algo">trainable</Pill>}
+            </div>
+            <div className="flex flex-wrap gap-1">
+              {configEntries.map(([k, v]) => (
+                <Pill key={k} tone="neutral">
+                  {k}={typeof v === "string" ? v : JSON.stringify(v)}
+                </Pill>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {extraParams.length > 0 && (
+          <div className="space-y-1.5">
+            {extraParams.map(([k, p]) => (
+              <div key={k}>
+                <div className="mb-0.5 flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-muted-2">
+                  {k} {p.requires_grad && <Pill tone="algo">trainable</Pill>}
+                </div>
+                <JsonView value={p.value} className="max-h-40" />
+              </div>
+            ))}
+          </div>
+        )}
+
+        <details>
+          <summary className="cursor-pointer text-[11px] text-muted">Raw node JSON</summary>
+          <JsonView value={node} className="mt-1 max-h-56" />
+        </details>
+      </div>
+    </Card>
+  );
+}
+
+function RunForm({
+  digest,
+  name,
+  inputSchema,
+  initialCassette,
+}: {
+  digest: string;
+  name: string;
+  inputSchema: SchemaObj | undefined;
+  initialCassette: string;
+}) {
   const nav = useNavigate();
-  const [text, setText] = useState("{\n  \n}");
+  const cassettesQ = useQuery({ queryKey: ["cassettes"], queryFn: api.cassettes });
+  const cassetteNames = useMemo(() => {
+    const raw = cassettesQ.data;
+    if (!Array.isArray(raw)) return [];
+    return raw
+      .map((x) => (typeof x === "string" ? x : asObj(x)?.name))
+      .filter((x): x is string => typeof x === "string" && x.length > 0);
+  }, [cassettesQ.data]);
+
+  const defs = useMemo(() => asObj(inputSchema?.$defs) ?? {}, [inputSchema]);
+  const props = useMemo(() => asObj(inputSchema?.properties) ?? {}, [inputSchema]);
+  const required = useMemo(
+    () =>
+      new Set(
+        Array.isArray(inputSchema?.required)
+          ? inputSchema.required.filter((x): x is string => typeof x === "string")
+          : [],
+      ),
+    [inputSchema],
+  );
+  const propKeys = Object.keys(props);
+  const hasSchemaForm = propKeys.length > 0;
+
+  const [mode, setMode] = useState<"form" | "json">(hasSchemaForm ? "form" : "json");
+  const [formVal, setFormVal] = useState<Record<string, Json>>(() => {
+    const init: Record<string, Json> = {};
+    for (const k of propKeys) {
+      const p = asObj(props[k]);
+      if (p) init[k] = defaultForSchema(p, defs);
+    }
+    return init;
+  });
+  const [text, setText] = useState(() => JSON.stringify(formVal, null, 2) || "{\n  \n}");
   const [cap, setCap] = useState("");
+  const [cassettePath, setCassettePath] = useState(initialCassette);
+  const [cassetteMode, setCassetteMode] = useState<CassetteOption["mode"]>("replay");
   const [parseError, setParseError] = useState<string | null>(null);
+  const [fit, setFit] = useState(false);
+
+  useEffect(() => {
+    if (initialCassette) setCassettePath(initialCassette);
+  }, [initialCassette]);
+
+  const switchMode = (next: "form" | "json") => {
+    if (next === mode) return;
+    if (next === "json") {
+      setText(JSON.stringify(formVal, null, 2));
+      setParseError(null);
+    } else {
+      try {
+        const parsed = JSON.parse(text) as Json;
+        const obj = asObj(parsed);
+        if (obj) setFormVal(obj);
+        setParseError(null);
+      } catch (e) {
+        setParseError(String(e));
+        return;
+      }
+    }
+    setMode(next);
+  };
+
   const run = useMutation({
-    mutationFn: (body: { input: Json; max_cost_microusd?: number }) => api.startRun(digest, body),
+    mutationFn: (body: { input: Json; max_cost_microusd?: number; cassette?: CassetteOption }) =>
+      api.startRun(digest, body),
     onSuccess: (r) => nav(`/runs/${r.run_id}`),
   });
-  const [fit, setFit] = useState(false);
+
   const submit = () => {
-    try {
-      const parsed = JSON.parse(text) as Json;
+    let payload: Json;
+    if (mode === "form") {
+      const cleaned: Record<string, Json> = {};
+      for (const [k, v] of Object.entries(formVal)) {
+        if (v !== null || required.has(k)) cleaned[k] = v;
+      }
+      payload = cleaned;
       setParseError(null);
-      run.mutate({ input: parsed, ...capBody(cap) });
-    } catch (e) {
-      setParseError(String(e));
+    } else {
+      try {
+        payload = JSON.parse(text) as Json;
+        setParseError(null);
+      } catch (e) {
+        setParseError(String(e));
+        return;
+      }
     }
+    run.mutate({
+      input: payload,
+      ...capBody(cap),
+      ...(cassettePath ? { cassette: { path: cassettePath, mode: cassetteMode } } : {}),
+    });
   };
+
   return (
-    <Card title="Run">
-      <div className="space-y-2">
-        <textarea
-          className={cx(input, "h-40 resize-y font-mono")}
-          value={text}
-          onChange={(e) => setText(e.target.value)}
-          spellCheck={false}
-        />
+    <Card
+      title="Run"
+      actions={
+        hasSchemaForm && (
+          <div className="flex gap-1">
+            {(["form", "json"] as const).map((m) => (
+              <Button key={m} variant={mode === m ? "default" : "ghost"} onClick={() => switchMode(m)}>
+                {m}
+              </Button>
+            ))}
+          </div>
+        )
+      }
+    >
+      <div className="space-y-2.5" data-testid="run-form">
+        {mode === "form" && hasSchemaForm ? (
+          <div className="space-y-2">
+            {propKeys.map((k) => {
+              const rawProp = asObj(props[k]) ?? {};
+              const { schema, isImage } = resolvePropSchema(rawProp, defs);
+              const val = formVal[k] ?? null;
+              const desc = typeof rawProp.description === "string" ? rawProp.description : null;
+              const setField = (next: Json) => setFormVal((p) => ({ ...p, [k]: next }));
+              return (
+                <div key={k} className="space-y-0.5">
+                  <div className="flex items-center gap-1 text-[11px]">
+                    <span className="font-mono text-text">{k}</span>
+                    {required.has(k) && <span className="text-err">*</span>}
+                    {desc && <span className="truncate text-muted-2">· {desc}</span>}
+                  </div>
+                  {isImage ? (
+                    <ImageFieldInput value={val} onChange={setField} />
+                  ) : Array.isArray(schema.enum) ? (
+                    <select
+                      className={input}
+                      value={String(val ?? "")}
+                      onChange={(e) => setField(e.target.value)}
+                    >
+                      {schema.enum.map((opt) => (
+                        <option key={String(opt)} value={String(opt)}>
+                          {String(opt)}
+                        </option>
+                      ))}
+                    </select>
+                  ) : schema.type === "boolean" ? (
+                    <label className="flex items-center gap-1.5 text-xs text-muted">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(val)}
+                        onChange={(e) => setField(e.target.checked)}
+                      />
+                      {k}
+                    </label>
+                  ) : schema.type === "integer" || schema.type === "number" ? (
+                    <input
+                      type="number"
+                      className={input}
+                      value={typeof val === "number" ? val : ""}
+                      onChange={(e) => setField(e.target.value === "" ? null : Number(e.target.value))}
+                    />
+                  ) : schema.type === "array" || schema.type === "object" ? (
+                    <textarea
+                      className={cx(input, "h-16 resize-y font-mono")}
+                      value={typeof val === "string" ? val : JSON.stringify(val ?? [], null, 2)}
+                      onChange={(e) => {
+                        try {
+                          setField(JSON.parse(e.target.value) as Json);
+                        } catch {
+                          setField(e.target.value);
+                        }
+                      }}
+                    />
+                  ) : (
+                    <textarea
+                      className={cx(input, "h-16 resize-y")}
+                      placeholder={desc ?? `Enter ${k}…`}
+                      value={typeof val === "string" ? val : ""}
+                      onChange={(e) => setField(e.target.value)}
+                    />
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        ) : (
+          <textarea
+            className={cx(input, "h-40 resize-y font-mono")}
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            spellCheck={false}
+          />
+        )}
+
+        <div className="space-y-1 border-t border-border pt-2">
+          <div className="text-[10px] font-semibold uppercase tracking-wider text-muted-2">
+            Cassette (optional)
+          </div>
+          <div className="grid grid-cols-[1fr_auto] gap-1.5">
+            <select
+              className={input}
+              value={cassettePath}
+              onChange={(e) => setCassettePath(e.target.value)}
+              data-testid="cassette-select"
+              aria-label="Cassette"
+            >
+              <option value="">No cassette (live)</option>
+              {cassetteNames.map((c) => (
+                <option key={c} value={c}>
+                  {c}
+                </option>
+              ))}
+              {cassettePath && !cassetteNames.includes(cassettePath) && (
+                <option value={cassettePath}>{cassettePath}</option>
+              )}
+            </select>
+            {cassettePath && (
+              <select
+                className={cx(input, "w-32")}
+                value={cassetteMode}
+                onChange={(e) => setCassetteMode(e.target.value as CassetteOption["mode"])}
+                aria-label="Cassette mode"
+              >
+                <option value="replay">replay</option>
+                <option value="record_missing">record_missing</option>
+              </select>
+            )}
+          </div>
+        </div>
+
         <div className="flex gap-2">
           <input
             className={input}
@@ -320,40 +762,48 @@ function RunForm({ digest, name }: { digest: string; name: string }) {
 
 export function WorkflowPage() {
   const { digest = "" } = useParams();
+  const [searchParams] = useSearchParams();
+  const initialCassette = searchParams.get("cassette") ?? "";
   const q = useQuery({ queryKey: ["workflow", digest], queryFn: () => api.workflow(digest) });
   const [tab, setTab] = useState<"graph" | "spec" | "mermaid">("graph");
   const [sel, setSel] = useState<GraphNode | null>(null);
   return (
     <Query q={q}>
-      {(wf) => (
-        <>
-          <PageTitle>
-            {wf.graph.root} <span className="font-mono text-xs text-muted">{short(digest, 16)}</span>
-          </PageTitle>
-          <div className="grid gap-4 xl:grid-cols-[1fr_400px]">
-            <div className="space-y-3">
-              <div className="flex gap-1">
-                {(["graph", "spec", "mermaid"] as const).map((t) => (
-                  <Button key={t} variant={tab === t ? "default" : "ghost"} onClick={() => setTab(t)}>
-                    {t}
-                  </Button>
-                ))}
+      {(wf) => {
+        const wfName = wf.name ?? wf.graph.root;
+        return (
+          <>
+            <PageTitle>
+              {wfName} <span className="font-mono text-xs text-muted">{short(digest, 16)}</span>
+            </PageTitle>
+            <div className="grid gap-4 xl:grid-cols-[1fr_420px]">
+              <div className="space-y-3">
+                <div className="flex gap-1">
+                  {(["graph", "spec", "mermaid"] as const).map((t) => (
+                    <Button key={t} variant={tab === t ? "default" : "ghost"} onClick={() => setTab(t)}>
+                      {t}
+                    </Button>
+                  ))}
+                </div>
+                {tab === "graph" && (
+                  <WorkflowGraph graph={wf.graph} onSelect={setSel} className="h-[640px]" />
+                )}
+                {tab === "spec" && <JsonView value={wf.spec} className="max-h-[640px]" />}
+                {tab === "mermaid" && <JsonView value={wf.mermaid} className="max-h-[640px]" />}
               </div>
-              {tab === "graph" && <WorkflowGraph graph={wf.graph} onSelect={setSel} className="h-[640px]" />}
-              {tab === "spec" && <JsonView value={wf.spec} className="max-h-[640px]" />}
-              {tab === "mermaid" && <JsonView value={wf.mermaid} className="max-h-[640px]" />}
+              <div className="space-y-3">
+                <RunForm
+                  digest={digest}
+                  name={wfName}
+                  inputSchema={wf.input_schema}
+                  initialCassette={initialCassette}
+                />
+                {sel && <NodePromptInspector node={sel} />}
+              </div>
             </div>
-            <div className="space-y-3">
-              <RunForm digest={digest} name={wf.graph.root} />
-              {sel && (
-                <Card title={`Node · ${sel.path || "(root)"}`}>
-                  <JsonView value={sel} />
-                </Card>
-              )}
-            </div>
-          </div>
-        </>
-      )}
+          </>
+        );
+      }}
     </Query>
   );
 }

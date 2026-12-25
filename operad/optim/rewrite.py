@@ -34,7 +34,7 @@ from operad.utils.text import extract_strings
 
 RULES_CONSTRAINT = ListConstraint(max_count=8, item=TextConstraint(max_length=280))
 _TEXT_MIN_CAP = 400  # `propose` caps a `text` value at max(2 * its current length, this)
-GROWTH, RULE_CHARS, RULES_GROWTH = 1.2, 280, 560  # parsimony (`growth_cap`): +280 chars for text, +560 (2 rules) for rules
+GROWTH, RULE_CHARS, RULES_GROWTH, RULES_MIN_CAP = 1.2, 280, 560, 840  # parsimony (`growth_cap`): +280 text, +560 (floor 840) rules
 _RULES_HINT = "At most 8 rules, each at most 280 characters; general procedural rules only, no facts from the cases."
 _CAP = r"[A-Z][\w&'-]*"
 _ENTITY = re.compile(rf"{_CAP}(?:\s+(?:(?:of|de|&)\s+)?{_CAP})+")  # connectors: of, de, &
@@ -67,11 +67,11 @@ def _grams(text: str) -> set[str]:
 
 @dataclass(frozen=True)
 class LeakageGuard:
-    train_ids: frozenset[str]
-    id_tokens: frozenset[str]
-    entities: frozenset[str]
-    gold_numbers: frozenset[str]
-    ngrams: frozenset[str]
+    train_ids: frozenset[str] = frozenset()
+    id_tokens: frozenset[str] = frozenset()
+    entities: frozenset[str] = frozenset()
+    gold_numbers: frozenset[str] = frozenset()
+    ngrams: frozenset[str] = frozenset()
 
     @classmethod
     def from_samples(cls, train: Iterable[Sample]) -> LeakageGuard:
@@ -212,9 +212,10 @@ def prompt_chars(value: Any) -> int:
 
 
 def growth_cap(chars: int, kind: str = "text") -> int:
-    """Most characters a rewrite of a `chars`-long prompt value may have: +20% or +280 (one rule; `rules`: +560, two
-    rules), whichever is more."""
-    return max(int(GROWTH * chars), chars + (RULES_GROWTH if kind == "rules" else RULE_CHARS))
+    """Most characters a rewrite of a `chars`-long prompt value may have: +20% or +280 (`rules`: +560, floor 840 for
+    empty/minimal seeds), whichever is more."""
+    cap = max(int(GROWTH * chars), chars + (RULES_GROWTH if kind == "rules" else RULE_CHARS))
+    return max(cap, RULES_MIN_CAP) if kind == "rules" else cap
 
 
 def proposable(param: Param) -> bool:
@@ -257,8 +258,18 @@ async def propose(
     out = RewriteOutput.model_validate((await rewriter(x)).response)
     if kind in ("rules", "text"):
         new = list(out.rules) if kind == "rules" else out.text
-        if (n := prompt_chars(new)) > cap:
-            raise RewriteRejected(f"{param_path}: prompt growth: {n} characters, over the cap of {cap}")
+        if (n := prompt_chars(new)) > cap:  # 1 automatic shrink-retry turn before rejecting
+            shrink = x.model_copy(update={
+                "current_value": as_text(new),
+                "critique": (
+                    f"Your previous draft had {n} characters, exceeding the limit of {cap} characters. "
+                    f"Tighten, merge, or prune it to at most {cap} characters while keeping the fix for: {gradient.message}"
+                ),
+            })
+            out = RewriteOutput.model_validate((await rewriter(shrink)).response)
+            new = list(out.rules) if kind == "rules" else out.text
+            if (n := prompt_chars(new)) > cap:
+                raise RewriteRejected(f"{param_path}: prompt growth: {n} characters, over the cap of {cap}")
         return new
     try:
         new = json.loads(out.text)

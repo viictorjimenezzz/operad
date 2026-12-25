@@ -166,6 +166,18 @@ class HopAudit(BaseModel):
     next_query: str
 
 
+class MultiHopAudit(BaseModel):
+    """Multi-query hop audit: emits 1-3 parallel bridge queries and optional aliases needing deeper expansion."""
+
+    missing_bridge: str
+    sufficient: bool
+    next_queries: list[str] = Field(description="1-3 crisp parallel search queries for missing bridge facts ([] when sufficient).")
+    expand_aliases: list[str] = Field(
+        default_factory=list,
+        description="Bound aliases (e.g. 'C1') of documents needing deeper reading (e.g. tables); [] when snippets suffice.",
+    )
+
+
 class HopAuditor(Agent):
     """Multi-hop gap check: is every fact the question chains through in the evidence? Else the next bridge query."""
 
@@ -192,6 +204,34 @@ class HopAuditor(Agent):
             if (frame := current_frame()) is not None:
                 frame.error = "hop audit unparsable (fallback: stop)"
             return HopAudit(missing_bridge="", sufficient=True, next_query="")
+
+
+class MultiHopAuditor(Agent):
+    """Parallel multi-hop gap check: emits 1-3 parallel `next_queries` and flags aliases needing deep expansion."""
+
+    input, output = HopAuditIn, MultiHopAudit
+    role = "You check whether gathered evidence suffices to answer a multi-hop question."
+    task = ("Decide whether `evidence` states every fact the question chains through (each bridge entity and the "
+            "final fact). If not, name the missing bridge(s) and write 1-3 crisp parallel search queries to find them. "
+            "Only list `expand_aliases` for specific [C#] documents whose snippet indicates deeper content (such as a "
+            "table or truncated section) must be read in full.")
+    rules = (
+        "`sufficient` = true as soon as `evidence` shows every entity, date and fact the answer needs (arithmetic on "
+        "shown dates or numbers is not missing evidence); never from facts it does not show.",
+        "`missing_bridge` is empty when sufficient; else name the missing bridge entities/facts concisely.",
+        "`next_queries`: 1-3 distinct crisp queries (known entity name + fact sought); never repeat queries in `searched`.",
+        "`expand_aliases`: [] unless a cited [C#] snippet clearly cuts off a needed table or detail; pick at most 2.",
+    )
+    pinned_rules = ("Never answer the question.",)
+    config = Configuration(model="luna", reasoning_effort="none")
+
+    async def forward(self, x: HopAuditIn) -> MultiHopAudit:
+        try:
+            return await super().forward(x)
+        except (ValidationError, OutputTruncated):
+            if (frame := current_frame()) is not None:
+                frame.error = "hop audit unparsable (fallback: stop)"
+            return MultiHopAudit(missing_bridge="", sufficient=True, next_queries=[], expand_aliases=[])
 
 
 class Safeguard(Agent):

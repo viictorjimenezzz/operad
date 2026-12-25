@@ -3,6 +3,7 @@
 # No `from __future__ import annotations`: FastAPI resolves the route signatures' local (lazily imported) names.
 import asyncio
 import contextlib
+import inspect
 import json
 from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine
 from typing import Any, Literal, Protocol
@@ -51,6 +52,25 @@ class WorkflowInfo(Imported):
 class InvokeBody(BaseModel):
     input: dict[str, Any] = Field(default_factory=dict)
     max_cost_microusd: int | None = Field(None, ge=0)
+    cassette: str | None = None
+    cassette_mode: Literal["replay", "record", "record_missing"] = "replay"
+
+
+class FromIntentBody(BaseModel):
+    goal: str
+    knowledge: list[str] = Field(default_factory=list)
+    tools: list[str] = Field(default_factory=list)
+    name: str | None = None
+    approval: bool = False
+    cascade: bool = False
+    foundry: list[str] = Field(default_factory=list)
+
+
+class FromIntentResult(BaseModel):
+    digest: str
+    name: str
+    spec: dict[str, Any]
+    io_graph: dict[str, Any]
 
 
 class Accepted(BaseModel):
@@ -117,6 +137,13 @@ class WorkflowStore(Protocol):
     def events(self, run_id: str, after: int = 0) -> AsyncIterator[dict[str, Any]]: ...
     async def erase(self, tenant: str) -> dict[str, Any]: ...
     def erasure(self, erasure_id: str) -> dict[str, Any]: ...
+    # Optional multi-replica / lifecycle extensions (in-memory / legacy fallbacks apply when absent):
+    # def get_idempotency(self, key: tuple[str, str, str, str]) -> dict[str, Any] | None: ...
+    # def set_idempotency(self, key: tuple[str, str, str, str], val: dict[str, Any]) -> None: ...
+    # def is_erasing(self, tenant: str) -> bool: ...
+    # def list_runs(self, tenant: str | None = None, caller_scope: str | None = None, limit: int = 100) -> list[dict[str, Any]]: ...
+    # def cancel_run(self, run_id: str, tenant: str | None, caller_scope: str | None = None) -> dict[str, Any] | None: ...
+    # def get_workflow(self, digest: str, tenant: str | None = None) -> dict[str, Any]: ...
 
 
 class ApiError(Exception):
@@ -224,19 +251,51 @@ def workflows_router(store: WorkflowStore, *, include_health: bool = True, requi
     Sent = tuple[int, bytes, dict[str, str]]  # (status, body, headers): immutable, a fresh Response per send
     Who = tuple[str | None, str | None]  # (tenant, caller scope): a run's owner; absent is None
     seen: dict[tuple[str, Who, str], tuple[str, asyncio.Task[Sent]]] = {}  # insertion-ordered: oldest first
+    erasing: set[str] = set()  # in-process erasure fence fallback when store lacks `is_erasing`
+    get_idem = getattr(store, "get_idempotency", None)
+    set_idem = getattr(store, "set_idempotency", None)
+    store_is_erasing = getattr(store, "is_erasing", None)
+
+    async def maybe_await(v: Any) -> Any:
+        return await v if inspect.isawaitable(v) else v
+
+    async def check_not_erasing(tenant: str | None) -> None:
+        if not tenant:
+            return
+        active = tenant in erasing or bool(store_is_erasing is not None and await maybe_await(store_is_erasing(tenant)))
+        if active:
+            raise ApiError(409, f"erasure_in_progress: tenant {tenant} is being erased",
+                           {"reason": "erasure_in_progress", "tenant": tenant})
 
     async def idempotent(key: str | None, who: Who, op: str, fingerprint: Any, make: Callable[[], Coroutine[Any, Any, Response]]) -> Response:
         """`make()` under an `Idempotency-Key`, kept as bytes (middleware rewrites a Response): README section 16."""
         if not key:
             return await make()
         slot, fp = (op, who, key), sha256_hex(jsonable_encoder(fingerprint))
-        if (hit := seen.get(slot)) is not None and hit[0] != fp:
+        store_key = (op, who[0] or "", who[1] or "", key)
+        hit = seen.get(slot)
+        if hit is None and get_idem is not None:
+            cached = await maybe_await(get_idem(store_key))
+            if cached is not None:
+                if cached.get("fingerprint") != fp:
+                    raise ApiError(409, "Idempotency-Key reused with a different request", {"idempotency_key": key})
+                raw = cached["body"]
+                return Response(raw.encode("utf-8") if isinstance(raw, str) else raw, int(cached["status"]),
+                                dict(cached.get("headers") or {}))
+        if hit is not None and hit[0] != fp:
             raise ApiError(409, "Idempotency-Key reused with a different request", {"idempotency_key": key})
         if hit is None:
 
             async def sent() -> Sent:
                 r = await make()
-                return r.status_code, bytes(r.body), {k: v for k, v in r.headers.items() if k not in ("content-length", "content-encoding")}  # fmt: skip
+                hdrs = {k: v for k, v in r.headers.items() if k not in ("content-length", "content-encoding")}
+                body_bytes = bytes(r.body)
+                if set_idem is not None:
+                    await maybe_await(set_idem(store_key, {
+                        "fingerprint": fp, "status": r.status_code,
+                        "body": body_bytes.decode("utf-8", errors="replace"), "headers": hdrs,
+                    }))
+                return r.status_code, body_bytes, hdrs
 
             def forget(t: asyncio.Task[Any]) -> None:
                 if (t.cancelled() or t.exception() is not None) and seen.get(slot, (None, None))[1] is t:
@@ -304,6 +363,64 @@ def workflows_router(store: WorkflowStore, *, include_health: bool = True, requi
 
         return await idempotent(idempotency_key, (invalid(check_tenant, tenant), None), "import", [bundle.model_dump(mode="json"), name], make)
 
+    @router.post("/workflows/v1/from_intent", operation_id="workflows_from_intent", response_model=FromIntentResult, responses=errs(413))
+    async def from_intent_endpoint(body: FromIntentBody, idempotency_key: str | None = idem,
+                                   tenant: str | None = tenant_h) -> Any:  # fmt: skip
+        """Compile a workflow from `{goal, knowledge, tools?}`, save it to the tenant store, return `{digest, name, spec, io_graph}`."""
+        t = invalid(check_tenant, tenant)
+        await check_not_erasing(t)
+
+        async def make() -> Response:
+            from operad.core.build import Workflow
+            from operad.ir.spec import load as load_symbol
+            from operad.utils.errors import BuildError
+
+            try:
+                resolved_tools = [load_symbol(p) for p in body.tools]
+                wf = await Workflow.from_intent(
+                    body.goal, knowledge=body.knowledge, tools=resolved_tools,
+                    approval=body.approval, cascade=body.cascade, foundry=body.foundry,
+                )
+                spec = wf.to_spec()
+            except (BuildError, ValueError) as e:
+                raise ApiError(422, str(e)) from None
+            bundle = WorkflowBundle.stamped(spec)
+            try:
+                name_, digest = await asyncio.to_thread(invalid, store.import_bundle, bundle, body.name, t)
+            except FileExistsError as e:
+                raise ApiError(409, str(e)) from None
+            res = FromIntentResult(digest=digest, name=name_, spec=spec.model_dump(mode="json"), io_graph=wf.to_io_graph())
+            return JSONResponse(res.model_dump(mode="json"))
+
+        return await idempotent(idempotency_key, (t, None), "from_intent", [body.model_dump(mode="json")], make)
+
+    @router.get("/workflows/v1/runs", operation_id="workflows_runs_list", response_model=list[dict[str, Any]], responses=errs())
+    async def list_runs(limit: int = Query(100, ge=1, le=1000), who: Who = who_h) -> Any:
+        """Runs belonging to `(tenant, caller_scope)`, newest first."""
+        if (fn := getattr(store, "list_runs", None)) is not None:
+            return jsonable(await maybe_await(fn(tenant=who[0], caller_scope=who[1], limit=limit)))
+        if (fn := getattr(store, "runs", None)) is not None:
+            rows = [r for r in fn() if (r.get("tenant"), r.get("caller_scope")) == who]
+            return jsonable(rows[:limit])
+        return []
+
+    @router.post("/workflows/v1/runs/{run_id}/cancel", operation_id="workflows_runs_cancel", response_model=dict[str, Any], responses=errs())
+    async def cancel_run(run_id: str, who: Who = who_h) -> Any:
+        """Cancel a run belonging to `(tenant, caller_scope)`."""
+        if (fn := getattr(store, "cancel_run", None)) is not None:
+            res = await maybe_await(fn(run_id, who[0], who[1]))
+            if res is None:
+                raise ApiError(404, f"unknown run {run_id}")
+            return JSONResponse(jsonable(res))
+        doc = owned(run_id, who)
+        summary = dict(doc["summary"])
+        for task in list(getattr(store, "_tasks", ())):
+            if task.get_name() == run_id and not task.done():
+                task.cancel()
+        if summary.get("status") in ("running", "paused"):
+            summary["status"] = "cancelled"
+        return JSONResponse(jsonable(summary))
+
     def run_headers(prefer: str | None = Header(None, alias="Prefer"), idempotency_key: str | None = idem, who: Who = who_h,
                     caller: str | None = Header(None, alias="x-uthereal-caller"), traceparent: str | None = Header(None, alias="traceparent"),
                     tracestate: str | None = Header(None, alias="tracestate")) -> dict[str, Any]:  # fmt: skip
@@ -343,10 +460,12 @@ def workflows_router(store: WorkflowStore, *, include_health: bool = True, requi
         run: 402/502/500 `ErrorResponse` with `details.run_id`. Sync responses carry X-Uth-Cost-Microusd (the live
         spend: cassette replays are $0). A run that reaches an `ApprovalGate` answers `status: "paused"` with its
         `checkpoint`: decide it with `POST /workflows/v1/runs/{run_id}/resume`. 404: a digest the tenant cannot see."""
+        await check_not_erasing(h["tenant"])
         if require_positive_budget and not body.max_cost_microusd:
             raise ApiError(422, "max_cost_microusd must be > 0")
+        cas = {"path": body.cassette, "mode": body.cassette_mode} if body.cassette else None
         return await answer(h, "invoke", [digest, body], lambda: started(store.new_run(
-            digest, body.input, body.max_cost_microusd, None, h["tenant"], namespace=h["tenant"], **h["context"]), f"workflow {digest}"))  # fmt: skip
+            digest, body.input, body.max_cost_microusd, cas, h["tenant"], namespace=h["tenant"], **h["context"]), f"workflow {digest}"))  # fmt: skip
 
     @router.post("/workflows/v1/runs/{run_id}/resume", operation_id="workflows_runs_resume", response_model=RunResult,
                  responses={202: {"model": Accepted}, **errs(402, 502)})  # fmt: skip
@@ -359,6 +478,7 @@ def workflows_router(store: WorkflowStore, *, include_health: bool = True, requi
         `override` the gate rejects (still paused). 409 `checkpoint_drift` (`details.old` / `new`): it re-paused at a
         decided gate whose payload changed (a recorded failed / cancelled pre-gate effect re-ran live): now paused at
         `new`. Re-open the event stream after resuming."""
+        await check_not_erasing(h["tenant"])
 
         async def start() -> tuple[str, Coroutine[Any, Any, Any]]:
             doc = owned(run_id, h["who"])
@@ -435,9 +555,13 @@ def workflows_router(store: WorkflowStore, *, include_health: bool = True, requi
             raise ApiError(422, "an erasure needs X-Uthereal-Tenant")
 
         async def make() -> Response:
-            for slot in [s for s in seen if s[1][0] == tenant and s[0] != "erase"]:  # its cached invoke / import answers
-                del seen[slot]
-            return JSONResponse(Erasure.model_validate(await store.erase(tenant)).model_dump(mode="json"))
+            erasing.add(tenant)
+            try:
+                for slot in [s for s in seen if s[1][0] == tenant and s[0] != "erase"]:  # its cached invoke / import answers
+                    del seen[slot]
+                return JSONResponse(Erasure.model_validate(await store.erase(tenant)).model_dump(mode="json"))
+            finally:
+                erasing.discard(tenant)
 
         return await idempotent(idempotency_key, (tenant, None), "erase", [], make)
 
@@ -448,6 +572,28 @@ def workflows_router(store: WorkflowStore, *, include_health: bool = True, requi
             if (doc := store.erasure(erasure_id))["tenant"] == invalid(check_tenant, tenant):
                 return doc
         raise ApiError(404, f"unknown erasure {erasure_id}")
+
+    @router.get("/workflows/v1/{digest}", operation_id="workflows_get", response_model=dict[str, Any], responses=errs())
+    async def get_workflow(digest: str, tenant: str | None = tenant_h) -> Any:
+        """Saved workflow metadata and spec (when available) for `digest` visible to `tenant`."""
+        t = invalid(check_tenant, tenant)
+        if (fn := getattr(store, "get_workflow", None)) is not None:
+            try:
+                return jsonable(await maybe_await(fn(digest, t)))
+            except KeyError:
+                raise ApiError(404, f"unknown workflow {digest}") from None
+        if (find := getattr(store, "find", None)) is not None:
+            try:
+                _, name, spec = find(digest, t)
+            except KeyError:
+                raise ApiError(404, f"unknown workflow {digest}") from None
+            info = next((w for w in store.workflows(t) if w.get("digest") == digest), {})
+            return jsonable({**info, "name": name, "digest": digest, "spec": spec.model_dump(mode="json"),
+                             "envelope": execution_envelope(spec).model_dump(mode="json")})
+        for w in store.workflows(t):
+            if w.get("digest") == digest:
+                return jsonable(w)
+        raise ApiError(404, f"unknown workflow {digest}")
 
     return router
 

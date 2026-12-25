@@ -146,7 +146,17 @@ const ticks = (lo: number, hi: number, n = 4) =>
   Array.from({ length: n + 1 }, (_, i) => lo + ((hi - lo) * i) / n);
 
 /** Cost (x) vs quality (y); frontier joined by a step line; marker radius ∝ p95 latency. Plain SVG. */
-export function ParetoScatter({ points, yLabel = "quality" }: { points: Point[]; yLabel?: string }) {
+export function ParetoScatter({
+  points,
+  yLabel = "quality",
+  selectedId = null,
+  onSelect,
+}: {
+  points: Point[];
+  yLabel?: string;
+  selectedId?: string | null;
+  onSelect?: (p: Point) => void;
+}) {
   const [hover, setHover] = useState<Point | null>(null);
   const W = 640;
   const H = 360;
@@ -167,7 +177,7 @@ export function ParetoScatter({ points, yLabel = "quality" }: { points: Point[];
     .join(" ");
   return (
     <div data-testid="pareto">
-      <div className="mb-2 flex gap-4 text-[11px] text-muted">
+      <div className="mb-2 flex flex-wrap gap-4 text-[11px] text-muted">
         <span className="flex items-center gap-1.5">
           <span className="h-2 w-2 rounded-full bg-accent" /> Pareto frontier
         </span>
@@ -175,6 +185,7 @@ export function ParetoScatter({ points, yLabel = "quality" }: { points: Point[];
           <span className="h-2 w-2 rounded-full bg-muted-2" /> dominated
         </span>
         <span>marker size ∝ p95 latency</span>
+        {onSelect && <span className="text-accent">click any dot to inspect diff &amp; promote</span>}
       </div>
       <div className="relative max-w-3xl">
         <svg viewBox={`0 0 ${W} ${H}`} className="w-full" role="img" aria-label="Pareto frontier">
@@ -212,44 +223,67 @@ export function ParetoScatter({ points, yLabel = "quality" }: { points: Point[];
             {yLabel}
           </text>
           <path d={step} fill="none" stroke="var(--color-accent)" strokeWidth={2} opacity={0.6} />
-          {points.map((p) => (
-            <g
-              key={p.id}
-              data-point={p.id}
-              onMouseEnter={() => setHover(p)}
-              onMouseLeave={() => setHover(null)}
-            >
-              {p.lo != null && p.hi != null && (
-                <line
-                  x1={sx(p.cost)}
-                  x2={sx(p.cost)}
-                  y1={sy(p.lo)}
-                  y2={sy(p.hi)}
-                  stroke="var(--color-muted-2)"
-                  strokeWidth={1.5}
-                />
-              )}
-              <circle cx={sx(p.cost)} cy={sy(p.quality)} r={Math.max(r(p), 12)} fill="transparent" />
-              <circle
-                cx={sx(p.cost)}
-                cy={sy(p.quality)}
-                r={hover === p ? r(p) + 1.5 : r(p)}
-                fill={p.frontier ? "var(--color-accent)" : "var(--color-muted-2)"}
-                fillOpacity={0.8}
-                stroke="var(--color-bg-1)"
-                strokeWidth={2}
-              />
-              <text
-                x={sx(p.cost) > W * 0.7 ? sx(p.cost) - r(p) - 4 : sx(p.cost) + r(p) + 4}
-                textAnchor={sx(p.cost) > W * 0.7 ? "end" : "start"}
-                y={sy(p.quality) + 3}
-                fontSize="10"
-                fill="var(--color-muted)"
+          {points.map((p) => {
+            const selected = selectedId === p.id;
+            return (
+              <g
+                key={p.id}
+                data-point={p.id}
+                role={onSelect ? "button" : undefined}
+                tabIndex={onSelect ? 0 : undefined}
+                className={onSelect ? "cursor-pointer" : undefined}
+                onMouseEnter={() => setHover(p)}
+                onMouseLeave={() => setHover(null)}
+                onClick={() => onSelect?.(p)}
+                onKeyDown={(e) => {
+                  if (onSelect && (e.key === "Enter" || e.key === " ")) {
+                    e.preventDefault();
+                    onSelect(p);
+                  }
+                }}
               >
-                {short(p.id, 24)}
-              </text>
-            </g>
-          ))}
+                {p.lo != null && p.hi != null && (
+                  <line
+                    x1={sx(p.cost)}
+                    x2={sx(p.cost)}
+                    y1={sy(p.lo)}
+                    y2={sy(p.hi)}
+                    stroke="var(--color-muted-2)"
+                    strokeWidth={1.5}
+                  />
+                )}
+                <circle cx={sx(p.cost)} cy={sy(p.quality)} r={Math.max(r(p), 12)} fill="transparent" />
+                {selected && (
+                  <circle
+                    cx={sx(p.cost)}
+                    cy={sy(p.quality)}
+                    r={r(p) + 5}
+                    fill="none"
+                    stroke="var(--color-accent)"
+                    strokeWidth={2}
+                  />
+                )}
+                <circle
+                  cx={sx(p.cost)}
+                  cy={sy(p.quality)}
+                  r={hover === p || selected ? r(p) + 1.5 : r(p)}
+                  fill={p.frontier ? "var(--color-accent)" : "var(--color-muted-2)"}
+                  fillOpacity={selected ? 1 : 0.8}
+                  stroke="var(--color-bg-1)"
+                  strokeWidth={2}
+                />
+                <text
+                  x={sx(p.cost) > W * 0.7 ? sx(p.cost) - r(p) - 4 : sx(p.cost) + r(p) + 4}
+                  textAnchor={sx(p.cost) > W * 0.7 ? "end" : "start"}
+                  y={sy(p.quality) + 3}
+                  fontSize="10"
+                  fill={selected ? "var(--color-accent)" : "var(--color-muted)"}
+                >
+                  {short(p.id, 24)}
+                </text>
+              </g>
+            );
+          })}
         </svg>
         {hover && (
           <div

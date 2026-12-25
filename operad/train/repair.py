@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import asyncio
 import copy
-from collections.abc import Awaitable, Callable, Collection, Sequence
+from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
 from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -26,18 +26,38 @@ from typing import Any
 from operad.eval import EvalContext, EvalOutcome, Sample, Scorecard, evaluate
 from operad.eval.evaluate import run_samples, scorecard
 from operad.eval.grounding import GROUNDING_TAGS
-from operad.eval.seam import Leaf, Workflow
+from operad.eval.seam import Leaf, Workflow, WorkflowOutput
+from operad.optim.backward import pullback, step_up_config
 from operad.optim.blamer import Blamer, BlameVerdict
 from operad.optim.bootstrap import node_views
 from operad.optim.gradient import TextualGradient
-from operad.optim.backward import pullback
-from operad.optim.rewrite import LeakageGuard, PinnedLock, Rewrite, RewriteRejected, apply_rewrite, proposable, propose
+from operad.optim.losses.grounding import CitationGroundingLoss
+from operad.optim.rewrite import (
+    LeakageGuard,
+    PinnedLock,
+    Rewrite,
+    RewriteAgent,
+    RewriteRejected,
+    apply_rewrite,
+    proposable,
+    propose,
+)
 from operad.utils.cassette import cassette_context
 from operad.utils.errors import error_text
 
 Assignment = dict[str, Any]
 CriterionFn = Callable[[EvalContext], Awaitable[EvalOutcome]]
 OnEvent = Callable[[dict[str, Any]], None]
+AXES = ("rules", "text", "criteria", "hyper")  # 1-axis proposal priority order
+
+
+def select_axis(
+    grads: Mapping[str, TextualGradient], params: Mapping[str, Any], offset: int = 0
+) -> dict[str, TextualGradient]:
+    """Pick one proposable gradient in `AXES` order (`rules -> text -> criteria -> hyper`), rotated by `offset`."""
+    rank = lambda p: (AXES.index(params[p].kind) if params[p].kind in AXES else len(AXES), p)  # noqa: E731
+    ordered = sorted((p for p in grads if proposable(params[p])), key=rank)
+    return {} if not ordered else {(p := ordered[offset % len(ordered)]): grads[p]}
 
 
 def cassette(path: str | Path | None) -> AbstractContextManager[Any]:
@@ -192,66 +212,110 @@ async def repair(
     wf: Workflow,
     sample: Sample,
     *,
-    criterion: CriterionFn,
-    blamer: Blamer,
-    rewriter: Leaf,
-    guard: LeakageGuard,
-    canary: Sequence[Sample],
     critique: str | None = None,
+    criterion: CriterionFn | None = None,
+    blamer: Blamer | None = None,
+    rewriter: Leaf | None = None,
+    guard: LeakageGuard | None = None,
+    canary: Sequence[Sample] = (),
+    before_output: WorkflowOutput | None = None,
+    blame: BlameVerdict | None = None,
     pass_threshold: float | None = None,
     cassette_path: str | Path | None = None,
     on_event: OnEvent | None = None,
 ) -> RepairReport:
-    """Single-trace surgery: patch only the blamed node, then gate on the sample and the canary.
+    """Single-trace surgery: patch one parameter axis of the blamed node, then gate on the sample and optional canary.
 
-    The patch is promoted only if the sample improves, the canary mean does not drop (a NaN mean never passes) and
-    no grounding veto is added; otherwise (or on any exception) the pre-repair snapshot is restored. The pre-patch
-    canary runs only for a patch that improved the sample. Runs re-invoke from `Sample.input`, never a redacted
-    `input_dump`. `propose` gets no anchors: canary runs are typically val, which must not leak into the rewriter.
-    `pass_threshold` resolves as in `calibrated`.
+    When `before_output` is given, it is scored directly without re-running `wf`; when `blame` is given, `blamer` is
+    skipped. The patch is promoted only if the sample improves and (when `canary` is non-empty) the canary mean does
+    not drop without adding grounding vetoes, or (when `canary` is empty) no grounding veto is added on the sample.
+    Otherwise (or on any exception) the pre-repair snapshot is restored. Runs re-invoke from `Sample.input`, never a
+    redacted `input_dump`. `propose` gets no anchors: canary runs are typically val, which must not leak into the
+    rewriter. `pass_threshold` resolves as in `calibrated`.
     """
     emit = on_event or (lambda _: None)
+    crit_fn = criterion or CitationGroundingLoss()
+    blamer_eff = calibrated(blamer or Blamer(), crit_fn, pass_threshold)
+    rewriter_eff = rewriter or RewriteAgent().build()
+    guard_eff = guard or LeakageGuard.from_samples([sample])
     with cassette(cassette_path):
-        rep = await _repair(wf, sample, criterion, calibrated(blamer, criterion, pass_threshold), rewriter, guard,
-                            canary, critique, emit)  # fmt: skip
+        rep = await _repair(wf, sample, crit_fn, blamer_eff, rewriter_eff, guard_eff, canary, critique, before_output,
+                            blame, emit)  # fmt: skip
     emit({"type": "done", "accepted": bool(rep.diff), "abstained": rep.abstained})
     return rep
 
 
-async def _repair(wf, sample, criterion, blamer, rewriter, guard, canary, critique, emit) -> RepairReport:
+async def _score_output(sample: Sample, out: WorkflowOutput, criterion: CriterionFn) -> tuple[Scorecard, EvalContext, EvalOutcome]:
+    arts = getattr(out, "artifacts", None)
+    tables = None if arts is None else tuple(arts.get("tables", ()))
+    ctx = EvalContext(
+        sample_id=sample.id, input=sample.input, predicted=out.response, expected=sample.expected, trace=out.trace,
+        citations=tuple(out.citations), tables=tables, cost_microusd=out.cost_microusd, latency_ms=out.latency_ms,
+    )
+    try:
+        outcome = await criterion(ctx)
+    except Exception as e:
+        outcome = EvalOutcome(score=0.0, tags=["error"], gradient=TextualGradient(message=error_text(e), severity=0.0))
+    return scorecard([sample], [(ctx, outcome)]), ctx, outcome
+
+
+async def _repair(wf, sample, criterion, blamer, rewriter, guard, canary, critique, before_output, verdict, emit) -> RepairReport:
     lock, snap = PinnedLock.capture(wf), snapshot(wf)
-    sc, ctxs = await scored(wf, [sample], criterion)
-    before, outcome = ctxs[sample.id], sc.outcomes[sample.id]
-    (verdict,) = await blames(blamer, [(before, outcome)], on_event=emit, critique=critique)  # raised run: partial trace
+    if before_output is not None:
+        sc, before, outcome = await _score_output(sample, before_output, criterion)
+    else:
+        sc, ctxs = await scored(wf, [sample], criterion)
+        before, outcome = ctxs[sample.id], sc.outcomes[sample.id]
+    if verdict is None:
+        (verdict,) = await blames(blamer, [(before, outcome)], on_event=emit, critique=critique)  # raised run: partial trace
     emit({"type": "blame", "verdict": verdict.model_dump(mode="json")})
     if verdict.kind != "node":
         return RepairReport(wf, verdict, [], before, None, None, abstained=True)
 
     params = dict(wf.named_parameters())
-    grads = pullback(verdict, before.trace, params)  # sparse: non-target params are never touched
+    raw_grads = pullback(verdict, before.trace, params)  # sparse: non-target params are never touched
+    grads = select_axis(raw_grads, params)  # atomic 1-axis edit matching fit.py priority
     diff: list[Rewrite] = []
     accepted = False
     try:  # any exception (provider, validation; a rewriter error only drops its proposal) propagates, never a partial patch
-        views = lambda p: node_views(before.trace, grads[p].target_paths[0])  # noqa: E731
-        for path, new in (await proposals(rewriter, params, grads, failures=views, anchors=[], on_event=emit)).items():
+        cfg_path = None if grads else next((p for p in raw_grads if params[p].kind == "config"), None)
+        if cfg_path is not None and (up := step_up_config(params[cfg_path].read())) is not None:
             try:
-                diff.append(apply_rewrite(wf, path, new, guard=guard, lock=lock))
-                emit({"type": "proposal", "path": path})
+                diff.append(apply_rewrite(wf, cfg_path, up, guard=guard, lock=lock))
+                emit({"type": "proposal", "path": cfg_path})
             except RewriteRejected as e:
-                emit(rejected(path, e))
+                emit(rejected(cfg_path, e))
+        else:
+            if cfg_path is not None:  # at ceiling: fall back to the node's prompt params
+                node = raw_grads[cfg_path].target_paths[0]
+                grads = select_axis(
+                    {p: raw_grads[cfg_path] for p, q in params.items()
+                     if q.requires_grad and p.rpartition(".")[0] == node and q.kind in ("rules", "text")},
+                    params,
+                )
+            views = lambda p: node_views(before.trace, grads[p].target_paths[0])  # noqa: E731
+            for path, new in (await proposals(rewriter, params, grads, failures=views, anchors=[], on_event=emit)).items():
+                try:
+                    diff.append(apply_rewrite(wf, path, new, guard=guard, lock=lock))
+                    emit({"type": "proposal", "path": path})
+                except RewriteRejected as e:
+                    emit(rejected(path, e))
         if not diff:
             return RepairReport(wf, verdict, [], before, None, None, abstained=False)
 
         after_sc, after_ctxs = await scored(wf, [sample], criterion)
         improved = _score(after_sc.outcomes[sample.id]) > _score(outcome)
         can_sc = None
-        if improved:  # lazy canary baseline: only an improving patch pays for the pre-patch canary run
-            patched = snapshot(wf)
-            restore(wf, snap)
-            base_sc = await evaluate(wf, canary, criterion)
-            restore(wf, patched)
-            can_sc = await evaluate(wf, canary, criterion)
-            accepted = can_sc.mean >= base_sc.mean and grounding_vetoes(can_sc) <= grounding_vetoes(base_sc)
+        if improved:
+            if not canary:  # empty canary: skip canary eval cleanly (avoid NaN >= NaN rollback)
+                accepted = grounding_vetoes(after_sc) <= grounding_vetoes(sc)
+            else:  # lazy canary baseline: only an improving patch pays for the pre-patch canary run
+                patched = snapshot(wf)
+                restore(wf, snap)
+                base_sc = await evaluate(wf, canary, criterion)
+                restore(wf, patched)
+                can_sc = await evaluate(wf, canary, criterion)
+                accepted = can_sc.mean >= base_sc.mean and grounding_vetoes(can_sc) <= grounding_vetoes(base_sc)
         emit({"type": "promoted" if accepted else "rejected", "paths": [d.path for d in diff], "improved": improved,
               "canary_mean": None if can_sc is None else can_sc.mean})  # fmt: skip
         return RepairReport(wf, verdict, diff if accepted else [], before, after_ctxs.get(sample.id), can_sc, abstained=False)

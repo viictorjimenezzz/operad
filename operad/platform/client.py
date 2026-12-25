@@ -3,13 +3,15 @@
 import asyncio
 import contextlib
 import json
-from collections.abc import AsyncIterator
-from typing import Any
+from collections.abc import AsyncIterator, Sequence
+from typing import Any, Literal
 
 import httpx
 
 from operad.platform import _http
-from operad.platform.service import _CODES, KEEPALIVE_S, Accepted, Erasure, Imported, RunResult, Status, WorkflowBundle, WorkflowInfo
+from operad.platform.service import (
+    _CODES, KEEPALIVE_S, Accepted, Erasure, FromIntentResult, Imported, RunResult, Status, WorkflowBundle, WorkflowInfo,
+)  # fmt: skip
 from operad.runtime.context import _CALLER_HEADERS, _check_header, check_tenant
 from operad.runtime.trace import post_otlp
 
@@ -67,14 +69,39 @@ class WorkflowClient(contextlib.AbstractAsyncContextManager):
     async def list_workflows(self, **who: str | None) -> list[WorkflowInfo]:
         return [WorkflowInfo.model_validate(w) for w in (await self._call("GET", V1, who)).json()]
 
+    async def get_workflow(self, digest: str, **who: str | None) -> dict[str, Any]:
+        return (await self._call("GET", f"{V1}/{digest}", who)).json()
+
     async def import_bundle(self, bundle: WorkflowBundle, *, name: str | None = None, **who: str | None) -> Imported:
         params = {"name": name} if name else None
         resp = await self._call("POST", f"{V1}/import", who, json=bundle.model_dump(mode="json"), params=params)
         return Imported.model_validate(resp.json())
 
-    async def invoke(self, digest: str, input: dict[str, Any], *, max_cost_microusd: int | None = None, async_: bool = False,
-                     **who: str | None) -> RunResult | Accepted:  # fmt: skip
-        return await self._run(f"{V1}/{digest}/invoke", {"input": input, "max_cost_microusd": max_cost_microusd}, async_, who)
+    async def from_intent(
+        self, goal: str, *, knowledge: Sequence[str] = (), tools: Sequence[str] = (), name: str | None = None,
+        approval: bool = False, cascade: bool = False, foundry: Sequence[str] = (), **who: str | None,
+    ) -> FromIntentResult:
+        body: dict[str, Any] = {
+            "goal": goal, "knowledge": list(knowledge), "tools": list(tools),
+            "name": name, "approval": approval, "cascade": cascade, "foundry": list(foundry),
+        }
+        return FromIntentResult.model_validate((await self._call("POST", f"{V1}/from_intent", who, json=body)).json())
+
+    async def invoke(
+        self, digest: str, input: dict[str, Any], *, max_cost_microusd: int | None = None,
+        cassette: str | None = None, cassette_mode: Literal["replay", "record", "record_missing"] = "replay",
+        async_: bool = False, **who: str | None,
+    ) -> RunResult | Accepted:  # fmt: skip
+        body: dict[str, Any] = {"input": input, "max_cost_microusd": max_cost_microusd}
+        if cassette is not None:
+            body |= {"cassette": cassette, "cassette_mode": cassette_mode}
+        return await self._run(f"{V1}/{digest}/invoke", body, async_, who)
+
+    async def list_runs(self, *, limit: int = 100, **who: str | None) -> list[dict[str, Any]]:
+        return (await self._call("GET", f"{V1}/runs", who, params={"limit": limit})).json()
+
+    async def cancel_run(self, run_id: str, **who: str | None) -> dict[str, Any]:
+        return (await self._call("POST", f"{V1}/runs/{run_id}/cancel", who)).json()
 
     async def resume(self, run_id: str, *, approved: bool, comment: str | None = None, override: dict[str, Any] | None = None,
                      async_: bool = False, **who: str | None) -> RunResult | Accepted:  # fmt: skip

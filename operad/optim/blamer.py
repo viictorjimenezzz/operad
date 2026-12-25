@@ -72,6 +72,7 @@ _WIDE = 8  # hits minted by a search node that already cast a wide net (frames r
 ANSWER_KEYS = ("answer", "gold_answer", "answers", "answer_facts", "expected_answer", "final_answer")
 _ID_KEY = re.compile(r"(?:^|_)ids?(?:_|$)|^(?:doc|source)", re.I)  # id, *_id(s), id_*, doc*, source*
 _SERVICES = frozenset({"PredictNode", "SolveNode"})  # platform nodes whose output is a model result, not evidence
+_LOOP_AUDITORS = frozenset({"HopAuditor", "QueryPlanner"})
 
 
 class BlameVerdict(BaseModel):
@@ -236,11 +237,14 @@ class Blamer:
 
         platform = [f for f in frames if f.node_kind == "platform" and f.node_class not in _SERVICES]
         gap = _evidence_lacks(ctx.expected, platform, question=ctx.input)
+        early = _early_loop_auditor(frames) if gap else None
         decision = None
         if self.llm is not None:
             fields = "; ".join(f"{k}: {v}" for k, v in outcome.gradient.by_field.items())
             caps = "".join(f"\nNote: loop `{f.node_path}` hit its iteration cap; downstream nodes used what it gathered."
                            for f in capped)  # fmt: skip
+            if early is not None:
+                caps += f"\nNote: loop stopped early at `{early.node_path}` while retrieved evidence still lacked the answer."
             x = BlameInput(
                 input=as_text(ctx.input),
                 predicted=as_text(ctx.predicted),
@@ -253,6 +257,22 @@ class Blamer:
             if decision.kind == "no_fault":
                 return abstain("no_fault", why=decision.rationale)
         if gap and (decision is None or decision.kind == "data_gap" or _wide_search(decision.node_path, platform, ctx.input)):
+            if early is not None:
+                early_tag = ("decision_boundary" if isinstance(early.output_dump, Mapping) and early.output_dump.get("sufficient") is True
+                             else "retrieval_miss")  # fmt: skip
+                note = (
+                    (decision.critique if decision and decision.critique else "")
+                    or critique
+                    or "Loop stopped early before retrieving the required evidence; keep searching with refined bridge queries."
+                )
+                return BlameVerdict(
+                    kind="node",
+                    target_paths=[early.node_path],
+                    targeted_critiques={early.node_path: note},
+                    failure_tag=early_tag,
+                    rationale=f"early loop stop at {early.node_path} with missing evidence",
+                    severity=severity,
+                )
             why = decision.rationale if decision else "gold key content absent from all retrieved evidence"
             return abstain("data_gap", [f.node_path for f in platform], why)
 
@@ -319,6 +339,28 @@ def _external(error: str) -> bool:
 def _capped(f: TraceFrame) -> bool:
     out = f.output_dump if isinstance(f.output_dump, dict) else {}
     return getattr(f, "converged", None) is False or (f.composite_kind == "loop" and out.get("converged") is False)
+
+
+def _early_loop_auditor(frames: list[TraceFrame]) -> TraceFrame | None:
+    """Cognitive auditor/query-planner inside a `Loop` that stopped early (`not _capped` or `sufficient=True`)."""
+    for lf in frames:
+        if lf.composite_kind != "loop":
+            continue
+        prefix = f"{lf.node_path}." if lf.node_path else ""
+        children = [f for f in frames if f.node_kind == "cognitive" and f.node_path.startswith(prefix)]
+        if not children:
+            continue
+        if suff := [f for f in children if isinstance(f.output_dump, Mapping) and f.output_dump.get("sufficient") is True]:
+            return suff[-1]
+        if not _capped(lf):
+            auds = [
+                f for f in children
+                if f.node_class in _LOOP_AUDITORS
+                or any(k in f.node_path.rsplit(".", 1)[-1].lower() for k in ("auditor", "planner"))
+            ]
+            if auds:
+                return auds[-1]
+    return None
 
 
 def _halted(f: TraceFrame) -> bool:

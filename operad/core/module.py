@@ -291,7 +291,12 @@ class Module(Generic[In, Out]):
         trace = WorkflowTrace(run_id=ctx.run_id, spec_digest=digest, tenant=ctx.tenant, traceparent=ctx.traceparent,
                               frames=frames, edges=self._edges(), prompt_registry=prompts)  # fmt: skip
         sidecar = getattr(ctx, "_sidecar", None)
-        artifacts = {"tables": list(sidecar.tables())} if sidecar is not None and sidecar.tables() else {}
+        artifacts: dict[str, Any] = {}
+        if sidecar is not None:
+            if sidecar.tables():
+                artifacts["tables"] = list(sidecar.tables())
+            if sidecar.files():
+                artifacts["files"] = list(sidecar.files())
         return WorkflowOutput(
             response=y, run_id=ctx.run_id, spec_digest=digest, latency_ms=(time.perf_counter() - t0) * 1000,
             hash_content=sha256_hex(frames[0].output_dump),  # the root frame already holds y's JSON dump

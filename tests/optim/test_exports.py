@@ -21,3 +21,15 @@ def test_no_export_is_shadowed_by_a_submodule() -> None:
     # A fresh interpreter: an earlier `from operad.optim import pullback` in this process would mask the bug.
     r = subprocess.run([sys.executable, "-c", _CHECK], capture_output=True, text=True)
     assert r.returncode == 0, r.stderr
+
+
+def test_draft_loss_exported_from_eval_and_optim() -> None:
+    import operad.eval
+    import operad.optim
+    import operad.optim.losses
+    from operad.optim.losses.judge import draft_loss, draft_rubric_loss
+
+    assert draft_loss is draft_rubric_loss
+    assert operad.eval.draft_loss is draft_rubric_loss
+    assert operad.optim.draft_loss is draft_rubric_loss
+    assert operad.optim.losses.draft_loss is draft_rubric_loss

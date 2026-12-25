@@ -111,6 +111,9 @@ async def draft_rubric_loss(
     return RubricJudgeLoss(judge, out.response.rubric, pass_threshold=pass_threshold)
 
 
+draft_loss = draft_rubric_loss
+
+
 __all__ = [
     "JudgeInput",
     "JudgeOutput",
@@ -119,5 +122,6 @@ __all__ = [
     "RubricDrafter",
     "RubricJudge",
     "RubricJudgeLoss",
+    "draft_loss",
     "draft_rubric_loss",
 ]

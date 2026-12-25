@@ -1,20 +1,24 @@
-"""Studio state under one data dir: `WorkflowRegistry`, run JSON files, erasure receipts, in-memory jobs and SSE logs."""
+"""Studio state under one data dir: `WorkflowRegistry`, run JSON files, erasure receipts, persisted jobs, blobs, ratings, and SSE logs."""
 
 from __future__ import annotations
 
 import asyncio
+import base64
+import binascii
 import contextlib
+import hashlib
 import json
 import os
+import re
 import shutil
 import threading
 import time
 import uuid
 import warnings
 from collections import OrderedDict, deque
+from collections.abc import Coroutine
 from datetime import UTC, datetime
 from pathlib import Path
-from collections.abc import Coroutine
 from types import EllipsisType
 from typing import Any
 
@@ -32,10 +36,13 @@ from operad.utils.hashing import sha256_hex
 FINISHED_MAX = 256  # finished runs' SSE logs and finished jobs kept in memory
 SPECS_MAX = 512  # `workflows()` spec fields cached (by digest)
 INDEX_MAX = 4096  # persisted run summaries cached (by run file)
+IDEMPOTENCY_MAX = 1024  # cached Idempotency-Keys per store
 DRAIN_S = 10.0  # shutdown: how long `drain` awaits the cancelled run / job tasks, then the pending OTLP exports
 AUTO_EXPORT_ENV = "OPERAD_OTLP_AUTO_EXPORT"  # "1" (and an OTLP endpoint env var): each finished run's trace is pushed
 Namespace = str | None | EllipsisType  # a registry namespace: a tenant's, the shared one (None), or every one (`...`)
 _NODE_KEYS = ("node_path", "node_kind", "status", "latency_ms", "cost_microusd")  # `Module.stream` node event subset
+_SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+_DATA_URL_RE = re.compile(r"^data:(image/[\w.+-]+)(?:;[\w.+-]+=[\w.+-]+)*;base64,(.*)$", re.S)
 
 
 TERMINAL = ("ok", "error", "cancelled", "rejected")
@@ -119,14 +126,25 @@ class Store:
         self.runs_dir = self.root / "runs"
         self.tenants_dir = self.root / "tenants"
         self.erasures_dir = self.root / "erasures"
+        self.jobs_dir = self.root / "jobs"
+        self.blobs_dir = self.root / "blobs"
+        self.idempotency_dir = self.root / "idempotency"
+        self.ratings_path = self.root / "ratings.jsonl"
         self.runs_dir.mkdir(parents=True, exist_ok=True)
         self.registry.root.mkdir(parents=True, exist_ok=True)
         self.tenants_dir.mkdir(exist_ok=True)
         self.erasures_dir.mkdir(exist_ok=True)
+        self.jobs_dir.mkdir(exist_ok=True)
+        self.blobs_dir.mkdir(exist_ok=True)
+        self.idempotency_dir.mkdir(exist_ok=True)
         self.jobs: dict[str, dict[str, Any]] = {}
         self.live: dict[str, dict[str, Any]] = {}  # in-flight run summaries
         self._index = _Lru(INDEX_MAX)  # file stem -> (mtime_ns, persisted run summary)
         self._specs = _Lru(SPECS_MAX)  # digest -> its `workflows()` spec fields (a digest never changes)
+        self._idempotency = _Lru(IDEMPOTENCY_MAX)
+        self._idempotency_lock = threading.Lock()
+        self._ratings_lock = threading.Lock()
+        self._erasing: set[str] = set()
         self._events: dict[str, list[dict[str, Any]]] = {}  # run/job id -> `{seq, event, data}` log (seq from 1)
         self._signal: dict[str, asyncio.Event] = {}
         self._tasks: set[asyncio.Task[Any]] = set()
@@ -210,6 +228,214 @@ class Store:
         live = {k: dict(s) for k, s in list(self.live.items())}  # handlers run in a worker thread: snapshot
         done = [dict(s) for k, s in saved.items() if k not in live]  # saved, not yet retired from `live`
         return sorted([*live.values(), *done], key=lambda s: s["started_at"], reverse=True)
+
+    def list_runs(self, tenant: str | None = None, caller_scope: str | None = None, limit: int = 100) -> list[dict[str, Any]]:
+        """Runs owned by `(tenant, caller_scope)` (absent matches absent), newest first, bounded by `limit`."""
+        rows = [s for s in self.runs() if s.get("tenant") == tenant and s.get("caller_scope") == caller_scope]
+        return rows[: max(0, limit)]
+
+    async def cancel_run(self, run_id: str, tenant: str | None = None, caller_scope: str | None = None) -> dict[str, Any] | None:
+        """Cancel an owned running or paused run; marks it `cancelled` and persists it (None if unknown/unowned)."""
+        try:
+            doc = self.run(run_id)
+        except KeyError:
+            return None
+        if (doc["summary"].get("tenant"), doc["summary"].get("caller_scope")) != (tenant, caller_scope):
+            return None
+        if tasks := [t for t in self._tasks if t.get_name() == run_id]:
+            for task in tasks:
+                task.cancel()
+            await asyncio.wait(tasks, timeout=DRAIN_S)
+        if run_id in self.live:
+            summary = self.live.pop(run_id) | {"status": "cancelled", "error": "cancelled", "checkpoint": None}
+            self.save(summary, None, doc.get("input"))
+            if run_id in self._events and run_id in self._signal:
+                self._push(run_id, "run_end", _end(summary)["data"], end=True)
+                _retire(self._done_runs, run_id, self._events, self._signal)
+            return summary
+        doc = self.run(run_id)
+        if doc["summary"]["status"] == "paused":
+            summary = doc["summary"] | {"status": "cancelled", "error": "cancelled", "checkpoint": None}
+            summary["last_seq"] = summary.get("last_seq", 1) + 1
+            self.save(summary, None, doc.get("input"))
+            if run_id in self._events and run_id in self._signal:
+                self._push(run_id, "run_end", _end(summary)["data"], end=True)
+                _retire(self._done_runs, run_id, self._events, self._signal)
+            return summary
+        return doc["summary"]
+
+    # -- idempotency (multi-replica-ready store hooks) ----------------------------------------
+    @staticmethod
+    def _idem_key(key: Any) -> str:
+        return key if isinstance(key, str) else json.dumps(jsonable(key), sort_keys=True)
+
+    @staticmethod
+    def _encode_idem(val: Any) -> Any:
+        if isinstance(val, bytes):
+            return {"__operad_bytes_b64__": base64.b64encode(val).decode("ascii")}
+        if isinstance(val, tuple):
+            return {"__operad_tuple__": [Store._encode_idem(v) for v in val]}
+        if isinstance(val, list):
+            return [Store._encode_idem(v) for v in val]
+        if isinstance(val, dict):
+            return {k: Store._encode_idem(v) for k, v in val.items()}
+        return val
+
+    @staticmethod
+    def _decode_idem(val: Any) -> Any:
+        if isinstance(val, dict):
+            if set(val.keys()) == {"__operad_bytes_b64__"}:
+                return base64.b64decode(val["__operad_bytes_b64__"])
+            if set(val.keys()) == {"__operad_tuple__"}:
+                return tuple(Store._decode_idem(v) for v in val["__operad_tuple__"])
+            return {k: Store._decode_idem(v) for k, v in val.items()}
+        if isinstance(val, list):
+            return [Store._decode_idem(v) for v in val]
+        return val
+
+    def get_idempotency(self, key: Any) -> Any:
+        """Read a persisted idempotency entry (memory LRU + disk), or None if absent."""
+        k = self._idem_key(key)
+        if (hit := self._idempotency.get(k)) is not None:
+            return hit
+        path = self.idempotency_dir / f"{sha256_hex(k)}.json"
+        if not path.is_file():
+            return None
+        with self._idempotency_lock:
+            try:
+                doc = json.loads(path.read_text(encoding="utf-8"))
+                val = self._decode_idem(doc["val"] if isinstance(doc, dict) and "val" in doc and "raw_key" in doc else doc)
+            except (OSError, ValueError):
+                return None
+        self._idempotency[k] = val
+        return val
+
+    def set_idempotency(self, key: Any, val: Any) -> None:
+        """Persist an idempotency entry (thread-safe memory LRU + atomic disk write)."""
+        k = self._idem_key(key)
+        self._idempotency[k] = val
+        path = self.idempotency_dir / f"{sha256_hex(k)}.json"
+        envelope = {"raw_key": jsonable(list(key) if isinstance(key, tuple) else key), "val": self._encode_idem(val)}
+        with self._idempotency_lock:
+            atomic_write(path, json.dumps(envelope))
+
+    def _purge_idempotency(self, tenant: str) -> None:
+        """Delete cached and persisted idempotency records for `tenant` (except `erase` receipts)."""
+        with self._idempotency_lock:
+            for path in list(self.idempotency_dir.glob("*.json")):
+                try:
+                    doc = json.loads(path.read_text(encoding="utf-8"))
+                except (OSError, ValueError):
+                    continue
+                rk = doc.get("raw_key") if isinstance(doc, dict) else None
+                if isinstance(rk, list) and len(rk) >= 2 and rk[0] != "erase" and rk[1] == tenant:
+                    path.unlink(missing_ok=True)
+                    self._idempotency.pop(self._idem_key(tuple(rk)), None)
+
+    # -- blobs (redacted ImagePart binary store) ----------------------------------------------
+    def put_blob(self, data: bytes, media_type: str = "image/png", sha256: str | None = None) -> str:
+        """Persist binary image blob under `blobs/<sha256>` (validates hex digest if provided)."""
+        digest = sha256 or hashlib.sha256(data).hexdigest()
+        if not _SHA256_RE.fullmatch(digest):
+            raise ValueError(f"invalid blob sha256 {digest!r}")
+        path = self.blobs_dir / digest
+        if not path.is_file():
+            tmp = path.with_suffix(f".{uuid.uuid4().hex}.tmp")
+            tmp.write_bytes(data)
+            os.replace(tmp, path)
+            atomic_write(self.blobs_dir / f"{digest}.type", media_type)
+        return digest
+
+    def get_blob(self, sha256: str) -> tuple[bytes, str]:
+        """Read `(bytes, media_type)` for a 64-hex-char blob digest; ValueError on bad hex, KeyError if missing."""
+        if not _SHA256_RE.fullmatch(sha256):
+            raise ValueError(f"invalid blob sha256 {sha256!r}")
+        path = self.blobs_dir / sha256
+        if not path.is_file():
+            raise KeyError(sha256)
+        mt_path = self.blobs_dir / f"{sha256}.type"
+        media_type = mt_path.read_text(encoding="utf-8").strip() if mt_path.is_file() else "application/octet-stream"
+        return path.read_bytes(), media_type
+
+    def capture_blobs(self, obj: Any) -> list[str]:
+        """Walk an input dict/list and persist any `ImagePart` base64/data-URL payloads keyed by `redact_src` sha256."""
+        saved: list[str] = []
+
+        def walk(v: Any) -> None:
+            if isinstance(v, list):
+                for item in v:
+                    walk(item)
+            elif isinstance(v, dict):
+                b64_raw = v.get("data_base64")
+                url_raw = v.get("url")
+                if isinstance(b64_raw, str) and not b64_raw.startswith("sha256:"):
+                    b64 = "".join(b64_raw.split())
+                    media_type = v.get("media_type") if isinstance(v.get("media_type"), str) else "image/png"
+                    try:
+                        raw = base64.b64decode(b64, validate=True)
+                    except (binascii.Error, ValueError):
+                        raw = b""
+                    if raw:
+                        digest = sha256_hex(f"data:{media_type};base64,{b64}")
+                        saved.append(self.put_blob(raw, media_type, sha256=digest))
+                elif isinstance(url_raw, str) and (m := _DATA_URL_RE.fullmatch(url_raw)):
+                    media_type, b64 = m.group(1), "".join(m.group(2).split())
+                    try:
+                        raw = base64.b64decode(b64, validate=True)
+                    except (binascii.Error, ValueError):
+                        raw = b""
+                    if raw:
+                        digest = sha256_hex(f"data:{media_type};base64,{b64}")
+                        saved.append(self.put_blob(raw, media_type, sha256=digest))
+                for val in v.values():
+                    if isinstance(val, (dict, list)):
+                        walk(val)
+
+        walk(obj)
+        return saved
+
+    # -- human ratings (`ratings.jsonl`, compatible with `HumanFeedbackLoss`) -----------------
+    def rate_run(self, run_id: str, score: float, note: str = "", tags: list[str] | None = None) -> dict[str, Any]:
+        """Persist a human rating in [0, 1] for `run_id` into `ratings.jsonl` (KeyError if unknown run)."""
+        self.run(run_id)
+        val = float(score)
+        if not (0.0 <= val <= 1.0):
+            raise ValueError(f"rating score must be in [0, 1], got {score!r}")
+        row = {
+            "run_id": run_id,
+            "sample_id": run_id,
+            "trace_id": run_id,
+            "score": val,
+            "rating": val,
+            "note": note,
+            "rationale": note,
+            "tags": list(tags or ()),
+            "created_at": time.time(),
+        }
+        line = json.dumps(row) + "\n"
+        with self._ratings_lock:
+            with self.ratings_path.open("a", encoding="utf-8") as fh:
+                fh.write(line)
+        return row
+
+    def rating(self, run_id: str) -> dict[str, Any] | None:
+        """Latest persisted human rating for `run_id`, or None if unrated (KeyError if unknown run)."""
+        self.run(run_id)
+        if not self.ratings_path.is_file():
+            return None
+        latest: dict[str, Any] | None = None
+        with self._ratings_lock:
+            lines = self.ratings_path.read_text(encoding="utf-8").splitlines()
+        for line in lines:
+            if not line.strip():
+                continue
+            try:
+                row = json.loads(line)
+            except ValueError:
+                continue
+            if row.get("run_id") == run_id or row.get("sample_id") == run_id:
+                latest = row
+        return latest
 
     def run(self, run_id: str) -> dict[str, Any]:
         """Persisted `{summary, spec_digest, output, input}` (`input`: the raw request input of a Studio run, None
@@ -304,6 +530,9 @@ class Store:
         `paused` (`checkpoint` set), `rejected` (not an error), `ok`, `error` or `cancelled`. The blocking loads
         (registry scan, spec JSON, `from_spec`, validation) run in a worker thread; the run's state stays on the loop."""
 
+        if tenant and self.is_erasing(tenant):
+            raise ApiError(409, f"erasure in progress for tenant {tenant!r}", {"tenant": tenant})
+
         def load() -> tuple[str, Any, Any, dict[str, ApprovalGate]]:
             _, name, spec = self.find(digest, namespace)
             module = from_spec(spec)
@@ -314,6 +543,9 @@ class Store:
             return name, module, model, gates
 
         name, module, model, gates = await asyncio.to_thread(load)
+        if tenant and self.is_erasing(tenant):  # re-check after thread load
+            raise ApiError(409, f"erasure in progress for tenant {tenant!r}", {"tenant": tenant})
+        await asyncio.to_thread(self.capture_blobs, x)
         paused = self.run(run_id)["summary"] if run_id else None
         if paused and paused["status"] != "paused":  # resumed (or finished) by a concurrent request meanwhile
             raise ApiError(409, f"run is {paused['status']}, not paused", {"run_id": run_id})
@@ -403,31 +635,46 @@ class Store:
                 warnings.warn(f"run {run_id} not persisted at shutdown: {error_text(e)}", stacklevel=2)
 
     # -- erasure ------------------------------------------------------------------------------
+    def _erase_marker(self, tenant: str) -> Path:
+        return self.erasures_dir / f".erasing-{sha256_hex(tenant)}"
+
+    def is_erasing(self, tenant: str) -> bool:
+        """True while `erase(tenant)` is actively running (in-process or via marker file across replicas)."""
+        return bool(tenant) and (tenant in self._erasing or self._erase_marker(tenant).exists())
+
     async def erase(self, tenant: str) -> dict[str, Any]:
-        """Erase `tenant`: cancel its live run tasks (awaited, <= `DRAIN_S`), delete its runs (files, per-run cassettes,
-        index entries, SSE logs) and its registry namespace (never the shared one or another tenant's) -> the receipt,
-        persisted as `erasures/<erasure_id>.json` (counts only). A run that starts concurrently is not fenced."""
-        if tasks := [t for t in self._tasks if self.live.get(t.get_name(), {}).get("tenant") == tenant]:
-            for task in tasks:
-                task.cancel()
-            await asyncio.wait(tasks, timeout=DRAIN_S)
-        summaries = {k: s for k, (_, s) in self._saved().items()} | dict(self.live)  # a live one not yet started too
-        runs = {k for k, s in summaries.items() if s.get("tenant") == tenant}
-        for run_id in runs:
-            self.live.pop(run_id, None)
-            self._index.pop(run_id, None)
-            self._events.pop(run_id, None)
-            if (signal := self._signal.pop(run_id, None)) is not None:
-                signal.set()  # a follower of its (paused) log ends
-            for path in (self.runs_dir / f"{run_id}.json", self.runs_dir / f"{run_id}.jsonl"):
-                path.unlink(missing_ok=True)
-        namespace = self.tenants_dir / sha256_hex(tenant)  # `self.namespace(tenant).root`, never the shared `registry/`
-        workflows = len(list(namespace.glob("*/*.json")))
-        shutil.rmtree(namespace, ignore_errors=True)
-        receipt = {"erasure_id": uuid.uuid4().hex, "tenant": tenant, "status": "completed", "deleted_runs": len(runs),
-                   "deleted_workflows": workflows, "completed_at": datetime.now(UTC).isoformat()}  # fmt: skip
-        atomic_write(self.erasures_dir / f"{receipt['erasure_id']}.json", json.dumps(receipt))
-        return receipt
+        """Erase `tenant`: fence concurrent starts (`is_erasing`), cancel its live run tasks (awaited, <= `DRAIN_S`),
+        delete its runs (files, per-run cassettes, index entries, SSE logs) and its registry namespace (never the
+        shared one or another tenant's) -> the receipt, persisted as `erasures/<erasure_id>.json` (counts only)."""
+        marker = self._erase_marker(tenant)
+        self._erasing.add(tenant)
+        marker.write_text(tenant, encoding="utf-8")
+        try:
+            if tasks := [t for t in self._tasks if self.live.get(t.get_name(), {}).get("tenant") == tenant]:
+                for task in tasks:
+                    task.cancel()
+                await asyncio.wait(tasks, timeout=DRAIN_S)
+            summaries = {k: s for k, (_, s) in self._saved().items()} | dict(self.live)  # a live one not yet started too
+            runs = {k for k, s in summaries.items() if s.get("tenant") == tenant}
+            for run_id in runs:
+                self.live.pop(run_id, None)
+                self._index.pop(run_id, None)
+                self._events.pop(run_id, None)
+                if (signal := self._signal.pop(run_id, None)) is not None:
+                    signal.set()  # a follower of its (paused) log ends
+                for path in (self.runs_dir / f"{run_id}.json", self.runs_dir / f"{run_id}.jsonl"):
+                    path.unlink(missing_ok=True)
+            namespace = self.tenants_dir / sha256_hex(tenant)  # `self.namespace(tenant).root`, never the shared `registry/`
+            workflows = len(list(namespace.glob("*/*.json")))
+            shutil.rmtree(namespace, ignore_errors=True)
+            self._purge_idempotency(tenant)
+            receipt = {"erasure_id": uuid.uuid4().hex, "tenant": tenant, "status": "completed", "deleted_runs": len(runs),
+                       "deleted_workflows": workflows, "completed_at": datetime.now(UTC).isoformat()}  # fmt: skip
+            atomic_write(self.erasures_dir / f"{receipt['erasure_id']}.json", json.dumps(receipt))
+            return receipt
+        finally:
+            self._erasing.discard(tenant)
+            marker.unlink(missing_ok=True)
 
     def erasure(self, erasure_id: str) -> dict[str, Any]:
         """An erasure receipt (KeyError if unknown or not a safe id)."""
@@ -472,11 +719,29 @@ class Store:
         async for ev in self.follow(run_id, after):
             yield ev
 
-    # -- jobs (repair / fit) ------------------------------------------------------------------
-    def start_job(self, kind: str, work: Any) -> str:
+    # -- jobs (repair / fit, persisted under `jobs/<job_id>.json`) ----------------------------
+    def _job_path(self, job_id: str) -> Path:
+        if not name_ok(job_id):
+            raise ValueError(f"invalid job_id {job_id!r}")
+        return self.jobs_dir / f"{job_id}.json"
+
+    def _save_job(self, job: dict[str, Any], events: list[dict[str, Any]]) -> None:
+        atomic_write(self._job_path(job["job_id"]), json.dumps(jsonable({**job, "events": events})))
+
+    def start_job(self, kind: str, work: Any, meta: dict[str, Any] | None = None) -> str:
         job_id = uuid.uuid4().hex
-        job = self.jobs[job_id] = {"job_id": job_id, "kind": kind, "status": "running", "result": None, "error": None}
+        job = self.jobs[job_id] = {
+            "job_id": job_id,
+            "kind": kind,
+            "status": "running",
+            "created_at": time.time(),
+            "finished_at": None,
+            "meta": jsonable(meta or {}),
+            "result": None,
+            "error": None,
+        }
         self._events[job_id], self._signal[job_id] = [], asyncio.Event()
+        self._save_job(job, [])
 
         def emit(ev: dict[str, Any]) -> None:  # the job's one log: SSE (`GET /api/jobs/{id}/events`) and `job()`
             self._push(job_id, str(ev.get("event", "event")), {"job_id": job_id, **ev})
@@ -490,6 +755,10 @@ class Store:
             except Exception as e:  # noqa: BLE001 - the job fails, the server does not
                 job["status"], job["error"] = "error", error_text(e)
             finally:
+                job["finished_at"] = time.time()
+                ev_data = [e["data"] for e in self._events.get(job_id, ()) if e["event"] != "job_end"]
+                with contextlib.suppress(Exception):
+                    self._save_job(job, ev_data)
                 self._push(job_id, "job_end", {"job_id": job_id, "status": job["status"], "error": job["error"]}, end=True)
                 _retire(self._done_jobs, job_id, self.jobs, self._events)
 
@@ -497,6 +766,46 @@ class Store:
         return job_id
 
     def job(self, job_id: str) -> dict[str, Any]:
-        """The job with `events`: its log's payloads before `job_end` (KeyError if unknown or retired)."""
-        return {**self.jobs[job_id], "events": [e["data"] for e in self._events.get(job_id, ()) if e["event"] != "job_end"]}
+        """The job with `events`: its log's payloads before `job_end` (live or persisted; KeyError if unknown)."""
+        if job_id in self.jobs:
+            return {**self.jobs[job_id], "events": [e["data"] for e in self._events.get(job_id, ()) if e["event"] != "job_end"]}
+        try:
+            return json.loads(self._job_path(job_id).read_text(encoding="utf-8"))
+        except (ValueError, FileNotFoundError, IsADirectoryError):
+            raise KeyError(job_id) from None
+
+    def list_jobs(self, kind: str | None = None, limit: int = 100) -> list[dict[str, Any]]:
+        """Persisted + live jobs (newest first), without bulky event logs."""
+        items: dict[str, dict[str, Any]] = {}
+        for path in self.jobs_dir.glob("*.json"):
+            try:
+                doc = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            if isinstance(doc, dict) and "job_id" in doc:
+                events = doc.pop("events", [])
+                doc["event_count"] = len(events) if isinstance(events, list) else 0
+                items[doc["job_id"]] = doc
+        for job_id, job in list(self.jobs.items()):
+            items[job_id] = {**job, "event_count": len(self._events.get(job_id, ()))}
+        rows = [j for j in items.values() if kind is None or j.get("kind") == kind]
+        rows.sort(key=lambda j: j.get("created_at") or 0, reverse=True)
+        return rows[: max(0, limit)]
+
+    async def job_events(self, job_id: str, after: int = 0) -> Any:
+        """Follow a live job or replay a persisted job's event log, ending with `job_end`."""
+        if job_id in self._events:
+            async for ev in self.follow(job_id, after):
+                yield ev
+            return
+        doc = self.job(job_id)
+        seq = 0
+        for data in doc.get("events", ()):
+            seq += 1
+            if seq > after:
+                yield {"seq": seq, "event": str(data.get("event", "event")), "data": data}
+        if doc.get("status") != "running":
+            seq += 1
+            if seq > after:
+                yield {"seq": seq, "event": "job_end", "data": {"job_id": job_id, "status": doc["status"], "error": doc.get("error")}}
 

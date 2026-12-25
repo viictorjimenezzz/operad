@@ -13,6 +13,7 @@ from .judge import (
     RubricDrafter,
     RubricJudge,
     RubricJudgeLoss,
+    draft_loss,
     draft_rubric_loss,
 )
 
@@ -28,5 +29,6 @@ __all__ = [
     "RubricDrafter",
     "RubricJudge",
     "RubricJudgeLoss",
+    "draft_loss",
     "draft_rubric_loss",
 ]

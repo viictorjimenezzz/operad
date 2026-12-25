@@ -31,15 +31,16 @@ from typing import Any
 
 from operad.core.config import reasoning_efforts, resolve_model
 from operad.eval import EvalContext, Sample, Scorecard
-from operad.eval.seam import Workflow, WorkflowTrace
+from operad.eval.seam import Leaf, Workflow, WorkflowTrace
 from operad.eval.stats import bootstrap_means, quantile
 from operad.optim.blamer import Blamer, passed
-from operad.optim.bootstrap import BootstrapExampleMiner, decisions
+from operad.optim.bootstrap import BootstrapExampleMiner, decisions, hard_anchors, node_views
+from operad.optim.gradient import TextualGradient
 from operad.optim.rewrite import LeakageGuard, PinnedLock
 from operad.utils.cassette import current_cassette
 
 from .fit import Budget, FitReport, Parity, ParetoCandidate, _node, _report, _top, non_dominated
-from .repair import CriterionFn, OnEvent, blames, grounding_vetoes, load, scored, snapshot
+from .repair import CriterionFn, OnEvent, blames, grounding_vetoes, load, proposals, scored, select_axis, snapshot
 
 TIER_LATTICE = ("gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-luna", "s1-decision")
 # Measured live µ$ per call on the `:18443` gateway, keyed by (model, reasoning_effort; None: the gateway default): one
@@ -70,6 +71,7 @@ MIN_RECALL, MAX_QUALITY_DROP, MIN_COST_CUT = 0.98, 0.010, 0.15
 ALTERNATIVES = 2  # a step evaluates up to this many untried moves of the moved param (default: both `FAST_TIERS`)
 MAX_SLOWDOWN = 1.5  # a move slower than the current candidate advances only up to this x the teacher's model p95
 HIGH_SAVINGS, SMALL_VAL = 0.40, 50
+RECOVERY_MIN_CUT, RECOVERY_DROP_LO, RECOVERY_DROP_HI = 0.30, 0.01, 0.04  # 1-step prompt recovery window
 NOISY_CI_LOW, NOISY_MEAN_DROP, NOISY_P = 0.030, 0.025, 0.50  # `parity="noisy"` at n >= SMALL_VAL (module doc)
 _EPS = 1e-9  # float slack: a delta of exactly -1 pp (e.g. 0.06 - 0.07) is at the bar
 
@@ -95,15 +97,22 @@ def at_parity(sc: Scorecard, teacher: Scorecard, n: int, *, distilled: bool, par
     return b.ci_low >= -NOISY_CI_LOW - _EPS and (p >= NOISY_P or (b.mean_delta >= -NOISY_MEAN_DROP - _EPS and b.ci_high >= 0))
 
 
-def default_downshift(path: str, value: Any) -> list[Any]:
-    """One-step-down alternatives for a `.config` param at `path`, preferred first (any other param: none).
+def default_downshift(path: str, value: Any, *, param: Any = None) -> list[Any]:
+    """One-step-down alternatives for a `.config` param (or a discrete numeric `HyperParameter` when `param` carries a
+    `ChoiceConstraint`), preferred first.
 
-    With engine aliases resolved (`frontier` -> `gpt-6.1-sol`), in order: each `FAST_TIERS` model at
+    For `.config` with engine aliases resolved (`frontier` -> `gpt-6.1-sol`), in order: each `FAST_TIERS` model at
     `reasoning_effort="none"` priced below the current model (`LIVE_PRICE`), cheapest first; the next `TIER_LATTICE`
     model (onto `gpt-6-luna` from default/high effort as `luna(medium)`; only selectors step onto `s1-decision`, which
     serves `/v1/decisions`); the next `EFFORT_STEP` the model accepts (decision leaves get none).
     """
     if path.rpartition(".")[2] != "config":
+        if getattr(param, "kind", None) == "hyper" and isinstance(value, (int, float)) and not isinstance(value, bool):
+            choices = getattr(getattr(param, "constraint", None), "choices", None) or ()
+            return sorted(
+                (c for c in choices if isinstance(c, (int, float)) and not isinstance(c, bool) and c < value),
+                reverse=True,
+            )
         return []
     model = resolve_model(value.model) if getattr(value, "model", None) else None
     effort, has_effort = getattr(value, "reasoning_effort", None), "reasoning_effort" in type(value).model_fields
@@ -209,6 +218,7 @@ async def compress(
     lock: PinnedLock,
     budget: Budget,
     blamer: Blamer,
+    rewriter: Leaf | None = None,
     downshift: Callable[[str, Any], list[Any]] | None = None,
     emit: OnEvent = lambda _: None,
     parity: Parity = "strict",
@@ -217,6 +227,7 @@ async def compress(
     downshift = downshift or default_downshift
     base, params, ids, bar = snapshot(wf), dict(wf.named_parameters()), {s.id for s in train}, blamer.pass_threshold
     miner = BootstrapExampleMiner(pass_threshold=bar)
+    _moves = (lambda p, v: default_downshift(p, v, param=params[p])) if downshift is default_downshift else downshift
 
     async def run(samples: Sequence[Sample], baseline: Scorecard | None = None):
         sc, ctxs = await scored(wf, samples, criterion, baseline=baseline, seed=seed, concurrency=concurrency)
@@ -262,14 +273,16 @@ async def compress(
                 emit({"type": "rejected", "stage": "calibration", "delta": delta, "vetoed": vetoed})
         for _ in range(steps):
             live = {**base, **current.assignment}
-            moves = ((p, v) for n in _ranked({**tr_ctx, **cur_tr, **ctxs}, blamed, failing) for p in params if _node(p) == n and params[p].requires_grad
-                     for v in downshift(p, live[p]))  # fmt: skip
+            ranked = _ranked({**tr_ctx, **cur_tr, **ctxs}, blamed, failing)
+            nodes = [*ranked, *(n for n in dict.fromkeys(_node(p) for p in params) if n not in ranked)]
+            moves = ((p, v) for n in nodes for p in params if _node(p) == n and params[p].requires_grad
+                     for v in _moves(p, live[p]))  # fmt: skip
             path = next((p for p, v in moves if (p, repr(v)) not in tried), None)
             if path is None:
                 break
             node, wins, broke = _node(path), [], False
             ex = f"{node}.examples" if node else "examples"
-            for value in [v for v in downshift(path, live[path]) if (path, repr(v)) not in tried][:ALTERNATIVES]:
+            for value in [v for v in _moves(path, live[path]) if (path, repr(v)) not in tried][:ALTERNATIVES]:
                 unit = projected_cost({**cur_tr, **ctxs}, node, live[path], value) + budget.judge_unit  # its own cost
                 if broke := not budget.affords(len(val), unit):
                     break
@@ -300,7 +313,50 @@ async def compress(
                 if not vetoed and gate(sc, distilled) and max(cut, lat_cut) > 0 and slow_ok:
                     ev = {"path": path, "mean": sc.mean, "cost_cut": cut, **lats}
                     wins.append((t_cut, t_lat_cut, ParetoCandidate(applied, sc), cand_ctxs, cand_tr, ev))
-                else:
+                    continue
+                recovered = False
+                if (rewriter is not None and not vetoed and cut >= RECOVERY_MIN_CUT - _EPS
+                        and RECOVERY_DROP_LO - _EPS <= -delta <= RECOVERY_DROP_HI + _EPS
+                        and train and budget.affords(len(train) + len(val), unit)):
+                    r_tr_sc, r_tr_ctxs = await run(train)
+                    r_fails = [(s, r_tr_ctxs[s.id], r_tr_sc.outcomes[s.id]) for s in train
+                               if s.id in r_tr_ctxs and not passed(r_tr_sc.outcomes[s.id], bar)]
+                    msg = "\n".join(dict.fromkeys(o.gradient.message for _, _, o in r_fails if o.gradient.message))
+                    r_grads = select_axis(
+                        {p: TextualGradient(message=msg or f"Recover quality after downshifting {node}.", severity=1.0,
+                                            target_paths=[node])
+                         for p, q in params.items() if q.requires_grad and _node(p) == node and q.kind in ("rules", "text")},
+                        params,
+                    )
+                    if r_fails and r_grads:
+                        f_views = [x for _, c, _ in r_fails[:4] for x in node_views(c.trace, node)]
+                        anchors = hard_anchors(node, teacher_runs, [(s, c.trace, o) for s, c, o in r_fails[:4]])
+                        r_edits = await proposals(rewriter, params, r_grads, failures=lambda _: f_views,
+                                                  anchors=anchors, on_event=emit)  # fmt: skip
+                        if r_edits:
+                            r_app = load(wf, base, {**applied, **r_edits}, guard=guard, lock=lock, on_event=emit)
+                            if set(r_edits) & set(r_app):
+                                r_sc, r_ctxs = await run(val, t_sc)
+                                r_delta, r_vet = r_sc.vs_baseline.mean_delta, grounding_vetoes(r_sc) > grounding_vetoes(t_sc)
+                                r_tr = ((await run(train))[1] if not r_vet and cur_tr and gate(r_sc, distilled)
+                                        and budget.affords(len(train), unit) else {})  # fmt: skip
+                                r_new, r_old = {**r_tr, **r_ctxs}, ({**cur_tr, **ctxs} if r_tr else ctxs)
+                                r_ref = {i: t_all[i] for i in r_new if i in t_all}
+                                r_cost, r_p95 = _cost_mean(r_new), _model_p95(r_new)
+                                r_cut, r_lat = drop(r_cost, _cost_mean(r_old)), drop(r_p95, _model_p95(r_old))
+                                r_tcut, r_tlat = drop(r_cost, _cost_mean(r_ref)), drop(r_p95, _model_p95(r_ref))
+                                r_slow = r_lat >= 0 or r_tlat >= 1 - MAX_SLOWDOWN - _EPS
+                                seen += [] if r_vet or r_tcut < MIN_COST_CUT else [(ParetoCandidate(r_app, r_sc), _model_p95(r_ctxs))]
+                                history.append(r_sc.mean)
+                                r_lats = {"latency_cut": r_lat, "teacher_cost_cut": r_tcut, "teacher_latency_cut": r_tlat}
+                                emit({"type": "candidate", "stage": "recovery", "path": path,
+                                      "recovered_paths": sorted(r_edits), "mean": r_sc.mean, "delta": r_delta,
+                                      "cost_cut": r_cut, **r_lats})  # fmt: skip
+                                if not r_vet and gate(r_sc, distilled) and max(r_cut, r_lat) > 0 and r_slow:
+                                    wins.append((r_tcut, r_tlat, ParetoCandidate(r_app, r_sc), r_ctxs, r_tr,
+                                                 {"path": path, "mean": r_sc.mean, "cost_cut": r_cut, **r_lats}))  # fmt: skip
+                                    recovered = True
+                if not recovered:
                     emit({"type": "rejected", "path": path, "delta": delta, "cost_cut": cut, **lats, "vetoed": vetoed})
             if wins:  # continue from the advancing alternative the `chosen` rule ranks best; all stay choosable
                 best = max(wins, key=lambda w: (joint(w), w[0], w[1]))

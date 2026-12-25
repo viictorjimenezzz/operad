@@ -143,7 +143,9 @@ def test_pullback_is_sparse_and_dispatches_by_tag() -> None:
         v = BlameVerdict(kind="node", target_paths=[node], targeted_critiques={node: "c"}, failure_tag=tag, severity=0.8)
         return set(pullback(v, rag_trace(), params))
 
-    assert grads("planner") == {"planner.task"} and grads("planner", "capacity") == {"planner.task"}  # config: not proposable
+    assert grads("planner") == {"planner.task"} and grads("planner", "capacity") == {"planner.config"}
+    params["planner.config"].requires_grad = False  # frozen config falls back to prompt params
+    assert grads("planner", "capacity") == {"planner.task"}
     assert grads("answer", "decision_boundary") == {"answer.criteria", "answer.confidence_threshold"}
     assert grads("pick", "retrieval_miss") == {"search.top_k"}  # transform -> upstream producer's knobs
     params["search.top_k"].requires_grad = False  # frozen knobs: the query writer gets the prompt edit
@@ -276,3 +278,51 @@ async def test_trimmed_stragglers_are_no_outage() -> None:
     assert not _external("degraded: trimmed stragglers: 503")  # fit's outage pairing reads the same rule
     outage = Frame("search", node_kind="platform", error="external_service: 503 database_unavailable")
     assert (await Blamer(leaf).blame(ctx(Trace(frames=[outage, Frame("answer")])), FAIL)).kind == "external_service"
+
+
+async def test_multihop_early_stop_blames_auditor_or_planner_instead_of_data_gap() -> None:
+    # HopAuditor returned sufficient=True inside a Loop while evidence lacks gold -> blame auditor, not data_gap
+    loop = Frame("hop", node_kind="composite", composite_kind="loop", output_dump={"converged": True})
+    search = Frame("hop.body.search", node_kind="platform", input_dump={"query": "notice"}, output_dump={"hits": ["unrelated text"]})
+    auditor = Frame("hop.body.auditor", node_class="HopAuditor", output_dump={"sufficient": True, "next_query": ""})
+    trace = Trace(frames=[loop, search, auditor, Frame("answer", output_dump={"text": "45 days"})])
+    v = await Blamer().blame(ctx(trace, expected="30 days"), FAIL)
+    assert (v.kind, v.target_paths, v.failure_tag) == ("node", ["hop.body.auditor"], "decision_boundary")
+    # Even when LLM returns data_gap on an early-stopped loop, override to blame the auditor
+    v2 = await Blamer(llm(kind="data_gap")).blame(ctx(trace, expected="30 days"), FAIL)
+    assert (v2.kind, v2.target_paths) == ("node", ["hop.body.auditor"])
+    # QueryPlanner inside an early-stopped loop (no sufficient=True field) -> blame planner
+    planner = Frame("hop.body.planner", node_class="QueryPlanner", output_dump={"lexical": "notice"})
+    v3 = await Blamer().blame(ctx(Trace(frames=[loop, planner, search, Frame("answer")]), expected="30 days"), FAIL)
+    assert (v3.kind, v3.target_paths, v3.failure_tag) == ("node", ["hop.body.planner"], "retrieval_miss")
+    # Capped loop feeding a writer (exhausted max_iter, never sufficient=True) with missing evidence -> still data_gap
+    capped = Frame("hop", node_kind="composite", composite_kind="loop", output_dump={"converged": False})
+    aud_no = Frame("hop.body.auditor", node_class="HopAuditor", output_dump={"sufficient": False, "next_query": "q2"})
+    capped_trace = Trace(
+        frames=[capped, search, aud_no, Frame("answer")],
+        edges=[("hop.body.search", "hop.body.auditor"), ("hop.body.auditor", "answer")],
+    )
+    v4 = await Blamer().blame(ctx(capped_trace, expected="30 days"), FAIL)
+    assert v4.kind == "data_gap"
+
+
+def test_pullback_multi_node_credit_and_step_up_config() -> None:
+    from operad.core.config import Configuration
+    from operad.optim.backward import step_up_config
+
+    params = {"planner.task": Param("planner.task", "text", "t"), "answer.rules": Param("answer.rules", "rules", [])}
+    # Distinct nodes + two targets ("search" pulls back to "planner") merge without overwriting
+    v = BlameVerdict(
+        kind="node",
+        target_paths=["planner", "search", "answer"],
+        targeted_critiques={"planner": "broaden query", "search": "missing entity", "answer": "cite source"},
+        severity=0.8,
+    )
+    grads = pullback(v, rag_trace(), params)
+    assert set(grads) == {"planner.task", "answer.rules"}
+    assert "broaden query" in grads["planner.task"].message and "missing entity" in grads["planner.task"].message
+    assert grads["answer.rules"].message == "cite source"
+    assert step_up_config(Configuration(model="gpt-6-luna", reasoning_effort="none")).reasoning_effort == "low"
+    assert step_up_config(Configuration(model="gpt-6-luna", reasoning_effort="high")).model == "gpt-6.1-terra"
+    assert step_up_config(Configuration(model="gpt-6.1-terra", reasoning_effort="high")).model == "gpt-6.1-sol"
+    assert step_up_config(Configuration(model="gpt-6.1-sol", reasoning_effort="high")) is None

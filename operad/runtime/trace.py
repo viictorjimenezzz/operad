@@ -142,9 +142,10 @@ class WorkflowTrace(BaseModel):
             })  # fmt: skip
         return spans
 
-    def to_otlp(self) -> dict[str, Any]:
+    def to_otlp(self, service_name: str | None = None) -> dict[str, Any]:
         """The standard OTLP/JSON `ExportTraceServiceRequest` body (`POST <collector>/v1/traces`)."""
-        resource = {"attributes": [_attr("service.name", "operad")]}
+        name = service_name or os.environ.get("OTEL_SERVICE_NAME") or "operad"
+        resource = {"attributes": [_attr("service.name", name)]}
         return {"resourceSpans": [{"resource": resource, "scopeSpans": [{"scope": {"name": "operad"}, "spans": self.to_otel_spans()}]}]}
 
     async def export_otlp(self, endpoint: str | None = None, *, headers: dict[str, str] | None = None, timeout_s: float = 5.0) -> bool:

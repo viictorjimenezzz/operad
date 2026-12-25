@@ -128,7 +128,7 @@ def hard_anchors(node: str, passing: Iterable[Run], failing: Iterable[Run], *, k
 class BootstrapExampleMiner:
     k: int = 3
     max_tokens: int = 350
-    writer_max_tokens: int = 1600
+    writer_max_tokens: int = 3200
     pass_threshold: float = PASS_THRESHOLD
 
     def mine(self, node_path: str, runs: Iterable[Run], *, train_ids: set[str]) -> list[Demo]:

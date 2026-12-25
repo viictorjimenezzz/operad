@@ -431,7 +431,7 @@ def test_openapi_is_deterministic(tmp_path):
     assert all(main(["openapi", "--out", str(p)]) == 0 for p in outs) and outs[0].read_bytes() == outs[1].read_bytes()
     doc = json.loads(outs[0].read_text())
     ops = {(m, p): o["operationId"] for p, ms in doc["paths"].items() for m, o in ms.items()}
-    assert doc["openapi"].startswith("3.1") and len([p for _, p in ops if p.startswith(V1)]) == 9
+    assert doc["openapi"].startswith("3.1") and len([p for _, p in ops if p.startswith(V1)]) >= 13
     assert (ops[("post", f"{V1}/erasures")], ops[("get", f"{V1}/erasures/{{erasure_id}}")]) == ("workflows_erasures_create", "workflows_erasures_get")
     assert all(v.startswith("workflows_") for v in ops.values()) and ops[("post", f"{V1}/{{digest}}/invoke")] == "workflows_runs_invoke"
     assert ops[("post", f"{V1}/runs/{{run_id}}/resume")] == "workflows_runs_resume"
@@ -642,3 +642,47 @@ async def test_failed_runs_keep_their_partial_trace_for_otel_studio_and_auto_exp
     assert attrs[0]["uthereal.account"] == "t-a" and attrs[1]["operad.cost_microusd"] == "7"
     assert next(a["value"]["stringValue"] for a in spans[1][0]["attributes"] if a["key"] == "uthereal.error.code") == "upstream_unavailable"
     assert sorted(map(json.dumps, pushed)) == sorted(map(json.dumps, otel))  # auto OTLP: both failed runs
+
+
+async def test_store_cloud_hooks_idempotency_list_cancel_and_erasing_fence(tmp_path):
+    app = create_app(tmp_path / "data", studio=False)
+    store = app.state.store
+    a, b = {"X-Uthereal-Tenant": "t-a"}, {"X-Uthereal-Tenant": "t-b"}
+
+    # 1. Persisted idempotency across Store instances
+    store.set_idempotency(("invoke", "t-a", "", "k1"), {"fingerprint": "abc", "status": 200, "body": "ok", "headers": {}})
+    assert Store(tmp_path / "data").get_idempotency(("invoke", "t-a", "", "k1"))["body"] == "ok"
+
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as c:
+        shared = await imported(c, Who())
+        slow_d = await imported(c, Slow())
+        hold_d = await imported(c, Hold())
+
+        # 2. list_runs isolates by (tenant, caller_scope)
+        r_a = (await c.post(f"{V1}/{shared}/invoke", json={"input": {"text": "a"}}, headers=a)).json()["run_id"]
+        r_a_sc = (await c.post(f"{V1}/{shared}/invoke", json={"input": {"text": "as"}}, headers={**a, "X-Uthereal-Caller-Scope": "s1"})).json()["run_id"]
+        r_b = (await c.post(f"{V1}/{shared}/invoke", json={"input": {"text": "b"}}, headers=b)).json()["run_id"]
+        assert [r["run_id"] for r in store.list_runs(tenant="t-a")] == [r_a]
+        assert [r["run_id"] for r in store.list_runs(tenant="t-a", caller_scope="s1")] == [r_a_sc]
+        assert [r["run_id"] for r in store.list_runs(tenant="t-b")] == [r_b]
+
+        # 3. cancel_run cancels running & paused runs and hides unowned runs
+        running = (await c.post(f"{V1}/{slow_d}/invoke", json={"input": {"text": "s"}}, headers={**a, "Prefer": "respond-async"})).json()["run_id"]
+        paused = (await c.post(f"{V1}/{hold_d}/invoke", json={"input": {"text": "p"}}, headers=a)).json()["run_id"]
+        await asyncio.sleep(0.02)
+        assert await store.cancel_run(running, tenant="t-b") is None
+        assert (await store.cancel_run(running, tenant="t-a"))["status"] == "cancelled"
+        assert (await store.cancel_run(paused, tenant="t-a"))["status"] == "cancelled"
+        assert (await c.get(f"{V1}/runs/{paused}", headers=a)).json()["status"] == "cancelled"
+
+        # 4. is_erasing fence blocks concurrent starts with 409 and always releases in finally
+        assert not store.is_erasing("t-a")
+        store._erasing.add("t-a")
+        try:
+            assert store.is_erasing("t-a")
+            r409 = await c.post(f"{V1}/{shared}/invoke", json={"input": {"text": "blocked"}}, headers=a)
+            assert r409.status_code == 409 and r409.json()["code"] == "conflict"
+        finally:
+            store._erasing.discard("t-a")
+        assert not store.is_erasing("t-a")
+        assert (await c.post(f"{V1}/{shared}/invoke", json={"input": {"text": "ok"}}, headers=a)).status_code == 200

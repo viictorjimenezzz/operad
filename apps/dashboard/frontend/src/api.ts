@@ -44,6 +44,12 @@ export interface DecisionStats {
   axes?: { axis: string; labels: LabelP[]; escalations: number }[];
 }
 
+export interface NodeParam {
+  value: Json;
+  kind: string | null;
+  requires_grad: boolean;
+}
+
 export interface GraphNode {
   path: string;
   parent_path: string | null;
@@ -63,6 +69,14 @@ export interface GraphNode {
   map: { concurrency: number | null } | null;
   router_branches: string[];
   trace_stats: TraceStats | null;
+  /** Enriched node parameters from `GET /api/workflows/{digest}`. */
+  role?: string | null;
+  task?: string | null;
+  rules?: string[] | null;
+  examples?: Json[] | null;
+  config?: Record<string, Json> | null;
+  requires_grad?: string[];
+  params?: Record<string, NodeParam>;
 }
 
 export interface GraphEdge {
@@ -105,9 +119,11 @@ export interface Envelope {
 }
 
 export interface WorkflowDetail {
+  name?: string;
   spec: Json;
   graph: IoGraph;
   mermaid: string;
+  input_schema?: Record<string, Json>;
 }
 
 export interface RunSummary {
@@ -138,6 +154,16 @@ export interface RunDetail extends RunSummary {
   error: string | null;
 }
 
+export interface ToolCallRecord {
+  id?: string;
+  name?: string;
+  arguments?: Json;
+  result?: Json;
+  output?: Json;
+  error?: string | null;
+  [k: string]: Json | undefined;
+}
+
 export interface TraceFrame {
   node_path: string;
   node_kind: NodeKind;
@@ -148,6 +174,7 @@ export interface TraceFrame {
   output_dump: Json;
   rendered_prompt: string | null;
   model: string | null;
+  tool_calls?: ToolCallRecord[];
   minted_citations: string[];
   cost_microusd: number;
   input_tokens: number;
@@ -214,13 +241,33 @@ export interface RunEvent {
   cost_microusd: number | null;
 }
 
+export interface JobMeta {
+  digest?: string;
+  workflow_name?: string;
+  mode?: "quality" | "pareto";
+  run_id?: string;
+  steps?: number;
+}
+
 export interface Job {
   job_id: string;
   kind: "repair" | "fit";
   status: string;
-  events: Json[];
+  created_at?: number | null;
+  finished_at?: number | null;
+  meta?: JobMeta;
+  events?: Json[];
+  event_count?: number;
   result: Json;
   error?: string | null;
+}
+
+export interface RunRating {
+  run_id: string;
+  score: number | null;
+  note: string;
+  tags?: string[];
+  created_at: number | null;
 }
 
 /** Facts every finished repair/fit job result carries (beside its RepairReport / FitReport fields). */
@@ -315,17 +362,25 @@ export interface BlameVerdict {
 }
 
 export interface RepairBody {
+  run_id?: string;
+  blame?: BlameVerdict;
   critique: string;
   expected?: string;
   canary_run_ids?: string[];
+  max_cost_microusd?: number;
+  trainable?: string[];
 }
 
 export interface FitBody {
   train_run_ids: string[];
   val_run_ids: string[];
+  expected?: Record<string, Json>;
+  critique?: string;
+  draft_rubric?: boolean;
   mode: "quality" | "pareto";
   steps: number;
   max_cost_microusd?: number;
+  trainable?: string[];
 }
 
 export interface Health {
@@ -337,8 +392,24 @@ export interface Health {
 
 export interface CassetteEntry {
   key: string;
-  kind: string;
+  kind: string | null;
+  model?: string | null;
+  cost_microusd?: number | null;
+  latency_ms?: number | null;
+  request?: Json;
+  response?: Json;
   response_preview: string;
+}
+
+export interface CassetteOption {
+  path: string;
+  mode: "replay" | "record_missing";
+}
+
+export interface ResumeOptions {
+  approved: boolean;
+  comment?: string;
+  override?: Record<string, Json>;
 }
 
 /** Non-2xx response (`detail`: the backend's error message; a `/workflows/v1` ErrorResponse's `message`). */
@@ -390,25 +461,40 @@ export const api = {
   importBundle: (bundleJson: string) =>
     req<{ name: string; digest: string }>("/workflows/import", bundleJson),
   workflow: (digest: string) => req<WorkflowDetail>(`/workflows/${q(digest)}`),
+  promote: (name: string, body: { ref: string; to?: string }) =>
+    req<{ name: string; digest: string }>(`/workflows/${q(name)}/promote`, { to: "stable", ...body }),
   fromIntent: (body: { goal: string; knowledge: string[]; name?: string }) =>
     req<{ name: string; digest: string; graph: IoGraph }>("/workflows/from_intent", body),
-  startRun: (digest: string, body: { input: Json; max_cost_microusd?: number }) =>
+  startRun: (digest: string, body: { input: Json; max_cost_microusd?: number; cassette?: CassetteOption }) =>
     req<{ run_id: string }>(`/workflows/${q(digest)}/runs`, body),
   startFit: (digest: string, body: FitBody) => req<{ job_id: string }>(`/workflows/${q(digest)}/fit`, body),
+  draftRubric: (digest: string, body: { run_ids: string[]; expected?: Record<string, Json> }) =>
+    req<{ rubric: string }>(`/workflows/${q(digest)}/draft_rubric`, body),
   runs: () => req<RunSummary[]>("/runs"),
   run: (id: string) => req<RunDetail>(`/runs/${q(id)}`),
   trace: (id: string) => req<RunTrace>(`/runs/${q(id)}/trace`),
   framePrompt: (id: string, index: number) =>
     req<{ full_prompt: string | null }>(`/runs/${q(id)}/frames/${index}/prompt`),
+  getRating: (id: string) => req<RunRating>(`/runs/${q(id)}/rating`),
+  rateRun: (id: string, body: { score: number; note?: string; tags?: string[] }) =>
+    req<RunRating>(`/runs/${q(id)}/rating`, body),
   blame: (id: string, body: RepairBody) => req<BlameVerdict>(`/runs/${q(id)}/blame`, body),
   repair: (id: string, body: RepairBody) => req<{ job_id: string }>(`/runs/${q(id)}/repair`, body),
   /** Decide a paused run's checkpoint (Foundry `/workflows/v1`) as its owner: the run continues under the same id.
-   * The Idempotency-Key (run, checkpoint, decision) makes a repeated click replay the first answer. */
-  resume: (r: RunSummary, approved: boolean) =>
-    req<{ run_id: string; status: string }>(`/workflows/v1/runs/${q(r.run_id)}/resume`, { approved }, "", {
+   * The Idempotency-Key (run, checkpoint, decision payload) makes a repeated click replay the first answer. */
+  resume: (r: RunSummary, decision: boolean | ResumeOptions) => {
+    const body: ResumeOptions = typeof decision === "boolean" ? { approved: decision } : decision;
+    const payload = {
+      approved: body.approved,
+      ...(body.comment?.trim() ? { comment: body.comment.trim() } : {}),
+      ...(body.override && Object.keys(body.override).length ? { override: body.override } : {}),
+    };
+    const keySuffix = `${payload.approved}:${payload.comment ?? ""}:${JSON.stringify(payload.override ?? null)}`;
+    return req<{ run_id: string; status: string }>(`/workflows/v1/runs/${q(r.run_id)}/resume`, payload, "", {
       ...owner(r),
-      "Idempotency-Key": `${r.run_id}:${r.checkpoint?.checkpoint_id}:${approved}`,
-    }),
+      "Idempotency-Key": `${r.run_id}:${r.checkpoint?.checkpoint_id}:${keySuffix}`.slice(0, 200),
+    });
+  },
   /** A paused run's checkpoint with the citations bound so far (Foundry `RunResult`), read as its owner. */
   checkpoint: (r: RunSummary) =>
     req<{ checkpoint: (Checkpoint & { citations: Citation[] }) | null }>(
@@ -417,6 +503,7 @@ export const api = {
       "",
       owner(r),
     ),
+  jobs: (kind?: "fit" | "repair") => req<Job[]>(kind ? `/jobs?kind=${q(kind)}` : "/jobs"),
   job: (id: string) => req<Job>(`/jobs/${q(id)}`),
   benchmarks: () => req<Benchmarks>("/benchmarks"),
   knowledgeDatabases: () => req<KnowledgeDb[]>("/knowledge/databases"),
@@ -426,6 +513,7 @@ export const api = {
 
 export const runEventsUrl = (id: string) => `/api/runs/${q(id)}/events`;
 export const jobEventsUrl = (id: string) => `/api/jobs/${q(id)}/events`;
+export const blobUrl = (sha256: string) => `/api/blobs/${q(sha256)}`;
 
 /** Read a key from an untyped JSON object (job results, blame verdicts, scorecards). */
 export const pick = (o: Json | undefined, ...keys: string[]): Json | undefined => {

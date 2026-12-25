@@ -27,12 +27,12 @@ from operad.ir.views import execution_envelope
 from operad.utils.errors import BuildError
 from operad.ir import intent, to_io_graph, to_mermaid
 from operad.platform import _http, gateways, knowledge
-from operad.platform.service import _error, add_error_handler, jsonable, read_capped, run_status, workflows_router
+from operad.platform.service import ApiError, _error, add_error_handler, jsonable, read_capped, run_status, workflows_router
 from operad.runtime import run_context
 from operad.runtime.context import check_tenant
 from operad_dashboard import optimize
 from operad_dashboard.evidence import evidence
-from operad_dashboard.optimize import FitBody, RepairBody
+from operad_dashboard.optimize import DraftRubricBody, FitBody, RepairBody
 from operad_dashboard.scorecards import benchmarks as scorecards
 from operad_dashboard.store import Store, default_name
 
@@ -73,6 +73,77 @@ class IngestBody(BaseModel):
     spec: WorkflowSpec
     output: dict[str, Any]
     name: str | None = None
+
+
+class RatingBody(BaseModel):
+    score: float = Field(ge=0.0, le=1.0)
+    note: str = ""
+    tags: list[str] = Field(default_factory=list)
+
+
+CASSETTE_PREVIEW_MAX = 8192
+
+
+def _preview_json(val: Any, limit: int = CASSETTE_PREVIEW_MAX) -> Any:
+    if val is None:
+        return None
+    raw = json.dumps(val, default=str)
+    return val if len(raw) <= limit else raw[:limit] + "…"
+
+
+def _cassette_entry(r: dict[str, Any]) -> dict[str, Any]:
+    req, resp = r.get("request"), r.get("response")
+    req_d = req if isinstance(req, dict) else {}
+    resp_d = resp if isinstance(resp, dict) else {}
+    uth = resp_d.get("uth") if isinstance(resp_d.get("uth"), dict) else {}
+    uth_cost = uth.get("cost_microusd")
+    cost = r.get("cost_microusd")
+    if cost is None:
+        cost = resp_d.get("cost_microusd")
+    if cost is None and isinstance(uth_cost, dict):
+        cost = uth_cost.get("total")
+    elif cost is None and isinstance(uth_cost, (int, float)):
+        cost = uth_cost
+    model = r.get("model") or req_d.get("model") or resp_d.get("model")
+    latency = r.get("latency_ms") if r.get("latency_ms") is not None else resp_d.get("latency_ms")
+    return {
+        "key": r["key"],
+        "kind": r.get("kind"),
+        "model": model,
+        "cost_microusd": cost,
+        "latency_ms": latency,
+        "request": _preview_json(req),
+        "response": _preview_json(resp),
+        "response_preview": json.dumps(resp, default=str)[:CASSETTE_PREVIEW_MAX],
+    }
+
+
+def _enrich_graph(spec: WorkflowSpec, graph: dict[str, Any]) -> dict[str, Any]:
+    """Attach full node parameter values (`task`, `rules`, `examples`, `config`, `params`, `requires_grad`, `role`)
+    onto each `to_io_graph` node so Studio can inspect prompts, rules, and examples without stripping them."""
+    by_path = {n.path: n for n in spec.nodes}
+    nodes = []
+    for node in graph["nodes"]:
+        sn = by_path.get(node["path"])
+        if sn is None:
+            nodes.append(node)
+            continue
+        params = {
+            k: {"value": p.get("value"), "kind": p.get("kind"), "requires_grad": bool(p.get("requires_grad"))}
+            for k, p in sn.params.items()
+        }
+        val = lambda k: (sn.params.get(k) or {}).get("value")  # noqa: E731
+        nodes.append({
+            **node,
+            "role": sn.attrs.get("role"),
+            "task": val("task"),
+            "rules": val("rules"),
+            "examples": val("examples"),
+            "config": val("config") if val("config") is not None else sn.attrs.get("config"),
+            "requires_grad": [k for k, p in sn.params.items() if p.get("requires_grad")],
+            "params": params,
+        })
+    return {**graph, "nodes": nodes}
 
 
 def _get(fn: Callable[[], Any], what: str) -> Any:
@@ -204,6 +275,10 @@ def create_app(data_dir: str | Path | None = None, *, studio: bool = True, hosts
     async def invalid(_: Request, exc: Exception) -> JSONResponse:
         return JSONResponse({"detail": str(exc)}, status_code=422)
 
+    @app.exception_handler(ApiError)  # e.g. 409 erasure fence / concurrent resume on Studio routes
+    async def api_err(_: Request, exc: ApiError) -> JSONResponse:
+        return JSONResponse({"detail": exc.args[1]}, status_code=exc.args[0])
+
     def tapes(name: str = "") -> Path:
         return _under("OPERAD_CASSETTE_DIR", str(store.root / "cassettes"), name)
 
@@ -223,8 +298,16 @@ def create_app(data_dir: str | Path | None = None, *, studio: bool = True, hosts
 
     @app.get("/api/workflows/{digest}")
     def workflow(digest: str) -> dict[str, Any]:
-        spec = spec_of(digest)
-        return {"spec": spec.model_dump(mode="json"), "graph": to_io_graph(spec), "mermaid": to_mermaid(spec)}
+        _, wf_name, spec = _get(lambda: store.find(digest), "workflow")
+        graph = _enrich_graph(spec, to_io_graph(spec))
+        input_schema = spec.types[spec.nodes[0].input_type].json_schema if spec.nodes else {}
+        return {
+            "name": wf_name,
+            "spec": spec.model_dump(mode="json"),
+            "graph": graph,
+            "mermaid": to_mermaid(spec),
+            "input_schema": input_schema,
+        }
 
     @app.get("/api/workflows/{digest}/bundle")
     def export_bundle(digest: str) -> Response:
@@ -342,6 +425,20 @@ def create_app(data_dir: str | Path | None = None, *, studio: bool = True, hosts
         _get(lambda: store.run(run_id), "run")
         return _sse(store.events(run_id))
 
+    @app.post("/api/runs/{run_id}/rating")
+    def rate_run(run_id: str, body: RatingBody) -> dict[str, Any]:
+        return _get(lambda: store.rate_run(run_id, body.score, body.note, body.tags), "run")
+
+    @app.get("/api/runs/{run_id}/rating")
+    def get_rating(run_id: str) -> dict[str, Any]:
+        row = _get(lambda: store.rating(run_id), "run")
+        return row or {"run_id": run_id, "score": None, "note": "", "tags": [], "created_at": None}
+
+    @app.get("/api/blobs/{sha256}")
+    def get_blob(sha256: str) -> Response:
+        data, media_type = _get(lambda: store.get_blob(sha256), "blob")
+        return Response(data, media_type=media_type, headers={"Cache-Control": "public, max-age=31536000, immutable"})
+
     # -- blame / repair / fit (operad.optim + operad.train over stored runs; see optimize.py) ---
     def tenant_of(docs: Iterable[dict[str, Any]]) -> str | None:
         """The one tenant of the stored runs a job re-executes (400 when they span several)."""
@@ -350,19 +447,19 @@ def create_app(data_dir: str | Path | None = None, *, studio: bool = True, hosts
             raise HTTPException(400, f"runs span tenants {sorted(map(str, tenants))}: one job runs as one tenant")
         return next(iter(tenants), None)
 
-    def ungated(digest: str, alias: str) -> tuple[optimize.Publish, WorkflowSpec]:
-        """(publisher to `alias` under its name and namespace, spec) of a workflow a repair / fit job may re-execute: a
-        gated one (its runs pause) is a 400."""
+    def ungated(digest: str, alias: str) -> tuple[optimize.Publish, WorkflowSpec, str]:
+        """(publisher to `alias` under its name and namespace, spec, name) of a workflow a repair / fit job may
+        re-execute: a gated one (its runs pause) is a 400."""
         registry, name, spec = _get(lambda: store.find(digest), "workflow")
         if execution_envelope(spec).has_checkpoints:
             raise HTTPException(400, "gated workflows cannot be fit/repaired: an ApprovalGate pauses their runs")
-        return lambda wf: registry.publish(name, wf.to_spec(), alias=alias), spec
+        return (lambda wf: registry.publish(name, wf.to_spec(), alias=alias)), spec, name
 
-    def start_job(kind: str, work: Callable[[optimize.Emit], Any]) -> dict[str, str]:
+    def start_job(kind: str, work: Callable[[optimize.Emit], Any], meta: dict[str, Any] | None = None) -> dict[str, str]:
         """At most one running job per kind: a second one is a 409 (poll the running job, then retry)."""
         if any(j["kind"] == kind and j["status"] == "running" for j in store.jobs.values()):
             raise HTTPException(409, f"a {kind} job is already running")
-        return {"job_id": store.start_job(kind, work)}
+        return {"job_id": store.start_job(kind, work, meta=meta)}
 
     @app.post("/api/runs/{run_id}/blame")
     async def blame(run_id: str, body: RepairBody | None = None) -> dict[str, Any]:
@@ -370,20 +467,39 @@ def create_app(data_dir: str | Path | None = None, *, studio: bool = True, hosts
         doc, out = output_of(run_id)
         return await _as_tenant(doc["summary"].get("tenant"), optimize.blame(optimize.sample(run_id, doc, out, body.expected), out, body))
 
-    @app.post("/api/runs/{run_id}/repair", status_code=202)
-    async def repair(run_id: str, body: RepairBody | None = None) -> dict[str, str]:
-        body = body or RepairBody()
+    def _start_repair(run_id: str, body: RepairBody, digest_override: str | None = None) -> dict[str, str]:
         doc, out = output_of(run_id)
-        publish, spec = ungated(doc["spec_digest"], "repair")
+        digest = digest_override or doc["spec_digest"]
+        publish, spec, wf_name = ungated(digest, "repair")
         runs = {r: output_of(r) for r in body.canary_run_ids}
         s, canary = optimize.sample(run_id, doc, out, body.expected), optimize.samples(body.canary_run_ids, runs.__getitem__, {})
         tenant = tenant_of([doc, *(d for d, _ in runs.values())])
+        meta = {"digest": digest, "workflow_name": wf_name, "run_id": run_id}
         return start_job("repair", lambda emit: _as_tenant(tenant, optimize.repair_job(
-            from_spec(spec), s, canary, body, emit, publish)))
+            from_spec(spec), s, canary, body, emit, publish, before_output=out)), meta=meta)
+
+    @app.post("/api/runs/{run_id}/repair", status_code=202)
+    async def repair(run_id: str, body: RepairBody | None = None) -> dict[str, str]:
+        return _start_repair(run_id, body or RepairBody())
+
+    @app.post("/api/workflows/{digest}/repair", status_code=202)
+    async def repair_workflow(digest: str, body: RepairBody) -> dict[str, str]:
+        if not body.run_id:
+            raise HTTPException(400, "repair needs run_id of a stored run")
+        return _start_repair(body.run_id, body, digest_override=digest)
+
+    @app.post("/api/workflows/{digest}/draft_rubric")
+    async def draft_rubric_route(digest: str, body: DraftRubricBody) -> dict[str, str]:
+        spec = spec_of(digest)
+        runs = {r: output_of(r) for r in body.run_ids}
+        samples_ = optimize.samples(body.run_ids, runs.__getitem__, body.expected)
+        tenant = tenant_of(d for d, _ in runs.values())
+        rubric = await _as_tenant(tenant, optimize.draft_rubric(from_spec(spec), samples_))
+        return {"rubric": rubric}
 
     @app.post("/api/workflows/{digest}/fit", status_code=202)
     async def fit(digest: str, body: FitBody) -> dict[str, str]:
-        publish, spec = ungated(digest, "fit")
+        publish, spec, wf_name = ungated(digest, "fit")
         if not body.train_run_ids or not body.val_run_ids:
             raise HTTPException(400, "fit needs train_run_ids and val_run_ids: stored runs whose inputs become Samples")
         if both := sorted(set(body.train_run_ids) & set(body.val_run_ids)):
@@ -391,8 +507,13 @@ def create_app(data_dir: str | Path | None = None, *, studio: bool = True, hosts
         runs = {r: output_of(r) for r in (*body.train_run_ids, *body.val_run_ids)}
         train, val = (optimize.samples(ids, runs.__getitem__, body.expected) for ids in (body.train_run_ids, body.val_run_ids))
         tenant = tenant_of(d for d, _ in runs.values())
+        meta = {"digest": digest, "workflow_name": wf_name, "mode": body.mode, "steps": body.steps}
         return start_job("fit", lambda emit: _as_tenant(tenant, optimize.fit_job(
-            from_spec(spec), train, val, body, emit, publish)))
+            from_spec(spec), train, val, body, emit, publish)), meta=meta)
+
+    @app.get("/api/jobs")
+    def list_jobs(kind: Literal["fit", "repair"] | None = None, limit: int = 100) -> list[dict[str, Any]]:
+        return store.list_jobs(kind=kind, limit=limit)
 
     @app.get("/api/jobs/{job_id}")
     def job(job_id: str) -> dict[str, Any]:
@@ -401,8 +522,8 @@ def create_app(data_dir: str | Path | None = None, *, studio: bool = True, hosts
     @app.get("/api/jobs/{job_id}/events")
     def job_events(job_id: str) -> StreamingResponse:
         """Job events as they happen (`node_end` per evaluated invocation, `optim` progress), then `job_end`."""
-        _get(lambda: store.jobs[job_id], "job")
-        return _sse(store.follow(job_id))
+        _get(lambda: store.job(job_id), "job")
+        return _sse(store.job_events(job_id))
 
     # -- read-only libraries ------------------------------------------------------------------
     @app.get("/api/benchmarks")
@@ -434,7 +555,7 @@ def create_app(data_dir: str | Path | None = None, *, studio: bool = True, hosts
         if not path.is_file():
             raise HTTPException(404, "unknown cassette")
         rows = (_row(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip())
-        return [{"key": r["key"], "kind": r.get("kind"), "response_preview": json.dumps(r.get("response"))[:240]} for r in rows if r]
+        return [_cassette_entry(r) for r in rows if r]
 
     @app.get("/api/health")
     def health() -> dict[str, Any]:

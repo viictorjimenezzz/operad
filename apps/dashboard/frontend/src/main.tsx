@@ -4,7 +4,7 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { BrowserRouter, NavLink, Navigate, Route, Routes } from "react-router-dom";
 import { api } from "./api";
-import { BenchmarksPage, CassettesPage, FitPage } from "./pages/other";
+import { BenchmarksPage, CassettesPage, FitPage, OptimizeConsolePage } from "./pages/other";
 import { RunPage, RunsPage } from "./pages/runs";
 import { WorkflowPage, WorkflowsPage } from "./pages/workflows";
 import "./styles.css";
@@ -55,13 +55,6 @@ function Shell({ children }: { children: React.ReactNode }) {
   );
 }
 
-const OptimizeIndex = () => (
-  <div className="text-xs text-muted">
-    Start a fit from a workflow page (<b>Fit</b> button); its Pareto frontier opens at{" "}
-    <code>/fit/:jobId</code>.
-  </div>
-);
-
 const qc = new QueryClient({
   defaultOptions: { queries: { staleTime: 5_000, refetchOnWindowFocus: false } },
 });
@@ -77,7 +70,7 @@ createRoot(document.getElementById("root") as HTMLElement).render(
             <Route path="/workflows/:digest" element={<WorkflowPage />} />
             <Route path="/runs" element={<RunsPage />} />
             <Route path="/runs/:runId" element={<RunPage />} />
-            <Route path="/fit" element={<OptimizeIndex />} />
+            <Route path="/fit" element={<OptimizeConsolePage />} />
             <Route path="/fit/:jobId" element={<FitPage />} />
             <Route path="/benchmarks" element={<BenchmarksPage />} />
             <Route path="/cassettes" element={<CassettesPage />} />

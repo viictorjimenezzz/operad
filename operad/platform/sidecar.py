@@ -17,9 +17,9 @@ T = TypeVar("T")
 CITATION_VERSION = "knowledge-citations.v1"
 QUOTE_MAX = 220
 RECEIPT_MAX = 250
-_MARKERS = re.compile(r"\s*\[([CT][1-9]\d*(?:\s*[-–—,;]\s*[CT]?\d+)*)\]")  # [C1], [C1, T2]; also [C1-C3], [C1; C2]
+_MARKERS = re.compile(r"\s*\[([CTF][1-9]\d*(?:\s*[-–—,;]\s*[CTF]?\d+)*)\]")  # [C1], [C1, T2], [F1]; also [C1-C3], [C1; C2]
 _CODE = re.compile(r"`[^`]*`")  # inline code spans: literals, never quote marks or range / list markers
-_SPAN = re.compile(r"\s*([CT])(\d+)\s*(?:[-–—]\s*\1(\d+)\s*)?")  # one list item: C27 or C33–C36 (one prefix)
+_SPAN = re.compile(r"\s*([CTF])(\d+)\s*(?:[-–—]\s*\1(\d+)\s*)?")  # one list item: C27 or C33–C36 (one prefix)
 _TYPED_EDGES = frozenset({"supersedes", "superseded_by", "replaces", "replaced_by", "amends", "amended_by", "restates",
                           "restated_by"})
 _RESTATEMENTS = frozenset({"restates", "restated_by"})
@@ -114,6 +114,21 @@ class KnowledgeTableRef(BaseModel):
     snapshot_sha256: str | None = None
 
 
+class StorageFileVersionRef(BaseModel):
+    """A verified file version bound in this run (`[F#]` alias), passed by reference never raw bytes."""
+
+    model_config = ConfigDict(frozen=True)
+    handle: str
+    alias: str
+    file_id: str
+    version_id: str
+    sha256: str
+    filename: str = ""
+    content_type: str = ""
+    size_bytes: int | None = None
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+
 class BindTicket:
     """A place in the sidecar's bind order, taken synchronously when a binding node starts."""
 
@@ -144,6 +159,8 @@ class ArtifactSidecar:
         self._order: list[VerifiedCitationBinding] = []
         self._tables: dict[str, KnowledgeTableRef] = {}
         self._table_order: list[KnowledgeTableRef] = []
+        self._files: dict[str, StorageFileVersionRef] = {}
+        self._file_order: list[StorageFileVersionRef] = []
         self._pins: dict[str, Pin] = {}
         self._inflight: dict[Hashable, asyncio.Future[Any]] = {}
         self._next_seq = self._turn = 0
@@ -239,6 +256,40 @@ class ArtifactSidecar:
     def tables(self) -> list[KnowledgeTableRef]:
         return list(self._table_order)
 
+    def add_file(
+        self, file_id: str, version_id: str, sha256: str, *, filename: str = "", content_type: str = "",
+        size_bytes: int | None = None, metadata: dict[str, Any] | None = None,
+    ) -> StorageFileVersionRef:
+        """Mint (or return existing) `[F#]` binding for a verified storage file version."""
+        handle = "storage-file-" + sha256_hex({"file_id": file_id, "version_id": version_id, "sha256": sha256})[:24]
+        if (found := self._files.get(handle)) is not None:
+            return found
+        ref = StorageFileVersionRef(
+            handle=handle, alias=f"F{len(self._file_order) + 1}", file_id=file_id, version_id=version_id,
+            sha256=sha256, filename=filename, content_type=content_type, size_bytes=size_bytes, metadata=metadata or {},
+        )
+        self._files[handle] = self._files[ref.alias] = ref
+        self._file_order.append(ref)
+        return ref
+
+    def file(self, alias_or_handle: str) -> StorageFileVersionRef:
+        if (ref := self._files.get(alias_or_handle)) is None:
+            raise ValueError(f"unknown file {alias_or_handle!r}: pass an [F#] alias or handle bound in this run")
+        return ref
+
+    def verify_file(self, ref: StorageFileVersionRef | str) -> StorageFileVersionRef:
+        """Fail-closed verification: alias/handle must be bound, and a ref object must match the bound one."""
+        bound = self.file(ref if isinstance(ref, str) else ref.handle)
+        if not isinstance(ref, str) and ref != bound:
+            raise ValueError(f"file {ref.handle!r} differs from the one bound in this run")
+        return bound
+
+    def files(self) -> list[StorageFileVersionRef]:
+        return list(self._file_order)
+
+    def is_file_bound(self, alias_or_handle: str) -> bool:
+        return alias_or_handle in self._files
+
     @staticmethod
     def markers(text: str) -> list[str]:
         """Cited aliases, first-mention order. A range or `;` list (`[C1-C3]`) is one raw marker: it binds no alias."""
@@ -250,14 +301,14 @@ class ArtifactSidecar:
         return [self._citations[m] for m in self.markers(text) if m in self._citations]
 
     def unknown_markers(self, text: str) -> list[str]:
-        """`[C#]`/`[T#]` markers in `text` that were never minted this run (fabricated citations)."""
-        return [m for m in self.markers(text) if m not in self._citations and m not in self._tables]
+        """`[C#]`/`[T#]`/`[F#]` markers in `text` that were never minted this run (fabricated citations)."""
+        return [m for m in self.markers(text) if m not in self._citations and m not in self._tables and m not in self._files]
 
     def expand(self, draft: BaseModel) -> BaseModel:  # bound range / list markers as one tag per alias (README section 10)
         def tags(m: re.Match[str]) -> str:  # a code span, an unbound alias, an inverted, mixed or > 11-alias range: as is
             spans = [(s[1], int(s[2]), int(s[3] or s[2])) if (s := _SPAN.fullmatch(p)) else ("", 1, 0) for p in re.split("[,;]", m[1] or "")]
             aliases = [f"{c}{i}" for c, a, b in spans for i in range(a, b + 1)] if all(0 <= b - a <= 10 for _, a, b in spans) else []
-            bound = aliases and all(a in self._citations or a in self._tables for a in aliases)
+            bound = aliases and all(a in self._citations or a in self._tables or a in self._files for a in aliases)
             return m[0].replace(f"[{m[1]}]", " ".join(f"[{a}]" for a in aliases)) if bound else m[0]
         return type(draft).model_validate_json(re.sub(f"{_CODE.pattern}|{_MARKERS.pattern}", tags, draft.model_dump_json()))
 

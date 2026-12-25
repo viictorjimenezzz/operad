@@ -476,9 +476,29 @@ class _Verify(_DecisionLeaf[Answered, VerifyOut]):
         return VerifyOut(**d.model_dump(), criteria=ps)
 
 
-class _Escalate(_Graph):
+class _Escalate(Workflow):
+    def __init__(self, frontier: Module) -> None:
+        super().__init__()
+        self.frontier = frontier
+        self.input, self.output = Cascade[frontier.input, frontier.output], frontier.output  # type: ignore[name-defined]
+
     def forward(self, s):
         return self.frontier(s.question)  # the ORIGINAL input model, not a re-rendering
+
+
+class _Placeholder(BaseModel):
+    pass
+
+
+class _KeepAnswer(Module):
+    """$0 `Cascade[I, O] -> O` pass-through (supports both static and dynamic output models)."""
+
+    def __init__(self, input: type[BaseModel] = _Placeholder, output: type[BaseModel] = _Placeholder) -> None:
+        super().__init__()
+        self.input, self.output = input, output
+
+    async def forward(self, x: BaseModel) -> BaseModel:
+        return x.answer  # type: ignore[attr-defined]
 
 
 class ConfidenceCascade(_Pattern):
@@ -509,9 +529,17 @@ class ConfidenceCascade(_Pattern):
         ors += [s.grounding.uncited] if require_citation_when_evidence else []
         ors += [s.grounding.cited < min_citations] if min_citations > 0 else []
         ors += [s[gate].needs_escalation] if gate else []
-        answer = Select(S, fast.output, **{f: f"answer.{f}" for f in fast.output.model_fields})
         rule = PredicateExpr(op="or", args=[as_predicate(o) for o in ors]) if ors else _NEVER
-        self.escalate = Guard(rule, then=_Escalate(S, fast.output, frontier=frontier), otherwise=answer)
+        self.escalate = Guard(rule, then=_Escalate(frontier), otherwise=_KeepAnswer(S, fast.output))
+
+    @classmethod
+    def _from_spec(cls, node: NodeSpec, children: dict[str, Module]) -> Self:
+        esc = children.get("escalate")
+        if esc is not None and isinstance(esc.otherwise, _KeepAnswer):
+            esc.otherwise.input, esc.otherwise.output = esc.then.input, esc.then.output
+        if "verify" in children and "fast" in children:
+            children["verify"].input = Answered[children["fast"].input, children["fast"].output]
+        return super()._from_spec(node, children)
 
     def _build(self) -> None:
         _same_port(self.fast, self.escalate.then.frontier, "escalate.then.frontier")
