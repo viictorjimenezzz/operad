@@ -89,6 +89,17 @@ class VerifiedCitationBinding(BaseModel):
     metadata: dict[str, Any] = Field(default_factory=dict)
     conflict: str | None = None
 
+    def to_wire(self) -> dict[str, Any]:
+        """Strict Foundry wire `VerifiedCitationBinding` (Office / Predict / Research)."""
+        return {
+            "handle": self.handle,
+            "database_id": self.database_id,
+            "publication_id": self.publication_id,
+            "revision": self.revision,
+            "source_snapshot_sha256": self.source_snapshot_sha256,
+            "reference": self.reference,
+        }
+
 
 class FocusedVerbatimWindow(BaseModel):
     """Tier-2 verbatim slice `text == binding.text[offset:offset + len(text)]`."""
@@ -113,6 +124,21 @@ class KnowledgeTableRef(BaseModel):
     source_mode: Literal["verified_tabular", "ko_projection"] = "verified_tabular"
     snapshot_sha256: str | None = None
 
+    def to_wire(self) -> dict[str, Any]:
+        """Strict Foundry wire `KnowledgeTableRef` (Office / Predict)."""
+        out: dict[str, Any] = {
+            "kind": "knowledge_table",
+            "database_id": self.pin.database_id,
+            "publication_id": self.pin.publication_id,
+            "source_mode": self.source_mode,
+            "keyset_columns": list(self.columns),
+        }
+        if self.snapshot_sha256:
+            out["snapshot_sha256"] = self.snapshot_sha256
+        if self.sql:
+            out["sql"] = self.sql
+        return out
+
 
 class StorageFileVersionRef(BaseModel):
     """A verified file version bound in this run (`[F#]` alias), passed by reference never raw bytes."""
@@ -123,10 +149,23 @@ class StorageFileVersionRef(BaseModel):
     file_id: str
     version_id: str
     sha256: str
+    bucket_id: str = ""
     filename: str = ""
     content_type: str = ""
     size_bytes: int | None = None
     metadata: dict[str, Any] = Field(default_factory=dict)
+
+    def to_wire(self) -> dict[str, Any]:
+        """Strict Foundry wire `StorageFileVersionRef` (Office)."""
+        out: dict[str, Any] = {
+            "kind": "storage_file",
+            "bucket_id": self.bucket_id,
+            "file_id": self.file_id,
+            "version_id": self.version_id,
+        }
+        if self.sha256:
+            out["sha256"] = self.sha256
+        return out
 
 
 class BindTicket:
@@ -257,16 +296,17 @@ class ArtifactSidecar:
         return list(self._table_order)
 
     def add_file(
-        self, file_id: str, version_id: str, sha256: str, *, filename: str = "", content_type: str = "",
+        self, file_id: str, version_id: str, sha256: str, *, bucket_id: str = "", filename: str = "", content_type: str = "",
         size_bytes: int | None = None, metadata: dict[str, Any] | None = None,
     ) -> StorageFileVersionRef:
         """Mint (or return existing) `[F#]` binding for a verified storage file version."""
-        handle = "storage-file-" + sha256_hex({"file_id": file_id, "version_id": version_id, "sha256": sha256})[:24]
+        handle = "storage-file-" + sha256_hex({"bucket_id": bucket_id, "file_id": file_id, "version_id": version_id, "sha256": sha256})[:24]
         if (found := self._files.get(handle)) is not None:
             return found
         ref = StorageFileVersionRef(
             handle=handle, alias=f"F{len(self._file_order) + 1}", file_id=file_id, version_id=version_id,
-            sha256=sha256, filename=filename, content_type=content_type, size_bytes=size_bytes, metadata=metadata or {},
+            sha256=sha256, bucket_id=bucket_id, filename=filename, content_type=content_type, size_bytes=size_bytes,
+            metadata=metadata or {},
         )
         self._files[handle] = self._files[ref.alias] = ref
         self._file_order.append(ref)

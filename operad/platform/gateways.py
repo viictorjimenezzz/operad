@@ -244,10 +244,13 @@ class GatewaysAI:
         return DecisionResponse.model_validate(await effect("decision", body, call, key=key))
 
     async def _post(self, path: str, body: dict[str, Any], lane: str, operation: str) -> httpx.Response:
-        """POST with 429/5xx/connect retries (`_RETRY_DELAYS`)."""
-        return await send("gateways_ai", self.base_url, lane, "POST", path, json=body, timeout=self.timeout_s,
-                          retry=lambda s: s == 429 or s >= 500, retry_errors=("ConnectError", "RemoteProtocolError"),
-                          delays=_RETRY_DELAYS, headers=headers(self._token, self._tenant, operation), error=GatewayError)  # fmt: skip
+        """POST retrying only transient upstream statuses `{429, 502, 503, 504}` and pre-dispatch connect errors within 20 s."""
+        hdrs = {**headers(self._token, self._tenant, operation), "Accept-Encoding": "identity"}
+        return await send(
+            "gateways_ai", self.base_url, lane, "POST", path, json=body, timeout=self.timeout_s,
+            retry=lambda s: s in (429, 502, 503, 504), retry_errors=("ConnectError", "ConnectTimeout"),
+            delays=_RETRY_DELAYS, budget_s=20.0, headers=hdrs, error=GatewayError,
+        )
 
 
 def client_for(config: Any) -> GatewaysAI:

@@ -813,11 +813,18 @@ def test_otel_attrs_bools_late_parents_and_uthereal_fields():
     assert _attr("b", True) == {"key": "b", "value": {"boolValue": True}} and _attr("i", 2)["value"] == {"intValue": "2"}
     root = new_frame(node_path="", node_kind="composite", node_class="Wf", seq=0, latency_ms=12.4)
     leaf = new_frame(node_path="a", node_kind="cognitive", node_class="L", seq=1, parent_seq=0, model="m",
-                     status="error", error="GatewayError: gateways_ai 503: x")  # fmt: skip
-    spans = WorkflowTrace(run_id="r", tenant="acme", frames=[leaf, root]).to_otel_spans()  # child listed first
+                     input_tokens=10, output_tokens=5, status="error", error="GatewayError: gateways_ai 503: x")  # fmt: skip
+    tid = "722917c9-4a07-8cea-8136-a856c1e7254c"
+    spans = WorkflowTrace(run_id="r", tenant=tid, frames=[leaf, root]).to_otel_spans()  # child listed first
     assert spans[0]["parentSpanId"] == spans[1]["spanId"]
     attrs = [{a["key"]: next(iter(a["value"].values())) for a in s["attributes"]} for s in spans]
     assert {k: v for k, v in attrs[0].items() if k.startswith("uthereal.")} == {
-        "uthereal.service": "workflows", "uthereal.operation": "a", "uthereal.model": "m", "uthereal.outcome": "error",
-        "uthereal.duration_ms": "0", "uthereal.error.code": "upstream_unavailable", "uthereal.account": "acme"}  # fmt: skip
-    assert attrs[1]["uthereal.operation"] == "Wf" and attrs[1]["uthereal.duration_ms"] == "12" and "uthereal.error.code" not in attrs[1]
+        "uthereal.service": "agents", "uthereal.operation": "agents.model_call", "uthereal.model": "m",
+        "uthereal.outcome": "failed", "uthereal.duration_ms": "0", "uthereal.error.code": "upstream_unavailable",
+        "uthereal.units.tokens_input": "10", "uthereal.units.tokens_output": "5", "uthereal.account": tid}  # fmt: skip
+    assert attrs[0]["operad.node_path"] == "a"
+    assert attrs[1]["uthereal.operation"] == "agents.run" and attrs[1]["uthereal.duration_ms"] == "12"
+    assert "uthereal.error.code" not in attrs[1] and attrs[1]["operad.node_path"] == "Wf"
+    # Non-UUID tenant is not emitted as uthereal.account
+    non_uuid_attrs = {a["key"] for a in WorkflowTrace(run_id="r", tenant="acme", frames=[root]).to_otel_spans()[0]["attributes"]}
+    assert "uthereal.account" not in non_uuid_attrs

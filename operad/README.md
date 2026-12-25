@@ -372,9 +372,9 @@ Foundry mesh nodes (`from operad import PredictNode, SolveNode, OfficeNode`; als
 
 | Node | Ports | Endpoint | Notes |
 | --- | --- | --- | --- |
-| `PredictNode(endpoint_id, *, fail_soft=False)` | `PredictIn{inputs, table_ref}` -> `PredictOut{predictions, model_version, cost_microusd, error}` | `POST /predict/endpoints/{endpoint_id}/predict` | `table_ref`: optional. |
-| `SolveNode(snapshot_id, *, fail_soft=False)` | `SolveIn{payload, table_refs}` -> `SolveOut{status, objective, solution, run_id, cost_microusd, error}` | `POST /solve/snapshots/{snapshot_id}/runs` | Sync run; timeout 300 s. |
-| `OfficeNode(*, fail_soft=False)` | `OfficeIn{title, kind, sections, citations, table_refs}` -> `OfficeOut{deliverable_id, download_url, citation_count, cost_microusd, error}` | `POST /office/v1/deliverables` | `kind`: `docx`, `pptx`, `xlsx`, `pdf`. |
+| `PredictNode(endpoint_id, *, workspace="account", fail_soft=False)` | `PredictIn{inputs, as_of, version, explain, max_cost_microusd, tier}` -> `PredictOut{endpoint_id, version, predictions, spent_microusd, cost_microusd, error}` | `POST /predict/endpoints/{endpoint_id}/predict` | Sends `X-Uthereal-Workspace` when no caller scope; reads JSON `spent_microusd` or header. |
+| `SolveNode(snapshot_id, *, fail_soft=False)` | `SolveIn{inputs, id, time_limit, async_run}` -> `SolveOut{status, objective, solution, run_id, state, cost_microusd, error}` | `POST /solve/snapshots/{snapshot_id}/runs` | Polls `202` on `GET /solve/jobs/{run_id}`; unmetered (`uses_gateways=False`). |
+| `OfficeNode(*, fail_soft=False)` | `OfficeIn{kind, brief, title, evidence, tables, files, max_cost_microusd}` -> `OfficeOut{build_id, state, doc_id, provenance, spent_microusd, cost_microusd, error}` | `POST /office/v1/deliverables` | `kind`: `word`, `sheet`, `slides`; polls `202` on `GET /office/v1/deliverables/{build_id}`; sends `.to_wire()` handles. |
 
 | Foundry rule | Detail |
 | --- | --- |

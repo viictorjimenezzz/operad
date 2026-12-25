@@ -84,16 +84,17 @@ async def test_foundry_first_call_reserves_seed_then_learned_cost():
     async with run_context(max_cost_microusd=FIRST_RESERVE_MICROUSD["predict"] - 1):
         with pytest.raises(BudgetExceeded):  # fails closed before the first (probe) call
             await effect("predict", {"q": 0}, call)
-    async with run_context(max_cost_microusd=FIRST_RESERVE_MICROUSD["solve"]) as ctx:
-        await gather(effect("solve", {"q": i}, call) for i in range(3))  # the learned 100 replaces the seed
+    async with run_context(max_cost_microusd=FIRST_RESERVE_MICROUSD["office"]) as ctx:
+        await gather(effect("office", {"q": i}, call) for i in range(3))  # the learned 100 replaces the seed
     assert len(calls) == 3 and ctx.budget.spent_microusd == 300 and ctx.budget.reserved_microusd == 0
     free, costless = counted(cost=0)[0], lambda: asyncio.sleep(0, {"text": "no cost key"})
     async with run_context(max_cost_microusd=10**6) as ctx:
         with pytest.raises(BudgetExceeded, match="cost not reported"):
             await effect("predict", {"q": 0}, costless)
         assert ctx.budget.spent_microusd == FIRST_RESERVE_MICROUSD["predict"]  # charged its reservation, never dropped
-        await effect("solve", {"q": 0}, free)  # a learned 0 keeps the seeded reservation
-        assert (await ctx.budget.reserve("solve"))[1] == FIRST_RESERVE_MICROUSD["solve"]
+        await effect("office", {"q": 0}, free)  # a learned 0 keeps the seeded reservation
+        assert (await ctx.budget.reserve("office"))[1] == FIRST_RESERVE_MICROUSD["office"]
+        assert await effect("solve", {"q": 0}, costless) == {"text": "no cost key"}  # Solve uses_gateways=False: unmetered
 
 
 async def test_effect_without_context():

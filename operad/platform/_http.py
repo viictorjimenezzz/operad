@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+import email.utils
 import hashlib
 import math
 import os
+import re
 import time
+import uuid
 from collections.abc import Callable, Iterable
 from typing import TYPE_CHECKING, Any, ClassVar, Literal
 from weakref import WeakKeyDictionary
@@ -73,11 +76,41 @@ def credentials(token: str | None, token_env: str, tenant: str | None = None) ->
     return secret, tenant or os.environ.get("UTHEREAL_TENANT") or DEFAULT_TENANT
 
 
+_ATTR_RE = re.compile(r"[^a-z0-9_-]+")
+_RETRY_AFTER_MIN_S = 0.25
+_RETRY_AFTER_MAX_S = 10.0
+
+
+def _attr_label(value: str, fallback: str) -> str:
+    """Sanitize a `gateways-ai` `x-uth-attribution` label to `^[a-z0-9_-]{1,64}$` (matching Foundry `shared/src/gateway.py`)."""
+    cleaned = _ATTR_RE.sub("_", value.strip().lower()).strip("_")[:64]
+    return cleaned or fallback
+
+
+def _retry_after_seconds(resp: httpx.Response) -> float | None:
+    """Parse numeric or HTTP-date `Retry-After` clamped to `[0.25, 10.0]` seconds."""
+    raw = (resp.headers.get("retry-after") or "").strip()
+    if not raw:
+        return None
+    try:
+        secs = float(raw)
+    except ValueError:
+        try:
+            dt = email.utils.parsedate_to_datetime(raw)
+        except (TypeError, ValueError):
+            return None
+        secs = dt.timestamp() - time.time()
+    if not math.isfinite(secs):
+        return None
+    return min(max(secs, _RETRY_AFTER_MIN_S), _RETRY_AFTER_MAX_S)
+
+
 def headers(token: Secret, default_tenant: str, operation: str) -> dict[str, str]:
     """Bearer, tenant (the run's, else `default_tenant`) and attribution headers + `outbound_headers()`; never in any key."""
     tenant = current_tenant(default_tenant)
+    attr = f"tenant={_attr_label(tenant, 'unknown')};operation={_attr_label(operation, 'operad')}"
     return {**outbound_headers(), "Authorization": f"Bearer {token.get()}", "X-Uthereal-Tenant": tenant,
-            "x-uth-attribution": f"tenant={tenant};operation={operation}"}  # fmt: skip
+            "x-uth-attribution": attr}  # fmt: skip
 
 
 def tenant_key(key: dict[str, Any]) -> dict[str, Any]:
@@ -105,25 +138,36 @@ def pooled(kind: str, base: str) -> httpx.AsyncClient:
 
 async def send(
     kind: str, base: str, lane: str, method: str, path: str, *, retry: Callable[[int], bool], delays: Iterable[float],
-    error: type[Exception], retry_errors: tuple[str, ...] = (), budget_s: float = math.inf, **kw: Any,
+    error: type[Exception], retry_errors: tuple[str, ...] = (), budget_s: float = math.inf,
+    on_response: Callable[[httpx.Response], None] | None = None, **kw: Any,
 ) -> httpx.Response:  # fmt: skip
     """One request per attempt on a `kind`/`lane` slot over `pooled(kind, base)`; a status >= 400 that `retry` accepts, or
-    a transport error named in `retry_errors`, sleeps the next `delays` (slot released) within `budget_s`; else `error`."""
+    a transport error named in `retry_errors`, sleeps the next `delays` (honoring `Retry-After`, slot released) within
+    `budget_s`; else `error`."""
     import httpx
 
     delays, deadline = iter(delays), time.monotonic() + budget_s
     retryable = tuple(getattr(httpx, name) for name in retry_errors)
+    base_headers = dict(kw.pop("headers", None) or {})
     while True:
         resp, exc = None, None
+        req_headers = base_headers if any(k.lower() == "x-request-id" for k in base_headers) else {
+            **base_headers, "X-Request-ID": uuid.uuid4().hex
+        }
         async with current_slots().acquire(kind, base, lane):
             try:
-                resp = await pooled(kind, base).request(method, path, **kw)
+                resp = await pooled(kind, base).request(method, path, headers=req_headers, **kw)
             except httpx.TransportError as e:
                 exc = e
-        if resp is not None and resp.status_code < 400:
-            return resp
+        if resp is not None:
+            if on_response is not None:
+                on_response(resp)
+            if resp.status_code < 400:
+                return resp
         retried = isinstance(exc, retryable) if resp is None else retry(resp.status_code)
         delay = next(delays, None) if retried else None
+        if delay is not None and resp is not None and (ra := _retry_after_seconds(resp)) is not None:
+            delay = max(delay, ra)
         if delay is None or time.monotonic() + delay > deadline:
             if resp is None:
                 raise error(0, error_text(exc)) from exc

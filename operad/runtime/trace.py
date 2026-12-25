@@ -77,6 +77,21 @@ def new_frame(**fields: Any) -> TraceFrame:
     return frame
 
 
+_UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+_OTEL_OUTCOME = {"ok": "ok", "error": "failed", "paused": "ok"}
+
+
+def _otel_operation(f: TraceFrame) -> str:
+    """Map a frame onto Foundry's closed `uth/infra/telemetry/api.py:OPERATIONS` allowlist."""
+    if f.node_kind == "composite":
+        return "agents.run"
+    if f.node_kind == "cognitive":
+        if "decision" in (f.model or "").lower() or "decision" in f.node_class.lower():
+            return "agents.decision"
+        return "agents.model_call"
+    return "agents.tool_call"
+
+
 class WorkflowTrace(BaseModel):
     run_id: str
     spec_digest: str | None = None
@@ -117,19 +132,25 @@ class WorkflowTrace(BaseModel):
         tid = caller[1] if caller else self.run_id if re.fullmatch(r"[0-9a-f]{32}", self.run_id) else sha256_hex(self.run_id)[:32]
         sids = [sha256_hex([self.run_id, f.seq if f.seq is not None else f"#{i}"])[:16] for i, f in enumerate(self.frames)]
         by_seq = {f.seq: sid for f, sid in zip(self.frames, sids) if f.seq is not None}
+        account = self.tenant if self.tenant and _UUID_RE.fullmatch(self.tenant) else None
         spans = []
         for f, sid in zip(self.frames, sids):
             error = f.status == "error"
             attrs = {
+                "operad.node_path": f.node_path or f.node_class,
                 "operad.node_kind": f.node_kind, "operad.composite_kind": f.composite_kind, "operad.node_class": f.node_class,
                 "operad.model": f.model, "operad.cost_microusd": f.cost_microusd,
                 "operad.replayed_cost_microusd": f.replayed_cost_microusd, "operad.input_tokens": f.input_tokens,
                 "operad.cached_input_tokens": f.cached_input_tokens, "operad.output_tokens": f.output_tokens,
                 "operad.spec_digest": self.spec_digest or None, "operad.minted_citations_count": len(f.minted_citations),
                 "operad.iteration_or_item_index": f.iteration_or_item_index,
-                "uthereal.service": "workflows", "uthereal.operation": f.node_path or f.node_class,
-                "uthereal.model": f.model, "uthereal.outcome": f.status, "uthereal.duration_ms": round(f.latency_ms),
-                "uthereal.error.code": error_code(f.error or "") if error else None, "uthereal.account": self.tenant,
+                "uthereal.service": "agents", "uthereal.operation": _otel_operation(f),
+                "uthereal.model": f.model, "uthereal.outcome": _OTEL_OUTCOME.get(f.status, "failed"),
+                "uthereal.duration_ms": round(f.latency_ms),
+                "uthereal.units.tokens_input": f.input_tokens or None,
+                "uthereal.units.tokens_cached_input": f.cached_input_tokens or None,
+                "uthereal.units.tokens_output": f.output_tokens or None,
+                "uthereal.error.code": error_code(f.error or "") if error else None, "uthereal.account": account,
             }  # fmt: skip
             start = int(f.started_at * 1e9)
             span = {"traceId": tid, "spanId": sid, "name": f.node_path or f.node_class, "kind": 1}  # SPAN_KIND_INTERNAL

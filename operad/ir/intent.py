@@ -36,10 +36,11 @@ _MACROS = {m.__name__: m for m in (SearchScreenRead, HybridTabularRetrieve, Iter
 _DATABASE = get_args(Archetype)[:8]  # steps bound to one catalog database
 _FOUNDRY = ("PredictNode", "SolveNode", "OfficeNode")
 _OFFICE_GOAL = re.compile(
-    r"\b(?:office\s+deliverable|(?:export|generate|produce)\s+(?:as\s+|to\s+)?(?:a\s+)?(docx|pptx|xlsx|pdf)\s*"
+    r"\b(?:office\s+deliverable|(?:export|generate|produce)\s+(?:as\s+|to\s+)?(?:a\s+)?(word|sheet|slides|docx|pptx|xlsx)\s*"
     r"(?:deliverable|memo|report|deck|document|spreadsheet)?)\b",
     re.I,
 )
+_OFFICE_KIND_MAP = {"word": "word", "docx": "word", "sheet": "sheet", "xlsx": "sheet", "slides": "slides", "pptx": "slides"}
 _PRIMITIVES: dict[str, type] = {"str": str, "int": int, "float": float, "bool": bool}
 TASK_MAX = 300  # compact goal charters (law 4); longer plan tasks are clipped at compile
 PROCEDURE_MAX = 3  # a task with more numbered/bulleted lines is a procedure, not a goal charter
@@ -217,24 +218,23 @@ class PlannedOfficeAdapter(Module):
 
     def __init__(
         self, *, fields: Sequence[Sequence[str]], title: str = "Deliverable",
-        kind: Literal["docx", "pptx", "xlsx", "pdf"] = "docx",
+        kind: foundry_mod.OfficeKind = "word",
     ) -> None:
         super().__init__()
         self.fields, self.title, self.kind = _decls(fields), title, kind
         self.input, self.output = _model("AgentOut", self.fields), foundry_mod.OfficeIn
 
     async def forward(self, x: BaseModel) -> foundry_mod.OfficeIn:
-        sections = [
-            foundry_mod.OfficeSection(heading=k.replace("_", " ").title(), body=str(v))
+        parts = [
+            f"## {k.replace('_', ' ').title()}\n{v}"
             for k, v in x.model_dump(mode="json").items() if v not in (None, "", [])
         ]
-        if not sections:
-            sections = [foundry_mod.OfficeSection(heading="Summary", body="")]
-        return foundry_mod.OfficeIn(title=self.title, kind=self.kind, sections=sections)
+        brief = "\n\n".join(parts) or "Summary"
+        return foundry_mod.OfficeIn(title=self.title, kind=self.kind, brief=brief)
 
 
 def _parse_foundry(foundry: Sequence[str | Module], goal: str = "") -> dict[str, str]:
-    """Parse `foundry` specs (`office[:kind]`, `predict:<id>`, `solve:<id>`, or node instances) + explicit goal cues."""
+    """Parse `foundry` specs (`office[:word|sheet|slides]`, `predict:<id>`, `solve:<id>`, or node instances) + explicit goal cues."""
     out: dict[str, str] = {}
     for item in foundry:
         if isinstance(item, foundry_mod.PredictNode):
@@ -242,7 +242,7 @@ def _parse_foundry(foundry: Sequence[str | Module], goal: str = "") -> dict[str,
         elif isinstance(item, foundry_mod.SolveNode):
             out["solve"] = item.snapshot_id
         elif isinstance(item, foundry_mod.OfficeNode):
-            out["office"] = "docx"
+            out["office"] = "word"
         elif isinstance(item, str):
             kind, _, arg = item.strip().partition(":")
             k = kind.lower()
@@ -251,9 +251,9 @@ def _parse_foundry(foundry: Sequence[str | Module], goal: str = "") -> dict[str,
             elif k in ("solve", "solvenode"):
                 out["solve"] = arg or "default"
             elif k in ("office", "officenode"):
-                out["office"] = arg.lower() if arg.lower() in ("docx", "pptx", "xlsx", "pdf") else "docx"
+                out["office"] = _OFFICE_KIND_MAP.get(arg.lower(), "word")
     if "office" not in out and (m := _OFFICE_GOAL.search(goal)):
-        out["office"] = (m.group(1) or "docx").lower()
+        out["office"] = _OFFICE_KIND_MAP.get((m.group(1) or "").lower(), "word")
     return out
 
 

@@ -1,9 +1,8 @@
 # 11 — `uthereal-src` Drop-In Integration Spec (`services/foundry/workflows`)
 
 > Scope: promote `operad` (engine, `/workflows/v1` service) into `uthereal-src/services/foundry/workflows`, aligned with
-> `services/foundry/{predict,solve,shared}` and `services/foundry/AGENTS.md`. Base: `feature/workflows-engine` @ `4177aba`
-> plus Waves 1-28. It covers the store contract test (`apps/dashboard/tests/test_store_contract.py`), tenant erasures and the
-> gateway host allowlist (`OPERAD_ALLOWED_GATEWAY_HOSTS`). References are `file` + symbol (Wave 22 edits move line numbers). "Host app" = the `uthereal-src` FastAPI
+> `uthereal-src` PR #11878 (`feature/eng-000-foundry-vision`: `services/foundry/{cortex,office,predict,research,solve,shared}`; `comply` removed) and `services/foundry/AGENTS.md`. Base: `feature/foundry-workflows-trunk` (Wave 13 + PR #11878 alignment). It covers the store contract test (`apps/dashboard/tests/test_store_contract.py`), tenant erasures (`include_erasures=False` for `build_erasure_router`) and the
+> gateway host allowlist (`OPERAD_ALLOWED_GATEWAY_HOSTS`). References are `file` + symbol. "Host app" = the `uthereal-src` FastAPI
 > app. "Router" = `operad.platform.service.workflows_router`. "Store" = an object that implements `WorkflowStore`.
 
 ## 0. Decisions to confirm before the port
@@ -43,7 +42,8 @@
 | --- | --- | --- |
 | `operad/platform/service.py` `openapi()` | Title "operad workflows"; `importlib.metadata.version("operad")`. | Keep (D1 installs the distribution). Host `build_openapi()` sets `TITLE`/`VERSION`. |
 | `operad/platform/_http.py` `pooled()`, `configure_transport()` | **DONE in `operad`** (Wave A): `configure_transport(kind, factory)` registers an `httpx.AsyncClient` factory `(base_url) -> AsyncClient` for `"gateways"`, `"knowledge"`, or `"foundry"`. | Host registers `FoundryServiceSettings.gateways_ai_http` and Entra-signed Knowledge/Foundry transports at startup; zero engine fork. |
-| `operad/platform/foundry.py` `PredictNode`, `SolveNode`, `OfficeNode` | Uses `pooled("foundry", ...)`, wired through `configure_transport("foundry", ...)`. | Host registers the `uthereal-sdk-internal-foundry-{predict,solve,office}` transport via `configure_transport`. |
+| `operad/platform/foundry.py` `PredictNode`, `SolveNode`, `OfficeNode` | **ALIGNED with PR #11878**: closed `PredictRequest` (+ `X-Uthereal-Workspace` + JSON `spent_microusd`), closed `SnapshotRunInput` (+ `202` `/solve/jobs/{run_id}` poll + unmetered `uses_gateways=False`), strict `POST /office/v1/deliverables` (`kind: word\|sheet\|slides`, `.to_wire()` handles, `202` `/office/v1/deliverables/{build_id}` poll); per-service `FOUNDRY_{PREDICT,SOLVE,OFFICE}_URL` env fallback; `configure_transport("foundry", ...)`. | Host registers the Entra-signed transports via `configure_transport("foundry", ...)`; zero engine fork. |
+| `operad/platform/gateways.py` + `_http.py` | **ALIGNED with PR #11878 `GatewayProxy`**: sanitizes `x-uth-attribution` labels to `^[a-z0-9_-]{1,64}$`, retries only `{429, 502, 503, 504}` + pre-dispatch `(ConnectError, ConnectTimeout)` within 20 s honoring `Retry-After` (`0.25–10 s`), sends `X-Request-ID` & `Accept-Encoding: identity`. | Host registers `FoundryServiceSettings.gateways_ai_http` via `configure_transport("gateways", ...)`. |
 | `operad/runtime/context.py` `_HEADER_MAX` | **DONE in `operad`** (Wave 22): `caller_scope` <= 16384, the same cap as `shared/api/auth.py` `CallerScopeHeader`. | — |
 | `operad/runtime/trace.py` `to_otlp()` | **DONE in `operad`** (Wave A): `to_otlp(service_name=None)` reads `service_name`, else `OTEL_SERVICE_NAME`, else `"operad"`. | Host sets `OTEL_SERVICE_NAME=foundry-workflows` (no engine edit). |
 
@@ -52,7 +52,8 @@
 | Item | Rule |
 | --- | --- |
 | App | `create_foundry_app(title=TITLE, version=VERSION, settings=..., roles=ROLES, routers=(service_routes,), readiness_checks=(store_ready,), lifespan_hook=serving, job_settings=..., operation_prefix="workflows")`. |
-| Router flags | CLOSED (`d09379c`): `service_routes = workflows_router(store, include_health=False, require_positive_budget=True)`. `include_health=False` leaves out `/healthz` and `/readyz`: the host probes (with admission readiness) answer. `require_positive_budget=True`: invoke without `max_cost_microusd` > 0 gets `422 invalid_request` before any run. No route filter is needed. |
+| Router flags | CLOSED: `service_routes = workflows_router(store, include_health=False, include_erasures=False, require_positive_budget=True)`. `include_health=False` leaves out `/healthz` and `/readyz`; `include_erasures=False` leaves out standalone `/workflows/v1/erasures` so the host mounts `services/foundry/shared/api/erasures.py:build_erasure_router` (`202 AccountErasure` + permanent `erasure_fences` -> `403 tenant_closed`); `require_positive_budget=True` rejects `max_cost_microusd <= 0` with `422`. |
+| Settings & Terraform | `WorkflowsSettings(FoundryServiceSettings)` with `uses_gateways = True`; OpenTofu root calls `shared/infra/modules/python_service` with required `harness = true` and `gateways = true`; register pool budget in `services/foundry/shared/infra/resources/database_budget.json` and `local.services` (`predict`, `solve`, `research`, `office`, `workflows` — `comply` removed in PR #11878). |
 | Readiness | `async def store_ready() -> bool: return await asyncio.to_thread(store.ready)`. Add a DB ping and a blob probe for D3. |
 | Lifespan | `serving` yields, then calls `await store.drain()` (<= `DRAIN_S` = 10 s, `apps/dashboard/operad_dashboard/store.py`) and `await operad.platform._http.aclose_all()`. Same order as `operad_dashboard.app.create_app` `lifespan`. |
 | Server | `uvicorn.run(app, host=settings.host, port=settings.port, access_log=False, timeout_graceful_shutdown=HTTP_SHUTDOWN_SECONDS)`. Open SSE streams never end on their own: this bound cuts them so the drain runs. |
@@ -143,7 +144,7 @@ The host adds its own `FOUNDRY_WORKFLOWS_*` (shared `FoundryServiceSettings`: ho
 | Push | CLOSED (`d09379c`): with `OPERAD_OTLP_AUTO_EXPORT=1` the Store calls `await output.trace.export_otlp()` after each `ok`, `error` or `rejected` run (the partial trace of a failed run), in a tracked task (`False` on failure, never raises; drained at shutdown). A cancelled run has no trace: nothing is pushed, and `/otel` answers `409`. `/otel` answers `200` for `ok`, paused, `error` and rejected runs; `409` only while running or cancelled. Remote: `WorkflowClient.export_otlp(run_id, endpoint=None, *, headers=None, timeout_s=5.0, **who)` = `get_otel` + POST. Pull: `GET /workflows/v1/runs/{run_id}/otel`. |
 | Endpoint | `endpoint` arg, else `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`, else `OTEL_EXPORTER_OTLP_ENDPOINT` + `/v1/traces`. No platform token is sent. The collector must accept OTLP/HTTP JSON. |
 | Trace join | `traceId` = the run's `traceparent` trace id (§3 sets it to the server span), else `run_id`. Root frames take the `traceparent` span id as parent. |
-| `uthereal.*` attributes | `service="workflows"`, `operation` (node path), `model`, `outcome`, `duration_ms`, `error.code`, `account` (run tenant). Plus `operad.*` cost, token and digest attributes (README §12). |
+| `uthereal.*` attributes | **ALIGNED with `uth/infra/telemetry/api.py`**: `service="agents"`, `operation` in closed `OPERATIONS` (`agents.run`, `agents.model_call`, `agents.decision`, `agents.tool_call`), `outcome` in `{ok, failed, cancelled, rejected}`, `duration_ms`, `units.tokens_{input,cached_input,output}`, `error.code`, `account` (lowercase UUID only). Plus `operad.node_path` and cost/token/digest attributes (README §12). |
 | Cost | `X-Uth-Cost-Microusd` = live spend (cassette replays are $0). `x-uth-attribution: tenant=<t>;operation=<op>` on every model call. |
 
 ## 7. Multi-replica scaling checklist

@@ -70,7 +70,7 @@ class Dropping(httpx.AsyncBaseTransport):
 async def test_client_drives_the_service_end_to_end(tmp_path):
     drop = Dropping(create_app(tmp_path / "data", studio=False))
     c, who = WorkflowClient("http://t", transport=drop), {"tenant": "t-a", "caller_scope": "cortex"}
-    assert ((await c.healthz()).status, (await c.readyz()).status) == ("ok", "ready")
+    assert ((await c.healthz()).status, (await c.readyz()).status) == ("ok", "ok")
     first, again = [await c.import_bundle(WorkflowBundle(spec=Gated().to_spec()), idempotency_key="k") for _ in range(2)]
     assert first == again and [w.digest for w in await c.list_workflows(tenant="t-a")] == [first.digest]
 

@@ -290,3 +290,12 @@ def test_otlp_service_name_argument_and_env(monkeypatch):
     assert trace.to_otlp(service_name="explicit-svc")["resourceSpans"][0]["resource"]["attributes"] == [
         {"key": "service.name", "value": {"stringValue": "explicit-svc"}}
     ]
+
+
+def test_include_erasures_false_omits_erasure_routes():
+    app = FastAPI()
+    app.include_router(workflows_router(FakeStore(), include_health=False, include_erasures=False))
+    paths = set(app.openapi()["paths"])
+    assert "/workflows/v1/erasures" not in paths and "/workflows/v1/erasures/{erasure_id}" not in paths
+    assert "/healthz" not in paths and "/readyz" not in paths
+    assert "/workflows/v1/{digest}/invoke" in paths

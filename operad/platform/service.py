@@ -21,8 +21,26 @@ KEEPALIVE_S = 15.0  # SSE `: keepalive` period while a run is quiet
 IDEMPOTENCY_MAX = 1024  # remembered Idempotency-Keys per process (oldest finished dropped first; running ones stay)
 IMPORT_MAX_BYTES = 5 * 1024 * 1024  # bundle import body cap (413 beyond)
 INVOKE_MAX_BYTES = 64 * 1024 * 1024  # any other POST (invoke inputs may carry ImagePart images)
-_CODES: dict[int, ErrorCode] = {**dict.fromkeys((400, 401, 403, 405, 413, 415, 422), "invalid_request"), 402: "budget_exceeded",
-                                404: "not_found", 409: "conflict", **dict.fromkeys((429, 502, 503), "upstream_unavailable")}  # fmt: skip
+_CODES: dict[int, ErrorCode] = {
+    400: "invalid_request", 401: "unauthorized", 402: "budget_exceeded", 403: "forbidden", 404: "not_found",
+    405: "method_not_allowed", 409: "conflict", 413: "payload_too_large", 415: "unsupported_media_type",
+    422: "invalid_request", 429: "upstream_unavailable", 502: "upstream_unavailable", 503: "upstream_unavailable",
+}
+_IDEMPOTENCY_KEY_MAX = 200
+
+
+def _check_idempotency_key(value: str | None) -> str | None:
+    if value is None:
+        return None
+    if not (1 <= len(value) <= _IDEMPOTENCY_KEY_MAX) or any(ord(c) < 0x20 or ord(c) > 0x7E for c in value):
+        raise ValueError(f"Idempotency-Key must be 1..{_IDEMPOTENCY_KEY_MAX} printable ASCII characters")
+    return value
+
+
+def _sanitize_validation_errors(errors: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Strip raw `input`, `url` and `ctx` from Pydantic validation errors (matching Foundry `shared/src/app.py`)."""
+    return [{"location": list(e.get("loc", ())), "type": str(e.get("type", "")), "message": str(e.get("msg", ""))}
+            for e in errors]
 
 
 class ErrorResponse(BaseModel):
@@ -187,11 +205,14 @@ async def read_capped(request: Any) -> int | None:
     return None
 
 
-def _error(status: int, message: str, details: dict[str, Any] | None = None, headers: Any = None) -> Any:
+def _error(status: int, message: str, details: dict[str, Any] | None = None, headers: Any = None, *, code: str | None = None) -> Any:
     from fastapi.responses import JSONResponse
 
-    body = ErrorResponse(code=_CODES.get(status, "internal_error"), message=message, details=details)
-    return JSONResponse(body.model_dump(mode="json"), status, headers=headers)
+    body = ErrorResponse(code=code or _CODES.get(status, "internal_error"), message=message, details=details)
+    hdrs = dict(headers) if headers else {}
+    if status in (429, 503) and details and "retry_after" in details and "Retry-After" not in hdrs:
+        hdrs["Retry-After"] = str(details["retry_after"])
+    return JSONResponse(body.model_dump(mode="json", exclude_none=True), status, headers=hdrs or None)
 
 
 def add_error_handler(app: Any) -> None:
@@ -208,10 +229,12 @@ def add_error_handler(app: Any) -> None:
     app.add_exception_handler(HTTPException, handle)
 
 
-def workflows_router(store: WorkflowStore, *, include_health: bool = True, require_positive_budget: bool = False) -> Any:
+def workflows_router(
+    store: WorkflowStore, *, include_health: bool = True, include_erasures: bool = True, require_positive_budget: bool = False
+) -> Any:
     """The `APIRouter`; every `/workflows/v1` error (request validation included) is an `ErrorResponse`.
-    `include_health=False`: no `/healthz` / `/readyz` (the host owns them); `require_positive_budget`: invoke needs a
-    `max_cost_microusd` > 0 (else 422, before any run)."""
+    `include_health=False`: no `/healthz` / `/readyz` (the host owns them); `include_erasures=False`: no `/erasures`
+    routes (the Foundry host mounts `build_erasure_router`); `require_positive_budget`: invoke needs `max_cost_microusd > 0`."""
     from fastapi import APIRouter, Depends, Header, Query, Request
     from fastapi.encoders import jsonable_encoder
     from fastapi.exceptions import RequestValidationError
@@ -238,7 +261,7 @@ def workflows_router(store: WorkflowStore, *, include_health: bool = True, requi
                 except ApiError as e:
                     return _error(*e.args)
                 except RequestValidationError as e:
-                    return _error(422, "invalid request", {"errors": jsonable_encoder(e.errors())})
+                    return _error(422, "invalid request", {"errors": _sanitize_validation_errors(list(e.errors()))})
                 except HTTPException as e:
                     return _error(e.status_code, str(e.detail))
                 except Exception as e:  # noqa: BLE001 - the contract answers every failure as an ErrorResponse
@@ -269,6 +292,7 @@ def workflows_router(store: WorkflowStore, *, include_health: bool = True, requi
 
     async def idempotent(key: str | None, who: Who, op: str, fingerprint: Any, make: Callable[[], Coroutine[Any, Any, Response]]) -> Response:
         """`make()` under an `Idempotency-Key`, kept as bytes (middleware rewrites a Response): README section 16."""
+        key = invalid(_check_idempotency_key, key)
         if not key:
             return await make()
         slot, fp = (op, who, key), sha256_hex(jsonable_encoder(fingerprint))
@@ -335,7 +359,7 @@ def workflows_router(store: WorkflowStore, *, include_health: bool = True, requi
                 ok = store.ready()
             except OSError:
                 ok = False
-            return {"status": "ready"} if ok else _error(503, "workflow store is not accessible or not writable")
+            return {"status": "ok"} if ok else _error(503, "workflow store is not accessible or not writable")
 
     idem = Header(None, alias="Idempotency-Key")
     tenant_h = Header(None, alias="X-Uthereal-Tenant", description="Per-request tenant (`x-uth-attribution` account)")
@@ -547,31 +571,33 @@ def workflows_router(store: WorkflowStore, *, include_health: bool = True, requi
             raise ApiError(409, f"run is {doc['summary']['status']} with no output", {"run_id": run_id})
         return WorkflowOutput.model_validate(doc["output"]).trace.to_otlp()
 
-    @router.post("/workflows/v1/erasures", operation_id="workflows_erasures_create", response_model=Erasure, responses=errs())
-    async def create_erasure(idempotency_key: str | None = idem, tenant: str | None = tenant_h) -> Any:
-        """Erase the `X-Uthereal-Tenant` (else 422): its live runs cancelled, its runs (files, cassettes, events) and
-        its registry namespace deleted (never the shared one or another tenant's) -> the receipt."""
-        if not (tenant := invalid(check_tenant, tenant)):
-            raise ApiError(422, "an erasure needs X-Uthereal-Tenant")
+    if include_erasures:
 
-        async def make() -> Response:
-            erasing.add(tenant)
-            try:
-                for slot in [s for s in seen if s[1][0] == tenant and s[0] != "erase"]:  # its cached invoke / import answers
-                    del seen[slot]
-                return JSONResponse(Erasure.model_validate(await store.erase(tenant)).model_dump(mode="json"))
-            finally:
-                erasing.discard(tenant)
+        @router.post("/workflows/v1/erasures", operation_id="workflows_erasures_create", response_model=Erasure, responses=errs())
+        async def create_erasure(idempotency_key: str | None = idem, tenant: str | None = tenant_h) -> Any:
+            """Erase the `X-Uthereal-Tenant` (else 422): its live runs cancelled, its runs (files, cassettes, events) and
+            its registry namespace deleted (never the shared one or another tenant's) -> the receipt."""
+            if not (tenant := invalid(check_tenant, tenant)):
+                raise ApiError(422, "an erasure needs X-Uthereal-Tenant")
 
-        return await idempotent(idempotency_key, (tenant, None), "erase", [], make)
+            async def make() -> Response:
+                erasing.add(tenant)
+                try:
+                    for slot in [s for s in seen if s[1][0] == tenant and s[0] != "erase"]:  # its cached invoke / import answers
+                        del seen[slot]
+                    return JSONResponse(Erasure.model_validate(await store.erase(tenant)).model_dump(mode="json"))
+                finally:
+                    erasing.discard(tenant)
 
-    @router.get("/workflows/v1/erasures/{erasure_id}", operation_id="workflows_erasures_get", response_model=Erasure, responses=errs())
-    def get_erasure(erasure_id: str, tenant: str | None = tenant_h) -> Any:
-        """The receipt; unknown, or another tenant's: 404."""
-        with contextlib.suppress(KeyError):
-            if (doc := store.erasure(erasure_id))["tenant"] == invalid(check_tenant, tenant):
-                return doc
-        raise ApiError(404, f"unknown erasure {erasure_id}")
+            return await idempotent(idempotency_key, (tenant, None), "erase", [], make)
+
+        @router.get("/workflows/v1/erasures/{erasure_id}", operation_id="workflows_erasures_get", response_model=Erasure, responses=errs())
+        def get_erasure(erasure_id: str, tenant: str | None = tenant_h) -> Any:
+            """The receipt; unknown, or another tenant's: 404."""
+            with contextlib.suppress(KeyError):
+                if (doc := store.erasure(erasure_id))["tenant"] == invalid(check_tenant, tenant):
+                    return doc
+            raise ApiError(404, f"unknown erasure {erasure_id}")
 
     @router.get("/workflows/v1/{digest}", operation_id="workflows_get", response_model=dict[str, Any], responses=errs())
     async def get_workflow(digest: str, tenant: str | None = tenant_h) -> Any:

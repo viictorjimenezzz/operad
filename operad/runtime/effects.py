@@ -14,8 +14,8 @@ from operad.utils.errors import BudgetExceeded, CassetteMiss, GatewayError, Know
 from operad.utils.hashing import sha256_hex
 
 EffectKind = Literal["llm", "decision", "knowledge_query", "knowledge_ask", "tool", "predict", "solve", "office"]
-# Priced kinds report `cost_microusd` (+ usage) and reserve budget per kind; others are unmetered (tools meter their calls).
-PRICED: frozenset[str] = frozenset({"llm", "decision", "predict", "solve", "office"})
+# Priced kinds report `cost_microusd` (+ usage) and reserve budget per kind; Solve (`uses_gateways=False`) and tools are unmetered.
+PRICED: frozenset[str] = frozenset({"llm", "decision", "predict", "office"})
 USAGE = ("cost_microusd", "input_tokens", "cached_input_tokens", "output_tokens")
 # Service errors a cassette records under their base name (README section 12, Cassette mode; tools record their own).
 RECORDED_ERRORS: dict[str, type[GatewayError | KnowledgeError]] = {"GatewayError": GatewayError, "KnowledgeError": KnowledgeError}

@@ -104,7 +104,7 @@ async def test_erasure_deletes_only_the_tenant_s_runs_and_namespace(c):
     assert (await c.get(url, headers=A)).json() == receipt
 
 
-@pytest.mark.parametrize(("status", "outcome"), [("ok", "ok"), ("error", "error"), ("rejected", "error")])
+@pytest.mark.parametrize(("status", "outcome"), [("ok", "ok"), ("error", "failed"), ("rejected", "failed")])
 async def test_otel_of_a_finished_run(c, status, outcome):
     digest = await imp(c, Hold() if status == "rejected" else Who())
     cap = 0 if status == "error" else None  # a 0 cap: budget_exceeded

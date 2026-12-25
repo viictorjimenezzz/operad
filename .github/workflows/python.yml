@@ -1,0 +1,34 @@
+name: Python
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+          enable-cache: true
+
+      - name: Install
+        run: uv sync --extra dashboard --group dev --frozen
+
+      - name: Import check
+        run: uv run --no-sync python -c "import operad, sys; assert not {'fastapi', 'httpx', 'pydantic'} & set(sys.modules)"
+
+      - name: Tests (engine, optim, dashboard)
+        run: uv run --no-sync pytest tests/ apps/dashboard/tests -q
+
+      - name: Tests (apps/uthereal)
+        run: uv run --no-sync pytest apps/uthereal/tests -q
+
+      - name: OpenAPI determinism
+        run: |
+          uv run --no-sync operad openapi > /tmp/o1.json
+          uv run --no-sync operad openapi > /tmp/o2.json
+          diff -u /tmp/o1.json /tmp/o2.json

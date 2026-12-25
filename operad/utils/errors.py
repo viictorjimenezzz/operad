@@ -14,8 +14,8 @@ def error_text(e: BaseException) -> str:
     return f"{type(e).__name__}: {e}"
 
 
-# The Foundry `ErrorResponse.code` set (`/workflows/v1`); `error_code` maps a failed run onto it.
-ErrorCode = Literal["invalid_request", "not_found", "conflict", "budget_exceeded", "upstream_unavailable", "internal_error"]
+# The Foundry `ErrorResponse.code` set (`/workflows/v1`); snake_case string matching `services/foundry/shared/api/errors.py`.
+ErrorCode = str
 _RUN_CODES: dict[str, ErrorCode] = {"BudgetExceeded": "budget_exceeded", "GatewayError": "upstream_unavailable",
                                     "KnowledgeError": "upstream_unavailable", "OutputTruncated": "upstream_unavailable",
                                     "ApprovalRejected": "conflict"}  # fmt: skip

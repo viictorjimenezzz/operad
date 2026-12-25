@@ -150,6 +150,24 @@ async def test_retry_503_then_200(respx_mock, monkeypatch):
     ]
     out = await GatewaysAI(URL).generate(LLMRequest(model="gpt-6-luna", messages=[{"role": "user", "content": "u"}]))
     assert out.text == "ok" and route.call_count == 2
+    assert route.calls[0].request.headers.get("accept-encoding") == "identity"
+    assert route.calls[0].request.headers.get("x-request-id")
+
+
+@respx.mock(base_url=URL)
+async def test_no_retry_on_500_and_attribution_sanitized(respx_mock, monkeypatch):
+    from operad.utils.errors import GatewayError
+
+    monkeypatch.setattr(gateways, "_RETRY_DELAYS", (0.0, 0.0))
+    route = respx_mock.post("/v1/responses").respond(500, text="internal")
+    req = LLMRequest(model="gpt-6-luna", messages=[{"role": "user", "content": "u"}], operation="Node.Step/1")
+    with pytest.raises(GatewayError, match="500"):
+        await GatewaysAI(URL, tenant="Acme.Tenant:2026/" + "X" * 80).generate(req)
+    assert route.call_count == 1  # never retry 500 (double-bill risk)
+    attr = route.calls[0].request.headers["x-uth-attribution"]
+    t_part, op_part = attr.split(";")
+    assert t_part.startswith("tenant=acme_tenant_2026_") and len(t_part.removeprefix("tenant=")) == 64
+    assert op_part == "operation=node_step_1"
 
 
 @respx.mock(base_url=URL)

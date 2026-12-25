@@ -74,7 +74,7 @@ def frames(sse: str) -> list[tuple[int, str]]:
 
 async def test_health_readiness_and_studio_api_untouched(app, monkeypatch):
     c = app.state.client
-    assert (await c.get("/healthz")).json() == {"status": "ok"} and (await c.get("/readyz")).json() == {"status": "ready"}
+    assert (await c.get("/healthz")).json() == {"status": "ok"} and (await c.get("/readyz")).json() == {"status": "ok"}
     monkeypatch.setattr(app.state.store, "ready", lambda: False)
     r = await c.get("/readyz")
     assert r.status_code == 503 and r.json()["code"] == "upstream_unavailable"
@@ -86,7 +86,7 @@ async def test_health_readiness_and_studio_api_untouched(app, monkeypatch):
 async def test_service_only_app_serves_the_contract_without_studio(tmp_path):
     app = create_app(tmp_path / "data", studio=False)
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as c:
-        assert (await c.get(V1)).json() == [] and (await c.get("/readyz")).json() == {"status": "ready"}
+        assert (await c.get(V1)).json() == [] and (await c.get("/readyz")).json() == {"status": "ok"}
         assert [(await c.get(p)).status_code for p in ("/api/runs", "/api/health", "/")] == [404] * 3
 
 
@@ -182,13 +182,19 @@ async def test_errors_are_closed_error_responses(app):
              (c.post(f"{V1}/{digest}/invoke", json={"input": {"txt": 1}}), 422, "invalid_request"),
              (c.post(f"{V1}/{digest}/invoke", json={"input": {"text": "x"}}, headers={"tracestate": "a" * 513}), 422, "invalid_request"),
              (c.post(f"{V1}/{digest}/invoke", json={"input": {"text": "x"}}, headers={"x-uthereal-caller": "\xc3\xa9".encode("latin-1")}), 422, "invalid_request"),
-             (c.post(f"{V1}/import", content=b" " * (5 * 1024 * 1024 + 1), headers={"content-type": "application/json"}), 413, "invalid_request"),
-             (c.get(f"{V1}/nope/deeper"), 404, "not_found"), (c.delete(f"{V1}/runs/x"), 405, "invalid_request"),
-             (c.post("/healthz", json={}), 405, "invalid_request"),
+             (c.post(f"{V1}/import", content=b" " * (5 * 1024 * 1024 + 1), headers={"content-type": "application/json"}), 413, "payload_too_large"),
+             (c.get(f"{V1}/nope/deeper"), 404, "not_found"), (c.delete(f"{V1}/runs/x"), 405, "method_not_allowed"),
+             (c.post("/healthz", json={}), 405, "method_not_allowed"),
              (c.post(f"{V1}/{digest}/invoke", json={"input": {"text": "x"}, "max_cost_microusd": 0}), 402, "budget_exceeded")]  # fmt: skip
     for req, status, code in cases:
         r = await req
-        assert (r.status_code, r.json()["code"]) == (status, code) and set(r.json()) == {"code", "message", "details"}
+        assert (r.status_code, r.json()["code"]) == (status, code) and set(r.json()) <= {"code", "message", "details"}
+    # Sanitized 422 validation errors never echo raw input or pydantic urls
+    v422 = await c.post(f"{V1}/{digest}/invoke", json={"input": ["secret-payload-should-not-echo"]})
+    assert v422.status_code == 422 and "secret-payload-should-not-echo" not in v422.text
+    assert all(set(err) == {"location", "type", "message"} for err in v422.json()["details"]["errors"])
+    # Oversized Idempotency-Key -> 422
+    assert (await c.post(f"{V1}/{digest}/invoke", json={"input": {"text": "x"}}, headers={"Idempotency-Key": "k" * 201})).status_code == 422
     assert r.json()["details"]["run_id"] == r.headers["x-operad-run-id"]
     assert (await c.post("/api/workflows/x/invoke", json={"input": []})).json().keys() == {"detail"}  # Studio: FastAPI's 422
 
@@ -637,9 +643,9 @@ async def test_failed_runs_keep_their_partial_trace_for_otel_studio_and_auto_exp
     spans = [o["resourceSpans"][0]["scopeSpans"][0]["spans"] for o in otel]
     attrs = [{a["key"]: next(iter(a["value"].values())) for a in s["attributes"]} for s in spans[0]]
     assert [(s["name"], a["uthereal.outcome"], a.get("uthereal.error.code")) for s, a in zip(spans[0], attrs)] == [
-        ("Capped", "error", "budget_exceeded"), ("pay", "ok", None), ("check", "error", "budget_exceeded")]  # fmt: skip
+        ("Capped", "failed", "budget_exceeded"), ("pay", "ok", None), ("check", "failed", "budget_exceeded")]  # fmt: skip
     assert {s["traceId"] for s in spans[0]} == {"a" * 32} and spans[0][0]["parentSpanId"] == "b" * 16
-    assert attrs[0]["uthereal.account"] == "t-a" and attrs[1]["operad.cost_microusd"] == "7"
+    assert attrs[0]["uthereal.service"] == "agents" and attrs[1]["operad.cost_microusd"] == "7"
     assert next(a["value"]["stringValue"] for a in spans[1][0]["attributes"] if a["key"] == "uthereal.error.code") == "upstream_unavailable"
     assert sorted(map(json.dumps, pushed)) == sorted(map(json.dumps, otel))  # auto OTLP: both failed runs
 

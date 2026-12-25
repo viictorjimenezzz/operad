@@ -203,7 +203,7 @@ async def test_compile_plan_tools_approval_cascade_and_foundry(monkeypatch):
 
     # Foundry nodes: auto-appended OfficeNode via foundry kwarg + explicit PredictNode/SolveNode steps
     office_wf = compile_plan(simple, {}, goal="Draft memo", foundry=("office:pptx",))
-    assert isinstance(office_wf.office, OfficeNode) and office_wf.office_input.kind == "pptx"
+    assert isinstance(office_wf.office, OfficeNode) and office_wf.office_input.kind == "slides"
     assert from_spec(office_wf.to_spec()).spec_digest == office_wf.spec_digest
 
     pred_plan = _plan(
